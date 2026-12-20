@@ -1,0 +1,55 @@
+{
+ "stock_dump": {
+  "cmd": "\"/Users/tronglb/Library/Android/sdk/platform-tools/adb\" -s emulator-5564 exec-out uiautomator dump /dev/tty > /private/tmp/claude-501/s/375343187251/scratchpad/screen-ui/dry/files/u1.xml",
+  "median_ms": 20690.579999936745,
+  "min_ms": 10531.361833680421,
+  "max_ms": 30849.798166193068,
+  "n": 2,
+  "speedup_vs_baseline_median_of_round_ratios": 1.0
+ },
+ "stock_dump_compressed": {
+  "cmd": "\"/Users/tronglb/Library/Android/sdk/platform-tools/adb\" -s emulator-5564 exec-out uiautomator dump --compressed /dev/tty > /private/tmp/claude-501/s/375343187251/scratchpad/screen-ui/dry/files/u2.xml",
+  "median_ms": 16735.598812578246,
+  "min_ms": 12606.403375044465,
+  "max_ms": 20864.794250112027,
+  "n": 2,
+  "speedup_vs_baseline_median_of_round_ratios": 1.4759480846387858
+ },
+ "cold_helper_idle1000": {
+  "cmd": "\"/Users/tronglb/Library/Android/sdk/platform-tools/adb\" -s emulator-5564 exec-out 'CLASSPATH=/data/local/tmp/adb2-ui.jar:/system/framework/uiautomator.jar app_process /system/bin Adb2Ui dump 1000 2>/dev/null' > /private/tmp/claude-501/s/375343187251/scratchpad/screen-ui/dry/files/u3.xml",
+  "median_ms": 10999.661166453734,
+  "min_ms": 4508.975292090327,
+  "max_ms": 17490.34704081714,
+  "n": 2,
+  "speedup_vs_baseline_median_of_round_ratios": 3.721994387941283
+ },
+ "cold_helper_idle0": {
+  "cmd": "\"/Users/tronglb/Library/Android/sdk/platform-tools/adb\" -s emulator-5564 exec-out 'CLASSPATH=/data/local/tmp/adb2-ui.jar:/system/framework/uiautomator.jar app_process /system/bin Adb2Ui dump 0 2>/dev/null' > /private/tmp/claude-501/s/375343187251/scratchpad/screen-ui/dry/files/u4.xml",
+  "median_ms": 5034.820854198188,
+  "min_ms": 4013.901208061725,
+  "max_ms": 6055.74050033465,
+  "n": 2,
+  "speedup_vs_baseline_median_of_round_ratios": 3.8590143634037095
+ },
+ "dumpsys_activity_top": {
+  "cmd": "\"/Users/tronglb/Library/Android/sdk/platform-tools/adb\" -s emulator-5564 exec-out dumpsys activity top > /private/tmp/claude-501/s/375343187251/scratchpad/screen-ui/dry/files/u5.txt",
+  "median_ms": 933.934479020536,
+  "min_ms": 826.5676670707762,
+  "max_ms": 1041.3012909702957,
+  "n": 2,
+  "speedup_vs_baseline_median_of_round_ratios": 21.183637195113576
+ },
+ "dumpsys_window_focus": {
+  "cmd": "\"/Users/tronglb/Library/Android/sdk/platform-tools/adb\" -s emulator-5564 exec-out 'dumpsys window displays | grep -E mCurrentFocus\\|mFocusedApp' > /private/tmp/claude-501/s/375343187251/scratchpad/screen-ui/dry/files/u6.txt",
+  "median_ms": 279.1438540443778,
+  "min_ms": 259.6165002323687,
+  "max_ms": 298.6712078563869,
+  "n": 2,
+  "speedup_vs_baseline_median_of_round_ratios": 71.92761784149408
+ },
+ "_load1": {
+  "min": 13.33447265625,
+  "max": 23.25439453125,
+  "median": 19.931396484375
+ }
+}

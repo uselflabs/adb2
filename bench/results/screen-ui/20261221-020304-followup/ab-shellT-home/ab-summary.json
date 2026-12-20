@@ -1,0 +1,39 @@
+{
+ "stock_png": {
+  "cmd": "\"/Users/tronglb/Library/Android/sdk/platform-tools/adb\" -s emulator-5564 exec-out screencap -p > /private/tmp/claude-501/s/375343187251/scratchpad/screen-ui/r1.png",
+  "median_ms": 649.5024792384356,
+  "min_ms": 571.6272499412298,
+  "max_ms": 1049.4897500611842,
+  "n": 8,
+  "speedup_vs_baseline_median_of_round_ratios": 1.0
+ },
+ "shellT_pngfast": {
+  "cmd": "\"/Users/tronglb/Library/Android/sdk/platform-tools/adb\" -s emulator-5564 shell -T 'screencap | /data/local/tmp/rawenc png-fast 2>/dev/null' > /private/tmp/claude-501/s/375343187251/scratchpad/screen-ui/r9.png",
+  "median_ms": 128.67379118688405,
+  "min_ms": 111.41020897775888,
+  "max_ms": 249.26062487065792,
+  "n": 8,
+  "speedup_vs_baseline_median_of_round_ratios": 4.613077624603795
+ },
+ "shellT_zstd1": {
+  "cmd": "\"/Users/tronglb/Library/Android/sdk/platform-tools/adb\" -s emulator-5564 shell -T 'screencap | /data/local/tmp/rawenc zstd1 2>/dev/null' > /private/tmp/claude-501/s/375343187251/scratchpad/screen-ui/r7.zst",
+  "median_ms": 176.48677062243223,
+  "min_ms": 128.98554233834147,
+  "max_ms": 324.82587499544024,
+  "n": 8,
+  "speedup_vs_baseline_median_of_round_ratios": 4.436882889382021
+ },
+ "shellT_zstd1_hostpng": {
+  "cmd": "\"/Users/tronglb/Library/Android/sdk/platform-tools/adb\" -s emulator-5564 shell -T 'screencap | /data/local/tmp/rawenc zstd1 2>/dev/null' | /Users/tronglb/Task/adb2-wt-screen-ui/bench/probes/screen-ui/rawenc/target/release/rawenc png-fast --in zstd 2>/dev/null > /private/tmp/claude-501/s/375343187251/scratchpad/screen-ui/r10.png",
+  "median_ms": 162.56210394203663,
+  "min_ms": 150.754583068192,
+  "max_ms": 474.0566248074174,
+  "n": 8,
+  "speedup_vs_baseline_median_of_round_ratios": 4.074707854546271
+ },
+ "_load1": {
+  "min": 4.55224609375,
+  "max": 5.869140625,
+  "median": 4.576416015625
+ }
+}
