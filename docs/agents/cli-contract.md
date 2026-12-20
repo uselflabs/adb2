@@ -41,6 +41,7 @@ unset `ADB2_JSON`.
 | `op` | `shell`, `exec-out`, `devices` for native ops; for a passthrough run the command word (`install`, `get-state`, ...). |
 | `ok` | `true` exactly when `status` is 0: the operation completed and the command, if any, exited 0. |
 | `via` | `"native"` (adb2 served it) or `"stock-adb"` (passthrough, stock output captured). Absent on refusals (nothing ran). |
+| `fallback_reason` | Only with `--via stock` on a command whose default route is not stock: `"--via stock"`. |
 | `serial` | The serial requested with `-s` / `-s<digits>` / `ANDROID_SERIAL` (not when `-d`, `-e` or `-t` is given), on native and passthrough envelopes alike; absent when the device was chosen another way. |
 | `transport_id` | The id given with `-t`, or (`shell`) the one the server reported. With `-t` there is no `serial`: stock selects by transport id first (`adb_client.cpp:83-87`). |
 | `exit_code` | Exit status of the command that ran (device command, or stock). Present only when a command ran. |
@@ -96,6 +97,21 @@ text verbatim (it may span lines, like the unauthorized hint).
 
 Once the service request is written, adb2 waits for the device command like stock does, unless
 `--timeout` is given.
+
+## `--via` and `help --json` (ticket #33, ADR-0004)
+
+`--via auto|native|agent|stock` is a global adb2 option, read among the global options like `--json` and `--timeout` and removed from the argv given to stock. Routes live in one table (`crates/adb2-cli/src/route.rs`); `adb2 help --json` prints it, and `--via auto` follows it, byte-identical to the behaviour before the option existed (`bench/diff.sh`, see the PR).
+
+| `--via` | effect |
+|---|---|
+| `auto` | the table: native where adb2 serves it, else stock |
+| `stock` | the stock recipe, no native attempt (no connection to the server from adb2); JSON `via: "stock-adb"` plus `fallback_reason: "--via stock"` when stock is not that command's default route (the field is absent otherwise) |
+| `native` | native only. No native path (`install`, `shell` forms stock must handle, a server spec adb2 cannot use): usage, status 2, nothing runs. Native attempt fails before anything ran: plain exit 1 with `adb2: --via native: ...`; JSON `server`, status 14. Never stock. |
+| `agent` | `serve`, `agent getprop` only; any other command is usage, status 2 |
+
+A bad or missing value is a usage error in both modes. `serve` and `help` have no stock recipe, so `--via stock` on them is usage too. Envelope shape is unchanged: `via` is still `native` or `stock-adb`.
+
+`adb2 help --json` (and `adb2 --json help`) returns an ordinary envelope (`op: "help"`, `via: "native"`) with `help_schema` (1, versions the `commands` layout), `global_options`, `commands` (one row per command, last row `*` = every other adb command: `name`, `summary`, `args`, `route`, `via`, `evidence`, `exit`, `examples`, `stock`, `changes_device`) and `exit_codes`. The whole stdout is at most 8 KiB (a test asserts it). It is the same document `serve` returns for `rpc.discover`.
 
 ## `--timeout <ms>` (ticket #31)
 

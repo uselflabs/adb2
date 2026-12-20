@@ -37,3 +37,10 @@ instead of as a regression. Nothing else may differ.
 - **Also differs, with the flag or with `ADB2_TIMEOUT_MS` set** (both make a stock run a child instead of an `exec`):
   a stock that dies of a core-dumping signal makes adb2 exit 128 + n instead of dying of that signal.
   `ADB2_TIMEOUT_MS` itself is ignored for interactive and unbounded plans (exact list in `cli-contract.md`).
+
+## 3. `adb2 help --json` and `--via` (adb2-only)
+
+- **Stock:** `adb help --json` prints the usage text (it ignores arguments); `adb --via stock shell true` prints `adb: unknown command --via`.
+- **adb2:** `help --json` (the argument exactly `--json`, or `--json help` / `ADB2_JSON=1` with plain `help`) prints the route table as one JSON envelope; `--via <v>` among the global options is adb2's and is removed before stock sees the arguments.
+- **Scope:** only those spellings. Plain `adb2 help` (and `help` with any other argument) is stock's, byte for byte, and `ADB2_JSON` is ignored under the name `adb`. Without `--via`, routing is unchanged (`bench/diff.sh`, PR for #33).
+- **Evidence:** `crates/adb2-cli/tests/route.rs`.
