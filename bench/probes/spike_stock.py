@@ -41,4 +41,4 @@ c = [run(["getprop"])[0] for _ in range(20)]
 save("C", c)
 med = lambda v: sorted(v)[len(v) // 2]
 print(f"stock[{tag}] A 50 sequential: total {sum(a):.0f} ms, median {med(a):.2f} ms/call | "
-      f"B one shell loop of {min(1000, len(names))} getprop: median {med(b):.0f} ms | C one `getprop` dump: median {med(c):.1f} ms")
+      f"B one shell loop of {len(names[:1000])} getprop: median {med(b):.0f} ms | C one `getprop` dump: median {med(c):.1f} ms")

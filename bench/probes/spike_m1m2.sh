@@ -46,17 +46,22 @@ OUT=bench/results/spike-m1m2/$LABEL-$(date +%Y%m%d-%H%M%S); mkdir -p "$OUT/m"
 adb shell getprop </dev/null | sed -n 's/^\[\([^]]*\)\]: \[.*$/\1/p' | sort -u > "$OUT/names.txt"
 echo "device has $(wc -l < "$OUT/names.txt") property names" | tee "$OUT/log.txt"
 
-python3 -I bench/probes/spike_stock.py "$OUT/names.txt" "$OUT" before | tee -a "$OUT/log.txt"
+# exactly 1000 names, cycled when the device has fewer (the emulator has ~545): adb2 and stock B
+# are asked for the same 1000 lookups
+python3 -I -c "
+import sys
+n = open(sys.argv[1]).read().split()
+print('\n'.join((n * (1000 // len(n) + 1))[:1000]))" "$OUT/names.txt" > "$OUT/names1000.txt"
+python3 -I bench/probes/spike_stock.py "$OUT/names1000.txt" "$OUT" before | tee -a "$OUT/log.txt"
 
 # correctness: the 1000 values the agent returns through serve, concatenated, equal stock's shell loop output
-head -1000 "$OUT/names.txt" > "$OUT/names1000.txt"
 "$E2E" "$ADB2" dump "$OUT/names1000.txt" "$OUT/values_adb2.out"
 if cmp "$OUT/values_adb2.out" "$OUT/B_before.out"; then
   echo "verify: $(wc -l < "$OUT/names1000.txt") property values from adb2 (via agent) are byte-identical to stock (cmp)" | tee -a "$OUT/log.txt"
 else echo "VERIFY FAILED" | tee -a "$OUT/log.txt"; exit 1; fi
 
-"$E2E" "$ADB2" "$OUT/m" "$OUT/names.txt" | tee -a "$OUT/log.txt"
-python3 -I bench/probes/spike_stock.py "$OUT/names.txt" "$OUT" after | tee -a "$OUT/log.txt"
+"$E2E" "$ADB2" "$OUT/m" "$OUT/names1000.txt" | tee -a "$OUT/log.txt"
+python3 -I bench/probes/spike_stock.py "$OUT/names1000.txt" "$OUT" after | tee -a "$OUT/log.txt"
 rc=0; python3 -I bench/probes/spike_summary.py "$OUT" > "$OUT/SUMMARY.md" || rc=$?
 cat "$OUT/SUMMARY.md"
 echo "$OUT"
