@@ -18,7 +18,9 @@ LOAD_MAX=${LOAD_MAX:-4}
 dirty=$(git status --porcelain | { grep -v '^?? bench/results/' || true; } | wc -l | tr -d ' ')
 if [ "$dirty" != 0 ] && [ -z "${ALLOW_DIRTY:-}" ]; then echo "dirty tree ($dirty files): commit first" >&2; exit 3; fi
 
-busy() { pgrep -x rustc >/dev/null || pgrep -f 'hyperfin[e]' >/dev/null; }
+# WAIT_HYPERFINE=0: an emulator run on a private server need not wait for another session's
+# hyperfine on the USB phone (the load gate still applies); phone runs must wait.
+busy() { pgrep -x rustc >/dev/null || { [ "${WAIT_HYPERFINE:-1}" = 1 ] && pgrep -f 'hyperfin[e]' >/dev/null; }; }
 load1() { sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}' || awk '{print $1}' /proc/loadavg; }
 for i in $(seq 1 240); do
   if busy || awk "BEGIN{exit !($(load1) >= $LOAD_MAX)}"; then sleep 5; else break; fi
