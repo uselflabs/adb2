@@ -17,6 +17,8 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo nextest run --workspace
       - run: tools/test-git-hook.sh
+      - run: python3 -I -B -m unittest discover -s bench/tests
+      - run: python3 -I -B bench/showcase.py --check
   android-agent:
     runs-on: ubuntu-latest
     steps:

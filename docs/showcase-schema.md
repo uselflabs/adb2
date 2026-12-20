@@ -1,13 +1,17 @@
-# bench/showcase.json schema (version 1)
+# bench/showcase.json schema (version 2)
 
-Written by `python3 -I bench/showcase.py` from `bench/results/` only. Deterministic (no timestamp), so rerunning is idempotent. A dashboard page renders this file as is.
+Written by `python3 -I bench/showcase.py` from `bench/results/` only. Deterministic (no timestamp), so rerunning is idempotent and `--check` detects stale output (it covers verify.log, `.na` files and NOTES.md, which are embedded in `runs[]`). A dashboard page renders this file as is. Principle: unknown means no ratio.
 
-- `schema_version`: 1. `window_s`: max seconds between paired runs (7200). `targets_source`: where targets come from (PLAN §2, tag E).
+- `schema_version`: 2. `window_s`: extra time bound between paired runs (7200). `load_max`: loadavg above this is a caveat. `targets_source`: PLAN §2, tag E.
 - `transports[]`: `{id: emulator|usb|other, label, stock_baseline_dir, caveats[]}`.
-- `classes[]`: one per PLAN §2 class (A..H, A', B', E'): `id, title, plan_baseline_ms, target{text, tag:"E"}, ratio_e, x100, ceiling, rows[]`.
-- `rows[]` (class x workload x transport): `workload, title, transport, stock, adb2, ratio, ratio_text, pair, caveats[], missed, unpaired_adb2_dirs[]`.
-  - `stock` / `adb2`: `null` or `{median_ms, mean_ms, stddev_ms, n, label:"M", dir, run_label, transport}`; `adb2` also has `passthrough`.
-  - `ratio`: stock median / adb2 median, or `null`. `null` whenever there is no same-session pair or the run is passthrough.
-  - `ratio_text`: `"6.1×"`, `"~1× (passthrough via stock adb)"` or `"not measured"`.
-  - `pair`: `{stock_dir, adb2_dir, delta_s}` or `null`. `missed`: cause string from the adb2 run's MISSED.md, else `null`.
-- `runs[]`, `excluded[]` (INVALID.md runs with reason), `compat[]` (diff-* PASS/FAIL counts).
+- `classes[]`: one per PLAN §2 class: `id, title, plan_baseline_ms, target{text, tag:"E"}, ratio_e, x100, ceiling, rows[]`.
+- `rows[]` (class x workload x transport):
+  - `stock`, `adb2`: `null` or `{median_ms, mean_ms, stddev_ms, n, label:"M", dir, run_label, transport}`; `adb2` also has `passthrough` and `via`. `stock` is the paired run when a pair exists, else the transport baseline. `stock_range` (bimodal workloads) is `{min_ms, max_ms, dirs}`.
+  - `ratio` (stock median / adb2 median), `ratio_range` (bimodal), `ratio_kind` (`native` | `passthrough`), `ratio_text` (`"6.1×"`, `"0.98× (passthrough via stock adb)"`, `"no ratio (path unknown)"`, `"n/a (reason)"`, `"not measured"`). Ratios are `null` unless proven.
+  - `pair`: `{stock_dir, adb2_dir, delta_s}`. Pair proof: equal `session:` and `boot_id:`, adb2 `stock-sha256` equals stock `bin-sha256`, same serial, `transport:` and `usb-link:`, same hyperfine command after normalising the binary path, dates within `window_s`.
+  - `na[]`: `{dir, reason}` (`.na` file, verify.log FAIL or missing PASS, hyperfine exit_code != 0, no verify.log for an adb2 run).
+  - `missed` (cause from MISSED.md), `target_missed` (`{target_ms, cause}`; cause `"not recorded"` when the adb2 median is above a numeric PLAN target and nothing explains it), `caveats[]`, `unpaired_adb2_dirs[]`, `superseded_adb2_dirs[]`.
+- `runs[]`: every accepted run with `session, boot_id, date, caveats, notes (NOTES.md text), verify_log_sha256, na, via, workloads`.
+- `excluded[]`: INVALID.md runs and runs whose label disagrees with binary identity, with `reason`. `compat[]`: diff-* `PASS/FAIL/INVALID/SKIP` counts.
+
+Per-run files written by `bench/run.sh`: `env.txt` (`session`, `boot_id`, `bin-sha256`, `stock-sha256`, `transport`, `usb-link`), `<workload>.via` (`native`, `stock-adb`, `stock`, `unknown`).
