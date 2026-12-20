@@ -1,0 +1,19 @@
+Byte differential, adb2 release build of origin/main c4fece9 (bin-sha256 07de61cb...) vs stock adb 1.0.41 / 37.0.0, phone usb-a04
+over USB 2.0 (480 Mb/s), server port 5146, 2026-12-20 ~23:59 local. stdout and stderr compared with `cmp`, exit codes compared,
+`via` from ADB2_VIA_LOG. Output files (they carry property values) were kept in scratch and deleted; only results are here.
+Command (stock `adb <args>` vs `adb2 <args>`, stdin </dev/null), -s <serial> on every device command:
+
+devices: stdout same (45 B) stderr same exit 0/0 via native
+devices -l: stdout same (119 B) stderr same exit 0/0 via native
+shell getprop ro.product.model: stdout same (9 B) stderr same exit 0/0 via native
+shell getprop ro.build.version.sdk: stdout same (3 B) stderr same exit 0/0 via native
+shell 'true; echo $?': stdout same (2 B) stderr same exit 0/0 via native
+shell 'exit 3': stdout same (0 B) stderr same exit 3/3 via native
+shell 'echo out; echo err >&2; exit 5': stdout same (4 B) stderr same exit 5/5 via native
+exec-out 'true; echo ok': stdout same (3 B) stderr same exit 0/0 via native
+exec-out cat /system/bin/sh: stdout same (328392 B) stderr same exit 0/0 via native
+shell cat /system/bin/toybox: stdout same (527984 B) stderr same exit 0/0 via native
+shell pm list packages: stdout same (14101 B) stderr same exit 0/0 via native
+shell 'for i in $(seq 50); do getprop ro.product.model; done': stdout same (450 B) stderr same exit 0/0 via native
+shell 'printf abc': stdout same (3 B) stderr same exit 0/0 via native
+shell 'printf "a\r\nb\n"': stdout same (5 B) stderr same exit 0/0 via native

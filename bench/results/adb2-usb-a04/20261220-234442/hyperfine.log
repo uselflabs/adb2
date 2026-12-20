@@ -1,0 +1,84 @@
+Benchmark 1: /private/tmp/claude-501/s/375343187251/scratchpad/a04/main/target/release/adb2 version (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     14.0 ms  ±     0.6 ms      13.2 ms  …    15.3 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: /private/tmp/claude-501/s/375343187251/scratchpad/a04/main/target/release/adb2 devices (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.1 ms  ±     0.2 ms       1.9 ms  …     2.5 ms
+  Memory         1.8 MiB ±     0.0 MiB      1.8 MiB …     1.8 MiB
+ 
+Benchmark 1: /private/tmp/claude-501/s/375343187251/scratchpad/a04/main/target/release/adb2 -s usb-a04 shell true (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     29.6 ms  ±     1.1 ms      28.2 ms  …    33.2 ms
+  Memory         1.9 MiB ±     0.0 MiB      1.9 MiB …     1.9 MiB
+ 
+Benchmark 1: /private/tmp/claude-501/s/375343187251/scratchpad/a04/main/target/release/adb2 -s usb-a04 shell getprop ro.product.model (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     46.8 ms  ±     2.2 ms      41.8 ms  …    52.1 ms
+  Memory         1.9 MiB ±     0.0 MiB      1.9 MiB …     1.9 MiB
+ 
+Benchmark 1: /private/tmp/claude-501/s/375343187251/scratchpad/a04/main/target/release/adb2 -s usb-a04 exec-out true (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     29.2 ms  ±     1.4 ms      26.6 ms  …    32.0 ms
+  Memory         1.8 MiB ±     0.0 MiB      1.8 MiB …     1.8 MiB
+ 
+Benchmark 1: bash (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.0 ms  ±     0.6 ms       1.5 ms  …     3.1 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: Command took less than 5 ms to complete. Note that the wall-clock measurements might be inaccurate because hyperfine can not calibrate the shell startup time much more precise than this limit. You can try to use the `-N`/`--shell=none` option to disable the shell completely.
+ 
+Benchmark 2: for i in $(seq 50); do /private/tmp/claude-501/s/375343187251/scratchpad/a04/main/target/release/adb2 -s usb-a04 shell getprop ro.product.model >/dev/null; done (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   2342.4 ms  ±    44.7 ms    2299.1 ms  …  2405.8 ms       +114582.7%  (1146.8x slower)
+  Memory         2.3 MiB ±     0.0 MiB      2.3 MiB …     2.4 MiB           +6.8%
+ 
+Benchmark 1: /private/tmp/claude-501/s/375343187251/scratchpad/a04/main/target/release/adb2 -s usb-a04 shell 'for i in $(seq 50); do getprop ro.product.model; done' (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    1.004 s   ±   0.015 s      0.962 s   …   1.017 s
+  Memory         1.9 MiB ±     0.0 MiB      1.9 MiB …     1.9 MiB
+ 
+Benchmark 1: /private/tmp/claude-501/s/375343187251/scratchpad/a04/main/target/release/adb2 -s usb-a04 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    3.061 s   ±   0.015 s      3.043 s   …   3.084 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: /private/tmp/claude-501/s/375343187251/scratchpad/a04/main/target/release/adb2 -s usb-a04 pull /data/local/tmp/adb2-bench/big.bin bench/results/adb2-usb-a04/20261220-234442/pulled.bin (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    3.876 s   ±   0.190 s      3.787 s   …   4.216 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: /private/tmp/claude-501/s/375343187251/scratchpad/a04/main/target/release/adb2 -s usb-a04 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    2.535 s   ±   0.013 s      2.514 s   …   2.545 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: bash (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      1.8 ms  ±     0.5 ms       1.5 ms  …     3.0 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: Command took less than 5 ms to complete. Note that the wall-clock measurements might be inaccurate because hyperfine can not calibrate the shell startup time much more precise than this limit. You can try to use the `-N`/`--shell=none` option to disable the shell completely.
+ 
+Benchmark 2: /private/tmp/claude-501/s/375343187251/scratchpad/a04/main/target/release/adb2 -s usb-a04 exec-out screencap -p > bench/results/adb2-usb-a04/20261220-234442/s.png (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    866.1 ms  ±    28.1 ms     813.4 ms  …   890.4 ms        +46981.2%  (470.8x slower)
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB           +2.7%
+ 
+Benchmark 1: /private/tmp/claude-501/s/375343187251/scratchpad/a04/main/target/release/adb2 -s usb-a04 shell pm list packages (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     88.4 ms  ±     5.3 ms      78.4 ms  …    98.9 ms
+  Memory         1.9 MiB ±     0.0 MiB      1.9 MiB …     1.9 MiB
+ 
+Benchmark 1: /private/tmp/claude-501/s/375343187251/scratchpad/a04/main/target/release/adb2 -s usb-a04 exec-out uiautomator dump /dev/tty (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    3.199 s   ±   0.488 s      2.912 s   …   4.069 s
+  Memory         1.9 MiB ±     0.0 MiB      1.8 MiB …     1.9 MiB
+ 
+Benchmark 1: /private/tmp/claude-501/s/375343187251/scratchpad/a04/main/target/release/adb2 -s usb-a04 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     96.8 ms  ±     4.2 ms      91.4 ms  …   104.4 ms
+  Memory         1.9 MiB ±     0.0 MiB      1.9 MiB …     1.9 MiB
+ 

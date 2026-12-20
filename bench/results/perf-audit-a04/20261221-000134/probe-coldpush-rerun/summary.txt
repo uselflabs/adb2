@@ -1,0 +1,12 @@
+stock_before_shell_getprop_one: n=20 median=62.790 min=57.575 max=70.000 mean=62.913 sd/mean=6.0%
+stock_before_shell_getprop_dumpall: n=20 median=101.547 min=93.121 max=124.629 mean=104.403 sd/mean=7.3%
+  dump: 60523 bytes, 1531 props
+coldpush_one_lookup_spawn_to_answer: n=20 median=491.320 min=482.939 max=502.226 mean=491.918 sd/mean=1.0%
+coldpush_one_lookup_second_request: n=20 median=2.224 min=1.697 max=2.962 mean=2.306 sd/mean=14.2%
+coldpush_1000_names_spawn_to_answer: n=20 median=505.302 min=494.241 max=522.157 mean=506.183 sd/mean=1.4%
+coldpush_1000_names_second_request: n=20 median=9.323 min=8.348 max=11.141 mean=9.519 sd/mean=10.0%
+  coldpush 1000-name answers vs a stock dump taken before: 20 value mismatches over 20x1000 lookups
+  coldpush one-lookup first result saved to VALUES_DIR (not committed)
+stock_after_shell_getprop_one: n=20 median=63.223 min=57.494 max=65.919 mean=63.023 sd/mean=3.2%
+stock_after_shell_getprop_dumpall: n=20 median=99.739 min=94.611 max=116.457 mean=102.354 sd/mean=6.7%
+  dump: 60523 bytes, 1531 props

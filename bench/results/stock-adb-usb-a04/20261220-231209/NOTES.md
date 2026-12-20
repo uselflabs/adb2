@@ -1,0 +1,1 @@
+In-run host load1: start 2.95, max 5.09 (valid under the load1 < 6 rule). No state sampler during this run; the stray 5037 server appeared later (23:17:28). First triple: its stock2 (231700) is INVALID, so this run is used only as a drift reference. See bench/results/perf-audit-a04/AUDIT-A04.md.
