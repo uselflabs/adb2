@@ -14,3 +14,6 @@ Load-independent results (correctness, not speed), which stand:
   The cause is `UiAutomationManager.java:129` "already registered" at android-17.0.0_r2. After that, the helper still works.
 
 `20261221-011500` was stopped by the coordinator (pause for host load) after the equivalence step, so it has no timings.
+
+Update 2026-12-21 (resumed): the quiet-host runs `20261221-013830` (Settings), `20261221-014901` (home) and `20261221-015426`
+(home, short) supersede these runs. Each of their A/B rounds started at load1 < 5.

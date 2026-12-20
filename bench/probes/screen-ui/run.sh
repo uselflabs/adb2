@@ -2,7 +2,7 @@
 # screen-ui probe: screenshot and UI-dump candidates vs stock, emulator only.
 #
 # Env (required): ANDROID_ADB_SERVER_PORT (private, 5130-5199), SERIAL (an emulator you started).
-# Optional: ADB (stock adb path), ROUNDS_SHOT (10), ROUNDS_UI (6), WARM_N (20), OUT (results dir).
+# Optional: SCENE (settings|home), ADB (stock adb path), ROUNDS_SHOT (10), ROUNDS_UI (6), WARM_N (20), OUT (results dir).
 # Prereqs: java/build.sh and rawenc (cargo build --release for host and aarch64-linux-android).
 #
 # What it does:
@@ -33,6 +33,11 @@ T=/data/local/tmp
 UICP="CLASSPATH=$T/adb2-ui.jar:/system/framework/uiautomator.jar"
 mkdir -p "$OUT/files"
 a() { "$ADB" -s "$SERIAL" "$@"; }
+waitload() { # adb-bench: time only when load1 < 5 (bounded wait, logged)
+  local i=0
+  while awk "BEGIN{exit !($(sysctl -n vm.loadavg | awk '{print $2}')>=5)}" && [ $i -lt 120 ]; do sleep 5; i=$((i+1)); done
+  echo "load1 before $1: $(sysctl -n vm.loadavg | awk '{print $2}')" >> "$OUT/env.txt"
+}
 
 # --- env.txt (no serials or phone properties) ---
 {
@@ -64,7 +69,19 @@ a shell 'settings put global sysui_demo_allowed 1;
   am broadcast -a com.android.systemui.demo -e command battery -e level 100 -e plugged false >/dev/null;
   am broadcast -a com.android.systemui.demo -e command network -e wifi show -e level 4 >/dev/null;
   am broadcast -a com.android.systemui.demo -e command notifications -e visible false >/dev/null'
-a shell 'am start -W -n com.android.settings/.Settings >/dev/null 2>&1; sleep 3'
+SCENE=${SCENE:-settings}  # settings (mostly flat UI) | home (launcher over a photo wallpaper: PNG-heavy)
+case $SCENE in
+  settings) a shell 'am start -W -n com.android.settings/.Settings >/dev/null 2>&1; sleep 3' ;;
+  home) a shell 'input keyevent KEYCODE_HOME; sleep 3' ;;
+  *) echo "unknown SCENE $SCENE" >&2; exit 2 ;;
+esac
+echo "scene: $SCENE" >> "$OUT/env.txt"
+# Settle: wait until two raw captures 1 s apart are identical (launcher animations), max 30 s.
+for i in $(seq 1 30); do
+  a exec-out screencap > "$OUT/settle1.raw"; sleep 1; a exec-out screencap > "$OUT/settle2.raw"
+  if cmp -s "$OUT/settle1.raw" "$OUT/settle2.raw"; then echo "settled after $i tries" >> "$OUT/env.txt"; break; fi
+done
+rm -f "$OUT/settle1.raw" "$OUT/settle2.raw"
 
 # --- 1. health gate ---
 [ "$(a shell 'ps -A | grep -c app_process' | tr -d '\r')" = 0 ] || { echo "stray app_process on device" >&2; exit 3; }
@@ -93,6 +110,7 @@ a exec-out screencap -j > "$F/stock_j.jpg"
 printf 'stock_j\t%s\tlossy JPEG (quality 100, screencap.cpp); not pixel-compared\n' "$(wc -c < "$F/stock_j.jpg" | tr -d ' ')" >> "$OUT/equivalence-shot.tsv"
 cat "$OUT/equivalence-shot.tsv"
 
+waitload device-stages
 # device-side stage timings (capture vs encode), same raw frame fed to every codec
 a shell "screencap > $T/frame.raw"
 {
@@ -106,6 +124,21 @@ a shell "screencap > $T/frame.raw"
   done
 } > "$OUT/device-stages.txt" 2>&1
 cat "$OUT/device-stages.txt"
+
+# codec losslessness on ONE frozen frame (independent of screen changes): device codec(frame.raw) decoded == frame.raw
+a exec-out "cat $T/frame.raw" > "$F/frame.raw"
+{
+  printf 'codec\tbytes\tpixcmp_vs_same_raw_frame\n'
+  for c in png-fast lz4 zstd1; do
+    ext=png; [ $c = lz4 ] && ext=lz4; [ $c = zstd1 ] && ext=zst
+    a exec-out "$T/rawenc $c < $T/frame.raw 2>/dev/null" > "$F/codec.$ext"
+    printf '%s\t%s\t%s\n' "$c" "$(wc -c < "$F/codec.$ext" | tr -d ' ')" "$("$PIXCMP" "$F/frame.raw" "$F/codec.$ext" || true)"
+  done
+  "$HOSTENC" png-fast --in lz4 < "$F/codec.lz4" 2>/dev/null > "$F/codec-lz4-host.png"
+  printf 'lz4->host png-fast\t%s\t%s\n' "$(wc -c < "$F/codec-lz4-host.png" | tr -d ' ')" "$("$PIXCMP" "$F/frame.raw" "$F/codec-lz4-host.png" || true)"
+} > "$OUT/equivalence-codec.tsv"
+cat "$OUT/equivalence-codec.tsv"
+rm -f "$F"/codec.* "$F/codec-lz4-host.png"
 
 # --- 2b. UI dump equivalence ---
 a shell "uiautomator dump $T/stock.xml >/dev/null; cat $T/stock.xml" > "$F/ui-stock.xml"
@@ -127,6 +160,7 @@ echo "== screenshot A/B (emulator TCP) =="
 python3 -I "$HERE/ab.py" "$OUT/ab-shot" "$ROUNDS_SHOT" 1 \
   "stock_png=\"$ADB\" -s $SERIAL exec-out screencap -p > $F/t.png" \
   "stock_raw=\"$ADB\" -s $SERIAL exec-out screencap > $F/t.raw" \
+  "stock_png_again=\"$ADB\" -s $SERIAL exec-out screencap -p > $F/t8.png" \
   "raw_hostpng=\"$ADB\" -s $SERIAL exec-out screencap | $HOSTENC png-fast 2>/dev/null > $F/t2.png" \
   "dev_pngfast=\"$ADB\" -s $SERIAL exec-out 'screencap | $T/rawenc png-fast 2>/dev/null' > $F/t3.png" \
   "dev_lz4_hostpng=\"$ADB\" -s $SERIAL exec-out 'screencap | $T/rawenc lz4 2>/dev/null' | $HOSTENC png-fast --in lz4 2>/dev/null > $F/t4.png" \
@@ -145,6 +179,7 @@ python3 -I "$HERE/ab.py" "$OUT/ab-ui" "$ROUNDS_UI" 1 \
   "dumpsys_window_focus=\"$ADB\" -s $SERIAL exec-out 'dumpsys window displays | grep -E mCurrentFocus\|mFocusedApp' > $F/u6.txt" \
   | tee "$OUT/ab-ui.txt"
 
+waitload warm
 # --- 4. warm resident helper (one process, many requests) ---
 echo "== warm helper =="
 python3 -I "$HERE/warm_client.py" "$ADB" "$SERIAL" "$OUT/warm" \

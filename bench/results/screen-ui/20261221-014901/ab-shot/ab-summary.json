@@ -1,0 +1,79 @@
+{
+ "stock_png": {
+  "cmd": "\"/Users/tronglb/Library/Android/sdk/platform-tools/adb\" -s emulator-5564 exec-out screencap -p > /Users/tronglb/Task/adb2-wt-screen-ui/bench/results/screen-ui/20261221-014901/files/t.png",
+  "median_ms": 566.4075629319996,
+  "min_ms": 559.7202912904322,
+  "max_ms": 592.094708699733,
+  "n": 10,
+  "speedup_vs_baseline_median_of_round_ratios": 1.0
+ },
+ "stock_raw": {
+  "cmd": "\"/Users/tronglb/Library/Android/sdk/platform-tools/adb\" -s emulator-5564 exec-out screencap > /Users/tronglb/Task/adb2-wt-screen-ui/bench/results/screen-ui/20261221-014901/files/t.raw",
+  "median_ms": 468.0041456595063,
+  "min_ms": 458.4407093934715,
+  "max_ms": 486.009250395,
+  "n": 10,
+  "speedup_vs_baseline_median_of_round_ratios": 1.2188094530231268
+ },
+ "stock_png_again": {
+  "cmd": "\"/Users/tronglb/Library/Android/sdk/platform-tools/adb\" -s emulator-5564 exec-out screencap -p > /Users/tronglb/Task/adb2-wt-screen-ui/bench/results/screen-ui/20261221-014901/files/t8.png",
+  "median_ms": 560.5395003221929,
+  "min_ms": 555.7311247102916,
+  "max_ms": 585.1575001142919,
+  "n": 10,
+  "speedup_vs_baseline_median_of_round_ratios": 1.0095806178795286
+ },
+ "raw_hostpng": {
+  "cmd": "\"/Users/tronglb/Library/Android/sdk/platform-tools/adb\" -s emulator-5564 exec-out screencap | /Users/tronglb/Task/adb2-wt-screen-ui/bench/probes/screen-ui/rawenc/target/release/rawenc png-fast 2>/dev/null > /Users/tronglb/Task/adb2-wt-screen-ui/bench/results/screen-ui/20261221-014901/files/t2.png",
+  "median_ms": 482.5712707825005,
+  "min_ms": 474.06787471845746,
+  "max_ms": 497.15979117900133,
+  "n": 10,
+  "speedup_vs_baseline_median_of_round_ratios": 1.1780134291220525
+ },
+ "dev_pngfast": {
+  "cmd": "\"/Users/tronglb/Library/Android/sdk/platform-tools/adb\" -s emulator-5564 exec-out 'screencap | /data/local/tmp/rawenc png-fast 2>/dev/null' > /Users/tronglb/Task/adb2-wt-screen-ui/bench/results/screen-ui/20261221-014901/files/t3.png",
+  "median_ms": 178.18860383704305,
+  "min_ms": 168.70770789682865,
+  "max_ms": 183.60583297908306,
+  "n": 10,
+  "speedup_vs_baseline_median_of_round_ratios": 3.241147538490395
+ },
+ "dev_lz4_hostpng": {
+  "cmd": "\"/Users/tronglb/Library/Android/sdk/platform-tools/adb\" -s emulator-5564 exec-out 'screencap | /data/local/tmp/rawenc lz4 2>/dev/null' | /Users/tronglb/Task/adb2-wt-screen-ui/bench/probes/screen-ui/rawenc/target/release/rawenc png-fast --in lz4 2>/dev/null > /Users/tronglb/Task/adb2-wt-screen-ui/bench/results/screen-ui/20261221-014901/files/t4.png",
+  "median_ms": 253.8461252115667,
+  "min_ms": 244.7324157692492,
+  "max_ms": 259.92775009945035,
+  "n": 10,
+  "speedup_vs_baseline_median_of_round_ratios": 2.263776551772435
+ },
+ "dev_zstd1": {
+  "cmd": "\"/Users/tronglb/Library/Android/sdk/platform-tools/adb\" -s emulator-5564 exec-out 'screencap | /data/local/tmp/rawenc zstd1 2>/dev/null' > /Users/tronglb/Task/adb2-wt-screen-ui/bench/results/screen-ui/20261221-014901/files/t5.zst",
+  "median_ms": 186.31187500432134,
+  "min_ms": 174.83350029215217,
+  "max_ms": 196.9281667843461,
+  "n": 10,
+  "speedup_vs_baseline_median_of_round_ratios": 3.0231555693698384
+ },
+ "stock_jpeg_j": {
+  "cmd": "\"/Users/tronglb/Library/Android/sdk/platform-tools/adb\" -s emulator-5564 exec-out screencap -j > /Users/tronglb/Task/adb2-wt-screen-ui/bench/results/screen-ui/20261221-014901/files/t6.jpg",
+  "median_ms": 114.85195788554847,
+  "min_ms": 108.77583315595984,
+  "max_ms": 120.34891685470939,
+  "n": 10,
+  "speedup_vs_baseline_median_of_round_ratios": 4.942093414390096
+ },
+ "dev_half_pngfast": {
+  "cmd": "\"/Users/tronglb/Library/Android/sdk/platform-tools/adb\" -s emulator-5564 exec-out 'screencap | /data/local/tmp/rawenc png-fast --half 2>/dev/null' > /Users/tronglb/Task/adb2-wt-screen-ui/bench/results/screen-ui/20261221-014901/files/t7.png",
+  "median_ms": 118.40431275777519,
+  "min_ms": 115.20633287727833,
+  "max_ms": 132.13291577994823,
+  "n": 10,
+  "speedup_vs_baseline_median_of_round_ratios": 4.759229936825303
+ },
+ "_load1": {
+  "min": 4.693359375,
+  "max": 5.17529296875,
+  "median": 4.8212890625
+ }
+}

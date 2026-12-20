@@ -2,7 +2,7 @@
 """Interleaved A/B timing runner (probe only).
 
 The host is shared and loaded, so instead of timing each candidate in its own block (hyperfine style),
-every round runs every candidate once, in rotated order, and records wall ms plus the 1-minute loadavg.
+every round waits until load1 < AB_MAX_LOAD (default 5, bounded 10 min) and then runs every candidate once, in rotated order, and records wall ms plus the 1-minute loadavg.
 Ratios are then computed per round against the baseline candidate, which cancels slow drift.
 
 usage: ab.py <outdir> <rounds> <warmup> <name>=<shell command> [<name>=<shell command> ...]
@@ -33,7 +33,12 @@ def main():
         for _, c in cands:
             run(c)
     rows = []
+    max_load = float(os.environ.get("AB_MAX_LOAD", "5"))
     for r in range(rounds):
+        # adb-bench rule: time only when load1 < AB_MAX_LOAD; wait (bounded) before each round.
+        deadline = time.time() + 600
+        while os.getloadavg()[0] >= max_load and time.time() < deadline:
+            time.sleep(5)
         order = cands[r % len(cands):] + cands[:r % len(cands)]
         for name, c in order:
             ms = run(c)
