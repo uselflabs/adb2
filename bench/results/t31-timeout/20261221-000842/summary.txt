@@ -1,0 +1,5 @@
+shell true round 1: stock=26.31ms  main=7.51ms  branch=7.39ms  branch+--timeout=6.80ms
+shell true round 2: stock=17.65ms  main=6.12ms  branch=6.14ms  branch+--timeout=6.26ms
+get-state (passthrough) round 1: stock=13.79ms  main=15.30ms  branch=15.43ms  branch+--timeout=15.57ms
+get-state (passthrough) round 2: stock=13.19ms  main=14.82ms  branch=15.09ms  branch+--timeout=15.36ms
+median wall time of 80 runs, hyperfine -N --warmup 8, emulator TCP, one session, load1 ~4.9 (above the 4 rule: indicative only)

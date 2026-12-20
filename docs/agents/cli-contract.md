@@ -88,15 +88,40 @@ $ adb2 --json -s emulator-5574 logcat
 | 14 | `server`, `protocol`, `stock_adb`, `output_limit` | Host-side error: the server answered `FAIL` with an unrecognised message, the stream broke after the service request, or stock adb cannot be found or run (`$ADB2_STOCK_ADB`, recursion guard). `output_limit`: captured output went past the cap (below), a host-side limit; `truncated: true`, output not kept. Added 2026-12-20 (ADR-0003 §3). A `shell` stream that ends without an exit packet, and an `exec-out` stream that ends in a read error (reset), are `protocol`, 14, with the partial output kept and `truncated: true` for exec-out. A real device `exit 255` is still 20. Plain mode keeps stock's 255 / 0. |
 | 20 | none (`ok` false, `exit_code` set) | The command ran and exited non-zero. `exit_code` is the device's (native) or stock's (passthrough) status. A stock process killed by a signal reports 128 + signal. |
 | 128+n | `interrupted` | adb2 got signal n (SIGINT 2, SIGTERM 15, SIGHUP 1) during a captured passthrough run; the signal was forwarded to stock, which is waited for. Partial output and stock's `exit_code` are in the envelope. |
-| 30 | `timeout` | Connecting to the server, or the server's reply to a setup request (`host:version`, `host:features`, `host:tport:`), took more than 5 s. |
+| 30 | `timeout` | `--timeout <ms>` ran out (below), or connecting to the server, or the server's reply to a setup request (`host:version`, `host:features`, `host:tport:`), took more than 5 s. |
 
 Plain mode keeps stock's exit codes, never these. The `message` of a server `FAIL` is the server's
 text verbatim (it may span lines, like the unauthorized hint).
 
-Code 30 covers the setup bound only (connect and setup replies, 5 s). There is no `--timeout` yet:
-`Deadline` now exists in `adb2-core` (PR #24), but bounding a native `exec-out` stream and a captured
-passthrough run needs separate plumbing, so a global `--timeout` is left to a follow-up issue.
-Once the service request is written, adb2 waits for the device command like stock does.
+Once the service request is written, adb2 waits for the device command like stock does, unless
+`--timeout` is given.
+
+## `--timeout <ms>` (ticket #31)
+
+A global adb2 option, read among the global options like `--json` and removed from the argv given to
+stock: `adb2 --timeout 5000 [--json] <cmd>` or `adb2 --timeout=5000 ...`. After the subcommand it is
+the command's own argument. `ADB2_TIMEOUT_MS=<ms>` is the environment form (the flag wins; ignored
+when adb2 runs as `adb` / `adb.exe`, like `ADB2_JSON`; empty = unset). The value is whole
+milliseconds, 1 to 4294967295; a missing, non-numeric, zero or larger value is a usage error before
+anything runs (JSON: `usage`, status 2; plain: `adb2: --timeout takes a whole number ...` on stderr,
+exit 2). The flag is accepted in **both** modes: it is not a stock option, so passing it is the only way
+to see the plain-mode behaviour below (`docs/agents/compat-exceptions.md` section 2).
+
+It bounds the whole run from process start: connect and setup, native `shell` / `exec-out` / `devices`
+streams, and a stock passthrough run. Each stage spends what is left, never a fresh allowance. The 5 s
+setup cap still applies inside a longer budget (a setup timeout with budget left goes to stock, which gets the rest).
+
+| | no `--timeout` | `--timeout` not reached | `--timeout` reached |
+|---|---|---|---|
+| plain, native | stock-identical | stock-identical | partial output already streamed; stderr `adb2: timed out after <ms> ms`; exit 124 |
+| plain, passthrough | `exec` of stock | stock as a child: same argv, env, stdio, stdin, exit status (a fatal signal is re-raised); signals forwarded | stock stopped (SIGTERM, SIGKILL after 500 ms; Windows: `TerminateProcess`, job object kills its children); stderr line; exit 124 |
+| JSON, native | `ok` / typed errors | the usual envelope | `error.kind` `timeout`, `status` 30, `message` `timed out after <ms> ms`, partial `stdout` / `stderr` (`exec-out`: `stdout`), `truncated: true` |
+| JSON, passthrough | captured | the usual envelope | same envelope, `via: "stock-adb"`, `message` ends `; stock adb was stopped`, whatever stock had written is kept |
+
+A timeout after the service request is final: the device command may still be running, and adb2
+never hands the command to stock afterwards (the double-run rule). Commands that `--json` refuses
+(`logcat` following, `wait-for-*`, interactive `shell`) are still refused with `--timeout`; in plain
+mode `--timeout` is how to bound them. The wedged-device latch is [#47](https://github.com/uselflabs/adb2/issues/47); lifting the refusal under `--timeout` is [#48](https://github.com/uselflabs/adb2/issues/48).
 
 ## Passthrough under `--json`
 
