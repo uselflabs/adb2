@@ -1,0 +1,1 @@
+verification failed: target/release/adbx -s emulator-5580 exec-out screencap -p > bench/results/verify-adbx-stub/20261220-170830/s.png && [ "$(head -c 8 bench/results/verify-adbx-stub/20261220-170830/s.png | xxd -p)" = 89504e470d0a1a0a ]

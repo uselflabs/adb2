@@ -1,0 +1,1 @@
+verification failed: target/release/adbx -s emulator-5580 push bench/fixtures/big-100m.bin /data/local/tmp/adbx-bench/big.bin >/dev/null && [ "$(dev_sha /data/local/tmp/adbx-bench/big.bin)" = 55ba4ec91a36c86693b891ea0143656feeed0c70b644c81b56260ea9b638647f ]

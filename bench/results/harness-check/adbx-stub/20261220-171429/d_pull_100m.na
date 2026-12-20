@@ -1,0 +1,1 @@
+verification failed: adb -s emulator-5580 push bench/fixtures/big-100m.bin /data/local/tmp/adbx-bench/big.bin >/dev/null && target/release/adbx -s emulator-5580 pull /data/local/tmp/adbx-bench/big.bin bench/results/harness-check/adbx-stub/20261220-171429/pulled.bin >/dev/null && cmp -s bench/results/harness-check/adbx-stub/20261220-171429/pulled.bin bench/fixtures/big-100m.bin

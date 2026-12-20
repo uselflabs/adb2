@@ -1,0 +1,13 @@
+name: upstream-watch
+# Weekly: has Google's adb (AOSP release tags) changed protocol-relevant files since tools/upstream/PINNED?
+# A failing run means: follow the upgrade procedure in docs/adr/0002-upstream-compatibility.md.
+on:
+  schedule: [{ cron: "17 3 * * 1" }]
+  workflow_dispatch:
+permissions: { contents: read }
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: tools/upstream/watch.sh

@@ -1,0 +1,14 @@
+[package]
+name = "adb2-cli"
+description = "adb2: fast adb-compatible CLI with agent-friendly JSON output"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "adb2"
+path = "src/main.rs"
+
+[dependencies]
+adb2-core.workspace = true

@@ -1,0 +1,1 @@
+verification failed: diff <(target/release/adbx -s emulator-5580 shell pm list packages | sort) <(adb -s emulator-5580 shell pm list packages | sort) >/dev/null

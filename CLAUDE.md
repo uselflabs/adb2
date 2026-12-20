@@ -1,0 +1,46 @@
+# adb2
+
+A Rust reimplementation and accelerator of Google's platform-tools `adb`. It is faster, it bundles multi-step helpers, and it is built for AI agents to drive.
+Plan, baseline and per-class x100 targets are in `docs/PLAN.md`. The architecture decision is in `docs/adr/0001-architecture.md`. Wire-format facts are in `docs/research/adb-protocol.md`.
+
+## Evidence rule
+
+Every claim needs evidence: a speed number, "it works", "it is compatible", or a protocol fact.
+- **Performance:** a number is real only as a saved run in `bench/results/<label>/<ts>/`, taken alongside stock adb in the same session. Follow the `adb-bench` skill. Tag every number [M] measured, [C] cited with source, or [E] estimate (see PLAN legend).
+- **Behaviour:** prove it with a test that was red before the fix and green after it, or with a differential run against stock adb that compares bytes (`cmp`), not just exit codes.
+- **Protocol:** cite the AOSP header or source line (`adb.h`, `file_sync_protocol.h`, `shell_protocol.h`, `client/*.cpp`). Headers win over `docs/dev/*.md`, which are partly stale.
+- When a target can't be met, the deliverable is the measured ceiling plus its cause (profile with `samply`). Report "missed, here's why" with the data.
+
+## Shared-machine safety
+
+The adb server on **port 5037** and the AVDs are shared with other sessions and tools.
+- Every device command, test and benchmark runs with `ANDROID_ADB_SERVER_PORT` set to a private port in 5130–5199. Start emulators with `-read-only` on your own console port. Follow the `device-lab` skill.
+- Stop only the emulator PID and the server port you started.
+
+## Commands
+
+- Build: `cargo build --workspace`. Release (for benchmarks only): `cargo build --release -p adb2-cli`.
+- Test: `cargo nextest run --workspace`. Lint: `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check`.
+- Bench: `bench/run.sh` (env vars in its header), then `bench/compare.py`. Raw-protocol probes go in `bench/probes/`.
+- Android helper: `cargo build -p adb2-agent --target aarch64-linux-android` (NDK 28 linker set in `.cargo/config.toml`, an absolute path for this machine; verified by running the binary on the emulator).
+
+## Layout rules
+
+- `adb2-proto` is sans-IO: codecs only, with no sockets, async or filesystem. That is what keeps it fuzzable and unit-testable without a device.
+- Agent-facing output: `--json` on every command, NDJSON for streams, stable typed exit codes (PLAN §4), nothing interactive, and every wait has a timeout.
+
+## Workflow
+
+- Workflow (vendored from mattpocock/skills, see `.claude/skills/VENDORED.md`): `/grill-with-docs` before a design, `/to-spec` → `/to-tickets` → `/implement`, `tdd`, `diagnosing-bugs` (including perf regressions), `codebase-design`, `research`, `/handoff`.
+- Project skills: `adb-bench`, `device-lab`.
+- Agents (`.claude/agents/`), run per ticket in this order: `implementer` builds the ticket test-first → `reviewer` finds bugs in the diff and proves each one → `compat-auditor` diffs adb2 against stock adb byte-for-byte → `perf-auditor` tries to falsify any speedup claim. Use a fresh agent for each step, so no reviewer judges its own work. Models are pinned in frontmatter: implementer and compat-auditor run sonnet and execute tickets that opus has already planned; reviewer and perf-auditor run opus because they judge.
+
+## Agent skills
+
+### Issue tracker
+
+GitHub Issues on `USelfLabs/adb2`, via `gh`. See `docs/agents/issue-tracker.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` (created lazily) and `docs/adr/` at the repo root. See `docs/agents/domain.md`.

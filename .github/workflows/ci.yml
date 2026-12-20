@@ -1,0 +1,27 @@
+name: ci
+on:
+  push: { branches: [main] }
+  pull_request:
+permissions: { contents: read }
+jobs:
+  host:
+    strategy:
+      matrix: { os: [ubuntu-latest, macos-latest] }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.95.0
+        with: { components: "rustfmt, clippy" }
+      - uses: taiki-e/install-action@nextest
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo nextest run --workspace
+  android-agent:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.95.0
+        with: { targets: "aarch64-linux-android, x86_64-linux-android" }
+      - run: ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" tools/setup-ndk.sh
+      - run: cargo build -p adb2-agent --target aarch64-linux-android
+      - run: cargo build -p adb2-agent --target x86_64-linux-android

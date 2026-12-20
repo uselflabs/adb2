@@ -1,0 +1,27 @@
+---
+name: device-lab
+description: Getting and releasing an Android device or emulator safely for tests and benchmarks. Use before any command that needs a device, and when cleaning up after device work.
+---
+
+The adb server on port 5037 and the AVDs are shared with other sessions and tools on this machine. Isolation is the leading word: every experiment runs on its own server port and its own emulator instance.
+
+## Steps
+
+0. **Pick a scratch dir** for logs and PIDs: `SCRATCH=${SCRATCH:-$(mktemp -d)}`. Use your session scratchpad if you have one. PIDs written here are the only processes you may stop.
+1. **Pick a private server port** in 5130–5199, and export `ANDROID_ADB_SERVER_PORT=<port>` in every command. Stock adb and adb2 both honour it.
+2. **Check for an existing device.** Run `adb devices -l` on your port. A physical phone the user plugged in is fine to use read-mostly; ask before installing or wiping anything on it.
+3. **Otherwise start your own emulator**, read-only, on an even console port in 5580–5598:
+   ```
+   ~/Library/Android/sdk/emulator/emulator -avd Pixel_10_b -no-window -no-audio -no-boot-anim \
+     -read-only -no-snapshot-save -port 5580 -gpu swiftshader_indirect > "$SCRATCH/emu.log" 2>&1 &
+   echo $! > "$SCRATCH/emu.pid"
+   ```
+   `-read-only` lets several instances share one AVD. Record the PID, because it is the only emulator you may stop.
+4. **Wait for boot.** Done when `adb -s emulator-5580 shell getprop sys.boot_completed` prints `1`. This takes about 60–120 s cold.
+5. **Clean up when done.** Kill only your recorded PID (`kill $(cat "$SCRATCH/emu.pid")`) and kill only your private server (`adb -P <port> kill-server`). Remove what you created under `/data/local/tmp`.
+
+## Gotchas
+- `adb kill-server` without `-P`/env, or `adb start-server` on 5037, disrupts other sessions. Always pass your port.
+- zsh does not word-split `$A` when `A="adb -s X"`. Use bash for scripts with command variables.
+- `screencap`/`exec-out` output is binary: redirect to a file, never into the terminal.
+- Emulator numbers are not USB numbers. Benchmarks must name the transport (`adb-bench`).
