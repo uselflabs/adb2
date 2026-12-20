@@ -8,6 +8,7 @@ mod passthrough;
 mod refuse;
 mod route;
 mod rpc;
+mod selfversion;
 mod serve;
 mod via;
 
@@ -19,6 +20,11 @@ fn main() -> ExitCode {
     let started = std::time::Instant::now();
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     let argv0 = std::env::args_os().next();
+    if let Some(code) =
+        selfversion::try_run(&args, &|k| std::env::var_os(k), argv0.as_deref(), started)
+    {
+        return code;
+    }
     let mut split = opts::split_json(&args, &|k| std::env::var_os(k), argv0.as_deref());
     apply_env_exemption(&mut split, std::io::stdin().is_terminal());
     if let Some(e) = split.via_error.as_ref().or(split.timeout_error.as_ref()) {

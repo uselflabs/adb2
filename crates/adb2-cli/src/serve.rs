@@ -117,16 +117,38 @@ struct Live {
     devices: Arc<Mutex<DevState>>,
 }
 
+/// Where the agent files are: `$ADB2_AGENT_DIR`, else the folder of the real adb2 binary. The path
+/// is resolved through symlinks (macOS `current_exe()` returns the link, so a `~/.local/bin/adb2`
+/// symlink would otherwise look beside the link and never find the agents).
+fn agent_dir() -> Option<std::path::PathBuf> {
+    if let Some(d) = std::env::var_os("ADB2_AGENT_DIR") {
+        return Some(d.into());
+    }
+    let exe = std::env::current_exe().ok()?;
+    let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
+    exe.parent().map(Into::into)
+}
+
 fn bin_for(triple: &str) -> Option<Vec<u8>> {
-    let dir = std::env::var_os("ADB2_AGENT_DIR")
-        .map(std::path::PathBuf::from)
-        .or_else(|| std::env::current_exe().ok()?.parent().map(Into::into))?;
-    std::fs::read(dir.join(format!("adb2-agent-{triple}"))).ok()
+    std::fs::read(agent_dir()?.join(format!("adb2-agent-{triple}"))).ok()
+}
+
+/// Say where the missing agent file was looked for, so the fix is visible in `fallback_reason`.
+fn explain(e: &AgentError) -> String {
+    match e {
+        AgentError::NoBinary(_) => {
+            let dir = agent_dir().map_or("?".into(), |d| d.display().to_string());
+            format!(
+                "{e}; looked for adb2-agent-<triple> in {dir} (set ADB2_AGENT_DIR, or keep the release folder together)"
+            )
+        }
+        _ => e.to_string(),
+    }
 }
 
 fn op_err(e: &AgentError, may_have_run: bool) -> OpErr {
     OpErr {
-        msg: e.to_string(),
+        msg: explain(e),
         may_have_run,
         timeout: matches!(e, AgentError::Timeout),
         stale: matches!(e, AgentError::Transport(Error::StaleServer(_))),

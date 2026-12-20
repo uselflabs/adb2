@@ -28,6 +28,17 @@ under Gradle, Flutter or an IDE and must keep stock's text); an explicit `--json
 under another name is not covered: install adb2 as `adb` with a symlink or hardlink, or have the shim
 unset `ADB2_JSON`.
 
+## `--adb2-version`
+
+`adb2 [global options] --adb2-version [--json]` is answered by adb2 itself (never by stock): the command
+line after the global options (same splitter as above: `-s x`, `--timeout <ms>`, `--json`, `ADB2_JSON=1`)
+must be exactly `--adb2-version`, optionally followed by `--json`. Plain: one line, `adb2 <version> (<git describe>)`.
+JSON: `{"schema":1,"op":"adb2-version","ok":true,"via":"adb2","status":0,"duration_ms":0,"adb2":{"version":"0.1.0-alpha","git":"v0.1.0-alpha","target":"x86_64-unknown-linux-musl"}}`
+(field layout from `crates/adb2-cli/tests/version.rs`; the values are examples). `git` is `git describe --tags --always --dirty`
+at build time (`ADB2_GIT_DESCRIBE` in release CI), or `unknown`. After the subcommand the flag belongs to the command
+(`adb2 shell --adb2-version` runs it on the device). Under the name `adb` it is not answered (stock-identical).
+Stock's `--version` and `version` still go to stock.
+
 ## Envelope (`schema` 1)
 
 ```

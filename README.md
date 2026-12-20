@@ -153,6 +153,10 @@ What adb2 aims for, in [docs/PLAN.md](docs/PLAN.md):
 - **An interface built for AI agents**: `--json` everywhere, stable exit codes, no prompts, and an MCP/stdio server.
 - **Drop-in compatibility**: commands adb2 doesn't implement pass through to stock adb. Google's binary is the behavioural oracle ([ADR-0002](docs/adr/0002-upstream-compatibility.md)).
 
+## Install
+
+Prebuilt archives (Linux and WSL2 static x86_64 and aarch64, macOS arm64 and x86_64, Windows x86_64) with `SHA256SUMS` are on the [releases page](https://github.com/USelfLabs/adb2/releases) once a tag is published. Download, verify the sha256, unpack, `chmod +x`, and run it as `adb2` next to your stock `adb` (do not replace `adb` on `PATH`; to roll back, delete the folder). Step by step, including WSL2: [Install in USING-ADB2.md](docs/agents/USING-ADB2.md#install-prebuilt-release). `adb2 --adb2-version` prints the version for bug reports.
+
 ## Resident agent spike (`adb2 serve --stdio`, `adb2 agent getprop`)
 
 A resident device-side agent plus a warm host session, measured end to end ([M1](bench/results/spike-m1m2/M1-RESULT.md),

@@ -1,9 +1,34 @@
 # Using adb2 (guide for AI agents)
 
 adb2 is a Rust drop-in for Google's `adb`. It runs a few commands itself (`shell`, `exec-out`, `devices`), runs everything else through the real `adb`, and adds a JSON mode and a warm JSON-RPC session. Read this top to bottom once.
-Authoritative contract: [cli-contract.md](cli-contract.md). Session wire protocol: [../agent-protocol.md](../agent-protocol.md). Status: pre-alpha, build from source (`cargo build --release -p adb2-cli`, binary `target/release/adb2`).
+Authoritative contract: [cli-contract.md](cli-contract.md). Session wire protocol: [../agent-protocol.md](../agent-protocol.md). Status: pre-alpha. Prebuilt binaries: [Install](#install-prebuilt-release). Or build from source (`cargo build --release -p adb2-cli`, binary `target/release/adb2`).
 
 Provenance of the examples below: **real** = copied from the release binary on 2026-12-21 against a private adb server; **shape** = the exact field layout from `crates/adb2-cli/src/rpc.rs` and its unit tests, with placeholder values; **contract** = copied from cli-contract.md, which records real runs. Nothing here is invented output.
+
+## Install (prebuilt release)
+
+Pick the archive for your host from the [releases page](https://github.com/USelfLabs/adb2/releases): `adb2-<tag>-x86_64-unknown-linux-musl.tar.gz` (Linux and WSL2, static, runs on any glibc), `aarch64-unknown-linux-musl`, `aarch64-apple-darwin`, `x86_64-apple-darwin`, or `x86_64-pc-windows-msvc.zip`. Each archive holds `adb2` plus the Android device helpers `adb2-agent-aarch64-linux-android` and `adb2-agent-x86_64-linux-android`. adb2 looks for the helpers next to its own binary (or in `$ADB2_AGENT_DIR`), so keep the folder together.
+
+```sh
+tag=v0.1.0-alpha; t=x86_64-unknown-linux-musl          # change both to what you need
+base=https://github.com/USelfLabs/adb2/releases/download/$tag
+curl -fLO $base/adb2-$tag-$t.tar.gz -O $base/SHA256SUMS
+sha256sum -c SHA256SUMS --ignore-missing                # macOS: shasum -a 256 -c SHA256SUMS --ignore-missing
+mkdir -p ~/.local/share ~/.local/bin && tar xzf adb2-$tag-$t.tar.gz -C ~/.local/share
+chmod +x ~/.local/share/adb2-$tag-$t/adb2*             # tar keeps the bit; this is belt and braces
+ln -sf ~/.local/share/adb2-$tag-$t/adb2 ~/.local/bin/adb2   # ~/.local/bin must be on PATH
+adb2 --adb2-version                                     # prints `adb2 0.1.0-alpha (v0.1.0-alpha)` for a release build; quote it in bug reports
+adb2 --json --adb2-version                              # same, as {"adb2":{"version","git","target"}}
+```
+
+Run it as `adb2`, **next to** stock `adb`. Do not put it on `PATH` as `adb` and do not replace your adb: adb2 finds the real adb itself (`$ADB2_STOCK_ADB`, else the first `adb` on `PATH` that is not adb2) and hands it everything it does not implement. `adb2 --version` and `adb2 version` print stock's text, on purpose (plain mode is byte-identical to stock); `--adb2-version` is adb2's own.
+Roll back: delete the symlink, the folder and the downloads (`rm ~/.local/bin/adb2; rm -r ~/.local/share/adb2-*; rm -f adb2-v*.tar.gz SHA256SUMS`). Stock adb was never changed. On a device, adb2 deploys its helper to `/data/local/tmp/adb2-agent-<first 12 hex of its sha256>`: the name is content-addressed, so a new release adds a new file and the old ones stay. Clean up with `adb shell 'rm -f /data/local/tmp/adb2-agent-*'` (any running helper is replaced on the next call).
+
+macOS: a binary downloaded with a browser carries the quarantine flag and Gatekeeper may refuse it; `xattr -dr com.apple.quarantine ~/.local/share/adb2-*` clears it. (Unverified: the CI binaries are not signed or notarized and this was not tried on a Mac with a browser download; `curl` downloads are not quarantined.)
+
+### Trying adb2 on WSL2
+
+Setup of the LeziBook machine: adb (platform-tools 37) runs **inside** WSL2 Linux, so the server is a local one and `ADB_SERVER_SOCKET` is not needed. Use the `x86_64-unknown-linux-musl` archive. Give your trials a private server so you do not disturb a running one: `export ANDROID_ADB_SERVER_PORT=5139` (any 5130-5199), then `adb2 --json devices` and `adb2 --json shell getprop ro.build.version.release`. Keep the platform-tools version of adb2's stock adb and of any server you talk to the same: a client of a different version kills the server it connects to (see [hosts.md](../hosts.md#wsl2)). If your adb server is on the Windows side instead, follow the `ADB_SERVER_SOCKET=tcp:<windows-host>:5037` steps in [hosts.md](../hosts.md#wsl2). Whether a USB phone is visible inside WSL2 depends on your WSL2 USB setup, not on adb2. The release binaries have only been smoke-run in CI (version output, and a typed error without a server); the WSL2 steps above are not yet verified on a WSL2 machine.
 
 ## Which entry point
 

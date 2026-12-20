@@ -136,7 +136,7 @@ fn arg_bytes(a: &OsString) -> std::borrow::Cow<'_, [u8]> {
 
 /// True when adb2 was started under the name `adb` / `adb.exe`: it then stands in for stock adb
 /// (Gradle, Flutter, IDEs) and must not let an inherited `ADB2_JSON` change its output.
-fn invoked_as_adb(argv0: Option<&std::ffi::OsStr>) -> bool {
+pub(crate) fn invoked_as_adb(argv0: Option<&std::ffi::OsStr>) -> bool {
     let Some(a) = argv0 else { return false };
     let name = a.to_string_lossy();
     let base = name.rsplit(['/', '\\']).next().unwrap_or("");
