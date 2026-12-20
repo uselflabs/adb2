@@ -17,6 +17,8 @@ pub enum Step {
     Sleep(u64),
     /// Wait until the client closes its write side or the socket, reading and ignoring bytes.
     ReadToEof,
+    /// The client must send nothing for this many milliseconds.
+    ExpectSilence(u64),
 }
 
 pub struct Fake {
@@ -82,6 +84,23 @@ impl Fake {
                                 }
                             }
                             Step::Sleep(ms) => std::thread::sleep(Duration::from_millis(ms)),
+                            Step::ExpectSilence(ms) => {
+                                s.set_read_timeout(Some(Duration::from_millis(ms))).unwrap();
+                                let mut b = [0u8; 256];
+                                match s.read(&mut b) {
+                                    Err(ref err)
+                                        if matches!(
+                                            err.kind(),
+                                            std::io::ErrorKind::WouldBlock
+                                                | std::io::ErrorKind::TimedOut
+                                        ) => {}
+                                    Ok(0) => {}
+                                    other => e.lock().unwrap().push(format!(
+                                        "conn{i}: client sent {other:?} during silence"
+                                    )),
+                                }
+                                s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+                            }
                             Step::ReadToEof => {
                                 let mut b = [0u8; 256];
                                 while matches!(s.read(&mut b), Ok(n) if n > 0) {}
@@ -106,6 +125,24 @@ impl Fake {
         self.handle.take().unwrap().join().unwrap();
         let e = self.errors.lock().unwrap();
         assert!(e.is_empty(), "fake server saw: {e:?}");
+    }
+}
+
+/// The `host:version` connection stock opens first (capture bench/probes/captures/c/conn1.*:
+/// `000chost:version` answered `OKAY00040029`, version 41); the server then closes it.
+pub fn version_conn() -> Vec<Step> {
+    vec![
+        Step::Expect(include_bytes!("../../../bench/probes/captures/c/conn1.c2s").to_vec()),
+        Step::Send(include_bytes!("../../../bench/probes/captures/c/conn1.s2c").to_vec()),
+    ]
+}
+
+impl Fake {
+    /// Like [`Fake::start`] with the version check connection in front of `scripts`.
+    pub fn start_v(scripts: Vec<Vec<Step>>) -> Fake {
+        let mut all = vec![version_conn()];
+        all.extend(scripts);
+        Fake::start(all)
     }
 }
 

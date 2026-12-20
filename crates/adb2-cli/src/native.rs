@@ -6,23 +6,43 @@
 //! take over and print its own message. From the request on adbd may already have forked the
 //! command (it starts it before sending READY, adb.cpp:529-543), so a failure there is ours:
 //! `error: <msg>` and exit 1, as stock's `RemoteShell` does (`commandline.cpp:649-651`).
+//!
+//! `exec-out` has the same boundary, but stock reports both sides alike (`error: <msg>`, exit 255),
+//! so a FAIL from `host:tport:` is printed natively too. `devices` is a read-only query: only the
+//! server's own FAIL is reported here, everything else may still go to stock.
 
-use crate::opts::{self, Plan};
+use crate::opts::{self, NativeDevices, NativeExec, NativeShell, Plan};
 use crate::via;
-use adb2_core::transport::Server;
+use adb2_core::transport::{Error, Server};
 use std::ffi::OsString;
+use std::io::Write;
 use std::process::ExitCode;
 
 pub fn try_run(args: &[OsString]) -> Option<ExitCode> {
-    let Plan::Native(n) = opts::plan(args, &|k| std::env::var_os(k)) else {
-        return None;
-    };
+    match opts::plan(args, &|k| std::env::var_os(k)) {
+        Plan::Shell(n) => shell(n),
+        Plan::ExecOut(n) => exec_out(n),
+        Plan::Devices(n) => devices(n),
+        Plan::Decline(_) => None,
+    }
+}
+
+/// `error: <msg>` on stderr, the message as raw bytes, ignoring a closed stderr (`eprintln!`
+/// would panic, and a server FAIL message need not be UTF-8).
+fn error_line(e: &Error) {
+    let mut line = b"error: ".to_vec();
+    line.extend_from_slice(&e.message_bytes());
+    line.push(b'\n');
+    let _ = std::io::stderr().write_all(&line);
+}
+
+fn shell(n: NativeShell) -> Option<ExitCode> {
     let term = std::env::var("TERM").ok();
     let session = match Server::new(n.server).open_shell(&n.selector, term.as_deref(), &n.command) {
         Ok(s) => s,
         Err(e) if e.command_may_have_started() => {
             via::note("native");
-            eprintln!("error: {e}");
+            error_line(&e);
             return Some(ExitCode::from(1));
         }
         Err(_) => return None,
@@ -39,4 +59,52 @@ pub fn try_run(args: &[OsString]) -> Option<ExitCode> {
         )
         .unwrap_or(1);
     Some(ExitCode::from(code as u8))
+}
+
+/// `exec-out`: `host:tport:` then `exec:`, device output copied raw to stdout, stdin untouched.
+/// A failure of the device selection (`FAIL` to `host:tport:`) is also stock's `error: <msg>`,
+/// exit 255 (`return -1`, commandline.cpp:1824-1828), so it is printed here rather than handed
+/// over; only failures that carry no such message (server down, odd replies) go to stock.
+fn exec_out(n: NativeExec) -> Option<ExitCode> {
+    let session = match Server::new(n.server).open_exec(&n.selector, &n.service) {
+        Ok(s) => s,
+        Err(e @ (Error::Fail(_) | Error::ServiceRequested(_))) => {
+            via::note("native");
+            error_line(&e);
+            return Some(ExitCode::from(255));
+        }
+        Err(_) => return None,
+    };
+    via::note("native");
+    let stdout = std::io::stdout();
+    let _ = session.copy_to(&mut stdout.lock());
+    Some(ExitCode::SUCCESS)
+}
+
+/// `devices [-l]`: stock prints the header, then `<reply>\n`; on a server error the header is
+/// already out and it prints `error: <msg>`, exit 1 (commandline.cpp:1765, :1491-1499). The query
+/// is read-only, so every failure except the server's own FAIL is left to stock.
+fn devices(n: NativeDevices) -> Option<ExitCode> {
+    const HEADER: &[u8] = b"List of devices attached\n";
+    let stdout = std::io::stdout();
+    match Server::new(n.server).devices(n.long) {
+        Ok(list) => {
+            via::note("native");
+            let mut out = Vec::with_capacity(HEADER.len() + list.len() + 1);
+            out.extend_from_slice(HEADER);
+            out.extend_from_slice(&list);
+            out.push(b'\n');
+            let mut w = stdout.lock();
+            let _ = w.write_all(&out).and_then(|()| w.flush());
+            Some(ExitCode::SUCCESS)
+        }
+        Err(e @ Error::Fail(_)) => {
+            via::note("native");
+            let mut w = stdout.lock();
+            let _ = w.write_all(HEADER).and_then(|()| w.flush());
+            error_line(&e);
+            Some(ExitCode::from(1))
+        }
+        Err(_) => None,
+    }
 }

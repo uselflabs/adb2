@@ -19,9 +19,27 @@ pub struct NativeShell {
     pub stop_on_write_error: bool,
 }
 
+/// `exec-out <cmd...>`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct NativeExec {
+    pub server: SocketAddr,
+    pub selector: Selector,
+    /// The whole `exec:<cmd>` service string, quoted as stock quotes it.
+    pub service: String,
+}
+
+/// `devices [-l]`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct NativeDevices {
+    pub server: SocketAddr,
+    pub long: bool,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Plan {
-    Native(NativeShell),
+    Shell(NativeShell),
+    ExecOut(NativeExec),
+    Devices(NativeDevices),
     Decline(&'static str),
 }
 
@@ -221,10 +239,31 @@ pub fn plan(args: &[OsString], env: &dyn Fn(&str) -> Option<OsString>) -> Plan {
     };
 
     // Command.
-    if args.get(i) != Some(&"shell") {
-        return decline("not a shell command");
+    let rest = args.get(i + 1..).unwrap_or(&[]);
+    match args.get(i).copied() {
+        Some("shell") => plan_shell(server, selector, stop_on_write_error, rest, env_str("TERM")),
+        Some("exec-out") => plan_exec_out(server, selector, rest),
+        // `devices` talks to the server only: the device selectors are parsed (and may still
+        // decline) but unused (`adb_query_command`, commandline.cpp:1491-1499).
+        Some("devices") => match rest {
+            [] => Plan::Devices(NativeDevices {
+                server,
+                long: false,
+            }),
+            ["-l"] => Plan::Devices(NativeDevices { server, long: true }),
+            _ => decline("devices with other arguments"), // stock: error_exit("adb devices [-l]")
+        },
+        _ => decline("command not handled natively"),
     }
-    let rest = &args[i + 1..];
+}
+
+fn plan_shell(
+    server: SocketAddr,
+    selector: Selector,
+    stop_on_write_error: bool,
+    rest: &[&str],
+    term: Result<Option<String>, ()>,
+) -> Plan {
     match rest.first() {
         None => return decline("interactive shell"),
         Some(f) if f.starts_with('-') => return decline("shell option"),
@@ -234,7 +273,7 @@ pub fn plan(args: &[OsString], env: &dyn Fn(&str) -> Option<OsString>) -> Plan {
     if command.is_empty() {
         return decline("empty command");
     }
-    let term = match env_str("TERM") {
+    let term = match term {
         Ok(t) => t,
         Err(()) => return decline("non-UTF-8 TERM"),
     };
@@ -242,11 +281,27 @@ pub fn plan(args: &[OsString], env: &dyn Fn(&str) -> Option<OsString>) -> Plan {
     if svc.len() > adb2_proto::smart::MAX_REQUEST {
         return decline("command too long");
     }
-    Plan::Native(NativeShell {
+    Plan::Shell(NativeShell {
         server,
         selector,
         command,
         stop_on_write_error,
+    })
+}
+
+fn plan_exec_out(server: SocketAddr, selector: Selector, rest: &[&str]) -> Plan {
+    // stock: "usage: adb exec-out command" (commandline.cpp:1813); `exec:` alone is left to it too
+    if rest.first().is_none_or(|c| c.is_empty()) {
+        return decline("exec-out without a command");
+    }
+    let service = adb2_proto::exec::exec_service(rest);
+    if service.len() > adb2_proto::smart::MAX_REQUEST {
+        return decline("command too long");
+    }
+    Plan::ExecOut(NativeExec {
+        server,
+        selector,
+        service,
     })
 }
 
@@ -266,15 +321,16 @@ mod tests {
 
     fn native(args: &[&str], env: &[(&str, &str)]) -> NativeShell {
         match run(args, env) {
-            Plan::Native(n) => n,
-            Plan::Decline(why) => panic!("declined: {why}"),
+            Plan::Shell(n) => n,
+            other => panic!("expected shell, got {other:?}"),
         }
     }
 
     fn declined(args: &[&str], env: &[(&str, &str)]) {
-        if let Plan::Native(n) = run(args, env) {
-            panic!("expected decline, got {n:?}");
+        if let Plan::Decline(_) = run(args, env) {
+            return;
         }
+        panic!("expected decline: {:?}", run(args, env));
     }
 
     fn addr(s: &str) -> SocketAddr {
@@ -483,10 +539,87 @@ mod tests {
         declined(&["-sfoo", "shell", "ls"], &[]);
         declined(&["-t", "x1", "shell", "ls"], &[]);
         declined(&["-t5", "shell", "ls"], &[]);
-        declined(&["-d", "devices"], &[]);
-        declined(&["exec-out", "ls"], &[]);
         declined(&["wait-for-device", "shell", "ls"], &[]);
         declined(&["server"], &[]);
+    }
+
+    fn exec(args: &[&str], env: &[(&str, &str)]) -> NativeExec {
+        match run(args, env) {
+            Plan::ExecOut(n) => n,
+            other => panic!("expected exec-out, got {other:?}"),
+        }
+    }
+
+    fn devices(args: &[&str], env: &[(&str, &str)]) -> NativeDevices {
+        match run(args, env) {
+            Plan::Devices(n) => n,
+            other => panic!("expected devices, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn exec_out_builds_the_stock_service_string() {
+        // commandline.cpp:1815-1821 and the capture bench/probes/captures/e
+        let n = exec(
+            &["-s", "emulator-5574", "exec-out", "echo", "a b", "c'd"],
+            &[],
+        );
+        assert_eq!(n.service, "exec:echo 'a b' 'c'\\''d'");
+        assert_eq!(n.selector, Selector::Serial("emulator-5574".into()));
+        assert_eq!(n.server, addr("127.0.0.1:5037"));
+        // no getopt after the command word: `-l` is just an argument
+        assert_eq!(exec(&["exec-out", "ls", "-l"], &[]).service, "exec:ls '-l'");
+        assert_eq!(exec(&["exec-out", "-x"], &[]).service, "exec:-x");
+    }
+
+    #[test]
+    fn exec_out_uses_the_same_server_and_device_selection_as_shell() {
+        let n = exec(
+            &["-L", "tcp:5146", "-t", "7", "exec-out", "x"],
+            &[("ANDROID_SERIAL", "ignored")],
+        );
+        assert_eq!(n.server, addr("127.0.0.1:5146"));
+        assert_eq!(n.selector, Selector::TransportId(7));
+        let e = [("ANDROID_SERIAL", "env-ser")];
+        assert_eq!(
+            exec(&["exec-out", "x"], &e).selector,
+            Selector::Serial("env-ser".into())
+        );
+    }
+
+    #[test]
+    fn exec_out_forms_stock_rejects_or_we_do_not_implement_decline() {
+        declined(&["exec-out"], &[]); // stock: "usage: adb exec-out command", exit 1
+        declined(&["exec-out", ""], &[]); // `exec:` with nothing: leave to stock
+        declined(&["exec-in", "cat"], &[]); // not implemented
+        declined(&["exec-out", "x"], &[("ADB2_JSON", "1")]);
+        declined(&["exec-out", &"x".repeat(0x10000)], &[]);
+    }
+
+    #[test]
+    fn devices_plain_and_long() {
+        let n = devices(&["devices"], &[]);
+        assert!(!n.long);
+        assert_eq!(n.server, addr("127.0.0.1:5037"));
+        assert!(devices(&["devices", "-l"], &[]).long);
+        // device selectors do not matter for a host service, the server does
+        let n = devices(
+            &["-d", "-s", "x", "-P", "5147", "devices", "-l"],
+            &[("ANDROID_ADB_SERVER_PORT", "5144")],
+        );
+        assert_eq!(n.server, addr("127.0.0.1:5147"));
+        assert!(n.long);
+    }
+
+    #[test]
+    fn devices_with_other_arguments_decline() {
+        // stock: error_exit("adb devices [-l]") (commandline.cpp:1752-1758)
+        declined(&["devices", "-x"], &[]);
+        declined(&["devices", "-l", "x"], &[]);
+        declined(&["devices", "x"], &[]);
+        declined(&["devices", "-L"], &[]);
+        declined(&["devices"], &[("ADB2_JSON", "1")]);
+        declined(&["wait-for-device", "devices"], &[]);
     }
 
     #[test]
