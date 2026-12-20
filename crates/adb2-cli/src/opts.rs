@@ -13,7 +13,7 @@ use std::net::SocketAddr;
 pub struct NativeShell {
     pub server: SocketAddr,
     pub selector: Selector,
-    /// argv joined with single spaces, unescaped (`commandline.cpp:795-798`).
+    /// argv joined with single spaces, unescaped (`commandline.cpp:797`).
     pub command: String,
     /// `--exit-on-write-error` (`commandline.cpp:1644-1645`).
     pub stop_on_write_error: bool,
@@ -25,7 +25,7 @@ pub enum Plan {
     Decline(&'static str),
 }
 
-const DEFAULT_SERVER_PORT: u16 = 5037; // kDefaultServerPort, adb.h / commandline.cpp:1663
+const DEFAULT_SERVER_PORT: u16 = 5037; // kDefaultServerPort, commandline.cpp:85, used at :1668
 
 fn decline(why: &'static str) -> Plan {
     Plan::Decline(why)
@@ -284,7 +284,7 @@ mod tests {
     #[test]
     fn plain_shell_uses_default_server_and_any_device() {
         let n = native(&["shell", "true"], &[]);
-        assert_eq!(n.server, addr("127.0.0.1:5037")); // kDefaultServerPort, commandline.cpp:1663
+        assert_eq!(n.server, addr("127.0.0.1:5037")); // kDefaultServerPort, commandline.cpp:1668
         assert_eq!(n.selector, Selector::Any);
         assert_eq!(n.command, "true");
         assert!(!n.stop_on_write_error);
@@ -292,7 +292,7 @@ mod tests {
 
     #[test]
     fn multiple_args_are_joined_with_spaces_unescaped() {
-        // commandline.cpp:795-798 "We don't escape here, just like ssh(1)"
+        // commandline.cpp:797 "We don't escape here, just like ssh(1)"
         let n = native(&["shell", "echo", "a b", "c;d"], &[]);
         assert_eq!(n.command, "echo a b c;d");
     }
@@ -305,7 +305,7 @@ mod tests {
         );
         assert_eq!(native(&["-d", "shell", "x"], &[]).selector, Selector::Usb);
         assert_eq!(native(&["-e", "shell", "x"], &[]).selector, Selector::Local);
-        // the later of -d/-e wins (plain assignment, commandline.cpp:1618-1621)
+        // the later of -d/-e wins (plain assignment, commandline.cpp:1615-1618)
         assert_eq!(
             native(&["-d", "-e", "shell", "x"], &[]).selector,
             Selector::Local
@@ -491,7 +491,7 @@ mod tests {
 
     #[test]
     fn later_arguments_of_the_command_are_not_option_parsed() {
-        // getopt "+e:ntTx" stops at the first non-option (commandline.cpp:720)
+        // getopt "+e:ntTx" stops at the first non-option (commandline.cpp:721)
         let n = native(&["shell", "ls", "-l", "-t"], &[]);
         assert_eq!(n.command, "ls -l -t");
     }

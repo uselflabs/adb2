@@ -31,7 +31,7 @@ enum State {
 }
 
 /// Incremental packet decoder. Payloads are delivered as fragments, so a huge or slow packet
-/// is never buffered whole (stock splits the same way, `shell_protocol.h:46-49`).
+/// is never buffered whole (stock splits the same way, `shell_service_protocol.cpp:43-45`).
 #[derive(Debug)]
 pub struct Decoder {
     state: State,
@@ -107,7 +107,7 @@ mod tests {
     use super::*;
 
     // Packet bytes are the tail of capture conn3.s2c / conn3.c2s (stock adb 1.0.41, shell
-    // 'echo out; echo err >&2; exit 7'), see bench/probes/capture_stock.py.
+    // 'echo out; echo err >&2; exit 7'), see bench/probes/captures/README.md (a/conn3).
     const WIRE: &[u8] = b"\x01\x04\0\0\0out\n\x02\x04\0\0\0err\n\x03\x01\0\0\0\x07";
 
     fn collect(chunks: &[&[u8]]) -> (Vec<(u8, Vec<u8>)>, bool) {

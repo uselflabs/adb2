@@ -11,9 +11,9 @@ use std::time::Duration;
 /// Bound on connecting and on each setup reply. Streaming a command's output has no bound.
 const SETUP_TIMEOUT: Duration = Duration::from_secs(5);
 /// Exit code when the stream ends without an exit packet (`read_and_dump_protocol`,
-/// `client/commandline.cpp:296`: "OpenSSH returns 255 on unexpected disconnection").
+/// `client/commandline.cpp:298`: "OpenSSH returns 255 on unexpected disconnection").
 const NO_EXIT_PACKET: i32 = 255;
-/// SIGPIPE + 128 (`client/commandline.cpp:307-309`).
+/// SIGPIPE + 128 (`client/commandline.cpp:308,313`).
 const EXIT_WRITE_ERROR: i32 = 141;
 const FEATURE_SHELL_V2: &str = "shell_v2";
 
@@ -27,6 +27,11 @@ pub enum Error {
     Protocol(String),
     /// A required feature is missing on the selected device.
     Unsupported(String),
+    /// The failure happened at or after writing the service request. adbd starts the command
+    /// before it answers (`create_local_service_socket`, adb.cpp:529, then READY at :543; the host
+    /// relays OKAY only after READY, sockets.cpp:620-624), so the command may be running: callers
+    /// must not retry it by other means.
+    ServiceRequested(Box<Error>),
 }
 
 impl std::fmt::Display for Error {
@@ -37,7 +42,16 @@ impl std::fmt::Display for Error {
             Error::Fail(m) => write!(f, "{m}"),
             Error::Protocol(m) => write!(f, "protocol error: {m}"),
             Error::Unsupported(feat) => write!(f, "device lacks feature {feat}"),
+            Error::ServiceRequested(e) => write!(f, "{e}"),
         }
+    }
+}
+
+impl Error {
+    /// True if the service request was (or may have been) delivered. Only failures for which
+    /// this is false are safe to hand to another client: nothing has run on the device.
+    pub fn command_may_have_started(&self) -> bool {
+        matches!(self, Error::ServiceRequested(_))
     }
 }
 
@@ -171,8 +185,14 @@ impl Server {
                 return Err(Error::Fail(String::from_utf8_lossy(&m).into_owned()));
             }
         };
-        c.send_request(&shell::shell_service(term, command))?;
-        c.expect_okay()?;
+        // Boundary: up to here a failure (including the 5 s setup timeout) means nothing ran, so the
+        // caller may fall back to stock. From the request on, wait without a timeout, like stock's
+        // blocking `adb_status` (adb_client.cpp:134-153), and report failures as ServiceRequested.
+        c.stream.set_read_timeout(None)?;
+        let started = |e: Error| Error::ServiceRequested(Box::new(e));
+        c.send_request(&shell::shell_service(term, command))
+            .map_err(started)?;
+        c.expect_okay().map_err(started)?;
         Ok(ShellSession {
             conn: c,
             transport_id,
@@ -196,7 +216,7 @@ impl ShellSession {
     /// write STDOUT/STDERR packets to `out`/`err` as they arrive (flushed per packet), and return
     /// the device exit code (255 when the stream ends without one).
     ///
-    /// Stock ignores write errors on stdout/stderr and keeps draining (`commandline.h:56-63`,
+    /// Stock ignores write errors on stdout/stderr and keeps draining (`commandline.h:55-63`,
     /// `returnErrors` is false unless `--exit-on-write-error`); `stop_on_write_error` selects the
     /// latter, returning 141.
     pub fn run(
@@ -216,7 +236,7 @@ impl ShellSession {
 
         let mut writer = stream.try_clone()?;
         // Detached on purpose: it may sit in a blocking stdin read until the process exits
-        // (stock does the same, `commandline.cpp:683`).
+        // (stock does the same, `commandline.cpp:692`).
         std::thread::spawn(move || {
             let mut buf = vec![0u8; 5 + 64 * 1024];
             loop {

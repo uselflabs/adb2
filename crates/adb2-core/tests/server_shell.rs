@@ -9,7 +9,9 @@ use fake_server::*;
 use std::io::Cursor;
 
 const FEATURES_REQ: &[u8] = b"0022host-serial:emulator-5572:features";
-const FEATURES_OK: &[u8] = b"OKAY0015shell_v2,cmd,stat_v2,abb";
+// Head of a stock server's `…:features` reply, as captured (bench/probes/captures/a/conn2.s2c),
+// shortened to a self-consistent frame: 4 hex digits = the payload length (24 bytes = 0x18).
+const FEATURES_OK: &[u8] = b"OKAY0018shell_v2,cmd,stat_v2,abb";
 const TPORT_REQ: &[u8] = b"001fhost:tport:serial:emulator-5572";
 const TPORT_OK: &[u8] = b"OKAY\x01\0\0\0\0\0\0\0";
 // capture a/conn3.c2s (TERM unset), service "shell,v2,raw:true"
@@ -26,7 +28,7 @@ fn feature_conn() -> Vec<Step> {
 const CLOSE: &[u8] = b"\x04\0\0\0\0";
 
 /// The shell connection with empty stdin: the server answers only after the client's CLOSE_STDIN
-/// (stock sends it as soon as stdin hits EOF, `commandline.cpp:553-555`), so tests are race free.
+/// (stock sends it as soon as stdin hits EOF, `commandline.cpp:554`), so tests are race free.
 fn shell_conn(data: Vec<Step>) -> Vec<Step> {
     let mut v = vec![
         expect(TPORT_REQ),
@@ -111,7 +113,10 @@ fn fail_when_the_service_cannot_be_opened() {
         ],
     ]);
     match run(&f, b"") {
-        Err(Error::Fail(m)) => assert_eq!(m, "unknown svc"),
+        Err(Error::ServiceRequested(inner)) => match *inner {
+            Error::Fail(m) => assert_eq!(m, "unknown svc"),
+            other => panic!("{other:?}"),
+        },
         other => panic!("{other:?}"),
     }
     f.finish();
@@ -265,7 +270,7 @@ fn write_errors_are_ignored_like_stock_by_default() {
 
 #[test]
 fn write_errors_stop_with_141_when_asked() {
-    // client/commandline.cpp:307-309: SIGPIPE + 128
+    // client/commandline.cpp:308,313: SIGPIPE + 128
     let f = Fake::start(broken_stdout_script());
     let sess = Server::new(f.addr)
         .open_shell(&sel(), None, "true")
@@ -286,4 +291,92 @@ fn nothing_listening_is_a_connect_error() {
         Err(Error::Connect(_)) => {}
         other => panic!("{:?}", other.map(|_| ())),
     }
+}
+
+#[test]
+fn service_ok_slower_than_the_setup_timeout_is_still_waited_for() {
+    // adbd forks the command before it sends READY, so once the service request is written the
+    // client must wait as long as stock's blocking adb_status does (adb.cpp:529-543).
+    let f = Fake::start(vec![
+        feature_conn(),
+        vec![
+            expect(TPORT_REQ),
+            send(TPORT_OK),
+            expect(SHELL_REQ),
+            Step::Sleep(5600),
+            send(b"OKAY"),
+            expect(CLOSE),
+            send(b"\x01\x02\0\0\0a\n\x03\x01\0\0\0\x00"),
+        ],
+    ]);
+    let (code, out, _) = run(&f, b"").unwrap();
+    assert_eq!((code, out), (0, b"a\n".to_vec()));
+    f.finish();
+}
+
+#[test]
+fn output_gap_longer_than_the_setup_timeout_is_not_a_timeout() {
+    let f = Fake::start(vec![
+        feature_conn(),
+        shell_conn(vec![
+            send(b"\x01\x02\0\0\0a\n"),
+            Step::Sleep(5600),
+            send(b"\x01\x02\0\0\0b\n\x03\x01\0\0\0\x00"),
+        ]),
+    ]);
+    let (code, out, _) = run(&f, b"").unwrap();
+    assert_eq!((code, out), (0, b"a\nb\n".to_vec()));
+    f.finish();
+}
+
+#[test]
+fn only_failures_before_the_service_request_may_fall_back_to_stock() {
+    // FAIL for the service itself: the request was written, so the command may have started
+    let f = Fake::start(vec![
+        feature_conn(),
+        vec![
+            expect(TPORT_REQ),
+            send(TPORT_OK),
+            expect(SHELL_REQ),
+            send(b"FAIL000bunknown svc"),
+        ],
+    ]);
+    let e = run(&f, b"").unwrap_err();
+    assert!(e.command_may_have_started(), "{e:?}");
+    // EOF where the service status should be
+    let f = Fake::start(vec![
+        feature_conn(),
+        vec![expect(TPORT_REQ), send(TPORT_OK), expect(SHELL_REQ)],
+    ]);
+    let e = run(&f, b"").unwrap_err();
+    assert!(e.command_may_have_started(), "{e:?}");
+    // garbage status
+    let f = Fake::start(vec![
+        feature_conn(),
+        vec![
+            expect(TPORT_REQ),
+            send(TPORT_OK),
+            expect(SHELL_REQ),
+            send(b"WHAT"),
+        ],
+    ]);
+    assert!(run(&f, b"").unwrap_err().command_may_have_started());
+    // before the request: features FAIL, tport FAIL, missing shell_v2, nothing listening
+    let f = Fake::start(vec![vec![expect(FEATURES_REQ), send(b"FAIL0003bad")]]);
+    assert!(!run(&f, b"").unwrap_err().command_may_have_started());
+    let f = Fake::start(vec![
+        feature_conn(),
+        vec![expect(TPORT_REQ), send(b"FAIL0003bad")],
+    ]);
+    assert!(!run(&f, b"").unwrap_err().command_may_have_started());
+    let f = Fake::start(vec![vec![expect(FEATURES_REQ), send(b"OKAY0003cmd")]]);
+    assert!(!run(&f, b"").unwrap_err().command_may_have_started());
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    drop(l);
+    let e = Server::new(addr)
+        .open_shell(&sel(), None, "true")
+        .err()
+        .unwrap();
+    assert!(!e.command_may_have_started());
 }
