@@ -117,8 +117,8 @@ A resident device-side agent plus a warm host session, measured end to end ([M1]
 - Warm session reading every property: 13.9 ms vs 63 ms for a warm shell dump and about 82 ms for a stock `adb shell getprop` process on USB 2.0
   (4.5-6x); on the emulator 6x vs a stock process and 1.9x vs a warm dump. Per lookup 3-6 microseconds. `devices` from the track-devices cache: 5 microseconds.
 - What the warm number includes: a request line to an already running `serve` with the agent started. It excludes process start, the agent start and
-  deploy, which a stock process pays every time. A new process each time (agent already on the device): 19.6 ms emulator vs 20.8 ms for stock
-  `adb shell getprop`, i.e. parity; on the phone the final code is not measured (the run before the independent file check was 66 ms vs 90 ms; that check
+  deploy, which a stock process pays every time. A new process each time (agent already on the device): 22.3 ms emulator vs 20.7 ms for stock
+  `adb shell getprop`, i.e. slightly slower; on the phone the final code is not measured (the run before the independent file check was 66 ms vs 90 ms; that check
   adds a parallel round trip of about 150 ms there [E]). A cold first call is therefore not a CLI speedup. The first-ever call on a device also deploys
   the agent (about 77 ms emulator, 493 ms USB, audit).
 - `shell true` stays at the device's process-start floor (3.5 ms emulator, 35 ms phone): the 2 ms target is met only for in-process agent ops.
