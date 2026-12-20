@@ -1,0 +1,1 @@
+"$A" $SS shell 'cat /dev/urandom' | head -c 10 | wc -c; echo "rc=${PIPESTATUS[0]}" >&2

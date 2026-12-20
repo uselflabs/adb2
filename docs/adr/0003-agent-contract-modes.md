@@ -31,3 +31,9 @@ and an inherited variable must not change the text those tools parse. An explici
 - Agents must opt in to JSON mode to get typed codes; the env var lets them do that once per session.
 - A passthrough run in JSON mode must capture stock output to wrap it, so it cannot simply `exec`; it is still labelled
   `via: stock-adb` and benchmarks at ~1×.
+The rule keys on argv[0]: a shell shim named `adb` that execs adb2 under another name is not covered (install a
+symlink or hardlink instead, or unset the variable in the shim).
+
+## Note, 2026-12-20: `output_limit` exits 14
+Captured output past the cap (encoded size, default 32 MiB) is a host-side limit: kind `output_limit`, status 14.
+Status 2 stays "usage, nothing ran".

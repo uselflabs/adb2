@@ -98,6 +98,8 @@ pub struct Split {
     /// The device serial stock would use: `-s <serial>` / `-s<digits>`, else `$ANDROID_SERIAL`
     /// unless `-d` or `-e` was given (`commandline.cpp:1702-1705`).
     pub serial: Option<String>,
+    /// `-t <id>` / `-t<id>`: stock selects by transport id before anything else.
+    pub transport_id: Option<u64>,
 }
 
 /// The bytes of an argument; on Windows (UTF-16 internally) the lossy UTF-8 form, which keeps every
@@ -148,6 +150,7 @@ pub fn split_json(
     let mut server_mode = false;
     let mut serial: Option<String> = None;
     let mut usb_local = false;
+    let mut transport_id: Option<u64> = None;
     let mut out: Vec<OsString> = Vec::with_capacity(args.len());
     let mut i = 0;
     while i < args.len() {
@@ -168,7 +171,13 @@ pub fn split_json(
                 false
             }
             b"-a" | b"--exit-on-write-error" => false,
-            b"--reply-fd" | b"--one-device" | b"-L" | b"-t" | b"-H" | b"-P" => true,
+            b"--reply-fd" | b"--one-device" | b"-L" | b"-H" | b"-P" => true,
+            b"-t" => {
+                if let Some(v) = args.get(i + 1) {
+                    transport_id = v.to_string_lossy().parse().ok();
+                }
+                true
+            }
             b"-s" => {
                 if let Some(v) = args.get(i + 1) {
                     serial = Some(v.to_string_lossy().into_owned());
@@ -181,6 +190,8 @@ pub fn split_json(
             {
                 if b.starts_with(b"-s") {
                     serial = Some(String::from_utf8_lossy(&b[2..]).into_owned());
+                } else {
+                    transport_id = String::from_utf8_lossy(&b[2..]).parse().ok();
                 }
                 false
             }
@@ -193,7 +204,10 @@ pub fn split_json(
         }
         i += 1;
     }
-    if serial.is_none()
+    if transport_id.is_some() {
+        // stock selects by transport id before serial or ANDROID_SERIAL (adb_client.cpp:83-87)
+        serial = None;
+    } else if serial.is_none()
         && !usb_local
         && let Some(v) = env("ANDROID_SERIAL").filter(|v| !v.is_empty())
     {
@@ -207,6 +221,7 @@ pub fn split_json(
         command,
         server_mode,
         serial,
+        transport_id,
     }
 }
 
@@ -599,6 +614,12 @@ mod tests {
         assert_eq!(ser(&["-d", "shell"], &e), None);
         assert_eq!(ser(&["-e", "shell"], &e), None);
         assert_eq!(ser(&["shell"], &[("ANDROID_SERIAL", "")]), None);
+        // -t wins over serial selection (adb_client.cpp:83-87): no serial, the id instead
+        assert_eq!(ser(&["-t", "7", "shell"], &e), None);
+        assert_eq!(ser(&["-s", "a", "-t7", "shell"], &[]), None);
+        assert_eq!(split(&["-t", "7", "shell"], &[]).transport_id, Some(7));
+        assert_eq!(split(&["-t9", "shell"], &[]).transport_id, Some(9));
+        assert_eq!(split(&["shell"], &[]).transport_id, None);
     }
 
     #[cfg(unix)]

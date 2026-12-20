@@ -139,46 +139,58 @@ pub struct Captured {
     pub over_cap: bool,
 }
 
-/// Read one pipe into a buffer shared with the main thread, counting every byte against `cap`.
-/// Past the cap it kills the child and stops (the buffer is then discarded by the caller).
+/// Read one pipe into a buffer shared with the main thread, counting every byte against `cap`
+/// (encoded size, see [`weight`]). Past the cap it kills the child, if it is still alive, and
+/// stops. Sends `()` on `done` when it ends.
+#[allow(clippy::too_many_arguments)]
 fn pump(
     mut pipe: impl std::io::Read + Send + 'static,
     buf: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
     total: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     over: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    reaped: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    alive: std::sync::Arc<std::sync::Mutex<bool>>,
     cap: usize,
     kill: sys::KillHandle,
-) -> std::thread::JoinHandle<()> {
+    done: std::sync::mpsc::Sender<()>,
+) {
     use std::sync::atomic::Ordering::SeqCst;
     std::thread::spawn(move || {
         let mut chunk = vec![0u8; 64 * 1024];
         loop {
             let n = match pipe.read(&mut chunk) {
-                Ok(0) | Err(_) => return,
+                Ok(0) | Err(_) => break,
                 Ok(n) => n,
             };
-            if total.fetch_add(n, SeqCst) + n > cap {
+            if total.fetch_add(crate::json::weigh(&chunk[..n]), SeqCst)
+                + crate::json::weigh(&chunk[..n])
+                > cap * 3
+            {
                 over.store(true, SeqCst);
-                if !reaped.load(SeqCst) {
+                // the lock is held across the kill: the main thread clears `alive` (under the
+                // same lock) before it reaps, so the pid is never a recycled one
+                if *alive.lock().unwrap() {
                     sys::kill(kill);
                 }
-                return;
+                break;
             }
             buf.lock().unwrap().extend_from_slice(&chunk[..n]);
         }
-    })
+        let _ = done.send(());
+    });
 }
 
-/// Run stock with stdout and stderr captured (at most `cap` bytes in total), stdin inherited, same
-/// argv and environment as a plain hand-over. Blocks until stock exits and both pipes close.
-/// SIGINT/SIGTERM/SIGHUP (Unix) are forwarded to stock, so it is never orphaned.
+/// Run stock with stdout and stderr captured (at most `cap` bytes of encoded output in total),
+/// stdin inherited, same argv and environment as a plain hand-over. Blocks until stock exits and
+/// both pipes close. SIGINT/SIGTERM/SIGHUP (Unix) are forwarded to stock, so it is never orphaned;
+/// a signal that arrives while waiting for the pipes to close (a grandchild holding them) ends the
+/// wait after a short grace period.
 pub fn run_captured(args: &[OsString], cap: usize) -> Result<Captured, String> {
     use std::process::Stdio;
     use std::sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
     };
+    use std::time::{Duration, Instant};
     let (stock, depth) = prepare()?;
     sys::prepare();
     let mut child = std::process::Command::new(&stock)
@@ -199,43 +211,52 @@ pub fn run_captured(args: &[OsString], cap: usize) -> Result<Captured, String> {
         Arc::new(AtomicUsize::new(0)),
         Arc::new(AtomicBool::new(false)),
     );
-    let reaped = Arc::new(AtomicBool::new(false));
-    let readers = [
+    let alive = Arc::new(Mutex::new(true));
+    let (tx, rx) = std::sync::mpsc::channel();
+    for (pipe, buf) in [
+        (
+            Box::new(child.stdout.take().unwrap()) as Box<dyn std::io::Read + Send>,
+            &out_buf,
+        ),
+        (Box::new(child.stderr.take().unwrap()), &err_buf),
+    ] {
         pump(
-            child.stdout.take().unwrap(),
-            out_buf.clone(),
+            pipe,
+            buf.clone(),
             total.clone(),
             over.clone(),
-            reaped.clone(),
+            alive.clone(),
             cap,
             kill,
-        ),
-        pump(
-            child.stderr.take().unwrap(),
-            err_buf.clone(),
-            total.clone(),
-            over.clone(),
-            reaped.clone(),
-            cap,
-            kill,
-        ),
-    ];
+            tx.clone(),
+        );
+    }
+    drop(tx);
+    // exit without reaping, then make the pid unreachable for signals and kills, then reap
+    sys::wait_unreaped(&mut child);
+    *alive.lock().unwrap() = false;
+    sys::release();
     let status = child
         .wait()
         .map_err(|e| format!("cannot wait for {}: {e}", stock.display()))?;
-    reaped.store(true, SeqCst);
-    let signal = sys::signal_received();
-    if signal.is_some() {
-        // a grandchild may still hold the pipes: do not wait for it past a short grace period
-        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(300);
-        while !readers.iter().all(|r| r.is_finished()) && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-    } else {
-        for r in readers {
-            let _ = r.join();
+    // wait for both readers; a signal during this wait gets a grace period, not a hang
+    let mut pending = 2;
+    let mut deadline: Option<Instant> = None;
+    while pending > 0 {
+        match rx.recv_timeout(Duration::from_millis(20)) {
+            Ok(()) => pending -= 1,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if sys::signal_received().is_some() {
+                    let d = *deadline.get_or_insert(Instant::now() + Duration::from_millis(200));
+                    if Instant::now() >= d {
+                        break;
+                    }
+                }
+            }
         }
     }
+    let signal = sys::signal_received();
     #[cfg(unix)]
     let sig_exit = {
         use std::os::unix::process::ExitStatusExt;

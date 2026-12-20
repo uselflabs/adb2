@@ -10,6 +10,11 @@ pub fn refusal(word: &str, rest: &[String]) -> Option<&'static str> {
         "logcat" | "lolcat" | "longcat" => {
             (!logcat_is_bounded(rest)).then_some("a logcat that follows the log")
         }
+        // `exec:` with an empty command is a login shell too (shell_service.cpp:387-389)
+        "exec-out" | "exec-in" => rest
+            .first()
+            .is_some_and(String::is_empty)
+            .then_some("an interactive shell (empty command)"),
         "track-devices" | "track-app" | "track-jdwp" | "jdwp" => Some("a stream"),
         "mdns" => {
             (rest.first().map(String::as_str) == Some("track-services")).then_some("a stream")
@@ -26,7 +31,9 @@ pub fn refusal(word: &str, rest: &[String]) -> Option<&'static str> {
 }
 
 /// `adb shell` with no command after its own options: getopt `"+e:ntTx"` stops at the first
-/// non-option or at `--`, and an empty remainder is the interactive form (commandline.cpp:755).
+/// non-option or at `--`, and the remaining words joined with spaces (commandline.cpp:796-800) are
+/// the command; an empty one is the interactive form (commandline.cpp:755, and `shell ''` gives
+/// adbd an empty command, which it answers with a login shell, shell_service.cpp:387-389).
 /// An option getopt rejects makes stock print its usage and exit, which is not unbounded.
 fn shell_is_interactive(rest: &[String]) -> bool {
     let mut i = 0;
@@ -53,15 +60,43 @@ fn shell_is_interactive(rest: &[String]) -> bool {
         }
         i += 1;
     }
-    i >= rest.len()
+    rest.get(i..).unwrap_or(&[]).join(" ").is_empty()
 }
 
-/// A `logcat` run ends by itself with `-d` (dump), `-c` (clear), `-g` (buffer size), `-S`
-/// (statistics), `-L` (last), `-t <count>` (tail) or `-h`, in short clusters (`-dv time`, `-t5`) or
-/// long form. `-m <count>` alone does not: on a quiet buffer it waits.
+/// A `logcat` run ends by itself when it only reads or sets something (`logcat.cpp` option table,
+/// 655-683, getopt string `":cdDhLt:T:gG:sQf:r:n:v:b:BSpP:m:e:"`): `-d` dump, `-c` clear, `-g` buffer
+/// size, `-G <size>` set it, `-S` statistics, `-L` last, `-t <n>` tail, `-p` / `-P <list>` prune,
+/// `-h`; in clusters (`-dv time`, `-t5`) or long form. `-m <count>` alone does not end on a quiet
+/// buffer, nor does `-T`. Values are consumed so that `-e -d` or `--regex -d` is not a dump.
 fn logcat_is_bounded(rest: &[String]) -> bool {
-    // short options of Android's logcat that take a value
-    const WITH_VALUE: &str = "bfrnvmePTG";
+    // short options that take a value (`t` and `G`, `P` are bounding anyway)
+    const WITH_VALUE: &str = "TfrnvbmeGPt";
+    const BOUNDING: &str = "dcgGSLtpPh?";
+    // long options: bounding ones, and the ones that take a separate value
+    const LONG_BOUNDING: [&str; 7] = [
+        "clear",
+        "buffer-size",
+        "statistics",
+        "last",
+        "tail",
+        "help",
+        "prune",
+    ];
+    const LONG_WITH_VALUE: [&str; 13] = [
+        "buffer",
+        "file",
+        "format",
+        "grep",
+        "head",
+        "id",
+        "max-count",
+        "pid",
+        "regex",
+        "rotate-count",
+        "rotate-kbytes",
+        "tail",
+        "uid",
+    ];
     let mut i = 0;
     while let Some(a) = rest.get(i) {
         i += 1;
@@ -69,19 +104,15 @@ fn logcat_is_bounded(rest: &[String]) -> bool {
             break;
         }
         if let Some(long) = a.strip_prefix("--") {
-            let name = long.split('=').next().unwrap_or("");
-            if [
-                "dump",
-                "clear",
-                "buffer-size",
-                "statistics",
-                "last",
-                "tail",
-                "help",
-            ]
-            .contains(&name)
-            {
+            let (name, has_value) = match long.split_once('=') {
+                Some((n, _)) => (n, true),
+                None => (long, false),
+            };
+            if LONG_BOUNDING.contains(&name) {
                 return true;
+            }
+            if !has_value && LONG_WITH_VALUE.contains(&name) {
+                i += 1;
             }
             continue;
         }
@@ -89,7 +120,7 @@ fn logcat_is_bounded(rest: &[String]) -> bool {
             continue; // a filter spec such as `*:S`
         };
         for (k, ch) in cluster.char_indices() {
-            if "dcgSLth?".contains(ch) {
+            if BOUNDING.contains(ch) {
                 return true;
             }
             if WITH_VALUE.contains(ch) {

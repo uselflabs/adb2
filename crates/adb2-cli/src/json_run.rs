@@ -25,6 +25,8 @@ struct Out {
     op: String,
     via: Option<&'static str>,
     serial: Option<String>,
+    /// From `-t`, or the id the server reported.
+    transport_id: Option<u64>,
     started: Instant,
 }
 
@@ -40,6 +42,9 @@ impl Out {
         }
         if let Some(serial) = &self.serial {
             s.push_str(&format!(",\"serial\":{}", json::string(serial)));
+        }
+        if let Some(id) = self.transport_id {
+            s.push_str(&format!(",\"transport_id\":{id}"));
         }
         fields.push(("status", status.to_string()));
         fields.push((
@@ -77,9 +82,10 @@ impl Out {
     }
 }
 
-/// Default cap on captured output: past it adb2 stops capturing, ends the run and reports
+/// Default cap on captured output, counted as the size it would have in the envelope (a control
+/// byte may take 6, binary 4/3): past it adb2 stops capturing, ends the run and reports
 /// `output_limit` (status 2). `ADB2_MAX_OUTPUT_BYTES` overrides it.
-const DEFAULT_MAX_OUTPUT: usize = 64 * 1024 * 1024;
+const DEFAULT_MAX_OUTPUT: usize = 32 * 1024 * 1024;
 
 fn max_output() -> usize {
     std::env::var("ADB2_MAX_OUTPUT_BYTES")
@@ -98,7 +104,7 @@ struct Capped {
 
 impl Capped {
     fn pair(cap: usize) -> (Capped, Capped, std::rc::Rc<std::cell::Cell<bool>>) {
-        let left = std::rc::Rc::new(std::cell::Cell::new(cap));
+        let left = std::rc::Rc::new(std::cell::Cell::new(cap.saturating_mul(3)));
         let hit = std::rc::Rc::new(std::cell::Cell::new(false));
         let mk = || Capped {
             buf: Vec::new(),
@@ -111,11 +117,12 @@ impl Capped {
 
 impl Write for Capped {
     fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-        if b.len() > self.left.get() {
+        let w = json::weigh(b);
+        if w > self.left.get() {
             self.hit.set(true);
             return Err(std::io::Error::other("output cap reached"));
         }
-        self.left.set(self.left.get() - b.len());
+        self.left.set(self.left.get() - w);
         self.buf.extend_from_slice(b);
         Ok(b.len())
     }
@@ -173,6 +180,7 @@ pub fn run(sp: &Split) -> ExitCode {
             op: word.clone().unwrap_or_default(),
             via: None,
             serial: None,
+            transport_id: None,
             started,
         };
         let w = word.as_deref().unwrap_or("server");
@@ -194,6 +202,7 @@ pub fn run(sp: &Split) -> ExitCode {
             &sp.args,
             word.unwrap_or_default(),
             sp.serial.clone(),
+            sp.transport_id,
             started,
         )
     })
@@ -204,6 +213,13 @@ fn refusal_text(word: &str, what: &str) -> String {
         "'{word}' is {what} and does not end on its own, so --json mode refuses it; run it \
          without --json, or use a bounded form (docs/agents/cli-contract.md)"
     )
+}
+
+fn id_of(sel: &Selector) -> Option<u64> {
+    match sel {
+        Selector::TransportId(id) => Some(*id),
+        _ => None,
+    }
 }
 
 fn serial_of(sel: &Selector) -> Option<String> {
@@ -234,10 +250,11 @@ fn native_error(out: &Out, e: &Error) -> Option<ExitCode> {
 }
 
 fn shell(n: NativeShell, started: Instant) -> Option<ExitCode> {
-    let out = Out {
+    let mut out = Out {
         op: Shell::NAME.into(),
         via: Some("native"),
         serial: serial_of(&n.selector),
+        transport_id: id_of(&n.selector),
         started,
     };
     let req = ShellRequest {
@@ -262,9 +279,7 @@ fn shell(n: NativeShell, started: Instant) -> Option<ExitCode> {
         Ok(_) if hit.get() => Some(output_limit(&out, cap)),
         Ok(r) => {
             let mut f: Fields = Vec::new();
-            if let Some(id) = r.transport_id {
-                f.push(("transport_id", id.to_string()));
-            }
+            out.transport_id = r.transport_id.or(out.transport_id);
             f.push(text("stdout", &stdout.buf));
             f.push(text("stderr", &stderr.buf));
             if !r.exit_seen {
@@ -287,6 +302,7 @@ fn exec_out(n: NativeExec, started: Instant) -> Option<ExitCode> {
         op: ExecOut::NAME.into(),
         via: Some("native"),
         serial: serial_of(&n.selector),
+        transport_id: id_of(&n.selector),
         started,
     };
     let req = ExecOutRequest {
@@ -325,6 +341,7 @@ fn devices(n: NativeDevices, started: Instant) -> Option<ExitCode> {
         op: Devices::NAME.into(),
         via: Some("native"),
         serial: None,
+        transport_id: None,
         started,
     };
     let (mut o, mut e) = (Vec::new(), Vec::new());
@@ -382,12 +399,14 @@ fn passthrough(
     args: &[OsString],
     op: String,
     serial: Option<String>,
+    transport_id: Option<u64>,
     started: Instant,
 ) -> ExitCode {
     let out = Out {
         op,
         via: Some("stock-adb"),
         serial,
+        transport_id,
         started,
     };
     let cap = max_output();
@@ -408,7 +427,9 @@ fn passthrough(
             }
             // same failure, same code: a device-selection error line of stock's gets the typed
             // status a native run would have reported; exit_code stays stock's
+            // (not for commands whose stderr is the device's)
             if c.code != 0
+                && !["shell", "exec-out", "exec-in"].contains(&out.op.as_str())
                 && let Some((kind, msg)) = json::classify_stock_stderr(&c.stderr)
             {
                 let mut f = fields;
@@ -426,12 +447,14 @@ fn passthrough(
     _args: &[OsString],
     op: String,
     serial: Option<String>,
+    transport_id: Option<u64>,
     started: Instant,
 ) -> ExitCode {
     let out = Out {
         op,
         via: Some("stock-adb"),
         serial,
+        transport_id,
         started,
     };
     out.error(

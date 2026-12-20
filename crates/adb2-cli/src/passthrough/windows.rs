@@ -232,6 +232,15 @@ pub fn track(child: &std::process::Child) -> Guard {
     Guard(guard_child(child))
 }
 
+/// Waiting needs no care on Windows: the handle stays valid until the `Child` is dropped, and a
+/// second `Child::wait` returns the cached status.
+pub fn wait_unreaped(child: &mut std::process::Child) {
+    let _ = child.wait();
+}
+
+/// Nothing to release on Windows.
+pub fn release() {}
+
 /// Windows has no signals; a Ctrl-C is swallowed by adb2 and the child's own exit decides.
 pub fn signal_received() -> Option<i32> {
     None

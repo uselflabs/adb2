@@ -43,14 +43,14 @@ impl Kind {
     /// (ADR-0003 §3, added 2026-12-20).
     pub fn exit(self) -> u8 {
         match self {
-            Kind::Usage | Kind::OutputLimit => 2,
+            Kind::Usage => 2,
             Kind::Interrupted => 130,
             Kind::NoDevice | Kind::DeviceNotFound => 10,
             Kind::MultipleDevices => 11,
             Kind::Unauthorized => 12,
             Kind::Offline => 13,
             Kind::Timeout => 30,
-            Kind::Server | Kind::Protocol | Kind::StockAdb => 14,
+            Kind::Server | Kind::Protocol | Kind::StockAdb | Kind::OutputLimit => 14,
         }
     }
 }
@@ -77,6 +77,21 @@ pub fn classify_fail(msg: &[u8]) -> Kind {
     } else {
         Kind::Server
     }
+}
+
+/// Cost of one output byte against the output cap, in thirds of a byte of the envelope: a control
+/// byte may become a 6-byte `\u00XX` escape, `"` and `\` take 2, and any other byte at most 4/3
+/// (base64, if the stream turns out not to be UTF-8).
+pub fn weight(b: u8) -> usize {
+    match b {
+        0..=0x1f => 18,
+        b'"' | b'\\' => 6,
+        _ => 4,
+    }
+}
+
+pub fn weigh(chunk: &[u8]) -> usize {
+    chunk.iter().map(|&b| weight(b)).sum()
 }
 
 /// Standard base64 with padding (RFC 4648 section 4).
@@ -122,23 +137,32 @@ pub fn string(s: &str) -> String {
     out
 }
 
-/// The typed kind of a failed stock run, from the last error line stock printed
-/// (`adb: <msg>` or `error: <msg>`): the same texts, so the same code as a native failure.
-/// `None` for a line that is not one of the device-selection errors.
+/// The typed kind of a failed stock run, from the FINAL non-empty line of its stderr when that is
+/// `adb: <msg>` or `error: <msg>` with one of the device-selection texts: the same texts, so the
+/// same code as a native failure. Stock's multi-line unauthorized hint ends in a fixed trailer, so
+/// that block is recognised too. `None` for anything else. Callers must not use it for commands
+/// whose stderr belongs to the device (`shell`, `exec-in`, `exec-out`).
 pub fn classify_stock_stderr(stderr: &[u8]) -> Option<(Kind, String)> {
+    const UNAUTH_TRAILER: &str = "Otherwise check for a confirmation dialog on your device.";
     let text = String::from_utf8_lossy(stderr);
-    text.lines()
-        .rev()
-        .filter_map(|l| {
-            let msg = l
-                .strip_prefix("adb: ")
-                .or_else(|| l.strip_prefix("error: "))?;
-            match classify_fail(msg.as_bytes()) {
-                Kind::Server => None,
-                k => Some((k, msg.to_owned())),
-            }
-        })
-        .next()
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    let last = *lines.last()?;
+    if last == UNAUTH_TRAILER {
+        // `error: device unauthorized.` + 3 hint lines (transport.cpp:1059-1066)
+        let head = lines.len().checked_sub(4).and_then(|i| lines.get(i))?;
+        let msg = head
+            .strip_prefix("adb: ")
+            .or_else(|| head.strip_prefix("error: "))?;
+        return (classify_fail(msg.as_bytes()) == Kind::Unauthorized)
+            .then(|| (Kind::Unauthorized, msg.to_owned()));
+    }
+    let msg = last
+        .strip_prefix("adb: ")
+        .or_else(|| last.strip_prefix("error: "))?;
+    match classify_fail(msg.as_bytes()) {
+        Kind::Server => None,
+        k => Some((k, msg.to_owned())),
+    }
 }
 
 #[cfg(test)]
@@ -193,7 +217,7 @@ mod tests {
             (Kind::Server, "server", 14),
             (Kind::Protocol, "protocol", 14),
             (Kind::StockAdb, "stock_adb", 14),
-            (Kind::OutputLimit, "output_limit", 2),
+            (Kind::OutputLimit, "output_limit", 14),
             (Kind::Interrupted, "interrupted", 130),
         ];
         for (k, name, code) in table {

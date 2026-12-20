@@ -631,11 +631,18 @@ fn unbounded_commands_are_refused_with_usage_and_stock_never_runs() {
         &["shell", "-e", "x"],
         &["shell", "-Tn", "-e", "none"],
         &["shell", "--"],
+        // an empty command is an interactive login shell too (commandline.cpp:796-800,
+        // shell_service.cpp:387-389)
+        &["shell", ""],
+        &["shell", "-T", ""],
+        &["exec-out", ""],
         &["logcat"],
         &["logcat", "-v", "time"],
         &["logcat", "-m", "5"],
         &["logcat", "--max-count=5"],
-        &["logcat", "-e", "-d"], // -e takes a value: "-d" is the regex
+        &["logcat", "-e", "-d"],      // -e takes a value: "-d" is the regex
+        &["logcat", "--regex", "-d"], // so does the long form (logcat.cpp:655-683)
+        &["logcat", "--format", "-c"],
         &["logcat", "*:S"],
         &["lolcat"],
         &["longcat"],
@@ -685,7 +692,14 @@ fn unbounded_commands_are_refused_with_usage_and_stock_never_runs() {
         &["logcat", "-g"],
         &["logcat", "-S"],
         &["logcat", "-L"],
+        &["logcat", "-G", "16M"],
+        &["logcat", "-p"],
+        &["logcat", "--prune"],
+        &["logcat", "-P", "1000 *:S"],
+        &["logcat", "--tail=5"],
+        &["logcat", "--tail", "5"],
         &["logcat", "-b", "main", "-d"],
+        &["shell", "-n", "echo", "x"],
         &["shell", "ls"],
         &["shell", "-T", "ls"],
         &["shell", "-e", "x", "ls"],
@@ -1022,12 +1036,12 @@ fn captured_output_beyond_the_cap_kills_stock_and_reports_output_limit() {
         b"",
         &t,
     );
-    assert_eq!(o.status.code(), Some(2));
+    assert_eq!(o.status.code(), Some(14));
     let v = envelope(&o);
     assert_eq!(v["error"]["kind"], "output_limit", "{v}");
     assert_eq!(
         (&v["truncated"], &v["status"], &v["via"]),
-        (&json!(true), &json!(2), &json!("stock-adb"))
+        (&json!(true), &json!(14), &json!("stock-adb"))
     );
     assert!(
         v.get("stdout").is_none() && v.get("stdout_b64").is_none(),
@@ -1063,7 +1077,7 @@ fn native_output_beyond_the_cap_is_output_limit_too() {
         b"",
         &t,
     );
-    assert_eq!(o.status.code(), Some(2));
+    assert_eq!(o.status.code(), Some(14));
     let v = envelope(&o);
     assert_eq!(
         (&v["error"]["kind"], &v["truncated"], &v["via"]),
@@ -1087,7 +1101,7 @@ fn native_output_beyond_the_cap_is_output_limit_too() {
         b"",
         &t,
     );
-    assert_eq!(o.status.code(), Some(2));
+    assert_eq!(o.status.code(), Some(14));
     assert_eq!(envelope(&o)["error"]["kind"], "output_limit");
 }
 
@@ -1150,4 +1164,154 @@ fn json_is_found_after_a_non_utf8_attached_value() {
     assert_eq!(v["via"], "stock-adb");
     // -H<ff> install x: three args, none of them --json
     assert_eq!(v["stdout"], "argc=3\n", "{v}");
+}
+
+// --- review round 2 ------------------------------------------------------------------------------
+
+#[cfg(unix)]
+fn slow_stock(dir: &Path, body: &str) {
+    let p = dir.join("adb");
+    std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn an_inherited_sig_ign_is_kept_like_stock_and_plain_mode() {
+    // `nohup adb2 --json ...`: SIGHUP is ignored on entry and must stay ignored
+    let t = tempdir("nohup");
+    slow_stock(&t, "echo started\n/bin/sleep 1\necho done");
+    let child = Command::new("/bin/sh")
+        .args([
+            "-c",
+            "trap '' HUP; exec \"$0\" --json install x",
+            env!("CARGO_BIN_EXE_adb2"),
+        ])
+        .env("PATH", format!("{}:/bin:/usr/bin", t.display()))
+        .env_remove("ADB2_JSON")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    // SAFETY: plain kill(2) on the pid of the child this test spawned.
+    unsafe { libc::kill(child.id() as i32, libc::SIGHUP) };
+    let o = child.wait_with_output().unwrap();
+    assert_eq!(o.status.code(), Some(0), "adb2 died of the ignored SIGHUP");
+    let v = envelope(&o);
+    assert_eq!(v["stdout"], "started\ndone\n");
+    assert!(v.get("error").is_none(), "{v}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_signal_after_stock_exited_is_still_reported_promptly() {
+    // stock leaves a background sleep holding the pipes: adb2 waits for EOF, a SIGTERM must not
+    // be lost, must not hit a reaped pid, and must end the wait within the grace period
+    let t = tempdir("late");
+    slow_stock(&t, "/bin/sleep 4 &\necho done\nexit 0");
+    let child = Command::new(env!("CARGO_BIN_EXE_adb2"))
+        .args(["--json", "install", "x"])
+        .env("PATH", format!("{}:/bin:/usr/bin", t.display()))
+        .env_remove("ADB2_JSON")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let sent = std::time::Instant::now();
+    // SAFETY: plain kill(2) on the pid of the child this test spawned.
+    unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
+    let o = child.wait_with_output().unwrap();
+    assert!(
+        sent.elapsed() < std::time::Duration::from_millis(1200),
+        "{:?}",
+        sent.elapsed()
+    );
+    assert_eq!(o.status.code(), Some(143));
+    let v = envelope(&o);
+    assert_eq!(
+        (&v["error"]["kind"], &v["stdout"]),
+        (&json!("interrupted"), &json!("done\n"))
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn stock_stderr_is_classified_by_its_final_line_and_never_for_device_commands() {
+    // final non-empty line only
+    let t = tempdir("last");
+    fake_stock_says(&t, "adb: device offline\nadb: something else happened", 1);
+    let v = envelope(&adb2(&["--json", "get-state"], &[], b"", &t));
+    assert!(v.get("error").is_none(), "{v}");
+    assert_eq!(v["status"], 20);
+    // the device's stderr is not adb's: shell / exec-out passthrough is never reclassified
+    for args in [&["shell", "-T", "ls"][..], &["exec-out", "ls", "-l"][..]] {
+        let t = tempdir("dev");
+        fake_stock_says(&t, "error: no devices/emulators found", 1);
+        let mut a = vec!["--json", "-P", "1"];
+        a.extend(args);
+        let o = adb2(&a, &[], b"", &t);
+        assert_eq!(o.status.code(), Some(20), "{args:?}");
+        assert!(envelope(&o).get("error").is_none(), "{args:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_cap_counts_the_encoded_size() {
+    // 400 control bytes are 2400 bytes as JSON escapes: over a cap of 1000 although only 400 raw
+    let t = tempdir("enc");
+    slow_stock(
+        &t,
+        "i=0\nwhile [ $i -lt 400 ]; do printf '\\001'; i=$((i+1)); done",
+    );
+    let o = adb2(
+        &["--json", "install", "x"],
+        &[("ADB2_MAX_OUTPUT_BYTES", "1000")],
+        b"",
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(14));
+    let v = envelope(&o);
+    assert_eq!(
+        (&v["error"]["kind"], &v["truncated"]),
+        (&json!("output_limit"), &json!(true))
+    );
+    // plain text of the same raw size fits
+    let t = tempdir("enc2");
+    slow_stock(
+        &t,
+        "i=0\nwhile [ $i -lt 400 ]; do printf 'a'; i=$((i+1)); done",
+    );
+    let o = adb2(
+        &["--json", "install", "x"],
+        &[("ADB2_MAX_OUTPUT_BYTES", "1000")],
+        b"",
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(0));
+}
+
+#[cfg(unix)]
+#[test]
+fn with_a_transport_id_the_envelope_has_no_serial_but_the_id() {
+    let t = tempdir("tid");
+    fake_stock(&t, 0);
+    let go = |args: &[&str], env: &[(&str, &str)]| {
+        let mut a = vec!["--json"];
+        a.extend(args);
+        envelope(&adb2(&a, env, b"", &t))
+    };
+    let v = go(
+        &["-t", "7", "install", "x"],
+        &[("ANDROID_SERIAL", "envser")],
+    );
+    assert!(v.get("serial").is_none(), "{v}");
+    assert_eq!(v["transport_id"], 7);
+    let v = go(&["-s", "foo", "-t7", "install", "x"], &[]);
+    assert!(v.get("serial").is_none(), "{v}");
+    assert_eq!(v["transport_id"], 7);
 }

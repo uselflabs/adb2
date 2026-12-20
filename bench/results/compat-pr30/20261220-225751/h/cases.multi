@@ -1,0 +1,21 @@
+m-no-serial "$A" shell true
+m-no-serial-exit "$A" shell 'exit 7'
+m-no-serial-stdin echo x | "$A" shell cat
+m-exec "$A" exec-out echo ok
+m-exec-stdin echo x | "$A" exec-out cat
+m-s-emu "$A" -s emulator-5568 shell echo ok
+m-s-emu-exec "$A" -s emulator-5568 exec-out echo ok
+m-e "$A" -e shell echo ok
+m-e-exec "$A" -e exec-out echo ok
+m-d "$A" -d shell echo ok
+m-env-serial ANDROID_SERIAL=emulator-5568 "$A" shell echo ok
+m-t-id "$A" -t $TID shell echo ok
+m-t-id1 "$A" -t 1 shell echo ok
+m-t-id3 "$A" -t 3 shell echo ok
+m-devices "$A" devices -l
+m-devices-plain "$A" devices
+m-get-state "$A" get-state
+m-get-serialno "$A" get-serialno
+m-json-env0 ADB2_JSON=0 "$A" shell echo ok
+m-json-s "$A" -s --json shell echo ok
+m-shell-json "$A" shell echo --json

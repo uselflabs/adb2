@@ -23,7 +23,9 @@ as bytes, so a non-UTF-8 value (`-H\xff`) does not hide a later `--json`.
 
 `ADB2_JSON` is ignored when adb2 runs under the name `adb` or `adb.exe` (it then stands in for stock
 under Gradle, Flutter or an IDE and must keep stock's text); an explicit `--json` always works there
-(ADR-0003, note of 2026-12-20).
+(ADR-0003, note of 2026-12-20). The rule keys on argv[0], so a shell shim named `adb` that execs adb2
+under another name is not covered: install adb2 as `adb` with a symlink or hardlink, or have the shim
+unset `ADB2_JSON`.
 
 ## Envelope (`schema` 1)
 
@@ -38,14 +40,14 @@ under Gradle, Flutter or an IDE and must keep stock's text); an explicit `--json
 | `op` | `shell`, `exec-out`, `devices` for native ops; for a passthrough run the command word (`install`, `get-state`, ...). |
 | `ok` | `true` exactly when `status` is 0: the operation completed and the command, if any, exited 0. |
 | `via` | `"native"` (adb2 served it) or `"stock-adb"` (passthrough, stock output captured). Absent on refusals (nothing ran). |
-| `serial` | The serial requested with `-s` / `-s<digits>` / `ANDROID_SERIAL` (not when `-d` or `-e` is given), on native and passthrough envelopes alike; absent when the device was chosen another way. |
+| `serial` | The serial requested with `-s` / `-s<digits>` / `ANDROID_SERIAL` (not when `-d`, `-e` or `-t` is given), on native and passthrough envelopes alike; absent when the device was chosen another way. |
+| `transport_id` | The id given with `-t`, or (`shell`) the one the server reported. With `-t` there is no `serial`: stock selects by transport id first (`adb_client.cpp:83-87`). |
 | `exit_code` | Exit status of the command that ran (device command, or stock). Present only when a command ran. |
 | `error` | `{"kind", "message"}`. Present when no command ran to completion, and when a failed passthrough run printed a device-selection error (then `exit_code` is stock's too). |
 | `truncated` | `true` when output was cut: a stream reset mid-output (`protocol`), or the cap (`output_limit`). |
 | `status` | adb2's own process exit code (table below). Always present, so a caller that lost the process status can still read it. |
 | `duration_ms` | Wall time of the operation. |
 | `stdout`, `stderr` | Command output. See the `_b64` rule. `exec-out` has `stdout` only (the service has no stderr and no exit code). |
-| `transport_id` | `shell` only: the server's transport id, when it reports one. |
 | `devices` | `devices` only: list of `{"serial","state","info"}`, parsed by `adb2_proto::smart::parse_devices` (from the right, so a state with spaces such as `no permissions (...); see [url]` is kept whole). `info` holds only what the line has: `usb` (device path), `product`, `model`, `device` (strings), `transport_id` (number). |
 | `raw`, `raw_b64` | `devices` only: the server's reply text, or its base64 under `raw_b64` when it is not valid UTF-8 (same rule as `stdout`). |
 
@@ -78,12 +80,12 @@ $ adb2 --json -s emulator-5574 logcat
 | `status` | `error.kind` | When |
 |---|---|---|
 | 0 | none | `ok`: the command exited 0 |
-| 2 | `usage`, `output_limit` | `usage`: a command `--json` refuses (below), nothing ran. `output_limit`: captured output went past the cap (below); `truncated: true`, output not kept. |
+| 2 | `usage` | A command `--json` refuses (below). Nothing ran. |
 | 10 | `no_device`, `device_not_found` | `no devices/emulators found`, `no emulators found`, `no devices found`; `device '<s>' not found`, `no device with transport id '<n>'` (`transport.cpp:979-988`). |
 | 11 | `multiple_devices` | `more than one device/emulator`, `... USB device`, `... emulator`, `... device with serial <s>` (`transport.cpp:1006-1032`). |
 | 12 | `unauthorized` | `device unauthorized.` plus the adb key hint (`transport.cpp:1059`). |
 | 13 | `offline` | `device offline`, `device still connecting`, `device still authorizing` (`transport.cpp:1049-1071`). |
-| 14 | `server`, `protocol`, `stock_adb` | Host-side error: the server answered `FAIL` with an unrecognised message, the stream broke after the service request, or stock adb cannot be found or run (`$ADB2_STOCK_ADB`, recursion guard). Added 2026-12-20 (ADR-0003 §3). A `shell` stream that ends without an exit packet, and an `exec-out` stream that ends in a read error (reset), are `protocol`, 14, with the partial output kept and `truncated: true` for exec-out. A real device `exit 255` is still 20. Plain mode keeps stock's 255 / 0. |
+| 14 | `server`, `protocol`, `stock_adb`, `output_limit` | Host-side error: the server answered `FAIL` with an unrecognised message, the stream broke after the service request, or stock adb cannot be found or run (`$ADB2_STOCK_ADB`, recursion guard). `output_limit`: captured output went past the cap (below), a host-side limit; `truncated: true`, output not kept. Added 2026-12-20 (ADR-0003 §3). A `shell` stream that ends without an exit packet, and an `exec-out` stream that ends in a read error (reset), are `protocol`, 14, with the partial output kept and `truncated: true` for exec-out. A real device `exit 255` is still 20. Plain mode keeps stock's 255 / 0. |
 | 20 | none (`ok` false, `exit_code` set) | The command ran and exited non-zero. `exit_code` is the device's (native) or stock's (passthrough) status. A stock process killed by a signal reports 128 + signal. |
 | 128+n | `interrupted` | adb2 got signal n (SIGINT 2, SIGTERM 15, SIGHUP 1) during a captured passthrough run; the signal was forwarded to stock, which is waited for. Partial output and stock's `exit_code` are in the envelope. |
 | 30 | `timeout` | Connecting to the server, or the server's reply to a setup request (`host:version`, `host:features`, `host:tport:`), took more than 5 s. |
@@ -104,13 +106,18 @@ Stock exit 0 gives `status` 0. Any other stock exit gives `status` 20 with stock
 failed and printed a device-selection error line (`adb: <msg>` or `error: <msg>` with one of the
 texts of the table above), the run gets the same `error.kind` and `status` as a native failure
 (no device 10, not found 10, multiple 11, unauthorized 12, offline 13), so one failure has one code
-whichever path served it. `exit_code` stays stock's own. Success is never reclassified.
-A SIGINT, SIGTERM or SIGHUP to adb2 is forwarded to stock (Unix; on Windows stock is in a job object
+whichever path served it. `exit_code` stays stock's own. Success is never reclassified. Only the final non-empty stderr line counts (stock's multi-line
+unauthorized hint is recognised as a block), and never for `shell`, `exec-out` or `exec-in`, whose
+stderr belongs to the device.
+A SIGINT, SIGTERM or SIGHUP to adb2 is forwarded to stock, unless that signal was ignored when adb2
+started (`nohup`): it then stays ignored, as for stock (Unix; on Windows stock is in a job object
 and sees the Ctrl-C itself), so a cancelled run leaves no orphan.
 
-**Output cap.** Captured output (stdout + stderr, and native `shell` / `exec-out` output) is capped at
-64 MiB (`ADB2_MAX_OUTPUT_BYTES` overrides). Past it adb2 stops, kills stock (or closes the stream),
-and answers `output_limit`, status 2, `truncated: true`, no output. Use plain mode with stdout
+**Output cap.** Captured output (stdout + stderr, and native `shell` / `exec-out` output) is capped by
+its encoded size in the envelope: each control byte counts 6 (a `\u00XX` escape), `"` and `\` count 2,
+any other byte 4/3 (base64 worst case). The default is 32 MiB (`ADB2_MAX_OUTPUT_BYTES` overrides, in
+those units). Past it adb2 stops, kills stock (or closes the stream), and answers `output_limit`,
+status 14 (2 stays "usage, nothing ran"), `truncated: true`, no output. Use plain mode with stdout
 redirected for large output.
 If stock autostarts a server, the run ends when stock does (verified: `--json devices` on a dead
 private port returned in 34 ms with the `* daemon started successfully` banner in `stderr`).
@@ -120,11 +127,14 @@ private port returned in 34 ms with the `* daemon started successfully` banner i
 Commands that do not end on their own, or wait for a person, cannot produce one envelope, so they are
 refused instead of hanging. Parsing follows stock's (`adb_shell` getopt `"+e:ntTx"`,
 `commandline.cpp:703-770`):
-- `shell` with no command after its own options (`shell`, `shell -T`, `shell -tt`, `shell -e x`, `shell --`);
-- `logcat`, `lolcat`, `longcat` unless a bounding option is present: `-d`, `-c`, `-g`, `-S`, `-L`, `-t <n>`,
-  `-h` (also in clusters `-dv time`, attached `-t5`, and long `--dump --clear --buffer-size --statistics
-  --last --tail --help`). `-m <n>` alone does not end on a quiet buffer and is refused; `-e <regex>`
-  takes a value, so `-e -d` is refused;
+- `shell` with no command after its own options (`shell`, `shell -T`, `shell -tt`, `shell -e x`, `shell --`), and any form whose command words
+  join to an empty string (`shell ''`, `shell -T ''`, `exec-out ''`): adbd starts a login shell for an
+  empty command (`shell_service.cpp:387-389`);
+- `logcat`, `lolcat`, `longcat` unless an option that only reads or sets something is present: `-d`, `-c`,
+  `-g`, `-G <size>`, `-S`, `-L`, `-t <n>`, `-p`, `-P <list>`, `-h` (also in clusters `-dv time`, attached
+  `-t5`, and long `--clear --buffer-size --statistics --last --tail --prune --help`, from the option table
+  of `logcat.cpp:655-683`). `-m <n>` alone does not end on a quiet buffer and is refused. Values are
+  consumed, so `-e -d` and `--regex -d` are refused (the regex is `-d`);
 - `track-devices`, `track-app`, `track-jdwp`, `jdwp`, `mdns track-services`;
 - `wait-for-*`;
 - `pair HOST` without a code (it prompts on stdin, `commandline.cpp:1789-1797`);
