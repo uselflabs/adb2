@@ -11,7 +11,8 @@ cd "$(dirname "$0")"
 : "${ACS_PORT:?}" "${ACS_SERIAL:?}"
 export ANDROID_ADB_SERVER_PORT=$ACS_PORT; unset ADB_SERVER_SOCKET ANDROID_ADB_SERVER_ADDRESS ANDROID_SERIAL
 D=/data/local/tmp/acs; H="out/hostcli $ACS_PORT $ACS_SERIAL"; want=$(adb -s "$ACS_SERIAL" shell getprop ro.build.id)
-ok() { if eval "$2"; then echo "PASS $1"; else echo "FAIL $1"; fi; }
+ok() { local m=$1; [ "${LABEL:-emulator}" = emulator ] || m=${m//$want/<value>}  # no phone values in output
+  if eval "$2"; then echo "PASS $m"; else echo "FAIL $m"; fi; }
 running() { $H exec "pgrep -f '[a]gentd start abs $1' >/dev/null && echo yes || echo no"; }
 # 1 TTL
 $H exec "$D/agentd start abs acs-ttl $D/secret 3" >/dev/null

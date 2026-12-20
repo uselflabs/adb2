@@ -14,7 +14,9 @@ Results: `bench/results/agent-cold-start/`.
 `AgentSession::open_with` (`crates/adb2-core/src/agent.rs`) does, per new process:
 
 1. `exec:if [ "$(id -u)" = 0 ]; then echo ROOT; else exec /data/local/tmp/adb2-agent-<h>; fi`
-   — adbd forks `sh` (`daemon/services.cpp:398` → `StartSubprocess(.., kRaw, kNone)` [C]), `sh` forks
+   — adbd forks `sh` (`daemon/services.cpp:398` → `StartSubprocess(.., kRaw, kNone)` [C]; note that adbd
+   turns raw + no-protocol into a **PTY in raw mode**, `daemon/shell_service.cpp:841-846` [C], so `exec:`
+   has a controlling terminal, which matters for daemonizing below), `sh` forks
    `id`, then execs the 392 KB agent, which hashes its own executable before it says HELLO.
 2. In parallel, a second `exec:` stream: `id -un; id -u; command -v ...; sha256sum <file>; stat ...` —
    five more process starts and a 392 KB hash on the device.
@@ -34,22 +36,30 @@ Two runs: A = `bench/results/agent-cold-start/emulator-20261221-012256`, B = `�
 (stock agrees within 0.7 %). `hostcli` is a ~35 KB C client: it is a lower bound for an `adb2` process,
 and `adb2 shell getprop` vs `exec_getprop` (7.8 vs 6.9 ms) shows Rust `adb2` is within ~1 ms of it.
 
-| mechanism (what a new process does) | A ms | B ms | stock / x |
-|---|---:|---:|---:|
-| `stock_shell_getprop`: `adb shell getprop X` | 18.92 | 19.05 | 1.00× |
-| `adb2_shell_getprop`: native shell v2 (today's default route) | 7.77 | 7.61 | 2.43–2.50× |
-| `adb2_agent_cold_today`: `adb2 agent getprop` (start + parallel file check) | 20.76 | 20.40 | 0.91–0.93× |
-| `exec_getprop`: one `exec:getprop X` stream | 6.88 | 6.61 | 2.75–2.88× |
-| `exec_tiny_binary`: `exec:` a 6 KB C getprop | 6.94 | 7.06 | 2.70–2.73× |
-| `exec_real_agent_nocheck`: `exec:` the real 392 KB agent, HELLO, 1 GETPROP, no checks | 8.53 | 8.32 | 2.22–2.29× |
-| **`resident_abstract`**: `localabstract:` to a resident agent, challenge auth, 1 GETPROP | **3.80** | **3.79** | **4.97–5.03×** |
-| `resident_abstract_noauth`: same, no auth (auth cost = the difference, ~0.5 ms) | 3.21 | 3.31 | 5.76–5.89× |
-| `resident_tcp`: `tcp:47311` to a resident agent, challenge auth (TCP_NODELAY) | 4.05 | 4.10 | 4.65–4.67× |
-| **`hostd_unix`**: unix socket to a host daemon holding one agent session | **2.43** | **2.43** | **7.78–7.85×** |
-| `miss_then_start`: abstract connect fails → `exec:agentd start` → reconnect + auth + GETPROP | 10.65 | 10.53 | 1.78–1.81× |
+| mechanism (what a new process does) | A ms | B ms | stock / x | native / x |
+|---|---:|---:|---:|---:|
+| `stock_shell_getprop`: `adb shell getprop X` | 18.92 | 19.05 | 1.00× | 0.41× |
+| `adb2_shell_getprop`: native shell v2 (today's default route) | 7.77 | 7.61 | 2.43–2.50× | 1.00× |
+| `adb2_agent_cold_today`: `adb2 agent getprop` (start + parallel file check) | 20.76 | 20.40 | 0.91–0.93× | 0.37× |
+| `exec_getprop`: one `exec:getprop X` stream | 6.88 | 6.61 | 2.75–2.88× | 1.13× |
+| `exec_tiny_binary`: `exec:` a 6 KB C getprop | 6.94 | 7.06 | 2.70–2.73× | 1.10× |
+| `exec_real_agent_nocheck`: `exec:` the real 392 KB agent, HELLO, 1 GETPROP, no checks | 8.53 | 8.32 | 2.22–2.29× | 0.91× |
+| **`resident_abstract`**: `localabstract:` to a resident agent, challenge auth, 1 GETPROP | **3.80** | **3.79** | **4.97–5.03×** | **2.0×** |
+| `resident_abstract_noauth`: same, no auth (auth cost = the difference, ~0.5 ms) | 3.21 | 3.31 | 5.76–5.89× | 2.4× |
+| `resident_tcp`: `tcp:47311` to a resident agent, challenge auth (TCP_NODELAY) | 4.05 | 4.10 | 4.65–4.67× | 1.9× |
+| **`hostd_unix`**: unix socket to a host daemon holding one agent session | **2.43** | **2.43** | **7.78–7.85×** | **3.2×** |
+| `miss_then_start`: abstract connect fails → `exec:agentd start` → reconnect + auth + GETPROP | 10.65 | 10.53 | 1.78–1.81× | **0.73×** (loses) |
 
-Host-only cache (approach 4), separate run `bench/results/agent-cold-start/tport-20261221-012427`:
-stock 20.46 ms, `tportcache_hit` **1.72 ms (11.9×)**, `tportcache_miss` 8.95 ms (2.3×).
+"native / x" = `adb2_shell_getprop` (adb2's current default route, ADR-0004's real comparator) / mechanism,
+from run A (B agrees within 3 %).
+
+Host-only cache (approach 4), two gated runs `bench/results/agent-cold-start/tport-20261221-013021` and
+`…/tport-20261221-013034`: stock 19.39 / 19.26 ms, `tportcache_hit` **1.78 / 1.61 ms (10.9–12.0×)**,
+`tportcache_miss` 7.89 / 7.89 ms (2.4–2.5×).
+
+Where today's cold path goes, `checkcost-20261221-013027` and `…-013037` (each command alone, new
+process): `exec true` 5.35 / 5.09 ms, the `id -u` guard around an exec 8.87 / 8.40 ms, the `verified()`
+check stream 18.81 / 16.76 ms, stock 21.14 / 18.89 ms.
 
 Indicative runs kept with a NOTE (not used for claims): `emulator-loaded-tcp-nagle-…005830` (load1 ≈ 13; same
 ordering; there `resident_tcp` was 50 ms because the probe wrote proof and answer as two small TCP writes
@@ -57,14 +67,19 @@ ordering; there `resident_tcp` was 50 ms because the probe wrote proof and answe
 
 What the numbers say:
 - The cold path today is not slow because the agent is slow: exec'ing the real agent with no checks is
-  8.5 ms. The ~12 ms on top is the parallel `id`/`sha256sum`/`stat` stream and the `id -u` fork.
+  8.5 ms. The check stream alone takes 16.8–18.8 ms and runs in parallel, so it is the critical path of
+  today's 20.4–20.8 ms; the `id -u` guard adds ~3.4 ms to the start stream [M, checkcost].
 - Any `exec:` costs ~6.5–7 ms on the emulator (adbd fork + `sh` + exec), whatever it runs. Only a
   path with no device fork beats `exec_getprop`; on USB that fork is the ~32–34 ms that dominates [M, brief].
 - A resident agent reached through `localabstract:` costs one adbd `connect()` (no fork) plus ~1.5 round
   trips: 3.8 ms, 5× stock and 1.8× the best fork-based path.
 - A host daemon removes the adb-server connect, the transport switch and the OPEN: 2.4 ms, 7.8× stock.
-- The first call after boot/TTL (miss → start → retry) is 10.6 ms, still 1.8× faster than stock on the
-  emulator, so the resident design never loses to stock on its worst path here (kill test; USB pending).
+- The first call after boot/TTL (miss → start → retry) is 10.6 ms: 1.8× faster than stock but **0.73× of
+  adb2's native route** (7.7 ms). It is also a lower bound: the probe starts a 14 KB stand-in; the real
+  agent adds ~1.6 ms (`exec_real_agent_nocheck` − `exec_tiny_binary`) plus a once-per-boot file check
+  (~17 ms, the check stream above, can run in parallel). Break-even vs native: the miss costs ~3–5 ms
+  more, every hit saves ~3.9 ms, so the resident agent wins from the **second** call within the TTL.
+  Hence the CLI rule in the recommendation: a one-shot uses the agent only if its socket is already up.
 
 ## Approaches
 
@@ -93,34 +108,43 @@ and the resident path removes the fork entirely; the round-trip cost per adb pac
 unknown that a phone run must pin down.
 
 **Risks.**
-- *Who can connect.* Measured on the emulator with an installed app: from `untrusted_app` (an Activity,
+- *Who can connect* (SELinux, defence in depth). Measured on the emulator with an installed app: from `untrusted_app` (an Activity,
   Java `LocalSocket`) and from `runas_app` (native, via `run-as`), `connect(@adb2-acs)` is **denied by
   SELinux** (`avc: denied { connectto } … tcontext=u:r:shell:s0 tclass=unix_stream_socket`), and
   `/proc/net/unix` is unreadable from `untrusted_app` (EACCES), so the name cannot be listed either [M,
-  `security-lifecycle-*/security.txt`]. In AOSP policy no rule grants `connectto` on `shell` to app
-  domains; `untrusted_app_all.te:104` only lets apps connect to `runas_app` [C]. The design must not
-  depend on that alone (OEM policy varies, permissive/userdebug builds exist): the HMAC handshake is the
-  real gate; SELinux is defence in depth.
+  `security-lifecycle-*/security.txt`]. In the files checked (`private/untrusted_app_all.te`,
+  `private/app_neverallows.te`, `private/domain.te`, `private/shell.te`, `public/shell.te`,
+  `private/adbd.te` at android-17.0.0_r2, and plain `allow` rules in the device's `plat_sepolicy.cil`)
+  no rule granting app domains `connectto` on `shell` was found; `untrusted_app_all.te:104` lets apps
+  connect to `runas_app` only [C]. OEM policy varies and permissive/userdebug builds exist, so the design
+  must hold without SELinux: that requires the per-frame MAC below, not only the handshake.
 - *Squatting.* Any app can **bind** an abstract name (measured: bind OK from both app domains). An app
   that binds `@adb2-<id>` while our agent is down makes our start fail with EADDRINUSE, and adbd *can*
   connect to the app's socket (`adbd appdomain:connectto`). Result: the client gets no valid proof →
-  denial of service, never a wrong answer or a leaked secret. Caveat: the probe handshake authenticates
+  denial of service, never a wrong answer; the secret is not exposed (only MACs cross the wire).
+  **But** the probe pipelines its first request with its hello, before the agent has proved itself, so
+  a squatter **reads that first request** (harmless for GETPROP, not for an EXEC argv). The product must
+  pipeline only non-sensitive ops before the proof arrives, and send EXEC/file ops after it (+~0.5 ms,
+  half a round trip on the emulator [E]). Second caveat: the probe handshake authenticates
   the two ends but does not protect the frames after it, so a squatter that could *also* reach the real
   agent could relay the handshake and then inject its own requests. On abstract sockets that needs both
   the squatted name and the real agent's name to be reachable by the app, which SELinux denies; on TCP
-  (approach 5) it is possible. The product version must derive a session key from the handshake and MAC
-  every frame (or carry an AEAD), which costs CPU, not round trips. Mitigations: an unpredictable name (`adb2-` + 64 random bits from the
+  (approach 5) it is possible. **Requirement for the product:** derive a session key
+  from the handshake and MAC every frame (or use an AEAD); that costs CPU, not round trips. Mitigations: an unpredictable name (`adb2-` + 64 random bits from the
   host's secret record) and, on a failed proof, fall back to stock/`exec:` (ADR-0004 rule 2) and report
   `fallback_reason: "agent socket squatted"`.
 - *Same threat model as today* (`docs/agent-protocol.md`): code already running as the shell uid can read
   the secret file and ptrace the agent; we do not defend against it. Root adbd: keep today's rule (never
   run the agent when adbd is uid 0).
 - *Daemonization.* adbd makes every subprocess a session leader (`daemon/shell_service.cpp:337`
-  `setsid()`) and on a client-side close sends SIGHUP to that pid only (`:581-588`) [C]. Measured:
-  background children survive the stream end and `adb kill-server` [M]. One race found: when the
-  starting process exits before its child has called `setsid()`, the daemon sometimes vanished when
-  started as a bare `exec:agentd start …`; making the parent `waitpid()` the intermediate child fixed it
-  (6/6 starts, then every bench round) — cause not pinned down, the fix is cheap and kept.
+  `setsid()`) and runs `exec:` on a raw-mode PTY (`:841-846`), relying on the PTY's SIGHUP when the master
+  closes (comment at `:835-839`) [C]. Measured: a daemon that has done its own `setsid()` survives the
+  stream end and `adb kill-server` [M]. Race found: with a bare `exec:agentd start …` the daemon sometimes
+  vanished when the starting process exited before its child had called `setsid()`. Likely cause [E]: the
+  exiting session leader's terminal hangup sends SIGHUP to the still-grouped child. Making the parent
+  `waitpid()` the intermediate child (which has left the session by then) fixed it: 6/6 manual starts,
+  then 8 rounds × 10 `miss_then_start` starts per run, all answered. Side finding: `docs/agent-protocol.md`
+  says `exec:` has no PTY; it has one, in raw mode (bytes are clean, as the agent's tests show).
 - *ADR-0003/0004.* Plain-mode output is unchanged (the agent returns the same bytes as `getprop`;
   verified per run). Any failure before the request is sent (no socket, bad proof, version mismatch)
   falls back silently to the native/stock route.
@@ -159,7 +183,7 @@ the host; a later process trusts the record while the agent's HELLO hash matches
 boot (or on any mismatch).
 
 **Gain.** Without residency: `exec_real_agent_nocheck` 8.5 ms vs today 20.8 ms (2.4× faster, 2.2× stock)
-[M] — but still slower than `exec_getprop` (6.9 ms), so for one-shot getprop alone it does not beat the
+[M] — but still 0.91× of the native route (7.7 ms), so for one-shot getprop alone it does not beat the
 native route; it is worth it for ops where the agent saves forks (many props, stat+read, hashing). With
 residency it is what keeps approach 1's miss path at ~10 ms.
 
@@ -172,14 +196,17 @@ check-then-exec (`agent-protocol.md` says the check never bound the process anyw
 
 ### 4. Do not ask the device: host cache of `ro.*` keyed by the adb transport id (avoid the work)
 
-**Mechanism.** `ro.*` properties cannot change until reboot (init's set-once rule). The adb server gives
+**Mechanism.** `ro.*` properties cannot change until reboot once set: init refuses a second set
+("ro.* properties are actually write-once", `system/core init/property_service.cpp:399-402` at
+android-17.0.0_r2) [C]. The adb server gives
 every transport a new id from a counter (`transport.cpp:292-295` `NextTransportId`) [C]; `host:tport:serial:`
 returns it (`adb-protocol.md`). Cache `(transport id, name, value)` on the host; a hit costs one host-only
 request. On a miss the same socket is already switched to the device, so the fallback costs no extra
 connect (`tportcache.c`).
 
-**Gain.** Hit 1.72 ms, 11.9× stock on the emulator [M]; the hit never touches the device, so on USB it
-should be the same ~2 ms [E] (~40×). Miss 8.95 ms (one `exec:getprop`), no worse than the native route.
+**Gain.** Hit 1.61–1.78 ms, 10.9–12.0× stock and ~4.5× native on the emulator [M]; the hit never touches
+the device, so on USB it should be the same ~2 ms [E] (~40×). Miss 7.89 ms (one `exec:getprop`), the same
+as the native route.
 
 **Risks.** A reconnect that keeps the transport object keeps the id (`transport.cpp:274`
 `register_transport(attempt.transport)` on reconnect) [C], and a reboot over TCP/wifi might be such a
@@ -206,11 +233,11 @@ Not recommended; keep as a fallback for hypothetical devices where adbd lacks `l
 ### 6. `localfilesystem:` socket in a 0700 dir (kernel/OS + SELinux)
 
 **Mechanism.** A filesystem socket gets uid + mode checks from the kernel, which would make the secret
-unnecessary. **Measured dead end** on API 37: `shell` may not create a `sock_file` in `/data/local/tmp`
+unnecessary. **Measured dead end** on API 37 (the two candidate directories found): `shell` may not create a `sock_file` in `/data/local/tmp`
 (`avc: denied { create } … shell_data_file tclass=sock_file`), and in `/data/local/tests`
 (`shell_test_data_file`, where `shell` may create sockets, `private/shell.te:350`) adbd is refused
-`{ write }` on the socket (`private/adbd.te:220-222` grants dir/file/lnk_file only) [M][C]. No other
-shell-writable directory exists on a user build.
+`{ write }` on the socket (`private/adbd.te:220-222` grants dir/file/lnk_file only) [M][C]. No other shell-writable directory on `/data` with a usable label was found
+(`file_contexts`: `/data/local/tmp` → `shell_data_file`, `/data/local/tests` → `shell_test_data_file`).
 **Gain.** None available. **Cost.** — (recorded so nobody retries it).
 
 ### 7. Make first deploy and start cheaper (protocol: sync vs `exec:head -c`)
@@ -231,7 +258,15 @@ first CLI call after boot gets the hostd number (2.4 ms) instead of the miss num
 **Risks.** Starting processes on devices nobody asked about: must be opt-in or limited to devices
 already used with adb2 (a host record exists). **Cost.** Small once approach 2 exists.
 
-### 9. Transport/hardware view (USB)
+### 9. Framework API instead of a binary: `abb_exec:` (Android framework angle)
+
+`abb_exec:` (API ≥ 30) runs a Binder `cmd` service inside the long-lived `abb` helper without forking
+`sh` (`adb-protocol.md`, services). It is fork-free and needs no deploy, but it reaches only binder
+services (`package`, `activity`, `settings`…), not properties or files, and its per-call cost is a
+service lookup + binder call in system_server. Useful for `pm`/`am`/`settings` helpers (stock `pm list
+packages` is the 0.85× miss in the brief), not for this question. Not probed.
+
+### 10. Transport/hardware view (USB)
 
 Everything above removes *device forks and round trips*; on USB each removed exchange is worth more.
 Stock `getprop` ≈ 82 ms on the S24 [M, brief] is dominated by fork + round trips, so the resident paths
@@ -254,27 +289,31 @@ trip of a small adb packet on USB 2.0 (needed for the estimates in 1, 2 and 4). 
 
 | rank | approach | expected gain (emulator / USB) | measured (emulator) | risk | cost |
 |---|---|---|---|---|---|
-| 1 | Resident agent on `localabstract:` + challenge HMAC + idle TTL + once-per-boot verification (1+3) | 5× / ~10–16× [E] stock | 3.80 ms = 5.0× stock; miss path 10.6 ms = 1.8× [M] | medium (squat → DoS → fallback) | medium |
-| 2 | `adb2d` host daemon holding sessions (+ warm-up, 2+8) | 7.8× / ~25–40× [E] | 2.43 ms = 7.8× [M] | medium (daemon lifecycle, Windows) | medium-high |
-| 3 | Host `ro.*` cache keyed by transport id (+ boot_id via adb2d) (4) | 12× / ~40× [E] for `ro.*` | hit 1.72 ms = 11.9× [M] | staleness rules | small |
-| 4 | Verification cache without residency (3) | 2.2× stock, but < native | 8.5 ms [M] | low | small |
+| 1 | Resident agent on `localabstract:` + challenge auth + per-frame MAC + idle TTL + once-per-boot verification (1+3) | 5× stock, 2× native / ~10–16× stock [E] | 3.80 ms = 5.0× stock, 2.0× native; miss 10.6 ms = 1.8× stock, 0.73× native [M] | medium (squat → DoS → fallback) | medium |
+| 2 | `adb2d` host daemon holding sessions (+ warm-up, 2+8) | 7.8× stock / ~25–40× [E] | 2.43 ms (C client) = 7.8× stock, 3.2× native [M] | medium (daemon lifecycle, Windows) | medium-high |
+| 3 | Host `ro.*` cache keyed by transport id (+ boot_id via adb2d) (4) | ~11× / ~40× [E] for `ro.*` | hit 1.61–1.78 ms = 10.9–12.0× [M] | staleness rules | small |
+| 4 | Verification cache without residency (3) | 2.2× stock, 0.91× native | 8.5 ms [M] | low | small |
 | 5 | Cheaper first deploy (7) | 493 → ~200 ms once [E] | — | low | small |
 | 6 | `tcp:` endpoint (5) | 4.7× | 4.05 ms [M] | apps can reach/squat it | trivial |
 | — | `localfilesystem:` (6) | — | blocked by SELinux [M] | — | — |
 
 **Build first: #1.** It is the only change that makes `agent.*` calls from a fresh CLI process beat both stock
-and the native route, needs no new host process, and every failure degrades to today's routes. **Kill test:**
-on a USB phone, same session, `resident_abstract` median ≤ 0.5× `adb2_shell_getprop` **and** `miss_then_start`
-≤ stock `adb shell getprop`; if the miss path loses to stock on USB, the CLI must only use the agent when a
-socket is already up (connect-only, never start from a one-shot), and starting moves to `serve`/`adb2d`.
-**Then #2** (with #3 inside it): kill test — `adb2d` hit ≤ 3 ms on the emulator and ≤ 0.1× stock on USB, and
-a killed daemon costs the next call no more than #1's miss path.
+and the native route (2× native when the socket is up), needs no new host process, and every failure degrades
+to today's routes. CLI rule (ADR-0004 rule 4): a one-shot **connects only**; if no socket is up it takes the
+native route and may start the daemon in the background for the next call (helpers that make ≥ 2 agent
+calls may start it inline: break-even is the second call). **Kill test** (same session, adb2 binary, emulator
+and USB phone): connect-hit median ≤ 0.6× `adb2 shell getprop` on both, and the background start adds
+≤ 1 ms to the call that triggers it; if the hit is not ≤ 0.6× native on USB, drop the CLI use and keep the
+agent for `serve`.
+**Then #2** (with #3 inside it): kill test — through the real `adb2` binary (PLAN's 2.0 ms spawn floor
+applies, the 2.43 ms here is a C client), a daemon hit ≤ 0.5× native on the emulator and ≤ 0.1× stock on USB,
+and a dead daemon costs the next call ≤ 1 ms before it falls back to #1 or native.
 
 ## Probes (all committed)
 
 `bench/probes/agent-cold-start/`: `agentd.c` (resident agent stand-in: abstract/tcp/fs listener, challenge
 auth, TTL, daemonize), `hostcli.c` (one-shot client for every mechanism), `hostd.c` (host daemon),
-`tportcache.c`, `oneshot.c`, `secprobe.c` + `apk/` (probe app for `untrusted_app` / `runas_app`),
+`tportcache.c`, `checkcost.sh`, `oneshot.c`, `secprobe.c` + `apk/` (probe app for `untrusted_app` / `runas_app`),
 `build.sh`, `setup-device.sh`, `run.sh`, `summarize.py`, `tport.sh`, `security.sh`, `lifecycle.sh`.
 Reproduce: `./build.sh && apk/build-apk.sh`, copy release `adb2` + `adb2-agent-aarch64-linux-android` into
 `out/`, `ACS_PORT=<port> ACS_SERIAL=<serial> ./setup-device.sh && ./run.sh`, then `./setup-device.sh down`.
@@ -284,4 +323,6 @@ Reproduce: `./build.sh && apk/build-apk.sh`, copy release `adb2` + `adb2-agent-a
 - USB phone run of `run.sh` (`LABEL=usb-phone`): turns every USB [E] above into [M]. Not run here (no phone
   assigned to this agent).
 - Does the transport id survive a USB/wifi device reboot? (decides whether approach 3 needs boot_id).
-- Root cause of the daemonize race (fixed by `waitpid`, cause unknown).
+- Root cause of the daemonize race: fixed by `waitpid`; the PTY-hangup explanation is likely, not proven.
+- Measured with a C stand-in for the agent and client; the product numbers need re-taking with the
+  Rust agent and the `adb2` binary.

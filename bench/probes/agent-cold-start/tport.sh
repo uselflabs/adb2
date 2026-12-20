@@ -8,8 +8,11 @@ cd "$(dirname "$0")"
 : "${ACS_PORT:?}" "${ACS_SERIAL:?}"
 export ANDROID_ADB_SERVER_PORT=$ACS_PORT; unset ADB_SERVER_SOCKET ANDROID_ADB_SERVER_ADDRESS ANDROID_SERIAL
 P=$ACS_PORT; SR=$ACS_SERIAL; RUNS=${RUNS:-30}; PROP=ro.build.id
+WAIT_MAX=${WAIT_MAX:-900}; load1() { sysctl -n vm.loadavg | awk '{print $2}'; }
+waited=0; while { awk "BEGIN{exit !($(load1) >= 5)}" || pgrep -x rustc >/dev/null; } && [ $waited -lt "$WAIT_MAX" ]; do sleep 15; waited=$((waited+15)); done
+gate=met; { awk "BEGIN{exit !($(load1) >= 5)}" || pgrep -x rustc >/dev/null; } && gate="NOT MET after ${WAIT_MAX}s (indicative only)"
 R=../../results/agent-cold-start/tport-$(date +%Y%m%d-%H%M%S); mkdir -p "$R"
-{ echo "date: $(date -u +%FT%TZ)"; echo "loadavg_start: $(sysctl -n vm.loadavg)"; echo "rustc_running: $(pgrep -x rustc | wc -l | tr -d ' ')"; } > "$R/env.txt"
+{ echo "date: $(date -u +%FT%TZ)"; echo "quiet gate (load1<5, no rustc): $gate (waited ${waited}s)"; echo "loadavg_start: $(sysctl -n vm.loadavg)"; echo "rustc_running: $(pgrep -x rustc | wc -l | tr -d ' ')"; } > "$R/env.txt"
 want=$(adb -s $SR shell getprop $PROP); rm -f out/tport.cache
 m=$(out/tportcache $P $SR out/tport.cache $PROP); h=$(out/tportcache $P $SR out/tport.cache $PROP)
 [ "$m" = "$want" ] && [ "$h" = "$want" ] || { echo "VERIFY FAIL miss=[$m] hit=[$h]" | tee "$R/verify.txt"; exit 1; }

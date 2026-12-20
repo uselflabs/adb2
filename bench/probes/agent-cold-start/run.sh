@@ -3,7 +3,7 @@
 # same session. Every command's stdout is first compared with stock `adb shell getprop`; a mismatch
 # aborts. Results: bench/results/agent-cold-start/<label>-<ts>/ (hyperfine JSON per round).
 #
-# Env: ACS_PORT (private adb server port), ACS_SERIAL (emulator serial), ROUNDS (default 8), RUNS (per
+# Env: ACS_PORT (private adb server port), ACS_SERIAL (device serial; use LABEL=usb-phone for a phone), ROUNDS (default 8), RUNS (per
 #      command per round, default 10), PROP (default ro.build.id), LABEL (default emulator),
 #      WAIT_MAX (seconds to wait for load1 < 5 and no rustc, default 900; then runs anyway and says so).
 # Needs: ./build.sh, out/adb2 + out/adb2-agent-aarch64-linux-android (release builds), and
@@ -36,11 +36,13 @@ KILL="$H $P $SR exec \"pkill -f '[a]gentd start abs adb2-acs-auto'; while pgrep 
 { echo "date: $(date -u +%FT%TZ)"; echo "host: $(uname -sm) $(sysctl -n machdep.cpu.brand_string 2>/dev/null)"
   echo "transport: $LABEL"; echo "quiet gate (load1<5, no rustc): $gate (waited ${waited}s)"
   echo "loadavg_start: $(sysctl -n vm.loadavg)"; echo "rustc_running: $(pgrep -x rustc | wc -l | tr -d ' ')"
-  echo "device: $(adb -s $SR shell 'echo $(getprop ro.product.model) sdk=$(getprop ro.build.version.sdk) $(getprop ro.build.type)')"
+  # a phone's model/serial/property values must not land in committed files: only emulators are described
+  if [ "$LABEL" = emulator ]; then echo "device: $(adb -s $SR shell 'echo $(getprop ro.product.model) sdk=$(getprop ro.build.version.sdk) $(getprop ro.build.type)')"
+  else echo "device: $LABEL (details withheld)"; fi
   echo "adb: $(adb version | sed -n 2p)"; echo "rounds=$ROUNDS runs=$RUNS prop=$PROP"; } > "$R/env.txt"
 want=$(adb -s "$SR" shell getprop "$PROP")
 verify() { local name=$1 got; got=$(eval "$2" 2>"$R/.err") || true
-  if [ "$got" != "$want" ]; then echo "VERIFY FAIL $name: [$got] $(cat "$R/.err")" | tee -a "$R/verify.txt"; exit 1; fi
+  if [ "$got" != "$want" ]; then echo "VERIFY FAIL $name: $( [ "$LABEL" = emulator ] && echo "[$got]") $(cat "$R/.err")" | tee -a "$R/verify.txt"; exit 1; fi
   echo "verify ok $name" >> "$R/verify.txt"; }
 for i in "${!NAMES[@]}"; do verify "${NAMES[$i]}" "${CMDS[$i]}"; done
 out/adb2 agent getprop -s $SR $PROP 2>&1 >/dev/null | grep -qx "via: agent" || { echo "VERIFY FAIL adb2_agent_cold_today did not route via agent" | tee -a "$R/verify.txt"; exit 1; }
