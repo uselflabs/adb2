@@ -1,2 +1,4 @@
-//! Sans-IO codecs. No sockets, no async, no allocation in hot paths where avoidable.
-//! See docs/research/adb-protocol.md for the wire formats.
+//! Sans-IO codecs for the adb wire protocols. No sockets, no async, no filesystem.
+
+pub mod shell;
+pub mod smart;

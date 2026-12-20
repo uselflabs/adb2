@@ -1,1 +1,7 @@
-//! Transports, connection pool, feature cache, high-level operations and helpers.
+//! adb2 core: the client side of the adb server protocol.
+//!
+//! The first API is blocking and std-only: a CLI call is one connection and a handful of reads, and
+//! a runtime would only add start-up cost to a path whose budget is ~8 ms (docs/PLAN.md §1).
+//! ADR-0001 still plans an async API for the daemon; it will sit beside this one.
+
+pub mod transport;

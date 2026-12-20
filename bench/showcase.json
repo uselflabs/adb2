@@ -1007,6 +1007,44 @@
   ],
   "runs": [
     {
+      "dir": "bench/results/adb2-native-shell/20261220-191033",
+      "label": "adb2-native-shell",
+      "role": "adb2",
+      "serial": "emulator-5572 (emulator TCP) port: 5144",
+      "transport": "emulator TCP",
+      "session": null,
+      "boot_id": null,
+      "date": "2026-12-20T12:10:33+00:00",
+      "caveats": [
+        "host loaded (loadavg 13.67)",
+        "verification not recorded"
+      ],
+      "notes": "",
+      "verify_log_sha256": null,
+      "na": {},
+      "via": {},
+      "workloads": []
+    },
+    {
+      "dir": "bench/results/adb2-native-shell/20261220-193351",
+      "label": "adb2-native-shell",
+      "role": "adb2",
+      "serial": "emulator-5572 (emulator TCP) port: 5144",
+      "transport": "emulator TCP",
+      "session": null,
+      "boot_id": null,
+      "date": "2026-12-20T12:33:51+00:00",
+      "caveats": [
+        "host loaded (loadavg 4.63)",
+        "verification not recorded"
+      ],
+      "notes": "",
+      "verify_log_sha256": null,
+      "na": {},
+      "via": {},
+      "workloads": []
+    },
+    {
       "dir": "bench/results/adb2-passthrough/20261220-175656",
       "label": "adb2-passthrough",
       "role": "adb2",
@@ -1133,6 +1171,14 @@
   ],
   "compat": [
     {
+      "dir": "bench/results/diff-adb2-native-b/20261220-193332-63359",
+      "label": "diff-adb2-native-b",
+      "PASS": 16,
+      "FAIL": 0,
+      "INVALID": 0,
+      "SKIP": 0
+    },
+    {
       "dir": "bench/results/diff-adb2-passthrough/20261220-182452-24896",
       "label": "diff-adb2-passthrough",
       "PASS": 10,
@@ -1144,6 +1190,14 @@
       "dir": "bench/results/diff-stock/20261220-182309-15561",
       "label": "diff-stock",
       "PASS": 10,
+      "FAIL": 0,
+      "INVALID": 0,
+      "SKIP": 0
+    },
+    {
+      "dir": "bench/results/diff-stock-t7b/20261220-193330-62931",
+      "label": "diff-stock-t7b",
+      "PASS": 16,
       "FAIL": 0,
       "INVALID": 0,
       "SKIP": 0

@@ -1,0 +1,14 @@
+verdict	case	rc_adb2	rc_stock	secs_a2/stock	via(adb2)	out_bytes	err_bytes
+SAME	m-no-serial	rc=1	rc=1	0/0	 1 stock-adb 	0/0	35/35
+SAME	m-no-serial-exit	rc=1	rc=1	0/0	 1 stock-adb 	0/0	35/35
+SAME	m-no-serial-stdin	rc=1	rc=1	0/0	 1 stock-adb 	0/0	35/35
+SAME	m-s-emu	rc=0	rc=0	0/0	 1 native 	3/3	0/0
+SAME	m-s-tcp	rc=0	rc=0	0/0	 1 native 	3/3	0/0
+SAME	m-s-tcp-attached	rc=0	rc=0	0/0	 1 stock-adb 	3/3	0/0
+SAME	m-e	rc=1	rc=1	0/0	 1 stock-adb 	0/0	28/28
+SAME	m-d	rc=1	rc=1	0/0	 1 stock-adb 	0/0	22/22
+SAME	m-env-serial	rc=0	rc=0	0/0	 1 native 	3/3	0/0
+SAME	m-t-id	rc=0	rc=0	0/0	 1 native 	3/3	0/0
+SAME	m-t-id2	rc=1	rc=1	0/0	 1 stock-adb 	0/0	37/37
+SAME	m-t-id3	rc=1	rc=1	0/0	 1 stock-adb 	0/0	37/37
+SAME	m-devices	rc=0	rc=0	0/0	 1 stock-adb 	248/248	0/0
