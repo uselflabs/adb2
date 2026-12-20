@@ -93,7 +93,9 @@ $ adb2 --json -s emulator-5574 logcat
 Plain mode keeps stock's exit codes, never these. The `message` of a server `FAIL` is the server's
 text verbatim (it may span lines, like the unauthorized hint).
 
-Code 30 covers the setup bound only. There is no `--timeout` yet: it needs the `Deadline` threading of the resident-agent spike (PR #24, not merged), so it is left to a follow-up issue.
+Code 30 covers the setup bound only (connect and setup replies, 5 s). There is no `--timeout` yet:
+`Deadline` now exists in `adb2-core` (PR #24), but bounding a native `exec-out` stream and a captured
+passthrough run needs separate plumbing, so a global `--timeout` is left to a follow-up issue.
 Once the service request is written, adb2 waits for the device command like stock does.
 
 ## Passthrough under `--json`

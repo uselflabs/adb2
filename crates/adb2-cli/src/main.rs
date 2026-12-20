@@ -5,6 +5,8 @@ mod opts;
 #[cfg(any(unix, windows))]
 mod passthrough;
 mod refuse;
+mod rpc;
+mod serve;
 mod via;
 
 use std::ffi::OsString;
@@ -12,6 +14,9 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    if let Some(code) = serve::try_run(&args) {
+        return code;
+    }
     let argv0 = std::env::args_os().next();
     let split = opts::split_json(&args, &|k| std::env::var_os(k), argv0.as_deref());
     if split.json {

@@ -1,0 +1,10 @@
+# Round 4 on emulator-5568 (server 5155), final guard command
+## planted files, new process each, timeout_ms 8000
+hang                             1626 ms  via=agent value_ok=True  error=None
+junk                              101 ms  via=agent value_ok=True  error=None
+forged_hello_then_silence         105 ms  via=agent value_ok=True  error=None
+## hang planted, ONE serve process, three requests with timeout_ms=1000 (a1d301c/8a0cf26 never replaced it)
+request 0 588 ms via= agent error= None
+request 1 1 ms via= agent error= None
+request 2 1 ms via= agent error= None
+## root adbd: not testable here (the emulator image refuses 'adb root': adbd cannot run as root in production builds); covered by the fake-device and process-level tests

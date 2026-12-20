@@ -1,0 +1,13 @@
+# F1: 10 concurrent cold-start clients x 5 rounds on emulator-5568 (server 5155), agent removed before each round
+## before the fix (agent hashed current_exe path, read fails after a concurrent mv): fallbacks to shell-v2
+OLD round 1: via agent=9 via shell-v2=1
+OLD round 2: via agent=8 via shell-v2=2
+OLD round 3: via agent=7 via shell-v2=3
+OLD round 4: via agent=9 via shell-v2=1
+OLD round 5: via agent=10 via shell-v2=0
+## after the fix (hash of /proc/self/exe)
+round 1: via agent=10 other-lines=0 rc:   10 0 
+round 2: via agent=10 other-lines=0 rc:   10 0 
+round 3: via agent=10 other-lines=0 rc:   10 0 
+round 4: via agent=10 other-lines=0 rc:   10 0 
+round 5: via agent=10 other-lines=0 rc:   10 0 

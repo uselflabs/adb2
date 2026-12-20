@@ -8,7 +8,7 @@
 //! whether a failure may be retried by stock adb is the renderer's decision
 //! ([`Error::command_may_have_started`]), not the op's.
 
-use crate::transport::{Error, Server};
+use crate::transport::{Error, Server, is_timeout};
 use adb2_proto::smart::Selector;
 use std::io::{Read, Write};
 
@@ -73,6 +73,8 @@ impl Op for Shell {
                 write_stopped: o.write_stopped,
                 transport_id,
             },
+            // a deadline ran out: a timeout, not a command result (`Error::is_timeout`)
+            Err(e) if is_timeout(&e) => return Err(Error::Io(e)),
             Err(_) => ShellResponse {
                 exit_code: 1,
                 exit_seen: false,
