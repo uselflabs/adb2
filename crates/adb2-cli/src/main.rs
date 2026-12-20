@@ -7,6 +7,7 @@ mod opts;
 mod passthrough;
 mod refuse;
 mod rpc;
+mod selfversion;
 mod serve;
 mod via;
 
@@ -17,6 +18,9 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
     let started = std::time::Instant::now();
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    if let Some(code) = selfversion::try_run(&args) {
+        return code;
+    }
     if let Some(code) = serve::try_run(&args) {
         return code;
     }
