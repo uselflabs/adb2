@@ -147,6 +147,7 @@ Each phase ends **green**: tests pass, `bench/run.sh` verification passes, and i
 ## 7. Risks / open questions
 
 - Emulator numbers ≠ USB phone numbers. Phase 1 sign-off includes a same-session stock vs adb2 run on a USB phone (the user has one available, 2026-12-20).
+- **Windows is a first-class host** (2026-12-20: LeziBook, the main real consumer, works on Windows). Passthrough cannot `exec` there (spawn + wait + forward exit code and Ctrl-C), process spawn is likely costlier [E], so the warm path matters more. Every phase's CI builds and tests on Windows; Windows numbers need a Windows machine with its own same-session stock baseline.
 - An `adb2-agent` running as the shell uid has limited permissions; some ops still need framework services (abb_exec, dex helper).
 - Compatibility surface: which stock `adb` subcommands must be drop-in identical (flags, output) vs adb2-only?
 - License: Apache-2.0. Name: `adb2`. Public at github.com/USelfLabs/adb2 (all confirmed by the user 2026-12-20; the repo is not created yet).
