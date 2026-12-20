@@ -170,7 +170,7 @@ fn every_route_honours_timeout_ms_against_a_server_that_never_answers() {
         assert_eq!(r["error"]["code"], -32001, "{m}: {r}");
         assert_eq!(r["error"]["data"]["exit_code"], 30, "{m}: {r}");
         assert!(
-            took >= Duration::from_millis(150) && took < Duration::from_millis(1200),
+            took >= Duration::from_millis(150) && took < Duration::from_millis(400),
             "{m} took {took:?}"
         );
     }
@@ -218,7 +218,7 @@ fn read_request(s: &mut TcpStream) -> Option<String> {
     String::from_utf8(b).ok()
 }
 
-fn dying_agent_device(tag: &str) -> Device {
+fn dying_agent_device(tag: &str, root: bool) -> Device {
     use adb2_proto::agent::{encode_hello, encode_magic};
     use sha2::{Digest, Sha256};
     let bin = b"pretend this is an ELF".to_vec();
@@ -254,12 +254,18 @@ fn dying_agent_device(tag: &str) -> Device {
                         let _ = s.write_all(b"OKAY");
                         let _ = s.write_all(b"arm64-v8a\n");
                         return;
-                    } else if req.starts_with("exec:sha256sum ") {
+                    } else if req.starts_with("exec:id -un; id -u;") {
                         let _ = s.write_all(b"OKAY");
-                        let _ = write!(s, "{hex}  {path}\n755 shell\nshell\n");
+                        let uid = if root { 0 } else { 2000 };
+                        let _ = write!(s, "shell\n{uid}\ntools\n{hex}  {path}\n755 shell\n");
                         return;
-                    } else if req == format!("exec:{path}") {
+                    } else if req.starts_with("exec:if [") && req.contains(&format!("exec {path};"))
+                    {
                         let _ = s.write_all(b"OKAY");
+                        if root {
+                            let _ = s.write_all(b"ROOT\n");
+                            return;
+                        }
                         let mut w = Vec::new();
                         encode_magic(&mut w);
                         encode_hello("aarch64-linux-android", sha, &mut w).unwrap();
@@ -267,6 +273,10 @@ fn dying_agent_device(tag: &str) -> Device {
                         // read the first request, then die without answering
                         let mut b = [0u8; 4096];
                         let _ = s.read(&mut b);
+                        return;
+                    } else if req.starts_with("shell,v2") {
+                        // stdout packet "Pixel\n", then the exit packet with code 0
+                        let _ = s.write_all(b"OKAY\x01\x06\0\0\0Pixel\n\x03\x01\0\0\0\0");
                         return;
                     } else if req.ends_with("features") {
                         let _ = s.write_all(b"OKAY000cshell_v2,cmd");
@@ -285,7 +295,7 @@ fn dying_agent_device(tag: &str) -> Device {
 
 #[test]
 fn an_agent_that_dies_mid_exec_is_an_error_and_the_command_is_never_rerun_through_shell() {
-    let d = dying_agent_device("midexec");
+    let d = dying_agent_device("midexec", false);
     let mut s = Serve::start_on(d.port, &[("ADB2_AGENT_DIR", d.dir.as_os_str())]);
     s.send(&rpc(
         1,
@@ -303,5 +313,38 @@ fn an_agent_that_dies_mid_exec_is_an_error_and_the_command_is_never_rerun_throug
         !log.iter().any(|q| q.starts_with("shell")),
         "a command that may have run must not be sent again: {log:?}"
     );
+    let _ = std::fs::remove_dir_all(&d.dir);
+}
+
+#[test]
+fn on_a_root_adbd_the_agent_is_not_used_and_shell_v2_answers_with_the_reason() {
+    let d = dying_agent_device("root", true);
+    let mut s = Serve::start_on(d.port, &[("ADB2_AGENT_DIR", d.dir.as_os_str())]);
+    for id in 1..=2 {
+        s.send(&rpc(
+            id,
+            "agent.getprop",
+            serde_json::json!({"name":"ro.build.id","timeout_ms":5000}),
+        ));
+        let r = s.line();
+        assert_eq!(
+            r["result"]["via"],
+            "shell-v2",
+            "{r} {:?}",
+            d.log.lock().unwrap()
+        );
+        assert_eq!(r["result"]["value"], "Pixel", "{r}");
+        assert!(
+            r["result"]["fallback_reason"]
+                .as_str()
+                .unwrap()
+                .contains("root"),
+            "{r}"
+        );
+    }
+    let log = d.log.lock().unwrap().clone();
+    // once the device is known to be root, the agent is never tried again
+    let starts = log.iter().filter(|q| q.starts_with("exec:if [")).count();
+    assert!(starts <= 1, "agent started {starts} times: {log:?}");
     let _ = std::fs::remove_dir_all(&d.dir);
 }

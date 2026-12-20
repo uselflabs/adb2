@@ -37,13 +37,22 @@ hash is the one it deployed (this closes the gap between "file checked" and "fil
 hash is of the running inode (`/proc/self/exe`), so it stays right when a later deploy replaces the file
 under the same name. If the agent cannot hash itself it sends magic and one ERR frame (id 0, a message)
 instead of HELLO and exits; a client reports that message, never a made-up hash. HELLO's hash is
-self-reported: any program can print a HELLO with the expected hash, so it is not proof of what runs.
-The client's fast path therefore starts the content-addressed file and, on a second connection at the
-same time, checks the file independently (`sha256sum`, mode 755, owner = the exec user). The session is
-used only after both agree; otherwise the client takes the push-and-verify path, which replaces the
-file. The wait for the first bytes is capped at 1.5 s so a silent file never spends a request's deadline.
-Threat model: a foreign file at that path may run for a moment as the shell uid (the uid adbd runs `exec:`
-as) before it is rejected; nothing is escalated, since any `adb shell` can do the same.
+self-reported: any program can print a HELLO with the expected hash. The client's fast path therefore
+starts the content-addressed file and, on a second connection at the same time, checks the file
+independently (`sha256sum`, mode 755, owner = the exec user); the session is used only after both agree,
+otherwise the client takes the push-and-verify path, which replaces the file. The wait for the first bytes
+is at most min(1.5 s, half of the time left), so a silent file never spends a request's deadline and the
+redeploy still has time.
+
+Threat model, stated plainly. The hash/mode/owner check and HELLO guard against stale, truncated, corrupt
+or accidental files and against other users writing in the directory. They do **not** bind the process
+that runs to the file that was hashed (the path can be swapped between the check and the start), so they
+do **not** defend against code that already runs as the shell user on the device; such code could also
+ptrace the agent, so no client-side check could help. When adbd runs as **root** (`id -u` is 0 or fails in the start command) the start command prints `ROOT` instead of running the file, and the
+file check also reports uid 0: the device is then marked agent-unsupported for the process lifetime and
+requests fall back to shell v2 with `fallback_reason` "agent not used: adbd runs as root", because a
+file the shell user can plant would otherwise run with root rights. A device without `sha256sum` or
+`stat` is unsupported the same way (the check could never pass).
 
 ## Requests (`kind`)
 

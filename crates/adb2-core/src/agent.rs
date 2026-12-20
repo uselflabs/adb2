@@ -27,6 +27,10 @@ pub enum AgentError {
     Remote(String),
     /// No agent binary for this device ABI.
     NoBinary(String),
+    /// This device must not use the agent: adbd runs as root (a file planted by the shell user
+    /// would be executed as root) or it lacks the tools the file check needs. Permanent for the
+    /// device: callers fall back to shell v2 and do not retry.
+    Unsupported(String),
 }
 
 impl std::fmt::Display for AgentError {
@@ -38,6 +42,7 @@ impl std::fmt::Display for AgentError {
             AgentError::Protocol(m) => write!(f, "agent protocol: {m}"),
             AgentError::Remote(m) => write!(f, "{m}"),
             AgentError::NoBinary(a) => write!(f, "no adb2-agent binary for ABI {a}"),
+            AgentError::Unsupported(m) => write!(f, "agent not used: {m}"),
         }
     }
 }
@@ -64,6 +69,9 @@ impl From<std::io::Error> for AgentError {
 impl From<FrameError> for AgentError {
     fn from(e: FrameError) -> Self {
         match e {
+            FrameError::BadMagic(got) if got.starts_with(b"ROOT") => {
+                AgentError::Unsupported("adbd runs as root".into())
+            }
             FrameError::BadMagic(got) => AgentError::Protocol(format!(
                 "not an adb2-agent: stream began with {:?}",
                 String::from_utf8_lossy(&got).trim()
@@ -105,8 +113,25 @@ pub fn remote_path(bin: &[u8]) -> String {
     format!("{REMOTE_DIR}/adb2-agent-{}", &hex(&sha256(bin))[..12])
 }
 
-/// Is `path` on the device exactly `bin`, mode 755, owned by the user adbd runs `exec:` as?
-/// (One round trip: `sha256sum`, `stat`, `id -un`.)
+/// The shell command that starts the agent: refuses to run anything when adbd is root (it prints
+/// `ROOT` instead, which the client reads as [`AgentError::Unsupported`]), because a file at this
+/// path is writable by the shell user and would then run with more rights than its writer has.
+/// `id -u` failing counts as root (fail closed). (`$UID` is not set in Android's sh, so the uid is
+/// asked for; that fork costs about 3 ms on an emulator.)
+pub fn agent_cmd(path: &str) -> String {
+    format!("if [ \"$(id -u 2>/dev/null || echo 0)\" = 0 ]; then echo ROOT; else exec {path}; fi")
+}
+
+/// Is `path` on the device exactly `bin`, mode 755, owned by the user adbd runs `exec:` as? One
+/// round trip: `id -un`, `id -u`, a tools probe, then `sha256sum` and `stat`.
+///
+/// This guards against stale, truncated, corrupt or accidental files and against other users
+/// writing in the directory. It does NOT bind the process that is later started to the file that
+/// was hashed (the path can be swapped in between), so it does not defend against code that
+/// already runs as the shell user on the device: that code could also ptrace the agent.
+///
+/// `Err(Unsupported)`: adbd is root (see [`agent_cmd`]) or `sha256sum`/`stat` are missing, so the
+/// check could never pass and pushing again would only repeat forever.
 fn verified(
     server: &Server,
     sel: &Selector,
@@ -117,17 +142,36 @@ fn verified(
     let out = exec_capture(
         server,
         sel,
-        &format!("sha256sum {path} 2>/dev/null; stat -c '%a %U' {path} 2>/dev/null; id -un"),
+        &format!(
+            "id -un; id -u; if command -v sha256sum >/dev/null 2>&1 && command -v stat >/dev/null 2>&1; \
+             then echo tools; sha256sum {path} 2>/dev/null; stat -c '%a %U' {path} 2>/dev/null; fi"
+        ),
         None,
         deadline,
     )?;
     let text = String::from_utf8_lossy(&out);
+    parse_check(&text, hash_hex)
+}
+
+/// `text`: user, uid, then (if the tools exist) `tools`, the `sha256sum` line, the `stat` line.
+fn parse_check(text: &str, hash_hex: &str) -> Result<bool, AgentError> {
     let lines: Vec<&str> = text.lines().collect();
-    // present: [hash line, "755 owner", user]; absent: [user]
-    let [h, st, user] = lines[..] else {
+    let [user, uid, rest @ ..] = lines.as_slice() else {
         return Ok(false);
     };
-    Ok(h.split_whitespace().next() == Some(hash_hex) && st == format!("755 {user}"))
+    if *uid == "0" {
+        return Err(AgentError::Unsupported("adbd runs as root".into()));
+    }
+    if rest.first() != Some(&"tools") {
+        return Err(AgentError::Unsupported(
+            "the device lacks sha256sum or stat".into(),
+        ));
+    }
+    // present: [tools, hash line, "755 owner"]; absent: [tools]
+    let [_, h, st] = rest else {
+        return Ok(false);
+    };
+    Ok(h.split_whitespace().next() == Some(hash_hex) && *st == format!("755 {user}"))
 }
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -248,9 +292,13 @@ impl AgentSession {
     /// hash is whatever the running binary says. Anything else at the path (absent, hangs, junk, an
     /// impostor, wrong content or mode) falls to the checked flow below, which replaces the file.
     ///
-    /// Threat model: a foreign file at that path may run for a moment as the shell uid (the uid
-    /// adbd runs `exec:` as) before it is rejected. Nothing is escalated: it could do the same
-    /// through any `adb shell`. `/data/local/tmp` is writable by the shell and root users only.
+    /// Threat model: the file check and HELLO guard against stale, truncated, corrupt or accidental
+    /// files and against other users writing in the directory. They do not bind the process that
+    /// runs to the file that was hashed (the path can be swapped between check and start), so they
+    /// do not defend against code already running as the shell uid, which could also ptrace the
+    /// agent; a foreign file may run briefly as the shell uid before it is rejected. When adbd runs
+    /// as root nothing is executed at all ([`agent_cmd`]) and the device is
+    /// [`AgentError::Unsupported`], because then a shell-planted file would gain root.
     pub fn open_with(
         server: &Server,
         sel: &Selector,
@@ -282,8 +330,13 @@ impl AgentSession {
                     Ok(Err(e)) => return Err(e),
                     Err(_) => {}
                 },
-                // not deployed, another ABI, hangs, junk, wrong content: take the checked path
-                Err(AgentError::Protocol(_) | AgentError::Io(_)) => {}
+                // not deployed, another ABI, hangs, junk, wrong content: take the checked path,
+                // unless the check already says this device must not use the agent at all
+                Err(AgentError::Protocol(_) | AgentError::Io(_)) => {
+                    if let Ok(Err(e @ AgentError::Unsupported(_))) = check.recv() {
+                        return Err(e);
+                    }
+                }
                 Err(e) => return Err(e),
             }
         }
@@ -319,13 +372,15 @@ impl AgentSession {
         deadline: Deadline,
         hello_budget: Option<Duration>,
     ) -> Result<Self, AgentError> {
-        let mut io =
-            server
-                .with_deadline(deadline)
-                .open_raw(sel, &format!("exec:{path}"), SETUP_IO)?;
+        let mut io = server.with_deadline(deadline).open_raw(
+            sel,
+            &format!("exec:{}", agent_cmd(path)),
+            SETUP_IO,
+        )?;
         let hello_by = match hello_budget {
+            // at most half of what is left, so a silent file still leaves time to deploy over it
             Some(b) => {
-                Deadline::after(b.min(deadline.remaining().map_err(|_| AgentError::Timeout)?))
+                Deadline::after(b.min(deadline.remaining().map_err(|_| AgentError::Timeout)? / 2))
             }
             None => deadline,
         };

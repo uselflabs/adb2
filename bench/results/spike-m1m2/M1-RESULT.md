@@ -66,8 +66,11 @@ binary says. Anything but "both agree" takes the checked deploy path, which repl
 cannot spend a request's deadline, and a device where the fast start failed is not retried with it until a checked deploy succeeds.
 Planted-file A/B on the emulator (`planted_files_ab_r3.txt`, request with `timeout_ms` 8000): a file that never writes: 8009 ms and a timeout before, 1597 ms
 and a correct answer now (1.5 s cap + deploy); a genuine HELLO followed by silence: 8004 ms timeout before, 107 ms and the real agent now; junk: ~95 ms both.
-Threat model: a foreign file at the agent's path may run for a moment as the shell uid (the uid adbd runs `exec:` as) before it is rejected; nothing is
-escalated, since any `adb shell` can do the same, and `/data/local/tmp` is writable by shell and root only.
+Threat model: the hash/mode/owner check and HELLO guard against stale, truncated, corrupt or accidental files and against other users writing
+in the directory. They do not bind the running process to the hashed file (the path can be swapped between check and start), so they do not defend against code
+already running as the shell uid, which could also ptrace the agent. When adbd runs as root the agent is not used at all (the start command refuses, the device is
+unsupported for the process lifetime, requests fall back to shell v2 with `fallback_reason`), since a planted file would gain root. A device without `sha256sum`/`stat`
+is unsupported the same way instead of being pushed to every 3 s.
 
 Cause of the separate-request floor: a round trip through the stock adb server, transport and adbd costs about 1 ms on both transports (same on
 emulator and USB, so it is not the link). It is not host CPU and not the agent: pipelined, 1000 lookups cost 3.5 ms, i.e. 3.5 microseconds each

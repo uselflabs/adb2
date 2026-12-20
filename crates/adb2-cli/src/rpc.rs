@@ -280,13 +280,20 @@ fn max_output(params: &Value) -> usize {
 }
 
 /// Try the agent; `None` means "fall back" (the agent could not serve it and nothing ran).
-fn agent_or_fallback<T>(r: Result<T, OpErr>) -> Result<Option<T>, RpcErr> {
+/// The reason the agent was not used is left in `why`, and ends up as `fallback_reason` in the reply.
+fn agent_or_fallback<T>(
+    r: Result<T, OpErr>,
+    why: &mut Option<String>,
+) -> Result<Option<T>, RpcErr> {
     match r {
         Ok(v) => Ok(Some(v)),
         // A timeout, a stale server or a possibly-started command is final: retrying elsewhere could run it twice
         // or double the caller's wait.
         Err(e) if e.may_have_run || e.timeout || e.stale => Err(dev_err(e)),
-        Err(_) => Ok(None),
+        Err(e) => {
+            *why = Some(e.msg);
+            Ok(None)
+        }
     }
 }
 
@@ -319,6 +326,22 @@ fn dispatch(
     ops: &mut dyn Ops,
     dl: Deadline,
 ) -> Result<Value, RpcErr> {
+    let mut why = None;
+    let mut v = dispatch_inner(method, params, ops, dl, &mut why)?;
+    if let (Some(why), Some(o)) = (why, v.as_object_mut()) {
+        // the agent was tried, could not serve it, and shell v2 did: say why
+        o.insert("fallback_reason".into(), Value::from(why));
+    }
+    Ok(v)
+}
+
+fn dispatch_inner(
+    method: &str,
+    params: &Value,
+    ops: &mut dyn Ops,
+    dl: Deadline,
+    why: &mut Option<String>,
+) -> Result<Value, RpcErr> {
     let serial = params.get("serial").and_then(Value::as_str);
     match method {
         "ping" => Ok(Value::from("pong")),
@@ -334,7 +357,8 @@ fn dispatch(
                     .collect::<Option<_>>()
                     .ok_or_else(|| rerr(ERR_INVALID_PARAMS, "names must be strings"))?;
                 names.iter().try_for_each(|n| valid_prop(n))?;
-                if let Some(v) = agent_or_fallback(ops.agent_getprop_many(serial, &names, dl))? {
+                if let Some(v) = agent_or_fallback(ops.agent_getprop_many(serial, &names, dl), why)?
+                {
                     return Ok(values_json(&v, "agent"));
                 }
                 let mut values = Vec::new();
@@ -345,7 +369,7 @@ fn dispatch(
             }
             let name = param_str(params, "name")?;
             valid_prop(name)?;
-            if let Some(v) = agent_or_fallback(ops.agent_getprop(serial, name, dl))? {
+            if let Some(v) = agent_or_fallback(ops.agent_getprop(serial, name, dl), why)? {
                 return Ok(value_json(&v, "agent"));
             }
             let value = getprop_via_shell(ops, serial, name, dl)?;
@@ -379,7 +403,7 @@ fn dispatch(
             argv.iter()
                 .try_for_each(|a| no_nul(a, "params.argv elements"))?;
             let cap = max_output(params);
-            if let Some(r) = agent_or_fallback(ops.agent_exec(serial, &argv, cap, dl))? {
+            if let Some(r) = agent_or_fallback(ops.agent_exec(serial, &argv, cap, dl), why)? {
                 return Ok(exec_json(r, "agent"));
             }
             // Same quoting as stock's `escape_arg` for every element: an argv element is data,
@@ -394,7 +418,8 @@ fn dispatch(
         "agent.stat" => {
             let path = param_str(params, "path")?;
             no_nul(path, "params.path")?;
-            if let Some((mode, size, mtime)) = agent_or_fallback(ops.agent_stat(serial, path, dl))?
+            if let Some((mode, size, mtime)) =
+                agent_or_fallback(ops.agent_stat(serial, path, dl), why)?
             {
                 return Ok(
                     serde_json::json!({"mode": mode, "size": size, "mtime": mtime, "via": "agent"}),
@@ -423,7 +448,7 @@ fn dispatch(
         "agent.read_file" => {
             let path = param_str(params, "path")?;
             no_nul(path, "params.path")?;
-            if let Some(v) = agent_or_fallback(ops.agent_read_file(serial, path, dl))? {
+            if let Some(v) = agent_or_fallback(ops.agent_read_file(serial, path, dl), why)? {
                 return Ok(read_json(&v, "agent"));
             }
             let r = ops

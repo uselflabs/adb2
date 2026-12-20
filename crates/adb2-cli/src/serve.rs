@@ -62,15 +62,67 @@ enum DevState {
     Down(String),
 }
 
+/// Per-device memory of how the agent has behaved, so one bad device or file neither burns every
+/// request's time nor is retried in a tight loop.
+#[derive(Default)]
+struct AgentBook {
+    /// Devices whose agent failed, and when: retried after [`AGENT_RETRY`].
+    broken: HashMap<String, Instant>,
+    /// Devices where the fast start failed: go straight to the checked deploy until one succeeds.
+    no_fast: std::collections::HashSet<String>,
+    /// Devices that must never use the agent in this process (adbd is root, or no sha256sum/stat),
+    /// with the reason; their requests go to shell v2.
+    unsupported: HashMap<String, String>,
+}
+
+impl AgentBook {
+    /// May the agent be tried for `key` now? `Ok(fast)`: whether to try the fast start first.
+    fn gate(&mut self, key: &str) -> Result<bool, String> {
+        if let Some(why) = self.unsupported.get(key) {
+            return Err(why.clone());
+        }
+        if let Some(at) = self.broken.get(key) {
+            if at.elapsed() < AGENT_RETRY {
+                return Err("agent unavailable for this device (recent failure)".into());
+            }
+            self.broken.remove(key);
+        }
+        Ok(!self.no_fast.contains(key))
+    }
+
+    fn opened(&mut self, key: &str) {
+        self.no_fast.remove(key);
+    }
+
+    fn open_failed(&mut self, key: &str, tried_fast: bool, e: &AgentError) {
+        if let AgentError::Unsupported(_) = e {
+            self.unsupported.insert(key.to_string(), e.to_string());
+            return;
+        }
+        // any failure of the fast start, a timeout waiting for a silent file included, sends the
+        // next request straight to the checked deploy
+        if tried_fast {
+            self.no_fast.insert(key.to_string());
+        }
+        // A timeout is not the agent's fault: the next request may reopen at once.
+        if !matches!(e, AgentError::Timeout) {
+            self.broken.insert(key.to_string(), Instant::now());
+        }
+    }
+
+    /// An open session broke (out of step, closed, timed out).
+    fn session_failed(&mut self, key: &str, e: &AgentError) {
+        if !matches!(e, AgentError::Timeout) {
+            self.broken.insert(key.to_string(), Instant::now());
+        }
+    }
+}
+
 struct Live {
     server: Server,
     default_serial: Option<String>,
     sessions: HashMap<String, AgentSession>,
-    /// Devices whose agent failed, and when: retried after [`AGENT_RETRY`].
-    broken: HashMap<String, Instant>,
-    /// Devices where the fast start failed and the checked deploy did too: skip the fast start
-    /// until a checked deploy succeeds for them.
-    no_fast: std::collections::HashSet<String>,
+    book: AgentBook,
     devices: Arc<Mutex<DevState>>,
 }
 
@@ -174,8 +226,7 @@ impl Live {
             server,
             default_serial: s.serial.clone(),
             sessions: HashMap::new(),
-            broken: HashMap::new(),
-            no_fast: Default::default(),
+            book: AgentBook::default(),
             devices,
         }
     }
@@ -197,31 +248,20 @@ impl Live {
         f: impl FnOnce(&mut AgentSession) -> Result<T, AgentError>,
     ) -> Result<T, OpErr> {
         let (key, sel) = self.selector(serial);
-        if let Some(at) = self.broken.get(&key) {
-            if at.elapsed() < AGENT_RETRY {
-                return Err(OpErr {
-                    msg: "agent unavailable for this device (recent failure)".into(),
-                    may_have_run: false,
-                    timeout: false,
-                    stale: false,
-                });
-            }
-            self.broken.remove(&key);
-        }
+        let fast = self.book.gate(&key).map_err(|msg| OpErr {
+            msg,
+            may_have_run: false,
+            timeout: false,
+            stale: false,
+        })?;
         if !self.sessions.contains_key(&key) {
-            let fast = !self.no_fast.contains(&key);
             match AgentSession::open_with(&self.server, &sel, &bin_for, dl, fast) {
                 Ok(s) => {
-                    self.no_fast.remove(&key);
+                    self.book.opened(&key);
                     self.sessions.insert(key.clone(), s);
                 }
                 Err(e) => {
-                    if fast && !matches!(e, AgentError::Timeout) {
-                        self.no_fast.insert(key.clone());
-                    }
-                    if !matches!(e, AgentError::Timeout) {
-                        self.broken.insert(key, Instant::now());
-                    }
+                    self.book.open_failed(&key, fast, &e);
                     return Err(op_err(&e, false));
                 }
             }
@@ -242,9 +282,7 @@ impl Live {
                 // Out of step (timeout, closed stream, bad frame): drop it. A timeout is not the
                 // agent's fault, so the next request may reopen at once; other failures back off.
                 self.sessions.remove(&key);
-                if !matches!(e, AgentError::Timeout) {
-                    self.broken.insert(key, Instant::now());
-                }
+                self.book.session_failed(&key, &e);
                 Err(op_err(&e, !idempotent))
             }
         }
@@ -452,6 +490,61 @@ pub fn try_run(args: &[OsString]) -> Option<ExitCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn timeout() -> AgentError {
+        AgentError::Timeout
+    }
+    fn proto() -> AgentError {
+        AgentError::Protocol("x".into())
+    }
+
+    #[test]
+    fn a_failed_fast_start_is_not_repeated_until_a_checked_deploy_succeeds() {
+        let mut b = AgentBook::default();
+        assert_eq!(b.gate("d"), Ok(true));
+        b.open_failed("d", true, &timeout());
+        assert_eq!(
+            b.gate("d"),
+            Ok(false),
+            "a timeout waiting for a silent file counts"
+        );
+        b.open_failed("d", false, &timeout());
+        assert_eq!(b.gate("d"), Ok(false));
+        b.opened("d");
+        assert_eq!(b.gate("d"), Ok(true), "a success re-enables the fast start");
+        // other devices are unaffected
+        b.open_failed("d", true, &timeout());
+        assert_eq!(b.gate("other"), Ok(true));
+    }
+
+    #[test]
+    fn a_non_timeout_failure_backs_off_a_timeout_does_not() {
+        let mut b = AgentBook::default();
+        b.open_failed("d", true, &timeout());
+        assert!(b.gate("d").is_ok(), "a timeout is retried at once");
+        b.open_failed("d", false, &proto());
+        assert!(b.gate("d").unwrap_err().contains("recent failure"));
+        b.session_failed("e", &timeout());
+        assert!(b.gate("e").is_ok());
+        b.session_failed("e", &proto());
+        assert!(b.gate("e").is_err());
+    }
+
+    #[test]
+    fn an_unsupported_device_stays_unsupported_for_the_process() {
+        let mut b = AgentBook::default();
+        b.open_failed(
+            "d",
+            true,
+            &AgentError::Unsupported("adbd runs as root".into()),
+        );
+        for _ in 0..3 {
+            assert!(b.gate("d").unwrap_err().contains("root"));
+        }
+        b.opened("d");
+        assert!(b.gate("d").is_err(), "not lifted by anything");
+        assert!(b.gate("other").is_ok());
+    }
 
     #[test]
     fn capped_keeps_exactly_the_cap_then_refuses_so_the_stream_is_closed() {

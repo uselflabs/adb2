@@ -36,6 +36,10 @@ struct Device {
     raw_start_once: Mutex<Option<Vec<u8>>>,
     /// what `getprop ro.product.cpu.abi` says (default arm64-v8a)
     abi: Mutex<Option<String>>,
+    /// adbd runs as root: `id -u` says 0
+    uid0: Mutex<bool>,
+    /// the device lacks sha256sum / stat
+    no_tools: Mutex<bool>,
 }
 
 fn sha(b: &[u8]) -> [u8; 32] {
@@ -100,19 +104,30 @@ fn serve_service(dev: &Arc<Device>, svc: &str, mut s: TcpStream) {
             .clone()
             .unwrap_or("arm64-v8a".into());
         writeln!(s, "{abi}").unwrap();
-    } else if let Some(path) = cmd.strip_prefix("sha256sum ") {
-        let path = path.split_whitespace().next().unwrap();
-        let fs = dev.fs.lock().unwrap();
-        if let Some(f) = fs.get(path) {
-            let _ = write!(
-                s,
-                "{}  {path}\n{:o} {}\n",
-                hexs(&sha(&f.data)),
-                f.mode,
-                f.owner
-            );
+    } else if cmd.starts_with("id -un; id -u;") {
+        // the file check: user, uid, tools probe, then sha256sum and stat lines
+        let path = cmd
+            .rsplit("sha256sum ")
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap();
+        let uid = if *dev.uid0.lock().unwrap() { 0 } else { 2000 };
+        write!(s, "shell\n{uid}\n").unwrap();
+        if !*dev.no_tools.lock().unwrap() {
+            s.write_all(b"tools\n").unwrap();
+            let fs = dev.fs.lock().unwrap();
+            if let Some(f) = fs.get(path) {
+                let _ = write!(
+                    s,
+                    "{}  {path}\n{:o} {}\n",
+                    hexs(&sha(&f.data)),
+                    f.mode,
+                    f.owner
+                );
+            }
         }
-        s.write_all(b"shell\n").unwrap();
     } else if cmd.starts_with("find ") {
         // stale-part sweep: the fake keeps no timestamps, so it only records the request
     } else if cmd.starts_with("head -c ") {
@@ -147,7 +162,21 @@ fn serve_service(dev: &Arc<Device>, svc: &str, mut s: TcpStream) {
                 owner: "shell",
             },
         );
-    } else if cmd.starts_with("/data/local/tmp/adb2-agent-") {
+    } else if cmd.starts_with("if [ \"$(id -u") {
+        // the guarded start: `... else exec <path>; fi`
+        if *dev.uid0.lock().unwrap() {
+            s.write_all(b"ROOT\n").unwrap();
+            return;
+        }
+        let agent_path = cmd
+            .split("exec ")
+            .nth(1)
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .trim()
+            .to_string();
         if let Some(raw) = dev.raw_start_once.lock().unwrap().take() {
             s.write_all(&raw).unwrap();
             return;
@@ -168,7 +197,7 @@ fn serve_service(dev: &Arc<Device>, svc: &str, mut s: TcpStream) {
             .fs
             .lock()
             .unwrap()
-            .get(cmd)
+            .get(&agent_path)
             .map(|f| f.data.clone())
             .unwrap_or_default();
         if *dev.silent_agent.lock().unwrap() {
@@ -323,11 +352,11 @@ fn a_warm_open_starts_the_file_and_checks_it_in_parallel_without_deploying() {
     assert_eq!(log.len(), 2, "{log:?}");
     assert!(
         log.iter()
-            .any(|c| c.starts_with("exec:/data/local/tmp/adb2-agent-")),
+            .any(|c| c.contains("exec /data/local/tmp/adb2-agent-")),
         "{log:?}"
     );
     assert!(
-        log.iter().any(|c| c.starts_with("exec:sha256sum ")),
+        log.iter().any(|c| c.starts_with("exec:id -un; id -u;")),
         "{log:?}"
     );
 }
@@ -553,7 +582,7 @@ fn a_planted_file_that_prints_junk_is_replaced() {
 }
 
 #[test]
-fn an_impostor_with_the_right_hello_hash_but_other_content_is_never_served() {
+fn a_static_impostor_with_the_right_hello_hash_is_replaced_by_the_checked_deploy() {
     let f = start();
     plant(&f, b"FORGE", 0o755, "shell");
     expect_real_agent(&f, Duration::from_secs(2));
@@ -576,4 +605,62 @@ fn without_the_fast_path_the_checked_flow_still_works() {
     assert!(s.pushed);
     let log = f.dev.log.lock().unwrap().clone();
     assert_eq!(log[0], "exec:getprop ro.product.cpu.abi", "{log:?}");
+}
+
+// ---- short deadlines, root adbd, missing tools ----
+
+#[test]
+fn a_silent_file_is_replaced_even_with_a_one_second_deadline() {
+    let f = start();
+    plant(&f, b"HANG", 0o755, "shell");
+    let srv = Server::new(f.addr);
+    for _ in 0..3 {
+        let _ = AgentSession::open(
+            &srv,
+            &sel(),
+            &bin_for,
+            Deadline::after(Duration::from_secs(1)),
+        );
+    }
+    let still_planted = f.dev.fs.lock().unwrap()[&remote_path(BIN)].data != BIN;
+    assert!(
+        !still_planted,
+        "3 opens with a 1 s deadline never replaced the planted file"
+    );
+}
+
+#[test]
+fn on_a_root_adbd_nothing_is_started_or_pushed_and_the_device_is_unsupported() {
+    for try_fast in [true, false] {
+        let f = start();
+        *f.dev.uid0.lock().unwrap() = true;
+        plant(&f, b"FORGE", 0o755, "shell");
+        let e = AgentSession::open_with(&Server::new(f.addr), &sel(), &bin_for, dl(), try_fast)
+            .err()
+            .expect("root must refuse");
+        assert!(matches!(e, AgentError::Unsupported(_)), "{e}");
+        assert!(e.to_string().contains("root"), "{e}");
+        assert_eq!(
+            f.dev.fs.lock().unwrap()[&remote_path(BIN)].data,
+            b"FORGE",
+            "nothing pushed"
+        );
+        let log = f.dev.log.lock().unwrap().clone();
+        assert!(!log.iter().any(|c| c.contains("head -c")), "{log:?}");
+    }
+}
+
+#[test]
+fn a_device_without_sha256sum_or_stat_is_unsupported_not_pushed_to_forever() {
+    let f = start();
+    *f.dev.no_tools.lock().unwrap() = true;
+    let e = AgentSession::open(&Server::new(f.addr), &sel(), &bin_for, dl())
+        .err()
+        .expect("no tools");
+    assert!(matches!(e, AgentError::Unsupported(_)), "{e}");
+    let log = f.dev.log.lock().unwrap().clone();
+    assert!(
+        !log.iter().any(|c| c.contains("head -c")),
+        "no push without a way to verify: {log:?}"
+    );
 }
