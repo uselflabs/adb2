@@ -21,6 +21,8 @@ first `adb` on PATH that is not adb2 itself; `ADB2_PASSTHROUGH_DEPTH` stops at 5
 
 Known differences from running stock adb directly on Windows:
 
+- Killing adb2 ends stock only if stock is an `.exe` (the real one is). A `.cmd`/`.bat` wrapper
+  leaves only `cmd.exe` in the job; the `adb.exe` it starts breaks away and is not killed.
 - adb2 searches PATH only, never the cwd first (unlike `cmd` and `where`).
 - Arguments are re-quoted by Rust's `std::process::Command` (CommandLineToArgvW rules). The child
   sees the same argv strings, but its command line is equivalent rather than byte-identical to what
@@ -43,9 +45,11 @@ only a client of it, via `ADB_SERVER_SOCKET`.
 3. Run `adb2` as usual. Today every command is passthrough, so stock adb inherits the environment
    and honours `ADB_SERVER_SOCKET` itself. Honouring it natively in adb2 is ticket #7.
 
-**Use the same platform-tools version on both sides.** A client whose version differs from the
-server's kills the server and tries to restart it (adb_client.cpp, `adb_query`/`__adb_connect`
-version check). A WSL2 client cannot restart a Windows server remotely, so the server goes down and
+**Use the same platform-tools version on both sides.** The client runs
+`__adb_check_server_version` (client/adb_client.cpp:251-337): it compares its `ADB_SERVER_VERSION`
+(adb.h:72, 41) with the server's. On a mismatch it kills the server (lines 330-333) and tries to
+restart it, but a remote server (`ADB_SERVER_SOCKET` to another host) cannot be restarted from the
+client (lines 255-258). So a WSL2 client with a different version takes the Windows server down and
 every later call fails until someone restarts it on Windows.
 
 Emulators started by Windows-side `emulator.exe` register with the Windows server, so `adb2 devices`
