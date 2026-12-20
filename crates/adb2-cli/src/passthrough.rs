@@ -3,14 +3,15 @@
 //! Unix only; the Windows path is #16.
 //!
 //! Stock lookup:
-//! - `$ADB2_STOCK_ADB`: a value containing a `/` is a path (relative to the cwd); a bare name is
-//!   searched along PATH like the default lookup. It must not be adb2 itself.
+//! - `$ADB2_STOCK_ADB` (empty = unset): a value containing a `/` is a path (relative to the cwd);
+//!   a bare name takes the first executable match along PATH. Being an explicit setting, there is
+//!   no silent skip: if the match is adb2 itself, adb2 refuses with one stderr line.
 //! - otherwise the first `adb` on PATH that we can execute and that is not adb2 itself (same
 //!   device and inode, so symlinks and hardlinks are skipped; a plain copy is a different file
 //!   and is therefore a valid hop). An empty PATH entry means the cwd (POSIX).
 //!
 //! The exec target is always an absolute path. `ADB2_PASSTHROUGH_DEPTH` counts hops (missing or
-//! garbage = 0) so a wrapper that re-runs adb2 stops at depth 3 instead of looping; stock adb
+//! garbage = 0) so a wrapper that re-runs adb2 stops at depth 5 instead of looping; stock adb
 //! ignores the variable.
 
 use std::ffi::{CString, OsStr, OsString};
@@ -22,7 +23,7 @@ use std::process::{Command, ExitCode};
 
 const STOCK_ENV: &str = "ADB2_STOCK_ADB";
 const DEPTH_ENV: &str = "ADB2_PASSTHROUGH_DEPTH";
-const MAX_DEPTH: u32 = 3;
+const MAX_DEPTH: u32 = 5;
 
 fn fail(msg: String) -> ExitCode {
     eprintln!("adb2: {msg}");
@@ -34,6 +35,7 @@ fn can_execute(p: &Path) -> bool {
     let Ok(c) = CString::new(p.as_os_str().as_bytes()) else {
         return false;
     };
+    // SAFETY: `c` is a valid NUL-terminated C string that outlives the call; `access` only reads it.
     p.metadata().is_ok_and(|m| m.is_file()) && unsafe { libc::access(c.as_ptr(), libc::X_OK) } == 0
 }
 
@@ -68,10 +70,10 @@ pub fn exec_stock(args: &[OsString]) -> ExitCode {
         let hint = if std::env::var_os(STOCK_ENV).is_some() {
             format!("check that ${STOCK_ENV} is not a wrapper that runs adb2")
         } else {
-            format!("a wrapper on PATH runs adb2; set ${STOCK_ENV} to the stock adb")
+            format!("set ${STOCK_ENV} to the stock adb")
         };
         return fail(format!(
-            "passthrough loop detected ({DEPTH_ENV}={depth}); {hint}"
+            "adb2 re-ran itself {depth} times (a wrapper or a copy of adb2 named adb on PATH?); {hint}"
         ));
     }
     let Some(me) = std::env::current_exe()

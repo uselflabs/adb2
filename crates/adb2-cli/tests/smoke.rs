@@ -1,3 +1,5 @@
+#![cfg(unix)]
+
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -188,17 +190,25 @@ fn empty_path_entry_means_cwd_and_does_not_loop() {
 }
 
 #[test]
-fn depth_backstop_refuses_only_at_three() {
+fn depth_backstop_refuses_only_at_five() {
     let d = tempdir("depth");
     fake_adb(&d, "fake");
     let o = run(
         &["shell", "true"],
         d.to_str().unwrap(),
-        &[("ADB2_PASSTHROUGH_DEPTH", "3")],
+        &[("ADB2_PASSTHROUGH_DEPTH", "5")],
     );
     assert_eq!(o.status.code(), Some(1));
     assert!(o.stdout.is_empty());
     assert_eq!(String::from_utf8_lossy(&o.stderr).lines().count(), 1);
+    assert!(String::from_utf8_lossy(&o.stderr).contains("re-ran itself 5 times"));
+    // Depth 4 is still allowed (kills MAX_DEPTH=4).
+    let o = run(
+        &["shell", "true"],
+        d.to_str().unwrap(),
+        &[("ADB2_PASSTHROUGH_DEPTH", "4")],
+    );
+    assert!(out(&o).ends_with("depth:5\n"), "{}", out(&o));
     // A leaked depth of 1 (e.g. inherited from a stock server adb2 started) is plain passthrough.
     let o = run(
         &["version"],
@@ -257,7 +267,7 @@ fn genuine_wrapper_loop_stops() {
     std::fs::set_permissions(&w, std::fs::Permissions::from_mode(0o755)).unwrap();
     let o = run(&["shell", "true"], d.to_str().unwrap(), &[]);
     assert_eq!(o.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&o.stderr).contains("loop"));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("re-ran itself"));
 }
 
 #[test]
@@ -284,7 +294,11 @@ fn bad_stock_env_value_is_named_in_the_message() {
         &[("ADB2_STOCK_ADB", "/nonexistent/adb-x")],
     );
     assert_eq!(o.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&o.stderr).contains("/nonexistent/adb-x"));
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        err.contains("/nonexistent/adb-x is not an executable file"),
+        "{err}"
+    );
 }
 
 #[test]
@@ -304,4 +318,61 @@ fn non_utf8_first_arg_passes_through() {
     );
     assert!(o.status.success());
     assert_eq!(std::fs::read(&out_file).unwrap(), vec![0xff, b'x']);
+}
+
+#[test]
+fn leaked_depth_two_plus_copy_hop_reaches_stock() {
+    let copy_dir = tempdir("leak-copy");
+    std::fs::copy(adb2_bin(), copy_dir.join("adb")).unwrap();
+    let fake_dir = tempdir("leak-fake");
+    fake_adb(&fake_dir, "real");
+    let path = format!("{}:{}", copy_dir.display(), fake_dir.display());
+    let o = run(
+        &["shell", "true"],
+        &path,
+        &[("ADB2_PASSTHROUGH_DEPTH", "2")],
+    );
+    assert!(
+        out(&o).starts_with("real\n"),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(out(&o).ends_with("depth:4\n"), "{}", out(&o));
+    let o = run(
+        &["version"],
+        fake_dir.to_str().unwrap(),
+        &[("ADB2_PASSTHROUGH_DEPTH", "2")],
+    );
+    assert!(out(&o).ends_with("depth:3\n"), "{}", out(&o));
+}
+
+#[test]
+fn directory_named_adb_on_path_is_skipped() {
+    let d1 = tempdir("dir-a");
+    std::fs::create_dir(d1.join("adb")).unwrap();
+    let d2 = tempdir("dir-b");
+    fake_adb(&d2, "real");
+    let path = format!("{}:{}", d1.display(), d2.display());
+    let o = run(&["shell", "true"], &path, &[]);
+    assert!(
+        out(&o).starts_with("real\n"),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+}
+
+#[test]
+fn empty_stock_env_falls_back_to_path() {
+    let d = tempdir("emptyenv");
+    fake_adb(&d, "real");
+    let o = run(
+        &["shell", "true"],
+        d.to_str().unwrap(),
+        &[("ADB2_STOCK_ADB", "")],
+    );
+    assert!(
+        out(&o).starts_with("real\n"),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
 }
