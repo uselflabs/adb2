@@ -10,7 +10,7 @@
 #   ADB_BENCH_SESSION     session id recorded in env.txt (default: $CLAUDE_SESSION or "unset")
 # Needs: cargo build --release -p adb2-cli --bins ; the agent built for the device ABI and copied
 # to $ADB2_AGENT_DIR/adb2-agent-<triple>. Timing waits until no rustc runs and host load1 < 4
-# (checked before every run, load recorded per run); it gives up after 20 minutes.
+# (checked before every run, load recorded per run); it gives up after AGENT_LOOP_WAIT_S seconds (default 1200) and keeps the partial data.
 # Output: bench/results/<LABEL>/<timestamp>/ (runs-*.jsonl, env.txt, SUMMARY.md)
 set -uo pipefail
 : "${ADB_BENCH_SERIAL:?set ADB_BENCH_SERIAL}"

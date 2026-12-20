@@ -528,7 +528,7 @@ def host_ok():
     return load1 < 4.0, f"load1 {load1:.2f}"
 
 
-def wait_host(limit_s=1200):
+def wait_host(limit_s=int(os.environ.get("AGENT_LOOP_WAIT_S", "1200"))):
     t = time.time()
     while True:
         ok, why = host_ok()
