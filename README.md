@@ -68,6 +68,7 @@ Stock adb medians are [M] (measured, saved runs). Targets are [E] (estimates fro
 - Differential suite `bench/results/diff-adb2-json-mode/20261220-223856-14037`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-adb2-json-mode/20261220-225202-46715`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-adb2-json-mode/20261220-232032-35502`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
+- Differential suite `bench/results/diff-adb2-json-mode/20261220-233948-13739`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-adb2-mutant/20261220-204358-87425`: 25 PASS, 11 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-adb2-native-b/20261220-193332-63359`: 16 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-adb2-native-execout/20261220-200040-26319`: 30 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
@@ -80,9 +81,11 @@ Stock adb medians are [M] (measured, saved runs). Targets are [E] (estimates fro
 - Differential suite `bench/results/diff-stock-t8a/20261220-223840-10679`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-stock-t8a/20261220-225142-43961`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-stock-t8a/20261220-232011-32947`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
+- Differential suite `bench/results/diff-stock-t8a/20261220-233930-11706`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-stock-t8b/20261220-223848-11804`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-stock-t8b/20261220-225152-45507`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-stock-t8b/20261220-232023-34164`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
+- Differential suite `bench/results/diff-stock-t8b/20261220-233940-12790`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 
 [1] adb2 `bench/results/adb2/20261220-205936` vs stock `bench/results/stock-adb/20261220-210014` (`adb version` (host only), emulator, Δ 39 s)
 [2] adb2 `bench/results/adb2-usb/20261220-210416` vs stock `bench/results/stock-adb-usb/20261220-210619` (`adb version` (host only), usb, Δ 123 s)
