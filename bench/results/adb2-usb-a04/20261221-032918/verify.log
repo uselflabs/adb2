@@ -1,0 +1,18 @@
+PASS h_version
+PASS h_devices
+PASS d_shell_true
+PASS d_getprop
+PASS d_exec_out_true
+PASS d_shell_x50
+PASS d_shell_batch50
+bench/fixtures/big-100m.bin: 1 file pushed, 0 skipped. 33.8 MB/s (104857600 bytes in 2.960s)
+PASS d_push_100m
+bench/fixtures/big-100m.bin: 1 file pushed, 0 skipped. 33.4 MB/s (104857600 bytes in 2.993s)
+/data/local/tmp/adb2-bench/big.bin: 1 file pulled, 0 skipped. 26.7 MB/s (104857600 bytes in 3.745s)
+PASS d_pull_100m
+bench/fixtures/small-1000/: 1000 files pushed, 0 skipped. 1.6 MB/s (4096000 bytes in 2.483s)
+PASS d_push_1000x4k
+PASS d_screencap
+PASS d_pm_list
+PASS d_uidump
+PASS d_dumpsys_window

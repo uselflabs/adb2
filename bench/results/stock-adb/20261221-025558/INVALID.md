@@ -1,0 +1,1 @@
+INVALID: in-run host load1 max 8.06 (>= 6, other sessions), drift vs stock-adb/20261221-025131 above 15% on d_pull_100m (+37.0%), d_push_100m (+29.5%), d_shell_batch50 (+27.1%). See bench/results/phase1-signoff/AUDIT.md.

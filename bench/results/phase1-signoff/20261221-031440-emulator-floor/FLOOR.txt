@@ -1,0 +1,19 @@
+| verification | bytes (probe) | bytes (stock adb) | result |
+|---|---:|---:|---|
+| exec:true | 0 | 0 | SAME |
+| shell,v2:true exit | 1 | 1 | SAME |
+| shell,v2:getprop | 19 | 19 | SAME |
+| abb_exec:package list packages (sorted) | 11608 | 11608 | SAME |
+| exec:cmd package list packages (sorted) | 11608 | 11608 | SAME |
+| 50x getprop | 950 | 950 | SAME |
+
+| probe | mean ms | median | min | runs |
+|---|---:|---:|---:|---:|
+| host:devices (no process spawn) | 0.16 | 0.15 | 0.13 | 30 |
+| exec:true | 3.75 | 3.70 | 3.23 | 30 |
+| shell,v2:true | 3.54 | 3.51 | 2.99 | 30 |
+| shell,v2:getprop ro.product.model | 5.28 | 5.28 | 4.60 | 30 |
+| abb_exec:package list packages | 2.56 | 2.52 | 1.98 | 30 |
+| exec:cmd package list packages | 9.05 | 8.83 | 7.37 | 30 |
+| shell,v2: 50x getprop in one shell | 121.90 | 123.23 | 111.35 | 10 |
+| persistent sh, 50 sequential round-trips | 180.30 | 180.87 | 172.09 | 10 |

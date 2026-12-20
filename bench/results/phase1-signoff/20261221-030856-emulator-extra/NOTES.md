@@ -1,0 +1,1 @@
+Superseded: taken at in-run host load1 up to 5.98; its exec_out_16M row (0.90x) did not reproduce on a quiet host (phase1-signoff/20261221-034312-emulator-ab-stream, 20261221-034457-emulator-extra). Byte checks (cmp.txt, 36/36) stand. See bench/results/phase1-signoff/AUDIT.md.

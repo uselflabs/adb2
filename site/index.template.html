@@ -45,7 +45,7 @@
 
 <figure class="fig">
 <!--CHART_SPLIT-->
-<figcaption>Why a single call gains only 1.3 to 2.7 times: the saved part is the stock client's own overhead (about 12 ms on the emulator, about 18 ms on USB, from the paired runs [M]). What adb2 still pays is dominated by the device starting a process, which a faster client cannot remove (about 34 ms of the phone's 36 ms [M], <a href="https://github.com/uselflabs/adb2/blob/main/bench/results/spike-m1m2/M2-RESULT.md">M2</a>).</figcaption>
+<figcaption>Why a single call gains only 1.2 to 2.8 times: the saved part is the stock client's own overhead (about 9 to 11 ms on the emulator, 7 to 12 ms on a USB 2.0 phone, from the paired and interleaved runs [M]). What adb2 still pays is dominated by the device starting a process, which a faster client cannot remove (a raw <code>shell,v2:true</code> with no client process takes 3.5 ms on the emulator and 25.5 ms on the phone [M], <a href="https://github.com/uselflabs/adb2/blob/main/bench/results/phase1-signoff/AUDIT.md">phase 1 sign-off audit</a>).</figcaption>
 </figure>
 </section>
 
@@ -54,14 +54,14 @@
 <div class="cards">
 <article>
 <h3>Native shell, fewer round trips</h3>
-<p><code>adb2 shell true</code>: 19.8 ms stock vs 7.5 ms on the emulator (2.7x) and 55.7 vs 38.2 ms on USB (1.5x) [M]. Output and exit status match stock byte for byte in plain mode; the differential suites compare with <code>cmp</code>.</p>
+<p><code>adb2 shell true</code>: 16.1 to 16.2 ms stock vs 6.8 ms on the emulator (2.4x) and 39.6 to 42.2 vs 30.3 ms on a USB 2.0 phone (1.3 to 1.4x) [M], phase 1 sign-off. Output and exit status match stock byte for byte in plain mode; the differential suites compare with <code>cmp</code>.</p>
 <p class="src"><a href="https://github.com/uselflabs/adb2/tree/main/bench/results/adb2/20261220-205936">adb2 emulator run</a> · <a href="https://github.com/uselflabs/adb2/tree/main/bench/results/stock-adb/20261220-210014">stock run</a> · <a href="https://github.com/uselflabs/adb2/tree/main/bench/results/adb2-usb/20261220-210416">adb2 USB run</a> · <a href="https://github.com/uselflabs/adb2/tree/main/bench/results/stock-adb-usb/20261220-210619">stock USB run</a></p>
 </article>
 <article>
 <h3>A resident agent session</h3>
 <p>One warm <code>adb2 serve --stdio</code> process reads all 1674 properties of a USB phone in 13.9 ms. A warm shell dump takes 63 ms and a stock <code>adb shell getprop</code> process about 82 ms (4.5x to 5.9x) [M]. <code>devices</code> from the track-devices cache answers in 5 microseconds [M] (work avoided, not a faster transport).</p>
 <p class="src"><a href="https://github.com/uselflabs/adb2/blob/main/bench/results/perf-audit-pr24/AUDIT.md">independent audit</a> · <a href="https://github.com/uselflabs/adb2/blob/main/bench/results/spike-m1m2/M1-RESULT.md">M1</a> · <a href="https://github.com/uselflabs/adb2/blob/main/bench/results/spike-m1m2/M2-RESULT.md">M2</a></p>
-<p class="caveat"><strong>Cost, stated plainly:</strong> a cold one-shot read is slower than stock (0.67x emulator, 0.36x USB [M]). It pays back from the second or third read in one session. Use <code>serve</code> for sessions, the CLI for one-shots.</p>
+<p class="caveat"><strong>Cost, stated plainly:</strong> a cold one-shot read is slower than stock (0.67x emulator, 0.36x USB [M], PR #24 audit; not re-measured at the phase 1 sign-off). It pays back from the second or third read in one session. Use <code>serve</code> for sessions, the CLI for one-shots.</p>
 </article>
 <article>
 <h3>A typed JSON contract</h3>

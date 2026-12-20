@@ -1,0 +1,84 @@
+Benchmark 1: target/release/adb2 version (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     13.6 ms  ±     0.5 ms      13.0 ms  …    15.0 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: target/release/adb2 devices (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.2 ms  ±     0.3 ms       2.0 ms  …     3.0 ms
+  Memory         2.0 MiB ±     0.0 MiB      1.9 MiB …     2.0 MiB
+ 
+Benchmark 1: target/release/adb2 -s usb-a04 shell true (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     30.2 ms  ±     1.3 ms      27.7 ms  …    32.9 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 1: target/release/adb2 -s usb-a04 shell getprop ro.product.model (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     48.9 ms  ±     2.2 ms      44.7 ms  …    57.3 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 1: target/release/adb2 -s usb-a04 exec-out true (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     31.7 ms  ±     1.6 ms      28.4 ms  …    34.6 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 1: bash (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      1.5 ms  ±     0.2 ms       1.3 ms  …     1.9 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: Command took less than 5 ms to complete. Note that the wall-clock measurements might be inaccurate because hyperfine can not calibrate the shell startup time much more precise than this limit. You can try to use the `-N`/`--shell=none` option to disable the shell completely.
+ 
+Benchmark 2: for i in $(seq 50); do target/release/adb2 -s usb-a04 shell getprop ro.product.model >/dev/null; done (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   2481.9 ms  ±    28.7 ms    2447.4 ms  …  2513.5 ms       +162440.6%  (1625.4x slower)
+  Memory         2.3 MiB ±     0.0 MiB      2.3 MiB …     2.3 MiB           +5.6%
+ 
+Benchmark 1: target/release/adb2 -s usb-a04 shell 'for i in $(seq 50); do getprop ro.product.model; done' (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    1.023 s   ±   0.007 s      1.015 s   …   1.035 s
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 1: target/release/adb2 -s usb-a04 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    3.062 s   ±   0.007 s      3.053 s   …   3.072 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: target/release/adb2 -s usb-a04 pull /data/local/tmp/adb2-bench/big.bin bench/results/adb2-usb-a04/20261221-032918/pulled.bin (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.000 s   ±   0.265 s      3.794 s   …   4.312 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: target/release/adb2 -s usb-a04 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    2.524 s   ±   0.004 s      2.518 s   …   2.529 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: bash (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      1.9 ms  ±     0.2 ms       1.6 ms  …     2.3 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: Command took less than 5 ms to complete. Note that the wall-clock measurements might be inaccurate because hyperfine can not calibrate the shell startup time much more precise than this limit. You can try to use the `-N`/`--shell=none` option to disable the shell completely.
+ 
+Benchmark 2: target/release/adb2 -s usb-a04 exec-out screencap -p > bench/results/adb2-usb-a04/20261221-032918/s.png (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    825.3 ms  ±     7.6 ms     812.9 ms  …   835.0 ms        +43834.3%  (439.3x slower)
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB           +2.7%
+ 
+Benchmark 1: target/release/adb2 -s usb-a04 shell pm list packages (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     89.5 ms  ±     2.0 ms      87.5 ms  …    94.2 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 1: target/release/adb2 -s usb-a04 exec-out uiautomator dump /dev/tty (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    3.178 s   ±   0.022 s      3.159 s   …   3.215 s
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 1: target/release/adb2 -s usb-a04 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    110.0 ms  ±    14.1 ms      94.7 ms  …   139.5 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
