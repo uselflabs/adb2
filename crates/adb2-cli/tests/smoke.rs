@@ -154,6 +154,11 @@ fn stock_env_pointing_at_adb2_is_refused() {
     );
     assert_eq!(o.status.code(), Some(1));
     assert_eq!(String::from_utf8_lossy(&o.stderr).lines().count(), 1);
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("points at adb2 itself"),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
     // Bare name resolved through PATH to the adb2 symlink.
     let o = run(
         &["shell", "true"],
@@ -162,6 +167,11 @@ fn stock_env_pointing_at_adb2_is_refused() {
     );
     assert_eq!(o.status.code(), Some(1));
     assert_eq!(String::from_utf8_lossy(&o.stderr).lines().count(), 1);
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("points at adb2 itself"),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
 }
 
 #[test]
@@ -178,26 +188,120 @@ fn empty_path_entry_means_cwd_and_does_not_loop() {
 }
 
 #[test]
-fn depth_backstop_refuses_second_passthrough() {
+fn depth_backstop_refuses_only_at_three() {
     let d = tempdir("depth");
     fake_adb(&d, "fake");
     let o = run(
         &["shell", "true"],
         d.to_str().unwrap(),
-        &[("ADB2_PASSTHROUGH_DEPTH", "1")],
+        &[("ADB2_PASSTHROUGH_DEPTH", "3")],
     );
     assert_eq!(o.status.code(), Some(1));
     assert!(o.stdout.is_empty());
     assert_eq!(String::from_utf8_lossy(&o.stderr).lines().count(), 1);
+    // A leaked depth of 1 (e.g. inherited from a stock server adb2 started) is plain passthrough.
+    let o = run(
+        &["version"],
+        d.to_str().unwrap(),
+        &[("ADB2_PASSTHROUGH_DEPTH", "1")],
+    );
+    assert!(out(&o).starts_with("fake\narg:version\n"), "{}", out(&o));
+    assert!(out(&o).ends_with("depth:2\n"), "{}", out(&o));
+    // Garbage counts as 0.
+    let o = run(
+        &["version"],
+        d.to_str().unwrap(),
+        &[("ADB2_PASSTHROUGH_DEPTH", "x")],
+    );
+    assert!(out(&o).ends_with("depth:1\n"), "{}", out(&o));
+}
+
+#[test]
+fn copy_of_adb2_named_adb_first_on_path_reaches_stock() {
+    let copy_dir = tempdir("copy-self");
+    std::fs::copy(adb2_bin(), copy_dir.join("adb")).unwrap();
+    let fake_dir = tempdir("copy-fake");
+    fake_adb(&fake_dir, "real");
+    let path = format!("{}:{}", copy_dir.display(), fake_dir.display());
+    let o = run(&["shell", "true"], &path, &[]);
+    assert!(
+        out(&o).starts_with("real\n"),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+}
+
+#[test]
+fn hardlink_of_adb2_named_adb_first_on_path_is_skipped() {
+    let link_dir = tempdir("hard-self");
+    if std::fs::hard_link(adb2_bin(), link_dir.join("adb")).is_err() {
+        return; // different filesystem
+    }
+    let fake_dir = tempdir("hard-fake");
+    fake_adb(&fake_dir, "real");
+    let path = format!("{}:{}", link_dir.display(), fake_dir.display());
+    let o = run(&["shell", "true"], &path, &[]);
+    assert!(
+        out(&o).starts_with("real\n"),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(out(&o).ends_with("depth:1\n"), "{}", out(&o));
+}
+
+#[test]
+fn genuine_wrapper_loop_stops() {
+    let d = tempdir("wrap");
+    let w = d.join("adb");
+    std::fs::write(&w, format!("#!/bin/sh\nexec {} \"$@\"\n", adb2_bin())).unwrap();
+    std::fs::set_permissions(&w, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let o = run(&["shell", "true"], d.to_str().unwrap(), &[]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("loop"));
+}
+
+#[test]
+fn candidate_we_cannot_execute_is_skipped() {
+    let d1 = tempdir("perm-a");
+    let f = fake_adb(&d1, "unreadable-exec");
+    std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o645)).unwrap();
+    let d2 = tempdir("perm-b");
+    fake_adb(&d2, "good");
+    let path = format!("{}:{}", d1.display(), d2.display());
+    let o = run(&["shell", "true"], &path, &[]);
+    assert!(
+        out(&o).starts_with("good\n"),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+}
+
+#[test]
+fn bad_stock_env_value_is_named_in_the_message() {
+    let o = run(
+        &["shell", "true"],
+        "/nonexistent",
+        &[("ADB2_STOCK_ADB", "/nonexistent/adb-x")],
+    );
+    assert_eq!(o.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("/nonexistent/adb-x"));
 }
 
 #[test]
 fn non_utf8_first_arg_passes_through() {
     use std::os::unix::ffi::OsStrExt;
     let d = tempdir("nonutf8");
-    fake_adb(&d, "fake");
+    let out_file = d.join("argv.bin");
+    let p = d.join("adb");
+    std::fs::write(&p, "#!/bin/sh\nprintf '%s' \"$1\" > \"$ARGV_OUT\"\n").unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut c = Command::new(adb2_bin());
     c.arg(std::ffi::OsStr::from_bytes(&[0xff, b'x']));
-    let o = run_cmd(c, d.to_str().unwrap(), &[]);
-    assert!(out(&o).starts_with("fake\n"), "{}", out(&o));
+    let o = run_cmd(
+        c,
+        d.to_str().unwrap(),
+        &[("ARGV_OUT", out_file.to_str().unwrap())],
+    );
+    assert!(o.status.success());
+    assert_eq!(std::fs::read(&out_file).unwrap(), vec![0xff, b'x']);
 }

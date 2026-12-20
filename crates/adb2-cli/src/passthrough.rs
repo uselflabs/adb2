@@ -1,29 +1,48 @@
 //! Run the stock adb for every command adb2 does not implement natively (ADR-0002 §2, ADR-0003).
 //! Plain mode is a real `exec`: same argv, same environment, no extra output, stock's exit status.
-//! The target is always an absolute path that is not adb2 itself, so adb2 can never exec itself.
+//! Unix only; the Windows path is #16.
+//!
+//! Stock lookup:
+//! - `$ADB2_STOCK_ADB`: a value containing a `/` is a path (relative to the cwd); a bare name is
+//!   searched along PATH like the default lookup. It must not be adb2 itself.
+//! - otherwise the first `adb` on PATH that we can execute and that is not adb2 itself (same
+//!   device and inode, so symlinks and hardlinks are skipped; a plain copy is a different file
+//!   and is therefore a valid hop). An empty PATH entry means the cwd (POSIX).
+//!
+//! The exec target is always an absolute path. `ADB2_PASSTHROUGH_DEPTH` counts hops (missing or
+//! garbage = 0) so a wrapper that re-runs adb2 stops at depth 3 instead of looping; stock adb
+//! ignores the variable.
 
-use std::ffi::OsString;
+use std::ffi::{CString, OsStr, OsString};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 const STOCK_ENV: &str = "ADB2_STOCK_ADB";
-/// Backstop against loops the path checks miss (hardlinks, wrapper scripts). Stock ignores it.
 const DEPTH_ENV: &str = "ADB2_PASSTHROUGH_DEPTH";
+const MAX_DEPTH: u32 = 3;
 
 fn fail(msg: String) -> ExitCode {
     eprintln!("adb2: {msg}");
     ExitCode::from(1)
 }
 
-fn is_executable_file(p: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    p.metadata()
-        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+/// True if this process may execute the regular file `p` (what `sh` checks).
+fn can_execute(p: &Path) -> bool {
+    let Ok(c) = CString::new(p.as_os_str().as_bytes()) else {
+        return false;
+    };
+    p.metadata().is_ok_and(|m| m.is_file()) && unsafe { libc::access(c.as_ptr(), libc::X_OK) } == 0
 }
 
-/// Absolute candidate paths for `name` along PATH. POSIX: an empty entry means the cwd.
-fn path_candidates(name: &str) -> Vec<PathBuf> {
+fn same_file(p: &Path, me: (u64, u64)) -> bool {
+    p.metadata().is_ok_and(|m| (m.dev(), m.ino()) == me)
+}
+
+/// Absolute executable candidates named `name` along PATH, in order.
+fn path_candidates(name: &OsStr) -> Vec<PathBuf> {
     let cwd = std::env::current_dir().unwrap_or_default();
     let Some(path) = std::env::var_os("PATH") else {
         return Vec::new();
@@ -31,52 +50,75 @@ fn path_candidates(name: &str) -> Vec<PathBuf> {
     std::env::split_paths(&path)
         .map(|d| if d.is_absolute() { d } else { cwd.join(d) })
         .map(|d| d.join(name))
-        .filter(|c| is_executable_file(c))
+        .filter(|c| can_execute(c))
         .collect()
 }
 
-/// First candidate whose canonical path is not `me`.
-fn first_not_me(cands: Vec<PathBuf>, me: &Path) -> Option<PathBuf> {
-    cands
-        .into_iter()
-        .find(|c| c.canonicalize().is_ok_and(|real| real != me))
+fn depth() -> u32 {
+    std::env::var(DEPTH_ENV)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0)
 }
 
 /// Replace this process with stock adb. Only returns on failure.
 pub fn exec_stock(args: &[OsString]) -> ExitCode {
-    if std::env::var_os(DEPTH_ENV).is_some() {
+    let depth = depth();
+    if depth >= MAX_DEPTH {
+        let hint = if std::env::var_os(STOCK_ENV).is_some() {
+            format!("check that ${STOCK_ENV} is not a wrapper that runs adb2")
+        } else {
+            format!("a wrapper on PATH runs adb2; set ${STOCK_ENV} to the stock adb")
+        };
         return fail(format!(
-            "passthrough loop detected ({DEPTH_ENV} already set); set ${STOCK_ENV} to the stock adb"
+            "passthrough loop detected ({DEPTH_ENV}={depth}); {hint}"
         ));
     }
     let Some(me) = std::env::current_exe()
         .ok()
-        .and_then(|p| p.canonicalize().ok())
+        .and_then(|p| p.metadata().ok())
+        .map(|m| (m.dev(), m.ino()))
     else {
-        return fail("cannot determine own executable path".into());
+        return fail("cannot determine own executable".into());
     };
     let stock = match std::env::var_os(STOCK_ENV).filter(|p| !p.is_empty()) {
         Some(v) => {
-            let v = PathBuf::from(v);
-            let cands = if v.components().count() > 1 || v.is_absolute() {
-                vec![std::env::current_dir().unwrap_or_default().join(v)]
+            let cands = if v.as_bytes().contains(&b'/') {
+                vec![std::env::current_dir().unwrap_or_default().join(&v)]
             } else {
-                path_candidates(&v.to_string_lossy())
+                path_candidates(&v)
             };
-            let first = cands.into_iter().find(|c| is_executable_file(c));
-            match first {
-                Some(c) if c.canonicalize().is_ok_and(|r| r != me) => Some(c),
-                Some(_) => return fail(format!("${STOCK_ENV} points at adb2 itself")),
-                None => None,
+            match cands.into_iter().find(|c| can_execute(c)) {
+                Some(c) if same_file(&c, me) => {
+                    return fail(format!(
+                        "${STOCK_ENV}={} points at adb2 itself",
+                        v.to_string_lossy()
+                    ));
+                }
+                Some(c) => c,
+                None => {
+                    return fail(format!(
+                        "${STOCK_ENV}={} is not an executable file",
+                        v.to_string_lossy()
+                    ));
+                }
             }
         }
-        None => first_not_me(path_candidates("adb"), &me),
+        None => match path_candidates(OsStr::new("adb"))
+            .into_iter()
+            .find(|c| !same_file(c, me))
+        {
+            Some(c) => c,
+            None => {
+                return fail(format!(
+                    "stock adb not found on PATH; set ${STOCK_ENV} to its path"
+                ));
+            }
+        },
     };
-    let Some(stock) = stock else {
-        return fail(format!(
-            "stock adb not found on PATH; set ${STOCK_ENV} to its path"
-        ));
-    };
-    let err = Command::new(&stock).args(args).env(DEPTH_ENV, "1").exec();
+    let err = Command::new(&stock)
+        .args(args)
+        .env(DEPTH_ENV, (depth + 1).to_string())
+        .exec();
     fail(format!("cannot exec {}: {err}", stock.display()))
 }
