@@ -77,6 +77,7 @@ Stock adb medians are [M] (measured, saved runs). Targets are [E] (estimates fro
 - Excluded: `bench/results/stock-adb-usb-a04/20261220-233232` (Excluded (load-flagged): in-run host load1 max 6.17 (rustc burst at 23:33:30), above the load1 < 6 rule. Drift reference only. See bench/results/perf-audit-a04/AUDIT-A04.md.).
 - Excluded: `bench/results/stock-adb-usb-a04/20261220-235754` (Excluded (load-flagged): in-run host load1 max 6.27. h_devices drifts +34.7% against 20261220-234703. Not used. See bench/results/perf-audit-a04/AUDIT-A04.md.).
 - Differential suite `bench/results/diff-adb2-h0-via-native/20261221-024002-70676`: 27 PASS, 9 FAIL, 0 INVALID, 0 SKIP.
+- Differential suite `bench/results/diff-adb2-internal-v2/20261221-042020-14470`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-adb2-json-mode/20261220-223856-14037`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-adb2-json-mode/20261220-225202-46715`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-adb2-json-mode/20261220-232032-35502`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
