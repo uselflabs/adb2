@@ -48,6 +48,8 @@ struct Device {
     v2_stall: Mutex<bool>,
     /// odd endings of a `shell,v2` push: "no_exit", "mid_packet", "never_reads", "early_exit"
     v2_mode: Mutex<&'static str>,
+    /// abstract socket name -> filesystem socket of a daemon that stands in for it
+    socks: Mutex<HashMap<String, std::path::PathBuf>>,
 }
 
 fn sha(b: &[u8]) -> [u8; 32] {
@@ -128,7 +130,15 @@ fn serve_v2_push(dev: &Arc<Device>, cmd: &str, mut s: TcpStream) {
         }
         _ => {}
     }
-    let n: usize = cmd.split_whitespace().nth(2).unwrap().parse().unwrap();
+    let n: usize = cmd
+        .split("head -c ")
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
     let (mut data, mut closed, mut dec, mut buf) = (Vec::new(), false, Decoder::new(), [0u8; 8192]);
     while !closed {
         let k = s.read(&mut buf).unwrap();
@@ -182,8 +192,11 @@ fn serve_v2_push(dev: &Arc<Device>, cmd: &str, mut s: TcpStream) {
 
 fn serve_service(dev: &Arc<Device>, svc: &str, mut s: TcpStream) {
     dev.log.lock().unwrap().push(svc.to_string());
+    if let Some(name) = svc.strip_prefix("localabstract:") {
+        return serve_abstract(dev, name, s);
+    }
     if let Some(cmd) = svc.strip_prefix("shell,v2,raw:") {
-        assert!(cmd.starts_with("head -c "), "unexpected v2 service {svc}");
+        assert!(cmd.contains("head -c "), "unexpected v2 service {svc}");
         return serve_v2_push(dev, cmd, s);
     }
     let cmd = svc.strip_prefix("exec:").unwrap();
@@ -254,6 +267,8 @@ fn serve_service(dev: &Arc<Device>, svc: &str, mut s: TcpStream) {
                 owner: "shell",
             },
         );
+    } else if cmd.starts_with("if [ \"$(id -u") && cmd.contains("--listen") {
+        resident_start(dev, cmd, s);
     } else if cmd.starts_with("if [ \"$(id -u") {
         // the guarded start: `... else exec <path>; fi`
         if *dev.uid0.lock().unwrap() {
@@ -322,6 +337,94 @@ fn serve_service(dev: &Arc<Device>, svc: &str, mut s: TcpStream) {
         let r = s.try_clone().unwrap();
         let _ = serve(r, s, &mut Be(sha(&data), false));
     }
+}
+
+/// adbd's `localabstract:` service: connect to the daemon's socket and relay both ways. A name
+/// nobody listens on answers what a real server did on the emulator: `FAIL0006closed`.
+fn serve_abstract(dev: &Arc<Device>, name: &str, mut s: TcpStream) {
+    let path = dev.socks.lock().unwrap().get(name).cloned();
+    let Some(Ok(u)) = path.map(std::os::unix::net::UnixStream::connect) else {
+        s.write_all(b"FAIL0006closed").unwrap();
+        return;
+    };
+    s.write_all(b"OKAY").unwrap();
+    let (mut u2, mut s2) = (u.try_clone().unwrap(), s.try_clone().unwrap());
+    std::thread::spawn(move || {
+        let _ = std::io::copy(&mut u2, &mut s2);
+        let _ = s2.shutdown(std::net::Shutdown::Both);
+    });
+    let mut u = u;
+    let _ = std::io::copy(&mut s, &mut u);
+}
+
+fn sock_dir(tag: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!(
+        "adb2-core-res-{}-{tag}-{:x}",
+        std::process::id(),
+        {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static N: AtomicU64 = AtomicU64::new(0);
+            N.fetch_add(1, Ordering::Relaxed)
+        }
+    ));
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+const DEV_BOOT: &str = "boot-A";
+
+fn daemon_cfg(secret: [u8; 32], data_sha: [u8; 32]) -> adb2_agent::listen::Config {
+    adb2_agent::listen::Config {
+        secret,
+        ttl: Duration::from_secs(30),
+        handshake_timeout: Duration::from_secs(1),
+        // SAFETY: geteuid has no preconditions.
+        allowed_uids: vec![unsafe { libc::geteuid() }],
+        hello: adb2_proto::auth::ServerHello {
+            version: PROTOCOL_VERSION,
+            sha256: data_sha,
+            boot_id: DEV_BOOT.into(),
+            abi: "x86_64-linux-android".into(),
+        },
+    }
+}
+
+/// A resident daemon (the real listen loop) registered on the device under `name`.
+fn daemon(dev: &Arc<Device>, name: &str, secret: [u8; 32], data_sha: [u8; 32]) {
+    let path = sock_dir("d").join("s");
+    let l = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    dev.socks.lock().unwrap().insert(name.into(), path);
+    std::thread::spawn(move || {
+        let _ = adb2_agent::listen::run(l, daemon_cfg(secret, data_sha), move || {
+            Box::new(Be(data_sha, false))
+        });
+    });
+}
+
+/// `if [ id -u ... ]; then echo ROOT; else stat -c ..; exec <path> --listen <secret> [--ttl N]; fi`
+fn resident_start(dev: &Arc<Device>, cmd: &str, mut s: TcpStream) {
+    s.write_all(b"OKAY").unwrap();
+    if *dev.uid0.lock().unwrap() {
+        s.write_all(b"ROOT\n").unwrap();
+        return;
+    }
+    let after = cmd.split("exec ").nth(1).unwrap();
+    let mut t = after.split_whitespace();
+    let path = t.next().unwrap();
+    assert_eq!(t.next(), Some("--listen"));
+    let secret_path = t.next().unwrap().trim_end_matches(';');
+    let (data, secret) = {
+        let fs = dev.fs.lock().unwrap();
+        (
+            fs.get(path).expect("agent deployed").data.clone(),
+            fs.get(secret_path).expect("secret pushed").data.clone(),
+        )
+    };
+    let hash = sha(&data);
+    let name = format!("adb2-{}-0011223344556677", &hexs(&hash)[..12]);
+    daemon(dev, &name, secret.try_into().unwrap(), hash);
+    writeln!(s, "4242 1700000000 {}", data.len()).unwrap();
+    writeln!(s, "adb2-agent listening {name} {DEV_BOOT} {}", hexs(&hash)).unwrap();
 }
 
 struct Fake {
@@ -887,4 +990,253 @@ fn a_device_that_exits_early_is_reported_with_its_exit_code_and_stderr() {
     let (_f, r) = deploy_with_mode("early_exit", &big, dl());
     let e = r.unwrap_err().to_string();
     assert!(e.contains("exit 3") && e.contains("disk full"), "{e}");
+}
+
+// ---- resident agent on `localabstract:` (docs/agent-protocol.md, "Resident agent") ----
+
+use adb2_core::agent::resident::{ConnectError, Miss, Record, StateDir};
+
+const SECRET: [u8; 32] = [0x42; 32];
+const NAME: &str = "adb2-aaaaaaaaaaaa-0011223344556677";
+
+fn bin_stat(_: &str) -> Option<(u64, u128)> {
+    Some((BIN.len() as u64, 111))
+}
+
+fn record(name: &str, sha_hex: &str) -> Record {
+    Record {
+        serial: "fake".into(),
+        name: name.into(),
+        boot_id: DEV_BOOT.into(),
+        sha256: sha_hex.into(),
+        triple: "x86_64-linux-android".into(),
+        bin_size: BIN.len() as u64,
+        bin_mtime_ns: 111,
+        dev_path: "/data/local/tmp/adb2-agent-x".into(),
+        dev_stat: "4242 1700000000 22".into(),
+    }
+}
+
+fn state_with(rec: &Record) -> StateDir {
+    let st = StateDir::at(sock_dir("state"));
+    std::fs::write(st.secret_path(), SECRET).unwrap();
+    std::fs::set_permissions(
+        st.secret_path(),
+        std::os::unix::fs::PermissionsExt::from_mode(0o600),
+    )
+    .unwrap();
+    st.store(rec).unwrap();
+    st
+}
+
+fn connect(f: &Fake, st: &StateDir) -> Result<AgentSession, ConnectError> {
+    AgentSession::connect_resident(&Server::new(f.addr), &sel(), "fake", st, &bin_stat, dl())
+}
+
+fn miss(r: Result<AgentSession, ConnectError>) -> Miss {
+    match r {
+        Err(ConnectError::Miss(m)) => m,
+        Err(ConnectError::Fatal(e)) => panic!("fatal {e}"),
+        Ok(_) => panic!("connected"),
+    }
+}
+
+fn device_log(f: &Fake) -> Vec<String> {
+    f.dev.log.lock().unwrap().clone()
+}
+
+#[test]
+fn a_hit_is_one_localabstract_open_and_no_other_device_service() {
+    let f = start();
+    let sha_hex = hexs(&sha(BIN));
+    daemon(&f.dev, NAME, SECRET, sha(BIN));
+    let st = state_with(&record(NAME, &sha_hex));
+    let mut s = connect(&f, &st).unwrap();
+    assert_eq!(s.getprop("ro.x").unwrap(), b"val-ro.x");
+    assert_eq!(s.getprop("ro.y").unwrap(), b"val-ro.y");
+    assert_eq!(device_log(&f), vec![format!("localabstract:{NAME}")]);
+}
+
+#[test]
+fn no_record_is_a_miss_without_touching_the_device() {
+    let f = start();
+    let st = StateDir::at(sock_dir("state"));
+    assert!(matches!(miss(connect(&f, &st)), Miss::NoRecord));
+    assert!(device_log(&f).is_empty());
+}
+
+#[test]
+fn nothing_listening_is_a_miss_with_a_reason() {
+    let f = start();
+    let st = state_with(&record(NAME, &hexs(&sha(BIN))));
+    let m = miss(connect(&f, &st));
+    assert!(matches!(m, Miss::NoSocket(_)), "{m:?}");
+    assert!(m.to_string().contains("no resident agent"), "{m}");
+}
+
+#[test]
+fn a_daemon_of_another_host_is_a_bad_proof_and_nothing_is_sent_after_it() {
+    let f = start();
+    daemon(&f.dev, NAME, [0x99; 32], sha(BIN)); // another host's secret
+    let st = state_with(&record(NAME, &hexs(&sha(BIN))));
+    let m = miss(connect(&f, &st));
+    assert!(matches!(m, Miss::BadProof), "{m:?}");
+}
+
+#[test]
+fn a_squatter_on_the_name_is_rejected_and_sees_only_the_client_hello() {
+    let f = start();
+    let path = sock_dir("squat").join("s");
+    let l = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    f.dev.socks.lock().unwrap().insert(NAME.into(), path);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let seen2 = seen.clone();
+    let h = std::thread::spawn(move || {
+        let (mut c, _) = l.accept().unwrap();
+        // a plausible greeting, then a proof made without the secret
+        let mut g = b"A2AL\x01\x00".to_vec();
+        g.extend_from_slice(&[1u8; 16]);
+        c.write_all(&g).unwrap();
+        c.set_read_timeout(Some(Duration::from_millis(500)))
+            .unwrap();
+        let mut b = [0u8; 4096];
+        let n = c.read(&mut b).unwrap();
+        seen2.lock().unwrap().extend_from_slice(&b[..n]);
+        let mut reply = vec![0u8, 0];
+        reply.extend_from_slice(&[0u8; 32]);
+        c.write_all(&reply).unwrap();
+        // keep reading: anything the client sends after this is what a squatter would learn
+        while let Ok(n) = c.read(&mut b) {
+            if n == 0 {
+                break;
+            }
+            seen2.lock().unwrap().extend_from_slice(&b[..n]);
+        }
+    });
+    let st = state_with(&record(NAME, &hexs(&sha(BIN))));
+    let m = miss(connect(&f, &st));
+    assert!(matches!(m, Miss::BadProof), "{m:?}");
+    assert!(m.to_string().contains("squatted"), "{m}");
+    h.join().unwrap();
+    assert_eq!(
+        seen.lock().unwrap().len(),
+        48,
+        "nonce_c + proof, nothing else"
+    );
+}
+
+#[test]
+fn a_daemon_that_is_not_the_recorded_binary_or_boot_is_a_mismatch() {
+    let f = start();
+    daemon(&f.dev, NAME, SECRET, [0xee; 32]); // right secret, different executable
+    let st = state_with(&record(NAME, &hexs(&sha(BIN))));
+    assert!(matches!(miss(connect(&f, &st)), Miss::Mismatch(_)));
+    let mut r = record(NAME, &hexs(&[0xee; 32]));
+    r.boot_id = "boot-OLD".into();
+    let st = state_with(&r);
+    assert!(matches!(miss(connect(&f, &st)), Miss::Mismatch(_)));
+}
+
+#[test]
+fn a_changed_host_binary_means_a_new_version_so_the_old_name_is_not_used() {
+    let f = start();
+    daemon(&f.dev, NAME, SECRET, sha(BIN));
+    let st = state_with(&record(NAME, &hexs(&sha(BIN))));
+    let newer = |_: &str| Some((BIN.len() as u64 + 1, 111u128));
+    let r = AgentSession::connect_resident(&Server::new(f.addr), &sel(), "fake", &st, &newer, dl());
+    assert!(matches!(miss(r), Miss::BinaryChanged));
+    assert!(
+        device_log(&f).is_empty(),
+        "decided before touching the device"
+    );
+}
+
+#[test]
+fn start_pushes_the_secret_by_stdin_into_a_private_dir_then_the_next_call_hits() {
+    let f = start();
+    let srv = Server::new(f.addr);
+    let st = StateDir::at(sock_dir("state"));
+    let rec = adb2_core::agent::resident::start(
+        &srv,
+        &sel(),
+        "fake",
+        &st,
+        &bin_for,
+        &bin_stat,
+        dl(),
+        None,
+    )
+    .unwrap();
+    assert!(
+        rec.name
+            .starts_with(&format!("adb2-{}-", &hexs(&sha(BIN))[..12]))
+    );
+    assert_eq!(rec.boot_id, DEV_BOOT);
+    assert_eq!(st.load("fake").unwrap(), rec);
+    let log = device_log(&f).join("\n");
+    assert!(log.contains("umask 077"), "{log}");
+    assert!(log.contains("chmod 700"), "{log}");
+    // the secret never appears in a command line
+    let secret = std::fs::read(st.secret_path()).unwrap();
+    assert!(
+        !f.dev
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.as_bytes().windows(32).any(|w| w == secret.as_slice()))
+    );
+    let mut s = connect(&f, &st).unwrap();
+    assert_eq!(s.getprop("ro.a").unwrap(), b"val-ro.a");
+}
+
+#[test]
+fn start_on_a_root_adbd_runs_nothing_and_says_unsupported() {
+    let f = start();
+    *f.dev.uid0.lock().unwrap() = true;
+    let st = StateDir::at(sock_dir("state"));
+    let e = adb2_core::agent::resident::start(
+        &Server::new(f.addr),
+        &sel(),
+        "fake",
+        &st,
+        &bin_for,
+        &bin_stat,
+        dl(),
+        None,
+    )
+    .unwrap_err();
+    assert!(matches!(e, AgentError::Unsupported(_)), "{e:?}");
+    assert!(st.load("fake").is_none());
+}
+
+#[test]
+fn stop_sends_an_authenticated_shutdown_and_forgets_the_record() {
+    let f = start();
+    let srv = Server::new(f.addr);
+    let st = StateDir::at(sock_dir("state"));
+    adb2_core::agent::resident::start(&srv, &sel(), "fake", &st, &bin_for, &bin_stat, dl(), None)
+        .unwrap();
+    adb2_core::agent::resident::stop(&srv, &sel(), "fake", &st, dl()).unwrap();
+    assert!(st.load("fake").is_none());
+}
+
+#[test]
+fn the_host_secret_is_created_once_0600_and_concurrent_creators_agree() {
+    let dir = sock_dir("secret");
+    let hs: Vec<_> = (0..8)
+        .map(|_| {
+            let st = StateDir::at(dir.clone());
+            std::thread::spawn(move || st.secret().unwrap())
+        })
+        .collect();
+    let all: Vec<[u8; 32]> = hs.into_iter().map(|h| h.join().unwrap()).collect();
+    assert!(all.iter().all(|s| *s == all[0]));
+    assert_ne!(all[0], [0u8; 32]);
+    let mode = std::os::unix::fs::PermissionsExt::mode(
+        &std::fs::metadata(StateDir::at(dir.clone()).secret_path())
+            .unwrap()
+            .permissions(),
+    );
+    assert_eq!(mode & 0o777, 0o600);
 }

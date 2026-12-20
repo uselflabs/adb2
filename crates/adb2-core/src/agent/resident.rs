@@ -1,0 +1,495 @@
+//! Host side of the resident agent: `adb2-agent --listen` on an abstract socket, reached through
+//! adbd's `localabstract:` service (no fork on the device). Wire format, threat model and the
+//! fallback rule: `docs/agent-protocol.md`, "Resident agent".
+//!
+//! Hit path: read the host record, open `localabstract:<name>`, handshake (the host proves the
+//! 32-byte secret and so does the agent), compare the authenticated hello with the record, then
+//! speak MAC'd frames. No other device service runs. Every failure before the first request is a
+//! [`Miss`] with a reason; the caller takes another route and may start the daemon for next time.
+
+use super::*;
+use adb2_proto::auth::{AuthError, Client};
+use std::path::PathBuf;
+
+/// Longest the handshake may take (a squatter that never answers must not eat the deadline).
+const HANDSHAKE_BUDGET: Duration = Duration::from_millis(1500);
+
+/// `(size, mtime ns)` of the host's agent file for an ABI triple (a stat, not a read).
+pub type BinStat<'a> = &'a dyn Fn(&str) -> Option<(u64, u128)>;
+
+/// Why the resident agent was not used. Nothing was sent that could run anything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Miss {
+    NoRecord,
+    NoSecret(String),
+    NoSocket(String),
+    /// The peer on the name could not prove the secret (a squatter, or another host's daemon), or
+    /// refused ours.
+    BadProof,
+    Version(String),
+    /// The authenticated hello is not what the record says (other executable or other boot).
+    Mismatch(String),
+    /// The host's agent binary is not the one the daemon was started from: a new version gets a
+    /// new socket name, so the old daemon is left to its TTL.
+    BinaryChanged,
+    Other(String),
+}
+
+impl std::fmt::Display for Miss {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Miss::NoRecord => write!(f, "no resident agent recorded for this device"),
+            Miss::NoSecret(m) => write!(f, "no host secret for the resident agent: {m}"),
+            Miss::NoSocket(m) => write!(f, "no resident agent socket ({m})"),
+            Miss::BadProof => write!(
+                f,
+                "resident agent socket squatted or not ours (the proof did not verify)"
+            ),
+            Miss::Version(m) => write!(f, "resident agent version: {m}"),
+            Miss::Mismatch(m) => write!(f, "resident agent is not the recorded one ({m})"),
+            Miss::BinaryChanged => write!(
+                f,
+                "agent binary changed since the resident agent was started"
+            ),
+            Miss::Other(m) => write!(f, "resident agent: {m}"),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum ConnectError {
+    /// Fall back to another route (and possibly start the daemon).
+    Miss(Miss),
+    /// The caller's deadline passed: no time is left for another route.
+    Fatal(AgentError),
+}
+
+/// What was verified when the daemon was started (once per boot), kept on the host per device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Record {
+    pub serial: String,
+    /// `adb2-<ver12>-<rand64>` (no leading `@`).
+    pub name: String,
+    pub boot_id: String,
+    /// sha256 (hex) of the executable the daemon runs.
+    pub sha256: String,
+    pub triple: String,
+    /// The host's agent file this was started from (size, mtime in ns): a cheap version check.
+    pub bin_size: u64,
+    pub bin_mtime_ns: u128,
+    pub dev_path: String,
+    /// `inode mtime size` of the device file when it was verified.
+    pub dev_stat: String,
+}
+
+/// The adb2 state directory: the host secret and one record per device.
+#[derive(Debug, Clone)]
+pub struct StateDir(PathBuf);
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+impl StateDir {
+    pub fn at(p: impl Into<PathBuf>) -> Self {
+        StateDir(p.into())
+    }
+
+    /// `$ADB2_STATE_DIR`, else `$XDG_STATE_HOME/adb2`, else `~/.local/state/adb2`.
+    pub fn from_env() -> Option<Self> {
+        let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty());
+        if let Some(d) = var("ADB2_STATE_DIR") {
+            return Some(Self::at(d));
+        }
+        if let Some(d) = var("XDG_STATE_HOME") {
+            return Some(Self::at(PathBuf::from(d).join("adb2")));
+        }
+        let home = var("HOME").or_else(|| var("USERPROFILE"))?;
+        Some(Self::at(
+            PathBuf::from(home)
+                .join(".local")
+                .join("state")
+                .join("adb2"),
+        ))
+    }
+
+    pub fn secret_path(&self) -> PathBuf {
+        self.0.join("secret")
+    }
+
+    fn record_path(&self, serial: &str) -> PathBuf {
+        self.0.join(format!(
+            "dev-{}.rec",
+            &hex(&sha256(serial.as_bytes()))[..16]
+        ))
+    }
+
+    /// The secret if it exists and only we can read it.
+    pub fn secret_existing(&self) -> std::io::Result<[u8; 32]> {
+        let p = self.secret_path();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let m = std::fs::symlink_metadata(&p)?;
+            // SAFETY: geteuid has no preconditions.
+            if !m.file_type().is_file()
+                || m.mode() & 0o077 != 0
+                || m.uid() != unsafe { libc::geteuid() }
+            {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    format!(
+                        "{} must be a regular file of ours with mode 0600",
+                        p.display()
+                    ),
+                ));
+            }
+        }
+        std::fs::read(&p)?.try_into().map_err(|_| {
+            std::io::Error::new(std::io::ErrorKind::InvalidData, "secret is not 32 bytes")
+        })
+    }
+
+    /// The host secret, created on first use: written to a private temp file (0600) and linked
+    /// into place, so concurrent creators agree on one value and nobody reads a partial file.
+    pub fn secret(&self) -> std::io::Result<[u8; 32]> {
+        if let Ok(s) = self.secret_existing() {
+            return Ok(s);
+        }
+        self.create_dir()?;
+        let tmp = self
+            .0
+            .join(format!("secret.tmp.{}.{:x}", std::process::id(), unique()));
+        {
+            let mut o = std::fs::OpenOptions::new();
+            o.write(true).create_new(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+            o.open(&tmp)?.write_all(&random::<32>()?)?;
+        }
+        let linked = std::fs::hard_link(&tmp, self.secret_path());
+        let _ = std::fs::remove_file(&tmp);
+        match linked {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+        self.secret_existing()
+    }
+
+    fn create_dir(&self) -> std::io::Result<()> {
+        let mut b = std::fs::DirBuilder::new();
+        b.recursive(true);
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+        b.create(&self.0)
+    }
+
+    pub fn load(&self, serial: &str) -> Option<Record> {
+        let text = std::fs::read_to_string(self.record_path(serial)).ok()?;
+        let get = |k: &str| {
+            text.lines()
+                .find_map(|l| l.strip_prefix(k)?.strip_prefix('='))
+                .map(str::to_owned)
+        };
+        let r = Record {
+            serial: get("serial")?,
+            name: get("name")?,
+            boot_id: get("boot_id")?,
+            sha256: get("sha256")?,
+            triple: get("triple")?,
+            bin_size: get("bin_size")?.parse().ok()?,
+            bin_mtime_ns: get("bin_mtime_ns")?.parse().ok()?,
+            dev_path: get("dev_path")?,
+            dev_stat: get("dev_stat")?,
+        };
+        (r.serial == serial).then_some(r)
+    }
+
+    pub fn store(&self, r: &Record) -> std::io::Result<()> {
+        self.create_dir()?;
+        for v in [
+            &r.serial,
+            &r.name,
+            &r.boot_id,
+            &r.sha256,
+            &r.triple,
+            &r.dev_path,
+            &r.dev_stat,
+        ] {
+            if v.contains(['\n', '\r']) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "newline in record",
+                ));
+            }
+        }
+        let text = format!(
+            "serial={}\nname={}\nboot_id={}\nsha256={}\ntriple={}\nbin_size={}\nbin_mtime_ns={}\ndev_path={}\ndev_stat={}\n",
+            r.serial,
+            r.name,
+            r.boot_id,
+            r.sha256,
+            r.triple,
+            r.bin_size,
+            r.bin_mtime_ns,
+            r.dev_path,
+            r.dev_stat
+        );
+        let tmp = self
+            .0
+            .join(format!("rec.tmp.{}.{:x}", std::process::id(), unique()));
+        std::fs::write(&tmp, text)?;
+        std::fs::rename(&tmp, self.record_path(&r.serial))
+    }
+
+    pub fn remove(&self, serial: &str) {
+        let _ = std::fs::remove_file(self.record_path(serial));
+    }
+}
+
+fn unique() -> u64 {
+    static N: AtomicU64 = AtomicU64::new(0);
+    N.fetch_add(1, Ordering::Relaxed)
+}
+
+fn random<const N: usize>() -> std::io::Result<[u8; N]> {
+    let mut b = [0u8; N];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut b)?;
+    Ok(b)
+}
+
+impl AgentSession {
+    /// Reach the resident agent recorded for `serial`: one `localabstract:` open and the
+    /// handshake, nothing else on the device. `bin_stat(triple)` is `(size, mtime ns)` of the
+    /// host's agent file for that ABI (a stat, not a read).
+    pub fn connect_resident(
+        server: &Server,
+        sel: &Selector,
+        serial: &str,
+        state: &StateDir,
+        bin_stat: BinStat<'_>,
+        deadline: Deadline,
+    ) -> Result<Self, ConnectError> {
+        connect(server, sel, serial, state, Some(bin_stat), deadline)
+    }
+}
+
+fn connect(
+    server: &Server,
+    sel: &Selector,
+    serial: &str,
+    state: &StateDir,
+    bin_stat: Option<BinStat<'_>>,
+    deadline: Deadline,
+) -> Result<AgentSession, ConnectError> {
+    let miss = |m: Miss| ConnectError::Miss(m);
+    let rec = state.load(serial).ok_or(miss(Miss::NoRecord))?;
+    if let Some(stat) = bin_stat
+        && stat(&rec.triple) != Some((rec.bin_size, rec.bin_mtime_ns))
+    {
+        return Err(miss(Miss::BinaryChanged));
+    }
+    let secret = state
+        .secret_existing()
+        .map_err(|e| miss(Miss::NoSecret(e.to_string())))?;
+    let nonce = random::<16>().map_err(|e| miss(Miss::NoSecret(format!("no randomness: {e}"))))?;
+    let timed_out = |e: &dyn std::fmt::Display| {
+        if deadline.remaining().is_err() {
+            ConnectError::Fatal(AgentError::Timeout)
+        } else {
+            miss(Miss::Other(format!("handshake: {e}")))
+        }
+    };
+    let mut io = server
+        .with_deadline(deadline)
+        .open_raw(sel, &format!("localabstract:{}", rec.name), SETUP_IO)
+        .map_err(|e| {
+            if e.is_timeout() {
+                ConnectError::Fatal(AgentError::Timeout)
+            } else {
+                miss(Miss::NoSocket(e.to_string()))
+            }
+        })?;
+    let by = Deadline::after(
+        HANDSHAKE_BUDGET.min(
+            deadline
+                .remaining()
+                .map_err(|_| ConnectError::Fatal(AgentError::Timeout))?,
+        ),
+    );
+    io.set_deadline(Some(by));
+    let mut client = Client::new(secret, nonce);
+    let (mut buf, mut sent) = ([0u8; 1024], false);
+    let (hello, est) = loop {
+        let n = match io.read(&mut buf) {
+            Ok(0) if sent => return Err(miss(Miss::BadProof)),
+            Ok(0) => return Err(miss(Miss::Other("the agent refused the connection".into()))),
+            Ok(n) => n,
+            Err(e) if is_timeout(&e) => return Err(timed_out(&e)),
+            Err(e) => return Err(miss(Miss::Other(e.to_string()))),
+        };
+        let mut out = Vec::new();
+        let r = client.feed(&buf[..n], &mut out).map_err(|e| match e {
+            AuthError::BadProof => miss(Miss::BadProof),
+            AuthError::BadVersion(v) => miss(Miss::Version(format!("auth v{v}"))),
+            e => miss(Miss::Other(format!("not an adb2 agent socket ({e:?})"))),
+        })?;
+        if !out.is_empty() {
+            io.write_all(&out).map_err(|e| {
+                if is_timeout(&e) {
+                    timed_out(&e)
+                } else {
+                    miss(Miss::Other(e.to_string()))
+                }
+            })?;
+            sent = true;
+        }
+        if let Some(x) = r {
+            break x;
+        }
+    };
+    if hello.version != PROTOCOL_VERSION {
+        return Err(miss(Miss::Version(format!(
+            "agent speaks v{}, client v{PROTOCOL_VERSION}",
+            hello.version
+        ))));
+    }
+    if hex(&hello.sha256) != rec.sha256 {
+        return Err(miss(Miss::Mismatch("another executable".into())));
+    }
+    if hello.boot_id != rec.boot_id {
+        return Err(miss(Miss::Mismatch("another boot".into())));
+    }
+    if !est.leftover.is_empty() {
+        return Err(miss(Miss::Other(
+            "unexpected data after the handshake".into(),
+        )));
+    }
+    io.set_deadline(None);
+    Ok(AgentSession {
+        io,
+        dec: FrameDecoder::new(),
+        ready: Default::default(),
+        next_id: 1,
+        path: rec.dev_path,
+        abi: hello.abi,
+        pushed: false,
+        chan: Some(est.channel),
+    })
+}
+
+/// The device directory that holds this host's secret: one per secret, so two hosts sharing a
+/// device never overwrite each other's file.
+fn secret_dir(secret: &[u8; 32]) -> String {
+    format!("{REMOTE_DIR}/adb2-s-{}", &hex(&sha256(secret))[..8])
+}
+
+/// Deploy (hash/mode/owner checked), push the host secret (stdin, never argv; a 0700 dir and a
+/// 0600 file) and start the daemon over `exec:`. The daemon prints one line when it accepts.
+/// `ttl_secs` is the idle TTL for tests (the daemon's default is 10 minutes).
+///
+/// Adb2 runs no daemon when adbd is root ([`AgentError::Unsupported`], same rule as the exec agent).
+#[allow(clippy::too_many_arguments)]
+pub fn start(
+    server: &Server,
+    sel: &Selector,
+    serial: &str,
+    state: &StateDir,
+    bin_for: &dyn Fn(&str) -> Option<Vec<u8>>,
+    bin_stat: BinStat<'_>,
+    deadline: Deadline,
+    ttl_secs: Option<u64>,
+) -> Result<Record, AgentError> {
+    let secret = state.secret()?;
+    let abi = device_abi(server, sel, deadline)?;
+    let triple = rust_triple_for_abi(&abi).ok_or_else(|| AgentError::NoBinary(abi.clone()))?;
+    let bin = bin_for(triple).ok_or_else(|| AgentError::NoBinary(abi.clone()))?;
+    let (bin_size, bin_mtime_ns) =
+        bin_stat(triple).ok_or_else(|| AgentError::NoBinary(abi.clone()))?;
+    let (path, _) = deploy(server, sel, &bin, deadline)?;
+    let dir = secret_dir(&secret);
+    let spath = format!("{dir}/secret");
+    let via = PushRoute::pick(server, sel, deadline)?;
+    let cmd = format!(
+        "umask 077; mkdir -p {dir} && chmod 700 {dir} && head -c 32 > {spath}.part && chmod 600 {spath}.part && mv {spath}.part {spath} || {{ rm -f {spath}.part; exit 1; }}"
+    );
+    let r = capture(server, sel, &cmd, Some(&secret), deadline, via)?;
+    if via == PushRoute::ShellV2 && r.exit != Some(0) {
+        return Err(AgentError::Protocol(format!(
+            "pushing the secret failed (exit {:?}): {}",
+            r.exit,
+            String::from_utf8_lossy(&r.stderr).trim()
+        )));
+    }
+    let ttl = ttl_secs.map_or(String::new(), |t| format!(" --ttl {t}"));
+    let out = exec_capture(
+        server,
+        sel,
+        &format!(
+            "if [ \"$(id -u 2>/dev/null || echo 0)\" = 0 ]; then echo ROOT; else stat -c '%i %Y %s' {path}; exec {path} --listen {spath}{ttl}; fi"
+        ),
+        None,
+        deadline,
+    )?;
+    let text = String::from_utf8_lossy(&out);
+    if text.trim_start().starts_with("ROOT") {
+        return Err(AgentError::Unsupported("adbd runs as root".into()));
+    }
+    let want = hex(&sha256(&bin));
+    let mut dev_stat = None;
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("adb2-agent listening ") {
+            let f: Vec<&str> = rest.split_whitespace().collect();
+            let [name, boot_id, sha] = f.as_slice() else {
+                break;
+            };
+            if *sha != want || !name.starts_with(&format!("adb2-{}-", &want[..12])) {
+                return Err(AgentError::Protocol(
+                    "the daemon is not the binary that was deployed".into(),
+                ));
+            }
+            let rec = Record {
+                serial: serial.into(),
+                name: (*name).into(),
+                boot_id: (*boot_id).into(),
+                sha256: want,
+                triple: triple.into(),
+                bin_size,
+                bin_mtime_ns,
+                dev_path: path,
+                dev_stat: dev_stat.unwrap_or_default(),
+            };
+            state.store(&rec)?;
+            return Ok(rec);
+        }
+        dev_stat = Some(line.trim().to_string());
+    }
+    Err(AgentError::Protocol(format!(
+        "the resident agent did not start: {}",
+        text.trim()
+    )))
+}
+
+/// Stop the recorded daemon with an authenticated `SHUTDOWN` and forget the record. `Ok(false)`:
+/// it was not running (the record is dropped anyway).
+pub fn stop(
+    server: &Server,
+    sel: &Selector,
+    serial: &str,
+    state: &StateDir,
+    deadline: Deadline,
+) -> Result<bool, AgentError> {
+    let r = match connect(server, sel, serial, state, None, deadline) {
+        Ok(mut s) => {
+            s.set_deadline(Some(deadline));
+            s.call(OP_SHUTDOWN, &[])?;
+            Ok(true)
+        }
+        Err(ConnectError::Fatal(e)) => return Err(e),
+        Err(ConnectError::Miss(Miss::NoRecord | Miss::NoSocket(_))) => Ok(false),
+        Err(ConnectError::Miss(m)) => Err(AgentError::Protocol(m.to_string())),
+    };
+    state.remove(serial);
+    r
+}

@@ -9,6 +9,8 @@ use std::io::{Read, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+pub mod resident;
+
 const REMOTE_DIR: &str = "/data/local/tmp";
 /// Requests per write in a pipelined batch: small enough that the whole write fits the socket
 /// buffers, so a writer never blocks behind responses it is not reading yet.
@@ -371,6 +373,8 @@ pub struct AgentSession {
     pub path: String,
     pub abi: String,
     pub pushed: bool,
+    /// Resident agent: every frame is MAC'd (`adb2_proto::auth`).
+    chan: Option<adb2_proto::auth::Channel>,
 }
 
 impl AgentSession {
@@ -495,6 +499,7 @@ impl AgentSession {
             path: path.to_string(),
             abi: String::new(),
             pushed: false,
+            chan: None,
         };
         let hello = match s.recv() {
             Err(AgentError::Timeout) if hello_budget.is_some() && deadline.remaining().is_ok() => {
@@ -544,7 +549,10 @@ impl AgentSession {
     fn push(&mut self, op: u8, payload: &[u8], out: &mut Vec<u8>) -> Result<u32, AgentError> {
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1);
-        encode_frame(op, id, payload, out)?;
+        match &mut self.chan {
+            Some(c) => c.seal(op, id, payload, out)?,
+            None => encode_frame(op, id, payload, out)?,
+        }
         Ok(id)
     }
 
@@ -560,7 +568,12 @@ impl AgentSession {
                 return Err(AgentError::Protocol("agent closed the stream".into()));
             }
             let ready = &mut self.ready;
-            self.dec.feed(&buf[..n], |f| ready.push_back(f))?;
+            match &mut self.chan {
+                Some(c) => c
+                    .feed(&buf[..n], |f| ready.push_back(f))
+                    .map_err(|e| AgentError::Protocol(format!("resident agent: {e:?}")))?,
+                None => self.dec.feed(&buf[..n], |f| ready.push_back(f))?,
+            }
         }
     }
 
