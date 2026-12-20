@@ -203,7 +203,7 @@ Reading the table:
 | 8 | H. Parallel streams / burst | link-bound on USB 2.0 [C] | — | medium | medium | #80 |
 | 9 | G. Rust binder client | as F, minus JVM start [E] | — | high | very large | only if F's cold start blocks a win |
 
-**Build first:** A, which is a prerequisite and also fixes #75, then B and C together as the `adb2 sync`/`push`/`pull` engine (#41). Each stays behind ADR-0004's route table until the USB kill test passes.
+**Build first:** A, which is a prerequisite and also fixes #75, then B and C together as the `adb2 sync`/`push`/`pull` engine (#41). Each stays behind ADR-0004's route table until the USB kill test passes. Tickets: A + B + D are **#88**, C is **#89**, and E's plain-mode `shell,v2:cmd` route plus the abb data went to **#57** as a comment. The #75 root cause is posted there.
 
 ## 5. Open questions
 - USB phone numbers for A–D: everything here is emulator TCP.
