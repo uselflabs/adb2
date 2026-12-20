@@ -325,7 +325,8 @@ fn empty_path_entry_is_not_the_cwd() {
     std::fs::write(cwd.join("adb.cmd"), "@echo cwd-fake\r\n").unwrap();
     let mut c = Command::new(adb2_bin());
     c.args(["shell", "true"]).current_dir(&*cwd);
-    let path = format!("{};", path_dir.display());
+    // Empty entry first: if it were the cwd, the cwd fake would win.
+    let path = format!(";{}", path_dir.display());
     let o = run_cmd(c, &path, &[]);
     assert!(
         out(&o).starts_with(&format!("{}\n", tag(&path_dir))),
@@ -497,4 +498,48 @@ fn detached_grandchild_survives_adb2_being_killed() {
         .args(["/F", "/PID", &pid.to_string()])
         .output();
     assert!(alive, "detached grandchild was killed with adb2");
+}
+
+/// Repro: a stock-like fake (clears inherit on its std handles, then starts a detached server,
+/// exactly as adb.cpp:881-883/940-949) exits at once. The caller must see EOF promptly, as it does
+/// when it runs that stock directly. Through adb2 the server inherits adb2's *original* stdout
+/// handle (std passes stock a duplicate, adb2's original stays inheritable), so EOF never comes.
+#[test]
+fn server_started_by_stock_does_not_hold_the_callers_pipe() {
+    let d = tempdir("srvpipe");
+    let fake = fake_adb(&d);
+    for via_adb2 in [false, true] {
+        let mut c = Command::new(if via_adb2 {
+            std::path::PathBuf::from(adb2_bin())
+        } else {
+            fake.clone()
+        });
+        c.arg("start-server")
+            .env("PATH", &*d)
+            .env_remove("ADB2_STOCK_ADB")
+            .env_remove("ADB2_PASSTHROUGH_DEPTH")
+            .env("FAKE_STOCK_SERVER", "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let mut child = c.spawn().unwrap();
+        let mut r = std::io::BufReader::new(child.stdout.take().unwrap());
+        let pid: u32 = loop {
+            let mut line = String::new();
+            assert!(std::io::BufRead::read_line(&mut r, &mut line).unwrap() > 0);
+            if let Some(p) = line.trim().strip_prefix("server:") {
+                break p.parse().unwrap();
+            }
+        };
+        let eof = eof_within_10s(r);
+        let _ = child.wait();
+        // Only the server this test started, by pid.
+        let _ = Command::new("taskkill")
+            .args(["/F", "/PID", &pid.to_string()])
+            .output();
+        assert!(
+            eof,
+            "via_adb2={via_adb2}: caller's stdout still open after stock exited"
+        );
+    }
 }
