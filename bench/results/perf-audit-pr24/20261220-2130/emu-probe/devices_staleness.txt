@@ -1,0 +1,13 @@
+# transitions only (consecutive identical serve responses, ignoring id, collapsed; raw had 15421 lines, serve polled every ~1.3 ms)
+      15.3 ms  stock-track    emulator-5582	device|
+     506.9 ms  serve-devices  {"id":1,"jsonrpc":"2.0","result":[{"serial":"emulator-5582","state":"device"}]}
+    1007.6 ms  action         adb -s emulator-5582 emu kill
+    1033.6 ms  action         emu kill returned
+    3164.5 ms  stock-track    emulator-5582	offline|
+    3164.7 ms  serve-devices  {"id":2040,"jsonrpc":"2.0","result":[{"serial":"emulator-5582","state":"offline"}]}
+    3420.3 ms  stock-track
+    3421.0 ms  serve-devices  {"id":2244,"jsonrpc":"2.0","result":[]}
+   16050.4 ms  info           emulator pid 62443 alive=False
+   16050.4 ms  action         adb -P 5157 kill-server
+   16077.3 ms  serve-devices  {"error":{"code":-32000,"message":"adb server unreachable: cannot connect to server: Connection refused (os error 61) (tracker: server closed the connection)"},"id":11908,"jsonrpc":"2.0"}
+   16282.5 ms  serve-devices  {"error":{"code":-32000,"message":"adb server unreachable: cannot connect to server: Connection refused (os error 61) (tracker: cannot connect to server: Connection refused (os error 61))"},"id":12059,"jsonrpc":"2.0"}
