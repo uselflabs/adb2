@@ -81,7 +81,8 @@ impl From<FrameError> for AgentError {
     }
 }
 
-/// Run `cmd` through `exec:` (adbd: `sh -c`, no PTY), optionally feeding `stdin`, and return all
+/// Run `cmd` through `exec:` (adbd: `sh -c` on a raw-mode PTY, `daemon/services.cpp:398-400`: slow
+/// for bulk bytes, see [`PushRoute`]), optionally feeding `stdin`, and return all
 /// stdout until the command ends or `deadline` passes.
 pub fn exec_capture(
     server: &Server,
@@ -105,18 +106,22 @@ pub fn exec_capture(
 /// and gives an exit code, stderr and CLOSE_STDIN. Only for adb2's internal streams: the
 /// user-visible `exec-out` keeps stock's `exec:` bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Via {
+pub enum PushRoute {
     Exec,
     ShellV2,
 }
 
-impl Via {
+impl PushRoute {
     /// `ShellV2` when the device advertises `shell_v2`, else `Exec`. One `host:features` query.
-    pub fn pick(server: &Server, sel: &Selector, deadline: Deadline) -> Result<Via, AgentError> {
+    pub fn pick(
+        server: &Server,
+        sel: &Selector,
+        deadline: Deadline,
+    ) -> Result<PushRoute, AgentError> {
         Ok(if server.with_deadline(deadline).supports_shell_v2(sel)? {
-            Via::ShellV2
+            PushRoute::ShellV2
         } else {
-            Via::Exec
+            PushRoute::Exec
         })
     }
 }
@@ -125,9 +130,9 @@ impl Via {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Captured {
     pub stdout: Vec<u8>,
-    /// Capped; empty over `Via::Exec` (a PTY merges stderr into stdout).
+    /// Capped; empty over `PushRoute::Exec` (a PTY merges stderr into stdout).
     pub stderr: Vec<u8>,
-    /// The command's exit code. Always `None` over `Via::Exec`.
+    /// The command's exit code. Always `None` over `PushRoute::Exec`.
     pub exit: Option<u8>,
 }
 
@@ -140,9 +145,9 @@ pub fn capture(
     cmd: &str,
     stdin: Option<&[u8]>,
     deadline: Deadline,
-    via: Via,
+    via: PushRoute,
 ) -> Result<Captured, AgentError> {
-    if via == Via::Exec {
+    if via == PushRoute::Exec {
         let stdout = exec_capture(server, sel, cmd, stdin, deadline)?;
         return Ok(Captured {
             stdout,
@@ -280,7 +285,7 @@ pub fn deploy_via(
     sel: &Selector,
     bin: &[u8],
     deadline: Deadline,
-    force: Option<Via>,
+    force: Option<PushRoute>,
 ) -> Result<(String, bool), AgentError> {
     let hash = hex(&sha256(bin));
     let path = remote_path(bin);
@@ -306,10 +311,10 @@ pub fn deploy_via(
     );
     let via = match force {
         Some(v) => v,
-        None => Via::pick(server, sel, deadline)?,
+        None => PushRoute::pick(server, sel, deadline)?,
     };
     let r = capture(server, sel, &cmd, Some(bin), deadline, via)?;
-    if via == Via::ShellV2 && r.exit != Some(0) {
+    if via == PushRoute::ShellV2 && r.exit != Some(0) {
         let code = r.exit.map_or("none".to_string(), |c| c.to_string());
         return Err(AgentError::Protocol(format!(
             "pushing the agent failed (exit {code}): {}",

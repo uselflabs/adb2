@@ -24,9 +24,11 @@ pub fn encode_packet(id: u8, data: &[u8], out: &mut Vec<u8>) {
     out.extend_from_slice(data);
 }
 
-/// Largest STDIN payload per packet. Stock's client reads stdin in 64 KiB chunks
-/// (`client/commandline.cpp` stdin_read_thread); adbd rejects a packet above its buffer
-/// (`MAX_PAYLOAD - 5`, `shell_protocol.h` kBufferSize), so 64 KiB is always safe.
+/// STDIN payload per packet we send. Not a protocol limit: `kBufferSize = MAX_PAYLOAD`
+/// (`shell_protocol.h:99-101`) and a larger packet is split by the reader
+/// (`shell_service_protocol.cpp:45`); stock reads stdin into `data_capacity()`, about 1 MiB
+/// (`client/commandline.cpp:518-524`). 64 KiB keeps each write small enough to bound a stalled
+/// write by the deadline.
 pub const MAX_STDIN_PACKET: usize = 64 * 1024;
 
 /// Append `data` as STDIN packets of at most [`MAX_STDIN_PACKET`] bytes each.
@@ -343,5 +345,20 @@ mod tests {
         let mut tail = Vec::new();
         encode_packet(ID_CLOSE_STDIN, &[], &mut tail);
         assert_eq!(tail, b"\x04\0\0\0\0");
+    }
+
+    #[test]
+    fn demux_edge_cases() {
+        let mut d = Demux::new(16);
+        let mut out = Vec::new();
+        // zero-length stdout, unknown id, zero-length exit: nothing recorded
+        d.feed(b"\x01\0\0\0\0\x09\x01\0\0\0z\x03\0\0\0\0", &mut out);
+        assert!(out.is_empty() && d.exit().is_none() && d.stderr().is_empty());
+        // a header split across reads, then a real exit
+        d.feed(b"\x03\x01", &mut out);
+        assert!(d.is_mid_packet());
+        d.feed(b"\0\0\0\x05", &mut out);
+        assert_eq!(d.exit(), Some(5));
+        assert!(!d.is_mid_packet());
     }
 }

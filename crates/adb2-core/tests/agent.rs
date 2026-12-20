@@ -46,6 +46,8 @@ struct Device {
     v2_push_fails: Mutex<Option<(u8, Vec<u8>)>>,
     /// a `shell,v2` push reads its stdin but never answers
     v2_stall: Mutex<bool>,
+    /// odd endings of a `shell,v2` push: "no_exit", "mid_packet", "never_reads", "early_exit"
+    v2_mode: Mutex<&'static str>,
 }
 
 fn sha(b: &[u8]) -> [u8; 32] {
@@ -103,6 +105,29 @@ fn read_request(s: &mut TcpStream) -> Option<String> {
 fn serve_v2_push(dev: &Arc<Device>, cmd: &str, mut s: TcpStream) {
     use adb2_proto::shell::{Decoder, ID_CLOSE_STDIN, ID_STDIN};
     s.write_all(b"OKAY").unwrap();
+    let mode = *dev.v2_mode.lock().unwrap();
+    match mode {
+        // accept the connection and never read it: the client's write side fills up
+        "never_reads" => {
+            std::thread::sleep(Duration::from_secs(5));
+            return;
+        }
+        // read one chunk, answer with stderr and exit 3, half-close, drain the rest
+        "early_exit" => {
+            let mut b = [0u8; 4096];
+            let _ = s.read(&mut b).unwrap();
+            let mut w = Vec::new();
+            adb2_proto::shell::encode_packet(2, b"disk full", &mut w);
+            adb2_proto::shell::encode_packet(3, &[3], &mut w);
+            s.write_all(&w).unwrap();
+            // FIN only, then keep draining: closing with unread data would RST, and a RST makes the
+            // client lose the reply (observed on macOS loopback: "Broken pipe" on read too)
+            let _ = s.shutdown(std::net::Shutdown::Write);
+            let _ = std::io::copy(&mut s, &mut std::io::sink());
+            return;
+        }
+        _ => {}
+    }
     let n: usize = cmd.split_whitespace().nth(2).unwrap().parse().unwrap();
     let (mut data, mut closed, mut dec, mut buf) = (Vec::new(), false, Decoder::new(), [0u8; 8192]);
     while !closed {
@@ -117,6 +142,14 @@ fn serve_v2_push(dev: &Arc<Device>, cmd: &str, mut s: TcpStream) {
         });
     }
     dev.log.lock().unwrap().push("v2:close_stdin".into());
+    match mode {
+        "no_exit" => return, // EOF after CLOSE_STDIN, no exit packet
+        "mid_packet" => {
+            s.write_all(b"\x01\x10\0\0\0abc").unwrap(); // promises 16 bytes, sends 3, closes
+            return;
+        }
+        _ => {}
+    }
     if *dev.v2_stall.lock().unwrap() {
         std::thread::sleep(Duration::from_secs(5));
         return;
@@ -808,4 +841,50 @@ fn a_shell_v2_push_stops_at_the_deadline() {
     .unwrap_err();
     assert!(matches!(e, AgentError::Timeout), "{e}");
     assert!(t.elapsed() < Duration::from_secs(3));
+}
+
+fn deploy_with_mode(
+    mode: &'static str,
+    bin: &[u8],
+    dl: Deadline,
+) -> (Fake, Result<(String, bool), AgentError>) {
+    let f = start();
+    *f.dev.v2_mode.lock().unwrap() = mode;
+    let r = deploy(&Server::new(f.addr), &sel(), bin, dl);
+    (f, r)
+}
+
+#[test]
+fn eof_after_close_stdin_without_an_exit_packet_is_an_error() {
+    let (_f, r) = deploy_with_mode("no_exit", BIN, dl());
+    let e = r.unwrap_err().to_string();
+    assert!(e.contains("exit none"), "{e}");
+}
+
+#[test]
+fn eof_in_the_middle_of_a_packet_is_an_error() {
+    let (_f, r) = deploy_with_mode("mid_packet", BIN, dl());
+    assert!(r.is_err(), "{r:?}");
+}
+
+#[test]
+fn a_write_side_stall_times_out_at_the_deadline() {
+    let big = vec![0xA5u8; 8 << 20];
+    let t = std::time::Instant::now();
+    let (_f, r) = deploy_with_mode(
+        "never_reads",
+        &big,
+        Deadline::after(Duration::from_millis(400)),
+    );
+    assert!(matches!(r, Err(AgentError::Timeout)), "{r:?}");
+    assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
+}
+
+#[test]
+fn a_device_that_exits_early_is_reported_with_its_exit_code_and_stderr() {
+    // the device answers before it has read everything: exit 3 and stderr must surface
+    let big = vec![0x5Au8; 8 << 20];
+    let (_f, r) = deploy_with_mode("early_exit", &big, dl());
+    let e = r.unwrap_err().to_string();
+    assert!(e.contains("exit 3") && e.contains("disk full"), "{e}");
 }
