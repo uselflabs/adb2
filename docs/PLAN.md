@@ -4,7 +4,7 @@ Goal: a Rust replacement/accelerator for Google platform-tools `adb`, ~x100 fast
 with helpers that collapse multi-step chores into one call, and an interface built for AI agents.
 Where x100 is impossible, this plan states the measured floor and the best achievable ratio.
 
-Status: **Phase 0 done** (environment, baseline, floors). The plan, both ADRs, and the phase and moonshot order were approved by the user on 2026-12-20. Next: phase 1.
+Status: **Phase 0 done** (environment, baseline, floors). The plan, both ADRs, and the phase and moonshot order were approved by the user on 2026-12-20. Next: phase 1 (in progress: spec and tickets on GitHub Issues).
 
 **Verification labels** — every number in this repo carries one:
 - **[M]** measured here; the result dir is cited.
@@ -91,8 +91,9 @@ Decisions and why:
 
 ## 4. Agent-facing contract
 
+- Two modes (ADR-0003): plain mode is byte- and exit-identical to stock adb; JSON mode is opted into with a global `--json` before the subcommand, or `ADB2_JSON=1`.
 - Every command takes `--json`. Streams (logcat, track-devices, frames meta) emit NDJSON. The schema is versioned and documented in `docs/agents/cli-contract.md` (to write in phase 1).
-- Exit codes are stable and typed: 0 ok, 2 usage, 10 no device, 11 multiple devices / ambiguous serial, 12 unauthorized, 13 offline, 20 command failed on device (carries the device exit code), 30 timeout. These are proposed, to be confirmed in phase 1.
+- Exit codes are stable and typed: 0 ok, 2 usage, 10 no device, 11 multiple devices / ambiguous serial, 12 unauthorized, 13 offline, 20 command failed on device (carries the device exit code), 30 timeout. They apply in JSON mode only (confirmed 2026-12-20, ADR-0003); plain mode keeps stock exit codes.
 - Nothing is interactive. Every wait has `--timeout`, and every error carries a machine code plus a human hint.
 - Wait primitives instead of sleeps: `wait boot`, `wait activity <pkg/act>`, `wait idle`, `wait ui --text X`, `wait log --match RE`.
 - An MCP server (`adb2 mcp`) exposes the same ops as typed tools.
@@ -116,6 +117,17 @@ Decisions and why:
 | 12 | `adb2 record` (screenrecord) with auto-pull and stop on signal | 3-step dance |
 | 13 | `adb2 input text` with unicode and escaping done right | `input text` quoting hell |
 | 14 | `adb2 deeplink <uri>`, `adb2 settings get/put` batch | am start -a VIEW -d … |
+| 15 | `adb2 trial <pkg/act> --push cfg:dst --until-log RE --tags T --timeout S --json`: force-stop, place files, start, wait for a logcat match, collect logcat by tag since start, thermal + battery before/after, in one call | a 20–40-call benchmark trial loop, run 8–16×/hour by a real consumer [C: that project's session, 2026-12-20] |
+| 16 | `adb2 wait cool --max-temp C --timeout S --json` (thermal/battery polled on device) | sleep + `dumpsys thermalservice` polling, 5–12 min per wait (cooling is physics: the win is correctness and no host polling, not speed) |
+| 17 | Device lease: `adb2 lease <serial> --ttl` shared across sessions and hosts | ad-hoc lock scripts when many agent sessions share devices |
+| 19 | Global `--timeout` on every command plus a wedged-device latch (fail fast after one hang) | home-made timeout wrappers around every adb call: a wedged system server never answers `shell settings` |
+| 20 | `adb2 emu snapshot load/save`, `emu kill`, `emu gsm` with console auth handled (incl. Windows-side emulators from WSL2) | `adb emu …` + token plumbing |
+| 21 | `adb2 dialog dismiss` (permission/ANR/system dialogs) and `screenshot --guard-dialogs` | `dumpsys window` grep + hard-coded tap coordinates + sleep |
+| 22 | `adb2 app grant --keep` (re-grant after a tool reinstalls the app) | `pm grant` every 2 s for a whole test suite (300–2500 processes per run) |
+| 23 | `adb2 shot --wait-frame --max-width W --out f.jpg --json`: waits for a fresh presented frame, flags all-black or unchanged frames, returns {path, width, height, black, ms} | screencap that sometimes returns black frames or lands after the next test started (~25 shots per run) |
+| 24 | `adb2 ready --min-free-mb N --timeout S --json`: boot completed + free /data + unlocked screen | getprop poll loops + df parse + keyguard dismissal |
+| 25 | `adb2 fresh-start <apk> --pkg P --until RE --json`: uninstall, streamed install, launch, time to first frame and to a log marker, installed size, screenshot | a manual 5-step fresh-install timing; 250–290 MB APK installs take tens of seconds |
+| 18 | adb2 installed as `adb` under build tools (Flutter, Gradle) that spawn adb many times per run | every tool-spawned adb call pays stock client overhead; measure with a recorded call trace |
 
 ## 6. Phases (single source of truth for ordering; §8 moonshots map onto these)
 
@@ -126,7 +138,13 @@ Each phase ends **green**: tests pass, `bench/run.sh` verification passes, and i
   - `adb2-proto` smart-socket codec and `adb2-core` `Transport::Server`, with the `Op` registry skeleton.
   - `adb2 devices|shell|exec-out --json`, plus passthrough to stock adb for everything else.
   - Exit criterion: `adb2 shell true` ≤8 ms median on the emulator (stock 20.6 [M]), and output byte-identical to stock adb (`BENCH_VERIFY_ONLY=1` passes 14/14 via native or passthrough).
-- **Phase 2, warm path (M2 + M1 spike)**:
+- **Phase 1.5, showcase (decided by the user 2026-12-20: the benefit over stock adb must be dramatic and visible early)**:
+  - M1 + M2 spike pulled forward, starting right after the native-shell tracer (#7): a resident `adb2-agent` plus `adb2 serve --stdio`,
+    with M1's kill test run on the emulator **and** the USB phone (stock: 50 sequential getprop = 2989 ms on USB [M], provisional run
+    `bench/results/stock-adb-usb/20261220-174529`).
+  - An agent-loop demo: one scripted, realistic agent flow (device info, screenshot, UI dump, tap, wait) timed end to end, stock vs adb2, same session.
+  - A showcase: a README headline table and a dashboard page generated only from saved `bench/results` runs ([M] only, misses shown with their cause).
+- **Phase 2, warm path (M2 + M1 productised)**:
   - `adb2 serve --stdio` (JSON-RPC/MCP) and a daemon with the `track-devices` cache, plus `adb2 batch`.
   - An `adb2-agent` RPC spike that measures M1's kill test.
   - This phase unlocks the only x100 classes (A', C). Helpers #1, #8, #9.
@@ -139,7 +157,8 @@ Each phase ends **green**: tests pass, `bench/run.sh` verification passes, and i
 
 ## 7. Risks / open questions
 
-- Emulator numbers ≠ USB phone numbers. We need a real device for phase 1 sign-off on transport claims.
+- Emulator numbers ≠ USB phone numbers. Phase 1 sign-off includes a same-session stock vs adb2 run on a USB phone (the user has one available, 2026-12-20).
+- **Hosts.** The main real consumer runs adb (Linux build, platform-tools 37.0.3) inside **WSL2 on Windows 11**, talking to Windows-side `emulator.exe` instances and a USB phone (reported by that project's session, 2026-12-20). So **Linux x86_64 is the first host to support after macOS**, including WSL2 quirks: the Linux client often talks to the **Windows-side adb server** via `ADB_SERVER_SOCKET=tcp:127.0.0.1:5037`, so adb2 must honour every stock server-selection input; emulators are started on the Windows side; the device list is unstable across the boundary. Native Windows is second: passthrough cannot `exec` there (spawn + wait + forward exit code and Ctrl-C), and spawn is likely costlier [E]. CI builds and tests on Linux, macOS and Windows; speed numbers for a host need a saved run on that host beside a same-session stock run.
 - An `adb2-agent` running as the shell uid has limited permissions; some ops still need framework services (abb_exec, dex helper).
 - Compatibility surface: which stock `adb` subcommands must be drop-in identical (flags, output) vs adb2-only?
 - License: Apache-2.0. Name: `adb2`. Public at github.com/USelfLabs/adb2 (all confirmed by the user 2026-12-20; the repo is not created yet).
@@ -161,4 +180,4 @@ Every moonshot starts as a spike (`prototype` skill) with **one falsifiable meas
 | M9 | **Own USB transport.** nusb + delayed_ack burst + 1 MiB payloads, with no Google server in the path | goes past the stock client on bulk | reach the [C] 341 MB/s burst figure (or ≥1.5× stock) on a USB 3 phone |
 | M10 | **Semantic actions.** `tap "Login"` / `type @email "x"` resolve through the live UI model, with OCR as a fallback | removes coordinate math from agents | ≥95% success on a fixture app's 50-step scripted flow, with ≤1 round trip per action |
 
-Order of attack follows §6: M2 + M1 spike in phase 2, M6 in phase 3, M4/M5/M10 in phase 4, M9 in phase 5. M3, M7 and M8 slot in by user priority.
+Order of attack follows §6: M2 + M1 spike in phase 1.5 (pulled forward 2026-12-20), productised in phase 2, M6 in phase 3, M4/M5/M10 in phase 4, M9 in phase 5. M3, M7 and M8 slot in by user priority.
