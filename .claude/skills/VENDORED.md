@@ -17,3 +17,5 @@ Known gap: `to-spec`/`to-tickets` apply the `ready-for-agent` label, but triage 
 is installed. On a GitHub tracker, create that label once (`gh label create ready-for-agent`) or vendor `triage` after reading it.
 Read in full before vendoring: all SKILL.md files. Reference files (prototype LOGIC/UI, codebase-design DEEPENING/DESIGN-IT-TWICE,
 domain-modeling formats, setup templates) were scanned for commands and links, not read line by line.
+
+git-guardrails was applied (project scope) as `.claude/hooks/block-dangerous-git.sh`, customised to allow feature-branch pushes.
