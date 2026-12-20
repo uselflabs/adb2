@@ -159,6 +159,23 @@ which is consistent with adb2 `devices` costing 2.1 ms in total, but was not pro
 (6.8 ms) and raw shell (3.51) + adb2's total `devices` cost (2.1 ms) is attributed to the `host:features` gate and the second
 server connection, also not profiled.
 
+## Interference check (added after the coordinator's notice)
+
+The compat auditor ran `adb connect 127.0.0.1:5573` / `disconnect` against this audit's server (5157), and briefly ran a server
+without `ADB_USB=0`. Evidence from the shared adb server log (`$TMPDIR/adb.501.log`, per-PID, ms timestamps):
+- On this audit's server (PID 80762) the only `127.0.0.1:5573` event is at **02:43:21**, 8 minutes before the first timed run
+  (02:51:31) and before boot settle. No other transport was added or removed on 80762 until its shutdown at 04:09:34 except
+  `emulator-5566` dropping at 03:12:06 (its owner stopped it), which falls between the first extra probe and the headline
+  emulator session and touches no headline run. `devices` byte counts in `cmp.txt` (89 B with three emulators, 68 B with two)
+  match the emulator list alone.
+- USB: the phone's server on 5146 logged **no** USB disconnect or `LibUsbConnection` event at any time on 12-21. The last ones
+  were on 12-20 at 23:07, so no other server took the phone during any USB run. Other servers that started during the USB windows
+  (03:27:09-03:27:27, 03:38:04-03:39:29) logged only their version banner (two failed to listen), and nothing listened on 5037 in any
+  5 s sample (`host-load.log`). Every USB workload verified 14/14 with zero non-zero hyperfine exit codes.
+Verdict: no run is affected; nothing is marked INVALID for this.
+
+**Commit measured:** 268794a. `main` has since moved to c77906f (route table #85, `--adb2-version` #83), which this audit did not build or time.
+
 ## What breaks in the showcase itself
 
 1. `bench/showcase.py` pairs an adb2 run with **one** stock run of the session, the nearest. Emulator screencap came out 1.2x
