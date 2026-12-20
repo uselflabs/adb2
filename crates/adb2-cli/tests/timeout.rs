@@ -640,7 +640,11 @@ impl FromRawFdChecked for std::os::fd::OwnedFd {
 #[test]
 fn a_stock_that_dies_of_a_core_dumping_signal_is_not_re_raised_as_adb2() {
     use std::os::unix::process::ExitStatusExt;
-    for (name, code) in [("SEGV", 139), ("ABRT", 134), ("BUS", 138)] {
+    for (name, code) in [
+        ("SEGV", 128 + libc::SIGSEGV),
+        ("ABRT", 128 + libc::SIGABRT),
+        ("BUS", 128 + libc::SIGBUS),
+    ] {
         let t = tempdir(&format!("core{name}"));
         stock(&t, &format!("kill -{name} $$"));
         let (o, _) = run(&["--timeout", "20000", "install", "x"], &[], &t);

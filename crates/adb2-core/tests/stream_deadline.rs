@@ -119,7 +119,9 @@ fn a_stalled_exec_stream_ends_at_the_deadline_with_the_partial_output() {
 // writer keeps the client busy while the RST lands, so the next timeout re-arm runs on a dead socket.
 
 /// A sink that takes `ms` per write.
+#[cfg(unix)]
 struct Slow(Vec<u8>, u64);
+#[cfg(unix)]
 impl std::io::Write for Slow {
     fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
         std::thread::sleep(Duration::from_millis(self.1));
@@ -204,6 +206,7 @@ fn a_reset_during_exec_output_is_a_cut_stream_never_a_clean_end() {
     assert_eq!(out.0.len(), 4096);
 }
 
+#[cfg(unix)]
 fn svc_exec() -> Vec<u8> {
     b"0008exec:cat".to_vec()
 }
