@@ -1,0 +1,10 @@
+# Re-check on a settled home screen (same session, 2026-12-21 ~01:58 local), after run.sh's equivalence step compared against a still-animating launcher.
+# stock_vs_stock = two adjacent stock screencap -p PNGs; all rows: pixcmp vs ref1.png (stock).
+dev_pngfast  1879171 {"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}
+dev_lz4  3283070 {"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}
+dev_zstd1  1935011 {"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}
+raw_hostpng  1879171 {"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}
+dev_lz4_hostpng  1879171 {"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}
+stock_vs_stock {"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}
+# helper (UiAutomation.takeScreenshot) raw vs stock raw, settled screen, two stock raws 1 s apart identical:
+helper_raw_vs_stock_raw {"identical":false,"diff_pixels":1170825,"max_channel_diff":40} channels R/G/B differ (646403/646655/681462 px), alpha never; typical diff ±1 (e.g. stock (184,185,193) vs helper (183,185,192)) over the gradient wallpaper

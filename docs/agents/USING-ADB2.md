@@ -151,6 +151,8 @@ Error codes: `-32700` parse, `-32600` bad request, `-32601` unknown method, `-32
 
 ## Recipes: exists today vs planned
 
+The full per-workflow matrix (status, route, ticket, app types) is [../COVERAGE.md](../COVERAGE.md).
+
 | Task | Today | Planned helper |
 |---|---|---|
 | One property | `adb2 --json shell getprop ro.build.version.sdk`; in a session `agent.getprop` | `adb2 info --json` (many facts in one call) |
@@ -165,5 +167,13 @@ Error codes: `-32700` parse, `-32600` bad request, `-32601` unknown method, `-32
 | Push or pull | `adb2 push` / `adb2 pull` (stock speed, link-bound) | `adb2 sync` (hash-skip) |
 | Many devices | loop over `-s <serial>` yourself | `-s all` fan-out |
 | Time bound on a command | `adb2 --timeout <ms>`; `timeout_ms` in `serve` | wedged-device latch ([#47](https://github.com/uselflabs/adb2/issues/47)) |
+| Benchmark trial (stop, push config, launch, wait for a log marker, temps) | a loop of 15+ adb calls polling `logcat -d` | `adb2 trial` ([#39](https://github.com/uselflabs/adb2/issues/39)), `wait cool` ([#35](https://github.com/uselflabs/adb2/issues/35)) |
+| Look at the screen cheaply | `uiautomator dump` XML (~7k tokens per screen) | `adb2 observe` compact view with ids and diff ([#37](https://github.com/uselflabs/adb2/issues/37)) |
+| Know when the app crashes or the screen changes | poll `dumpsys window` / `logcat -d` | `adb2 watch` ([#62](https://github.com/uselflabs/adb2/issues/62)) |
+| Put the device back as it was | your own notes | `adb2 prep` / `checkpoint` / `restore` ([#63](https://github.com/uselflabs/adb2/issues/63)) |
+| Share a device with other sessions or hosts | a lock script of your own | `adb2 lease` ([#64](https://github.com/uselflabs/adb2/issues/64)) |
+| Why is the device offline / unauthorized | read stock's message, guess | `adb2 doctor` ([#65](https://github.com/uselflabs/adb2/issues/65)) |
+| Frame timing / jank, CPU, memory for any app type | `dumpsys gfxinfo` (Views/Compose only), `meminfo`, `top` | `adb2 perf` ([#66](https://github.com/uselflabs/adb2/issues/66)) |
+| Call adb2 as tools from an agent | `serve --stdio` (JSON-RPC) | `adb2 mcp` ([#61](https://github.com/uselflabs/adb2/issues/61)) |
 
 Anything in the "planned" column does not exist yet. Calling it today is stock's "unknown command" error: it passes through and fails.

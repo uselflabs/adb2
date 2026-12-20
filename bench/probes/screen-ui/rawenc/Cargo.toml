@@ -1,0 +1,19 @@
+[package]
+name = "rawenc"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Probe: encode `screencap` raw output on device (png-fast, lz4, zstd) and time each stage"
+
+# Standalone: not a member of the adb2 workspace.
+[workspace]
+
+[dependencies]
+png = "0.17"
+lz4_flex = "0.11"
+zstd = { version = "0.13", default-features = false }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1

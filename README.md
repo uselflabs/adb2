@@ -167,6 +167,7 @@ A resident device-side agent plus a warm host session, measured end to end ([M1]
 ## Docs
 
 - [Site source](site/index.html): the human-facing comparison page, generated from `bench/showcase.json` (`python3 -I -B site/build.py`).
+- [Coverage matrix](docs/COVERAGE.md): every common Android-dev, test and agent workflow, with adb2's route, ticket and status.
 - [Using adb2](docs/agents/USING-ADB2.md): the guide for AI agents (entry points, exit codes, `serve` methods, recipes).
 - [CLI contract](docs/agents/cli-contract.md): the authoritative `--json` envelope and exit codes. Index for LLMs: [llms.txt](llms.txt).
 

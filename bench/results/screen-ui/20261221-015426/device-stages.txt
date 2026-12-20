@@ -1,0 +1,25 @@
+codec=raw w=1080 h=2424 in=10471696 out=10471696 capture_ms=5.3 encode_ms=4.6 write_ms=0.0
+half codec=raw w=540 h=1212 in=2617936 out=2617936 capture_ms=3.9 encode_ms=4.8 write_ms=0.0
+codec=png-fast w=1080 h=2424 in=10471696 out=1879465 capture_ms=3.2 encode_ms=17.2 write_ms=0.0
+half codec=png-fast w=540 h=1212 in=2617936 out=636576 capture_ms=3.9 encode_ms=9.4 write_ms=0.0
+codec=png-default w=1080 h=2424 in=10471696 out=1975191 capture_ms=3.9 encode_ms=17.5 write_ms=0.0
+half codec=png-default w=540 h=1212 in=2617936 out=627414 capture_ms=3.7 encode_ms=8.6 write_ms=0.0
+codec=lz4 w=1080 h=2424 in=10471696 out=3283981 capture_ms=3.6 encode_ms=17.0 write_ms=0.0
+half codec=lz4 w=540 h=1212 in=2617936 out=985675 capture_ms=3.5 encode_ms=10.8 write_ms=0.0
+codec=zstd1 w=1080 h=2424 in=10471696 out=1936326 capture_ms=3.2 encode_ms=21.0 write_ms=0.0
+half codec=zstd1 w=540 h=1212 in=2617936 out=626160 capture_ms=3.6 encode_ms=10.3 write_ms=0.0
+codec=zstd3 w=1080 h=2424 in=10471696 out=1837125 capture_ms=3.4 encode_ms=22.8 write_ms=0.0
+half codec=zstd3 w=540 h=1212 in=2617936 out=584742 capture_ms=4.3 encode_ms=10.6 write_ms=0.0
+--- device wall/cpu (toybox time) ---
+## screencap -p
+    0m00.59s real     0m00.50s user     0m00.02s system
+## screencap
+    0m00.05s real     0m00.02s user     0m00.01s system
+## screencap -j
+    0m00.08s real     0m00.03s user     0m00.02s system
+## screencap | /data/local/tmp/rawenc png-fast
+    0m00.10s real     0m00.03s user     0m00.03s system
+## screencap | /data/local/tmp/rawenc lz4
+    0m00.10s real     0m00.04s user     0m00.03s system
+## screencap | /data/local/tmp/rawenc zstd1
+    0m00.12s real     0m00.04s user     0m00.03s system

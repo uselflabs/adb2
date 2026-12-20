@@ -4,7 +4,7 @@ A Rust reimplementation of Google's `adb`: native `shell`, `exec-out` and `devic
 
 ## Using adb2 (you are an agent driving a device)
 
-Read [docs/agents/USING-ADB2.md](docs/agents/USING-ADB2.md) first: which entry point to use, the envelope, exit codes, serve methods, recipes, known limits. The exact contract is [docs/agents/cli-contract.md](docs/agents/cli-contract.md); the serve wire protocol is [docs/agent-protocol.md](docs/agent-protocol.md). Machine-readable index: [llms.txt](llms.txt).
+Read [docs/agents/USING-ADB2.md](docs/agents/USING-ADB2.md) first: which entry point to use, the envelope, exit codes, serve methods, recipes, known limits. The exact contract is [docs/agents/cli-contract.md](docs/agents/cli-contract.md); the serve wire protocol is [docs/agent-protocol.md](docs/agent-protocol.md). Machine-readable index: [llms.txt](llms.txt). What is covered today vs planned, per workflow: [docs/COVERAGE.md](docs/COVERAGE.md).
 
 ## Working on adb2 (you are changing this repo)
 

@@ -1,0 +1,55 @@
+{
+ "stock_dump": {
+  "cmd": "\"/Users/tronglb/Library/Android/sdk/platform-tools/adb\" -s emulator-5564 exec-out uiautomator dump /dev/tty > /Users/tronglb/Task/adb2-wt-screen-ui/bench/results/screen-ui/20261221-013830/files/u1.xml",
+  "median_ms": 1995.6714790314436,
+  "min_ms": 1977.7718749828637,
+  "max_ms": 2022.9955418035388,
+  "n": 6,
+  "speedup_vs_baseline_median_of_round_ratios": 1.0
+ },
+ "stock_dump_compressed": {
+  "cmd": "\"/Users/tronglb/Library/Android/sdk/platform-tools/adb\" -s emulator-5564 exec-out uiautomator dump --compressed /dev/tty > /Users/tronglb/Task/adb2-wt-screen-ui/bench/results/screen-ui/20261221-013830/files/u2.xml",
+  "median_ms": 1968.9704373013228,
+  "min_ms": 1958.190165925771,
+  "max_ms": 2007.3536662384868,
+  "n": 6,
+  "speedup_vs_baseline_median_of_round_ratios": 1.0107669606985346
+ },
+ "cold_helper_idle1000": {
+  "cmd": "\"/Users/tronglb/Library/Android/sdk/platform-tools/adb\" -s emulator-5564 exec-out 'CLASSPATH=/data/local/tmp/adb2-ui.jar:/system/framework/uiautomator.jar app_process /system/bin Adb2Ui dump 1000 2>/dev/null' > /Users/tronglb/Task/adb2-wt-screen-ui/bench/results/screen-ui/20261221-013830/files/u3.xml",
+  "median_ms": 1189.1995631158352,
+  "min_ms": 1181.9400419481099,
+  "max_ms": 1215.779208112508,
+  "n": 6,
+  "speedup_vs_baseline_median_of_round_ratios": 1.6740130803297615
+ },
+ "cold_helper_idle0": {
+  "cmd": "\"/Users/tronglb/Library/Android/sdk/platform-tools/adb\" -s emulator-5564 exec-out 'CLASSPATH=/data/local/tmp/adb2-ui.jar:/system/framework/uiautomator.jar app_process /system/bin Adb2Ui dump 0 2>/dev/null' > /Users/tronglb/Task/adb2-wt-screen-ui/bench/results/screen-ui/20261221-013830/files/u4.xml",
+  "median_ms": 169.26620854064822,
+  "min_ms": 162.54925029352307,
+  "max_ms": 201.59270893782377,
+  "n": 6,
+  "speedup_vs_baseline_median_of_round_ratios": 11.706281647833361
+ },
+ "dumpsys_activity_top": {
+  "cmd": "\"/Users/tronglb/Library/Android/sdk/platform-tools/adb\" -s emulator-5564 exec-out dumpsys activity top > /Users/tronglb/Task/adb2-wt-screen-ui/bench/results/screen-ui/20261221-013830/files/u5.txt",
+  "median_ms": 51.52531317435205,
+  "min_ms": 49.48183288797736,
+  "max_ms": 89.33670911937952,
+  "n": 6,
+  "speedup_vs_baseline_median_of_round_ratios": 38.55882428096774
+ },
+ "dumpsys_window_focus": {
+  "cmd": "\"/Users/tronglb/Library/Android/sdk/platform-tools/adb\" -s emulator-5564 exec-out 'dumpsys window displays | grep -E mCurrentFocus\\|mFocusedApp' > /Users/tronglb/Task/adb2-wt-screen-ui/bench/results/screen-ui/20261221-013830/files/u6.txt",
+  "median_ms": 28.03031262010336,
+  "min_ms": 27.00291620567441,
+  "max_ms": 41.24004207551479,
+  "n": 6,
+  "speedup_vs_baseline_median_of_round_ratios": 71.24177523006168
+ },
+ "_load1": {
+  "min": 3.9072265625,
+  "max": 5.240234375,
+  "median": 4.26220703125
+ }
+}

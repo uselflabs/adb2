@@ -1,0 +1,6 @@
+# run separately right after this run (same session) with the codec block now in run.sh
+codec	bytes	pixcmp_vs_same_raw_frame
+png-fast	1879541	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}
+lz4	3284290	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}
+zstd1	1936064	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}
+lz4->host png-fast	1879541	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}

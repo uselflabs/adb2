@@ -1,0 +1,55 @@
+{
+ "execout_raw": {
+  "cmd": "\"/Users/tronglb/Library/Android/sdk/platform-tools/adb\" -s emulator-5564 exec-out screencap > /private/tmp/claude-501/s/375343187251/scratchpad/screen-ui/r2.raw",
+  "median_ms": 471.9706871546805,
+  "min_ms": 452.9233332723379,
+  "max_ms": 481.9389171898365,
+  "n": 8,
+  "speedup_vs_baseline_median_of_round_ratios": 1.0
+ },
+ "shellT_raw": {
+  "cmd": "\"/Users/tronglb/Library/Android/sdk/platform-tools/adb\" -s emulator-5564 shell -T screencap > /private/tmp/claude-501/s/375343187251/scratchpad/screen-ui/r5.raw",
+  "median_ms": 133.37997975759208,
+  "min_ms": 129.19879192486405,
+  "max_ms": 138.38537503033876,
+  "n": 8,
+  "speedup_vs_baseline_median_of_round_ratios": 3.5470677625773215
+ },
+ "execout_png": {
+  "cmd": "\"/Users/tronglb/Library/Android/sdk/platform-tools/adb\" -s emulator-5564 exec-out screencap -p > /private/tmp/claude-501/s/375343187251/scratchpad/screen-ui/r1.png",
+  "median_ms": 577.0292917732149,
+  "min_ms": 569.1869161091745,
+  "max_ms": 580.8766670525074,
+  "n": 8,
+  "speedup_vs_baseline_median_of_round_ratios": 0.8176613074041712
+ },
+ "shellT_png": {
+  "cmd": "\"/Users/tronglb/Library/Android/sdk/platform-tools/adb\" -s emulator-5564 shell -T screencap -p > /private/tmp/claude-501/s/375343187251/scratchpad/screen-ui/r6.png",
+  "median_ms": 540.6227498315275,
+  "min_ms": 536.18891723454,
+  "max_ms": 557.2789162397385,
+  "n": 8,
+  "speedup_vs_baseline_median_of_round_ratios": 0.8635161633714132
+ },
+ "shellT_zstd1": {
+  "cmd": "\"/Users/tronglb/Library/Android/sdk/platform-tools/adb\" -s emulator-5564 shell -T 'screencap | /data/local/tmp/rawenc zstd1 2>/dev/null' > /private/tmp/claude-501/s/375343187251/scratchpad/screen-ui/r7.zst",
+  "median_ms": 125.67202118225396,
+  "min_ms": 118.89770813286304,
+  "max_ms": 132.19849998131394,
+  "n": 8,
+  "speedup_vs_baseline_median_of_round_ratios": 3.7917143840798975
+ },
+ "execout_zstd1": {
+  "cmd": "\"/Users/tronglb/Library/Android/sdk/platform-tools/adb\" -s emulator-5564 exec-out 'screencap | /data/local/tmp/rawenc zstd1 2>/dev/null' > /private/tmp/claude-501/s/375343187251/scratchpad/screen-ui/r8.zst",
+  "median_ms": 187.00791685841978,
+  "min_ms": 182.50554194673896,
+  "max_ms": 193.05354170501232,
+  "n": 8,
+  "speedup_vs_baseline_median_of_round_ratios": 2.525031129105363
+ },
+ "_load1": {
+  "min": 4.091796875,
+  "max": 4.23095703125,
+  "median": 4.1640625
+ }
+}
