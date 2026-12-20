@@ -351,6 +351,7 @@ fn on_a_root_adbd_the_agent_is_not_used_and_shell_v2_answers_with_the_reason() {
 
 /// Documented install: a folder holding adb2 and the agents, and a symlink to adb2 on PATH.
 /// On macOS `current_exe()` is the symlink path, so the agent must be looked up beside the target.
+#[cfg(unix)]
 fn agent_probed_via(exe: &std::path::Path, d: &Device) -> (bool, serde_json::Value) {
     let mut child = Command::new(exe)
         .args(["serve", "--stdio"])

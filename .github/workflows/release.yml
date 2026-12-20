@@ -31,10 +31,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@79536f047a033aa558f358128a1e991ee36b3583 # 1.95.0
         with: { targets: "aarch64-linux-android, x86_64-linux-android" }
       - name: NDK 28.2.13676358 (pinned)
+        env: { NDK_VERSION: "28.2.13676358" }
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358"
-          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" tools/setup-ndk.sh
+          ndk="$ANDROID_HOME/ndk/$NDK_VERSION"
+          if [ ! -d "$ndk" ]; then   # not preinstalled on this image: download, retrying a flaky fetch
+            for i in 1 2 3; do
+              yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" && break
+              sleep 10
+            done
+          fi
+          grep -q "^Pkg.Revision = $NDK_VERSION" "$ndk/source.properties"
+          ANDROID_NDK_HOME="$ndk" tools/setup-ndk.sh
       - name: Build agents
         run: |
           cargo build --release --locked -p adb2-agent --target aarch64-linux-android
