@@ -11,8 +11,8 @@ mechanism each adb2 helper should use. adb's own client, server and adbd are cov
 `system_core/`, `system_logging/`, `system_sepolicy/` (= `platform/system/sepolicy`). A `path:line` is a line at that tag.
 A bare file name repeats the last full path given for it. Bare sepolicy names (`shell.te`, `domain.te`, `runas_app.te`,
 `untrusted_app_all.te`, `genfs_contexts`, `file_contexts`, `seapp_contexts`, `mls`) mean `system_sepolicy/private/`;
-`te_macros` and `file.te` mean `system_sepolicy/public/`. Every `path:line` here was checked by script to exist at the tag
-and to contain the quoted construct (checker run before the PR; see the PR description).
+`te_macros` and `file.te` mean `system_sepolicy/public/`. Every `path:line` was checked by script to exist at the tag, and each line's text was read against the claim; three
+wrong lines were fixed that way.
 Files from projects that are not cloned (bionic) were fetched from
 `https://android.googlesource.com/<project>/+/refs/tags/android-17.0.0_r2/<file>` and are marked *(fetched)*.
 **Labels.** [C] cited (source line given), [M] measured (saved run given), [E] estimate or inference. This note takes
@@ -38,7 +38,7 @@ and the encoder probes), `docs/research/beyond-adb.md` (branch `research/beyond-
    `STATE_FLAG_ACCESSIBILITY_ENABLED` for all clients when a UiAutomation can introspect. Compose, Flutter and Views then
    build and send semantics/accessibility events. So a resident UI helper **changes app behaviour and cost** while it
    is attached. `perf` (#66) and `trial` (#39) must detach it, or record that it was attached. Only one UiAutomation may
-   exist system-wide. A second one (for example from `am instrument`) throws `already registered`, so the helper must
+   exist per user (the foreground user in practice). A second one (for example from `am instrument`) throws `already registered`, so the helper must
    yield. §1.2.
 3. **`screencap` spends its time in a quality-100 encoder, not in capture.** The capture is one binder call to
    SurfaceFlinger (`captureDisplayById`, open to uid shell) plus a fence wait. Encoding is `ABitmap_compress…(…, 100, …)`.
@@ -53,9 +53,12 @@ and the encoder probes), `docs/research/beyond-adb.md` (branch `research/beyond-
    `mGlobalLock.wait()` until `ActivityRecord.onWindowsDrawn` or the idle timeout. `TotalTime` is `windowsDrawnDelayMs`,
    the same number as the `Displayed …` log line and event `wm_activity_launch_time`. `-S` force-stops the app and then
    sleeps **250 ms**. "App is ready" needs another signal (`reportFullyDrawn`, a log marker or UI text). §1.4.
-6. **`pm grant --all-permissions <pkg>` grants every requested runtime permission in one call**, and AMS has
-   `clearApplicationUserDataWithoutPermissionReset`. Together they collapse #38's "clear + 300–2500 re-grant processes"
-   into one or two binder calls. The shell uid holds `GRANT_RUNTIME_PERMISSIONS` and `CLEAR_APP_USER_DATA`. §1.5.
+6. **`pm grant --all-permissions <pkg>` grants every requested runtime permission in one call.** Separately,
+   `IActivityManager.clearApplicationUserData(pkg, keepState=true, …)` clears the app's data but **skips
+   `resetRuntimePermissions`**. Despite its name, `clearApplicationUserDataWithoutPermissionReset` still resets
+   permissions; only the pre-grants are not restored. These collapse #38's "clear + 300–2500 re-grant processes" into
+   one binder call (from a dex helper) or two shell calls. The shell uid holds `GRANT_RUNTIME_PERMISSIONS` and
+   `CLEAR_APP_USER_DATA`. §1.5.
 7. **`am`, `pm`, `settings`, `input` and `wm` are two-line `sh` scripts around `cmd <service>`** (only `am instrument`
    starts `app_process`). One call costs: adbd fork → `sh -c` → `sh <script>` → fork `cmd` → `checkService` + the
    `shellCommand` binder transaction. The service runs the command on its own binder thread. `settings list <ns>`
@@ -115,12 +118,12 @@ takes ~550 ms" [M, PLAN §1]). Consequences for #36:
 |---|---|---|
 | Launcher | `uiautomator` is a shell script. It sets `ANDROID_DATA=/data/local/tmp` (so the dalvik-cache lives there) and runs `app_process` with `uiautomator.jar` on the classpath. That is **a JVM start on every call** | `frameworks_base/cmds/uiautomator/cmds/uiautomator/uiautomator.sh` (the `run_base` and `CLASSPATH=` lines) |
 | Connect | `new UiAutomationShellWrapper()`, then `connect()`: a new `HandlerThread` and `new UiAutomation(...)`, which registers a UiTestAutomationService with system_server | `frameworks_base/cmds/uiautomator/cmds/uiautomator/src/com/android/commands/uiautomator/DumpCommand.java:77-78`; `frameworks_base/cmds/uiautomator/library/testrunner-src/com/android/uiautomator/core/UiAutomationShellWrapper.java:28-35` |
-| Single slot | A second registration throws `UiAutomationService … already registered!` | `frameworks_base/services/accessibility/java/com/android/server/accessibility/UiAutomationManager.java:127-129` |
+| Single slot | A second registration throws `UiAutomationService … already registered!`. The manager is looked up per user (`getUiAutomationManagerLocked(userId)`), so the slot is per user; for the foreground user it is one slot [C: `AccessibilityManagerService.java:1763-1765`] | `frameworks_base/services/accessibility/java/com/android/server/accessibility/UiAutomationManager.java:127-129` |
 | Idle wait | `uiAutomation.waitForIdle(1000, 1000 * 10)` | `DumpCommand.java:91` |
 | Why it takes at least 1 s | On the first call, `mLastEventTimeMillis = startTimeMillis`. The wait returns only when `now - mLastEventTimeMillis ≥ idleTimeout`, so a fresh connection always waits the full 1000 ms. Each later event moves the mark (`Math.max(mLastEventTimeMillis, event.getEventTime())`) | `frameworks_base/core/java/android/app/UiAutomation.java:1218-1250`, `:1225`, `:2026` |
 | Never idle | After 10 s: `TimeoutException`, then `ERROR: could not get idle state.`, and **no dump** | `DumpCommand.java:114-116` |
-| Walk | `getRootInActiveWindow()`, then a recursive walk that serialises 18 attributes per node. Alternatively `--windows`, which is not in the help text and dumps the windows of every display. Only children with `isVisibleToUser()` are kept | `DumpCommand.java:70-71`, `:92-112`; `frameworks_base/cmds/uiautomator/library/core-src/com/android/uiautomator/core/AccessibilityNodeInfoDumper.java:201-227` |
-| IPC per node | Nodes are fetched from the app's UI thread with prefetching, at most `MAX_NUMBER_OF_PREFETCHED_NODES = 50` per request. A tree of N nodes therefore takes about N/50 round trips into the app, and each one runs on the app's main thread | `frameworks_base/core/java/android/view/accessibility/AccessibilityNodeInfo.java:236` |
+| Walk | `getRootInActiveWindow()`, then a recursive walk that serialises 19 attributes per node. Alternatively `--windows`, which is not in the help text and dumps the windows of every display. Only children with `isVisibleToUser()` are kept | `DumpCommand.java:70-71`, `:92-112`; `frameworks_base/cmds/uiautomator/library/core-src/com/android/uiautomator/core/AccessibilityNodeInfoDumper.java:201-227` |
+| IPC per node | Nodes are fetched from the app's UI thread with prefetching, at most `MAX_NUMBER_OF_PREFETCHED_NODES = 50` per request. [E] A tree of N nodes therefore takes about N/50 round trips into the app, each served on the app's main thread | `frameworks_base/core/java/android/view/accessibility/AccessibilityNodeInfo.java:236` |
 | Output | Written to `/sdcard/window_dump.xml` by default, so the caller needs a second `cat` or pull | `DumpCommand.java:41-42` |
 
 Two system-wide side effects matter more than the speed.
@@ -128,7 +131,7 @@ Two system-wide side effects matter more than the speed.
 **Accessibility turns on for every app while any UiAutomation is connected.**
 - `getClientStateLocked(uiAutomationCanIntrospect, …)` sets `STATE_FLAG_ACCESSIBILITY_ENABLED` whenever
   `uiAutomationCanIntrospect` is true (`frameworks_base/services/accessibility/java/com/android/server/accessibility/AccessibilityUserState.java:462-468`).
-- The caller passes `UiAutomationManager.canIntrospect()` (`AccessibilityManagerService.java:3109-3112`), which is
+- The caller passes `UiAutomationManager.canIntrospect()` (`frameworks_base/services/accessibility/java/com/android/server/accessibility/AccessibilityManagerService.java:3109-3112`), which is
   `mUiAutomationService != null` (`UiAutomationManager.java:217-218`).
 - Views then send accessibility events, and Compose and Flutter build their semantics trees [E: framework-external]. So a
   resident UI helper changes what a benchmark measures.
@@ -156,7 +159,7 @@ JVM start and the 1 s floor.
 | Wrapper | `/system/bin/input` is `#!/system/bin/sh` plus `cmd input "$@"`. There is no `exec`, so sh stays as the parent | `frameworks_base/cmds/input/input.sh:1-2` |
 | Runs in | `InputShellCommand` inside system_server, on the binder thread that took the `shellCommand` call | `frameworks_base/services/core/java/com/android/server/input/InputShellCommand.java:140-141` |
 | Motion mode | `INJECT_INPUT_EVENT_MODE_WAIT_FOR_FINISH`: each call returns only after the target window has *finished handling* the event | `InputShellCommand.java:240-242` |
-| Key mode | `INJECT_SYNC = false` is passed as `async`, and `async ? ASYNC : WAIT_FOR_FINISH` then picks **WAIT_FOR_FINISH** | `InputShellCommand.java:91`, `:146-150`, `:402` |
+| Key mode | `INJECT_SYNC = false` is passed as `async`, and `async ? ASYNC : WAIT_FOR_FINISH` then picks **WAIT_FOR_FINISH** | `InputShellCommand.java:91`, `:146-150`, `:403` |
 | Timeout | Each injection waits up to `INJECTION_TIMEOUT_MILLIS = 30 * 1000` | `frameworks_base/services/core/java/com/android/server/input/InputManagerService.java:424`, `:1111` |
 | tap | DOWN and UP with the **same timestamp**, as two synchronous injections | `InputShellCommand.java:492-497` |
 | swipe | DOWN, then MOVEs at `SWIPE_EVENT_HZ_DEFAULT = 120` paced by `Thread.sleep`, then UP. Default duration 300 ms | `InputShellCommand.java:94`, `:509-550` |
@@ -210,7 +213,7 @@ Consequences:
 | Wrappers | `pm` → `cmd package "$@"`, `settings` → `cmd settings "$@"`, `wm` → `cmd window "$@"` | `frameworks_base/cmds/pm/pm.sh:2`, `frameworks_base/cmds/settings/settings.sh:2`, `frameworks_base/cmds/wm/wm.sh:2` |
 | `pm list packages` | `getInstalledPackages(flags, user)` over every package, filtered and printed in system_server | `frameworks_base/services/core/java/com/android/server/pm/PackageManagerShellCommand.java:1058-1167` |
 | `pm clear` | `ActivityManager.getService().clearApplicationUserData(pkg, false, obs, user)`, then a wait on the observer. That call resets runtime permissions (`restorePregrantedPermissions = true`) | `PackageManagerShellCommand.java:2457-2500`; `frameworks_base/services/core/java/com/android/server/am/ActivityManagerService.java:4452-4455` |
-| Clear without permission reset | `clearApplicationUserDataWithoutPermissionReset(...)` exists as a binder method, but no `pm` verb calls it. Clearing another package's data needs `CLEAR_APP_USER_DATA`, which the shell package holds | `ActivityManagerService.java:4458-4461`, `:4519-4527`; `frameworks_base/packages/Shell/AndroidManifest.xml:204` |
+| Keep grants while clearing | `clearApplicationUserData(pkg, keepState, …)` passes `keepState` down as `keepSystemState`, and PackageManagerService calls `resetRuntimePermissions` only `if (!keepSystemState)`. With `keepState=true` AMS also keeps URI grants and notification state. `pm clear` always passes `false`. The similarly named `clearApplicationUserDataWithoutPermissionReset` only sets `restorePregrantedPermissions=false`: grants are **still reset**. Clearing another package's data needs `CLEAR_APP_USER_DATA`, which the shell package holds | `frameworks_base/core/java/android/app/IActivityManager.aidl:347-349`; `ActivityManagerService.java:4458-4461`, `:4519-4527`, `:4591-4601`; `frameworks_base/services/core/java/com/android/server/pm/PackageManagerService.java:3792-3809`; `frameworks_base/packages/Shell/AndroidManifest.xml:204` |
 | `pm grant` | One permission per call, **or `--all-permissions`**, which grants every requested runtime permission of the package in one call (of every package if none is named), skipping failures | `PackageManagerShellCommand.java:2786-2848` |
 | `pm install` | Session-based. With `-S <size>` or `-`, the APK streams from stdin straight into the session, with no `/data/local/tmp` copy | `PackageManagerShellCommand.java:168`, `:1693`, `:1856` |
 | `settings get/put` | `SettingsService` calls the settings provider's `IContentProvider.call(CALL_METHOD_GET_<NS>, key)`. One key per invocation | `frameworks_base/packages/SettingsProvider/src/com/android/providers/settings/SettingsService.java:260-267`, `:350-369` |
@@ -219,7 +222,9 @@ Consequences:
 Consequences:
 - **#38 `app reset --keep`.** Today that is `pm clear` followed by N `pm grant` calls, each its own process chain. Two shorter
   routes:
-  - one binder call: `clearApplicationUserDataWithoutPermissionReset` from a dex helper;
+  - one binder call: `IActivityManager.clearApplicationUserData(pkg, keepState=true, observer, user)` from a dex helper
+    (keeps runtime grants by skipping `resetRuntimePermissions`) [C for the code path; the end state still needs a device
+    probe: data gone and grants kept];
   - two shell calls: `pm clear`, then `pm grant --all-permissions <pkg>`.
 
   The second route grants *every* requested permission, not just the ones granted before. For an exact restore, snapshot
@@ -355,7 +360,7 @@ What the agent can do with this:
 - **runas_app powers** (`runas_app.te:14-18`): ptrace the app, read its `/proc` entries, and connect to the app's unix
   sockets. Apps may connect to runas_app's abstract sockets (`untrusted_app_all.te:101-104`).
 - **No shell↔runas_app socket rule** was found. The host must reach an in-sandbox agent through a `run-as` pipe (its
-  stdio) or through adbd (`adbd` may connect to app sockets, `adbd.te:129`; runas_app is an appdomain [E]). In other
+  stdio) or through adbd (`adbd` may connect to app sockets, `system_sepolicy/private/adbd.te:129`; runas_app is an appdomain [E]). In other
   words: `adb forward tcp:X localabstract:adb2.<pkg>` reaches it, but the resident shell agent cannot [E: needs a device
   probe].
 
@@ -380,7 +385,7 @@ What the agent can do with this:
 |---|---|---|
 | `/dev/input/event*` read (`getevent`) | **yes**: DAC `0660 root input` + `AID_INPUT` from adbd + SELinux `input_device:chr_file r_file_perms`. `getevent` opens it `O_RDONLY` | `system_core/rootdir/ueventd.rc:75`; `packages_modules_adb/daemon/main.cpp:118`; `shell.te:374`; `system_core/toolbox/getevent.c:323` |
 | `/dev/input/event*` write (`sendevent`) | **no**: `neverallow shell input_device:chr_file no_w_file_perms` ("b/30861057: Shell access to existing input devices is an abuse") | `shell.te:588-595` |
-| `/dev/uhid`, `/dev/uinput` (create a virtual device) | **yes**: both are labelled `uhid_device` (`system_sepolicy/private/file_contexts:257` for uinput), the shell has `rw` on it (`shell.te:4`), DAC is `0660 uhid uhid`, and adbd adds `AID_UHID` | `ueventd.rc:70-71`; `packages_modules_adb/daemon/main.cpp:121` |
+| `/dev/uhid`, `/dev/uinput` (create a virtual device) | **yes**: both are labelled `uhid_device` (`system_sepolicy/private/file_contexts:257` for uinput), the shell has `rw_file_perms` on it (`shell.te:4`), which includes `ioctl` (`system_sepolicy/public/global_macros:26`); no `allowxperm`/`neverallowxperm` narrows ioctls on `uhid_device` for shell; DAC is `0660 uhid uhid`, and adbd adds `AID_UHID` | `ueventd.rc:70-71`; `packages_modules_adb/daemon/main.cpp:121` |
 
 The platform's own `hid` (`/dev/uhid`) and `uinput` (`/dev/uinput`) commands are `app_process` tools
 (`frameworks_base/cmds/hid/hid.sh`; `frameworks_base/cmds/hid/jni/com_android_commands_hid_Device.cpp:50`;
@@ -419,18 +424,18 @@ Layer 4 is not in these sources, so rows that depend on it say "needs device pro
 | `/proc/<pid>/` dirs and `stat`, `status`, `cmdline` of apps | **yes** | SELinux: `allow shell domain:dir …` / `domain:{file lnk_file} { open read getattr }`. DAC: `/proc` is mounted `hidepid=2,gid=readproc` and adbd adds `AID_READPROC` | `shell.te:459-460`; `system_core/init/first_stage_init.cpp:367`; `packages_modules_adb/daemon/main.cpp:113`, `:121` |
 | `/proc/<pid>/smaps`, `maps`, `io`, `environ` of apps | **probably no** | SELinux allows the read (above) and the app-file neverallow exempts shell (`system_sepolicy/public/te_macros:196`), but the kernel's ptrace-read check needs the same uid or `CAP_SYS_PTRACE`. The shell may only ptrace itself (`shell.te:483`; `te_macros:205`) | needs device probe. Use `dumpsys meminfo <pkg>` (the app reports itself), or `run-as` for debuggable apps |
 | `/proc/stat`, `/proc/meminfo`, `/proc/pressure/io` | **yes** | SELinux | `shell.te:428-441`; `genfs_contexts:25`, `:41`, `:37` |
-| `/proc/pressure/cpu`, `/proc/pressure/memory` | **no** (no shell rule) | SELinux | `genfs_contexts:36`, `:38` (only `virtualizationmanager.te:99` is granted) |
+| `/proc/pressure/cpu`, `/proc/pressure/memory` | **no** (no shell rule) | SELinux | `genfs_contexts:36`, `:38` (only `system_sepolicy/private/virtualizationmanager.te:99` is granted) |
 | cpufreq `/sys/devices/system/cpu` | **yes** (every domain) | SELinux | `system_sepolicy/private/domain.te:226`; `genfs_contexts:135` |
 | battery `sysfs_batteryinfo` (power_supply) | **yes, if the vendor labels it so** | SELinux | `shell.te:487-488`; the label is vendor policy |
-| `/sys/class/thermal` (`sysfs_thermal`) | **no** in platform policy (only system_server) | SELinux | `system_sepolicy/public/file.te:163`; `system_server.te:547`. Use `IThermalService` (the shell holds `DEVICE_POWER`) or `dumpsys thermalservice` |
-| GPU frequency (`sysfs_gpu`, `/sys/class/gpu`) | **no** (only `gpu_sphal_domain`) | SELinux | `genfs_contexts:139`; `gpu_sphal_domain.te:5`. Vendor paths (kgsl, mali) are vendor-labelled |
+| `/sys/class/thermal` (`sysfs_thermal`) | **no** in platform policy (only system_server) | SELinux | `system_sepolicy/public/file.te:163`; `system_sepolicy/private/system_server.te:547`. Use `IThermalService` (the shell holds `DEVICE_POWER`) or `dumpsys thermalservice` |
+| GPU frequency (`sysfs_gpu`, `/sys/class/gpu`) | **no** (only `gpu_sphal_domain`) | SELinux | `genfs_contexts:139`; `system_sepolicy/private/gpu_sphal_domain.te:5`. Vendor paths (kgsl, mali) are vendor-labelled |
 | System properties | core + exported3 + several named contexts; set `debug.*`, `log.tag.*` | SELinux | §1.8 |
 | `/dev/input/*` | read yes, write **no** | SELinux, DAC, groups | §1.12 |
 | `/dev/uinput`, `/dev/uhid` | rw **yes** | SELinux, DAC, groups | §1.12 |
 | logd `logdr`/`logd` | all uids, control too | SELinux, DAC, logd credentials | §1.9 |
 | `/data/tombstones`, `/data/anr` | read **yes** | SELinux | `shell.te:21-22`, `:336-337`; `file_contexts:692`, `:673` |
 | `/data/system/dropbox` | **no** direct access (only init, system_server and dumpstate) | SELinux | `domain.te:1771`. Use `dumpsys dropbox -p` (needs DUMP + usage stats; the shell holds `DUMP` and `PACKAGE_USAGE_STATS`) |
-| `debuggerd -b <pid>` | **no** ("root is required") | code | `system_core/debuggerd/debuggerd.cpp:66-67`. Use `kill -3 <pid>` on a debuggable app or `am dumpheap`; [E] |
+| `debuggerd -b <pid>` | **no** ("root is required") | code | `system_core/debuggerd/debuggerd.cpp:66-67`. For Java stacks of a live app, `run-as <pkg> kill -3 <pid>` on debuggable apps [E]; ANR traces arrive in `/data/anr` anyway |
 | Binder: list and find services | yes, except a list of excluded ones | SELinux + servicemanager | `shell.te:389-414`; `frameworks_native/cmds/servicemanager/ServiceManager.cpp:598` |
 | SurfaceFlinger capture by display id | yes (uid check) | code | `SurfaceFlinger.cpp:11039` |
 | Framework permissions held by the Shell package | `DUMP`, `INJECT_EVENTS`, `READ_FRAME_BUFFER`, `READ_LOGS`, `PACKAGE_USAGE_STATS`, `SET_ACTIVITY_WATCHER`, `CLEAR_APP_USER_DATA`, `FORCE_STOP_PACKAGES`, `GRANT_RUNTIME_PERMISSIONS`, `MANAGE_APP_OPS_MODES`, `WRITE_SECURE_SETTINGS`, `SET_ANIMATION_SCALE`, `DEVICE_POWER`, `INTERACT_ACROSS_USERS_FULL`, `MANAGE_ACCESSIBILITY`, `INSTALL_PACKAGES`, … | manifest | `frameworks_base/packages/Shell/AndroidManifest.xml:75-583` |
@@ -447,14 +452,14 @@ Four device-side building blocks recur. They map onto the planned components as 
 | **A. Resident native agent** (Rust, `adb2-agent`, started by adbd) | shell domain, with adbd's groups (LOG, INPUT, READPROC, UHID, READTRACEFS) | logd reader, property read and wait, `/proc` scan, `/dev/uinput` injection, file ops, running `cmd` children | #56/#59 |
 | **B. Resident dex helper** (`app_process`, pushed jar) | shell uid | framework binder APIs: UiAutomation (tree mode and act mode), `IProcessObserver`, `IThermalService`, AMS/PM calls, clipboard | screen-ui note, PLAN Phase 4 |
 | **C. `abb_exec` / `cmd`** | system_server binder thread | any `cmd <svc>` verb without sh/cmd forks | #57 |
-| **D. In-sandbox agent** via `run-as` (debuggable apps only) | `runas_app` domain, app uid | app data (SQLite, prefs, DataStore), the app's `/proc` incl. smaps, the app's sockets | #41 (seed), new #67 |
+| **D. In-sandbox agent** via `run-as` (debuggable apps only) | `runas_app` domain, app uid | app data (SQLite, prefs, DataStore), the app's `/proc` incl. smaps, the app's sockets | #41 (seed), #78 |
 
 | Helper | Fastest correct mechanism | Why (source) | All app types? | Caveats |
 |---|---|---|---|---|
 | `wait boot` / `wait prop` (#35) | A: `__system_property_wait` on `sys.boot_completed` (or any readable prop) | §1.8 *(fetched bionic header)* | n/a | API ≥ 26; only readable contexts (`getprop -Z` to check) |
 | `wait log <RE>` / `--until` (#35, #40) | A: one `logdr` `stream` with `start=<t>`, binary parse, regex on device | logd filters only lids/pid/time (§1.9) | yes (all apps log through logd); Flutter `print` → tag `flutter` [E] | buffer overrun when a chatty app floods; report `dropped` (logd prunes) [E] |
-| `wait gone <pkg>` / process events (#35, #62) | B: `IProcessObserver.onProcessDied` (push), else A: logd events `am_proc_died` (30011) / `am_kill` (30023) | `IProcessObserver.aidl:30-34`; `ActivityManagerService.java:9132`; shell holds `SET_ACTIVITY_WATCHER` (`Shell/AndroidManifest.xml:190`); `am/EventLogTags.logtags:22`, `:34` | yes | events-buffer route needs no dex helper and works today |
-| `wait activity <A>` (#35, #62) | A: logd events `wm_set_resumed_activity` (30043) / `wm_activity_launch_time` (30009) | `wm/EventLogTags.logtags:24`, `:40` | yes (activity-level; Flutter/RN/games are one activity) | in-app navigation (Compose nav, Flutter routes) is invisible here → use `wait ui` |
+| `wait gone <pkg>` / process events (#35, #62) | B: `IProcessObserver.onProcessDied` (push), else A: logd events `am_proc_died` (30011) / `am_kill` (30023) | `frameworks_base/core/java/android/app/IProcessObserver.aidl:30-34`; `ActivityManagerService.java:9132`; shell holds `SET_ACTIVITY_WATCHER` (`Shell/AndroidManifest.xml:190`); `frameworks_base/services/core/java/com/android/server/am/EventLogTags.logtags:22`, `:34` | yes | events-buffer route needs no dex helper and works today |
+| `wait activity <A>` (#35, #62) | A: logd events `wm_set_resumed_activity` (30043) / `wm_activity_launch_time` (30009) | `frameworks_base/services/core/java/com/android/server/wm/EventLogTags.logtags:24`, `:40` | yes (activity-level; Flutter/RN/games are one activity) | in-app navigation (Compose nav, Flutter routes) is invisible here → use `wait ui` |
 | `wait cool` (#35, #39) | B: `IThermalService.getCurrentTemperatures()` every N ms in the helper (binder call, no fork); else A: `cmd thermalservice`/`dumpsys thermalservice` once per poll inside the agent; battery temp from `sysfs_batteryinfo` where labelled | `ThermalManagerService.java:617-619` (needs `DEVICE_POWER`, held: `Shell/AndroidManifest.xml:215`); `/sys/class/thermal` is not shell-readable in platform policy (§2) | n/a | `registerThermalEventListener` (`ThermalManagerService.java:564`) only fires on throttling-status changes, not every degree [E] → poll, but in-process |
 | `wait ui --stable` (#35, #37) | B tree mode: own event clock + tree-hash stability; never `waitForIdle(1000,…)` | §1.2 | Views, Compose (with `testTagsAsResourceId` for ids [E]), Flutter only with semantics on [E]; games/SurfaceView: no tree → fall back to `shot` diff | attaching turns a11y on for all apps (§1.2) |
 | `shot` (#36) | SurfaceFlinger capture (raw) streamed by `exec-out screencap` or in B (`UiAutomation.takeScreenshot`), encode on host or lz4 | §1.1; screen-ui.md | **yes** — composited pixels include SurfaceView/GL/Flutter | `FLAG_SECURE` → black by design; pass `-d` on multi-display |
@@ -463,15 +468,21 @@ Four device-side building blocks recur. They map onto the planned components as 
 | gestures, record/replay (later, M8) | A: `/dev/uinput` virtual touchscreen (no JVM, exact timing, multi-touch); B act mode `injectInputEvent` as fallback; recording from `getevent` (`/dev/input` read allowed) | §1.12 | **yes**, incl. games (real input path) | new input device visible to apps; display association; needs device probe |
 | `app run --ready` (#38) | C/B: `am start -W` without `-S` + second readiness signal (log marker via A, `Fully drawn`, or UI text) | §1.4 | yes | `TotalTime` = first frame, not content |
 | `app stop` (#38) | C: `abb_exec activity force-stop` (or B `forceStopPackage`) — no 250 ms sleep | §1.4 | yes | — |
-| `app reset --keep` (#38) | B: `clearApplicationUserDataWithoutPermissionReset` (1 binder call); stock-tools route: `pm clear` + `pm grant --all-permissions <pkg>` (2 calls) | §1.5 | yes | `--all-permissions` grants *all requested*, not "previous" → snapshot via `dumpsys package` first for exact restore |
+| `app reset --keep` (#38) | B: `clearApplicationUserData(pkg, keepState=true)` (1 binder call; not `…WithoutPermissionReset`, which still resets); stock-tools route: `pm clear` + `pm grant --all-permissions <pkg>` (2 calls) | §1.5 | yes | `--all-permissions` grants *all requested*, not "previous" → snapshot via `dumpsys package` first for exact restore |
 | `info` / `checkpoint` / `restore` (#34, #63) | A: props from the property area (0 IPC); C: `settings list system\|secure\|global` (3 calls) + `appops`/`dumpsys package` per target pkg; restore = `settings put` batch + verify read-back | §1.5, §1.8 | n/a | `security` buffer, dropbox and some props unreadable by design |
 | `logcat --pkg` (#40) | A: logd reader, filter by **uid** of the package (stable across restarts) + tag/prio/regex on device | §1.9 | yes | logd keeps a bounded ring; "since launch" = `start=` at launch time |
-| crash triage (#40, #62) | A: `lids=4` (crash) stream: Java `FATAL EXCEPTION` (`RuntimeInit.java:80-93`, tag `AndroidRuntime`), native `Fatal signal` + `*** *** ***` dump (`debuggerd_handler.cpp:329-330`; `libdebuggerd/utility.cpp:94`; `tombstone.cpp:188`); ANR: `ANR in <proc>` (`ProcessErrorStateRecord.java:550`) + events `am_anr` (30008) + read `/data/anr/*` (shell-readable); tombstone protos `/data/tombstones/tombstone_NN.pb` (shell-readable, `tombstoned.cpp:122-193`) | §1.9, §2 | Java/Kotlin yes; native yes; Flutter Dart errors are *not* crashes (logged as `E/flutter`) [E]; RN JS fatal → Java exception [E] | `debuggerd -b` needs root; dropbox only via `dumpsys dropbox -p` |
+| crash triage (#40, #62) | A: `lids=4` (crash) stream: Java `FATAL EXCEPTION` (`frameworks_base/core/java/com/android/internal/os/RuntimeInit.java:80-93`, tag `AndroidRuntime`), native `Fatal signal` + `*** *** ***` dump (`system_core/debuggerd/handler/debuggerd_handler.cpp:329-330`; `system_core/debuggerd/libdebuggerd/utility.cpp:94`; `system_core/debuggerd/libdebuggerd/tombstone.cpp:188`); ANR: `ANR in <proc>` (`frameworks_base/services/core/java/com/android/server/am/ProcessErrorStateRecord.java:550`) + events `am_anr` (30008) + read `/data/anr/*` (shell-readable); tombstone protos `/data/tombstones/tombstone_NN.pb` (shell-readable, `system_core/debuggerd/tombstoned/tombstoned.cpp:122-193`) | §1.9, §2 | Java/Kotlin yes; native yes; Flutter Dart errors are *not* crashes (logged as `E/flutter`) [E]; RN JS fatal → Java exception [E] | `debuggerd -b` needs root; dropbox only via `dumpsys dropbox -p` |
 | `watch` (#62) | A: one `logdr` stream of `events`+`crash`(+main filter) parsed as binary events — no text parsing; B adds `IProcessObserver` for foreground/death pushes | §1.9, event tags above | yes | do **not** use `IActivityController` (`am monitor`'s single slot, `ActivityTaskManagerService.java:2795-2800`) |
+| screen diff (part of #37 `observe`) | B tree mode keeps the last tree and the event stream; `TYPE_WINDOW_CONTENT_CHANGED` events name the changed subtree, so the diff is computed on the device and only changed nodes go to the host. For games and other tree-less content: A compares raw frames on the device and returns changed rects | §1.1, §1.2 | tree diff: Views, Compose, Flutter with semantics; pixel diff: all | same attach caveat as `ui` |
+| telemetry stream (part of #66, `watch`) | A, one process: `/proc/<pid>/stat` (CPU ticks), `/proc/<pid>/status` (VmRSS [E: kernel]), `/proc/stat`, `/proc/meminfo`, `/proc/pressure/io`, cpufreq; battery from `sysfs_batteryinfo` where labelled; temperatures from B (`IThermalService`). NDJSON at N Hz | §2 | n/a (per process) | no PSI cpu/mem, no GPU freq, no `smaps` for shell (§2) |
+| `trial` / `fresh-start` (#39) | composition, all on the device in one host round trip: `force-stop` (C, no `-S` sleep) → `clearApplicationUserData(keepState=true)` or `pm clear` + `pm grant --all-permissions` → `am start -W` → logd marker wait (A) → `wait cool` (B). Detach UiAutomation first | §1.2, §1.4, §1.5, §1.9 | yes | the 250 ms `-S` sleep and the a11y side effect are the two traps |
+| `prep` (#63) | C: `settings put global {window,transition,animator}_animation_scale 0` (shell holds `SET_ANIMATION_SCALE`, `WRITE_SECURE_SETTINGS`: `Shell/AndroidManifest.xml:157`, `:160`), stay-awake and demo mode through their `cmd`/`settings` verbs [E: exact keys per release]; snapshot with `settings list` first | §1.5 | yes | restore = batch `settings put` + read-back verify |
+| dialog dismiss (#42) | B tree mode over **all windows** (the `--windows` path: `getWindowsOnAllDisplays`) to find system dialogs (ANR "Close app", permission prompts) and `ACTION_CLICK` the button | `DumpCommand.java:92-98` | yes (system dialogs are Views) | ANR dialogs can be disabled by settings; detect via `am_anr` too |
+| deeplink (#42) | C: `am start -W -a android.intent.action.VIEW -d <uri> [<pkg>]`; read `Status`/`Activity` and treat `START_DELIVERED_TO_TOP` (no wait, `TotalTime 0`) as "delivered to running app" | §1.4 | yes | Flutter/RN routes are inside one activity → confirm with `wait ui` or a log marker |
 | `perf` (#66) | per-frame for **all** app types: SurfaceFlinger per-layer data (`--latency` ring of 128 frames, or perfetto FrameTimeline); HWUI detail: `gfxinfo framestats`; CPU: `/proc/<pid>/stat` from A (readable); memory: `dumpsys meminfo <pkg>` (smaps not shell-readable); Flutter: Dart VM service only for debug/profile builds | §1.7, §1.11, §2 | yes via SurfaceFlinger; gfxinfo is HWUI-only | `gfxinfo` skips frozen processes; detach UiAutomation during perf (§1.2) |
 | `lease` (#64) | A: bind an abstract socket `@adb2-lease`; held while the holder's connection lives | `domain.te:30` (self connectto); apps cannot connect to shell sockets (§2) | n/a | per beyond-adb.md §3.8 |
 | `sync` / `seed` into app sandbox (#41) | D: `run-as <pkg>` + tar stream on stdin; for agent-side work copy the agent into `code_cache/` (exec from `/data/local/tmp` is forbidden for runas_app) | §1.10 | debuggable builds only | `ro.boot.disable_runas`; no profileable path |
-| data inspection (Room/SQLite, SharedPreferences, DataStore) (new #67) | D: in-sandbox agent (copied to `code_cache/`) opens `databases/*.db` read-only with SQLite locking (same uid as the app), reads `shared_prefs/*.xml` and `files/datastore/*.preferences_pb` | §1.10 | debuggable apps of any framework (Flutter `sqflite`/`shared_preferences` use the same files [E]) | the app caches prefs in memory: writes from outside are not seen until restart [E]; never write while the app runs |
+| data inspection (Room/SQLite, SharedPreferences, DataStore) (#78) | D: in-sandbox agent (copied to `code_cache/`) opens `databases/*.db` read-only with SQLite locking (same uid as the app), reads `shared_prefs/*.xml` and `files/datastore/*.preferences_pb` | §1.10 | debuggable apps of any framework (Flutter `sqflite`/`shared_preferences` use the same files [E]) | the app caches prefs in memory: writes from outside are not seen until restart [E]; never write while the app runs |
 
 ### API-level caveats (Android 10 → 17)
 
@@ -483,7 +494,7 @@ feature-detection rule for the helper, not an assumption.
 | `__system_property_wait` | API 26+ *(fetched header)*, so present on all targets | n/a |
 | `screencap -j` | only from 16.0.0_r1 (screen-ui.md) | `screencap -h` text or try and check the exit code |
 | `pm grant --all-permissions` | present at 17; not checked earlier [E] | try it; fall back to per-permission calls |
-| `clearApplicationUserDataWithoutPermissionReset` | present at 17; earlier [E] | reflection lookup in B |
+| `clearApplicationUserData(keepState)` | the `keepState` parameter is old (backup/restore uses it) [E]; behaviour per release [E] | device probe: grants survive |
 | `UiAutomation.FLAG_DONT_USE_ACCESSIBILITY` | present at 17; earlier [E] | reflection field lookup |
 | Protobuf tombstones (`.pb`) | `tombstoned` writes both at 17 (`tombstoned.cpp:189-193`); older releases have text only [E] | list `/data/tombstones` |
 | `/dev/input` write ban for shell | neverallow references b/30861057 (≈ Android 8) [E] | n/a: always use uinput |
@@ -497,20 +508,20 @@ Rank = (agent calls it saves × how often agents need it) ÷ build risk. Each ro
 
 | # | Mechanism | Wins | Ticket(s) | Build risk |
 |---|---|---|---|---|
-| 1 | **On-device logd reader** (binary `logdr` stream, uid/tag/regex filter on device) | every `wait log`, `logcat --pkg`, crash/ANR triage and `watch` without polling or text grep; survives app restarts (uid filter) | #40, #35, #62 (comment) | low: protocol is ~6 lines of command + a fixed header (§1.9) |
+| 1 | **On-device logd reader** (binary `logdr` stream, uid/tag/regex filter on device) | every `wait log`, `logcat --pkg`, crash/ANR triage and `watch` without polling or text grep; survives app restarts (uid filter) | #76 (new), #40, #35, #62 (comment) | low: protocol is one command line + a fixed header (§1.9) |
 | 2 | **Resident UiAutomation with own stability rule, two modes** (tree / act-only `FLAG_DONT_USE_ACCESSIBILITY`), yields to `am instrument` | removes the JVM start and the 1 s `waitForIdle` floor per dump; works on never-idle apps; act mode does not switch a11y on | #37, #35 (comment); PLAN M4 | medium: hidden-API reflection, single-slot handling |
 | 3 | **Property read + `__system_property_wait`** inside the agent | `wait boot`/`wait prop` and `info` props with 0 forks | #35, #34 (comment) | low |
 | 4 | **Framework calls through `abb_exec`/`cmd` instead of wrappers, and the right verbs** (`am start -W` without `-S`, `pm grant --all-permissions`, `settings list`) | drops sh+sh+cmd per call; drops the 250 ms sleep; N grants → 1 | #57, #38, #34, #63 (comment) | low |
-| 5 | **Dex-helper binder APIs**: `clearApplicationUserDataWithoutPermissionReset`, `IProcessObserver`, `IThermalService.getCurrentTemperatures` | `app reset --keep` in 1 call; pushed process events; `wait cool` without a process per poll | #38, #62, #35 (comment) | medium: hidden/system APIs, per-release |
+| 5 | **Dex-helper binder APIs**: `clearApplicationUserData(keepState=true)`, `IProcessObserver`, `IThermalService.getCurrentTemperatures` | `app reset --keep` in 1 call; pushed process events; `wait cool` without a process per poll | #38, #62, #35 (comment) | medium: hidden/system APIs, per-release |
 | 6 | **Screencap fixes**: stdout only (no media-scanner fork), always `-d`, raw + host encode, classify black frames (`FLAG_SECURE` / off / not drawn) | avoids the quality-100 encoder and a second process chain | #36 (comment) | low |
 | 7 | **SurfaceFlinger per-layer frame data** (`--latency`, `--frametimeline`, perfetto FrameTimeline) as the all-app-types frame source, `gfxinfo` only as HWUI detail | jank for Flutter/SurfaceView/games, which gfxinfo cannot see | #66 (comment) | medium |
 | 8 | **Unicode-safe text input** (`ACTION_SET_TEXT`, clipboard paste fallback, read-back verify) | `input text` cannot type non-ASCII at all (§1.3) | #42, #37 (comment) | low-medium |
-| 9 | **`/dev/uinput` virtual touchscreen from the native agent** | exact-timing multi-touch for games and replay, no JVM, no system_server | new issue (record/replay, M8) | medium: needs device probe for display association |
-| 10 | **In-sandbox agent via `run-as` (copied to `code_cache/`)** for data inspection and seeding | Room/SQLite, SharedPreferences, DataStore inspection without Android Studio; per-app smaps | #41 (comment), new issue | medium: debuggable apps only |
+| 9 | **`/dev/uinput` virtual touchscreen from the native agent** | exact-timing multi-touch for games and replay, no JVM, no system_server | #77 (record/replay, M8 builds on it) | medium: needs device probe for display association |
+| 10 | **In-sandbox agent via `run-as` (copied to `code_cache/`)** for data inspection and seeding | Room/SQLite, SharedPreferences, DataStore inspection without Android Studio; per-app smaps | #78, #41 (comment) | medium: debuggable apps only |
 
 Not adopted, with the reason:
 - `IActivityController` for crash/ANR: a single system-wide slot shared with `am monitor` and monkey
-  (`ActivityTaskManagerService.java:2795-2800`). It would break other tools.
+  (`frameworks_base/services/core/java/com/android/server/wm/ActivityTaskManagerService.java:2795-2800`). It would break other tools.
 - `sendevent`: writes to `/dev/input` are neverallowed for shell (§1.12).
 - `debuggerd -b` for ANR-style native stacks: root only (§2).
 - Reading `/proc/<pid>/smaps` of apps from the shell agent: the kernel's ptrace-read check is expected to deny it. Use
