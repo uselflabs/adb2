@@ -15,7 +15,7 @@ unset ADB_SERVER_SOCKET ANDROID_ADB_SERVER_ADDRESS ANDROID_SERIAL
 export ANDROID_ADB_SERVER_PORT=$PORT ANDROID_SERIAL=$SERIAL ADB2_AGENT_DIR=$AGENT_DIR
 ADB2=target/release/adb2; E2E=target/release/examples/spike_e2e
 LOAD_MAX=${LOAD_MAX:-4}
-dirty=$(git status --porcelain | grep -v '^?? bench/results/' | wc -l | tr -d ' ')
+dirty=$(git status --porcelain | { grep -v '^?? bench/results/' || true; } | wc -l | tr -d ' ')
 if [ "$dirty" != 0 ] && [ -z "${ALLOW_DIRTY:-}" ]; then echo "dirty tree ($dirty files): commit first" >&2; exit 3; fi
 
 busy() { pgrep -x rustc >/dev/null || pgrep -f 'hyperfin[e]' >/dev/null; }
