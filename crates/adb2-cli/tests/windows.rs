@@ -541,3 +541,26 @@ fn server_started_by_stock_does_not_hold_the_callers_pipe() {
         );
     }
 }
+
+#[test]
+fn hardlink_of_adb2_named_adb_first_on_path_is_skipped_without_a_hop() {
+    // Identity by file index sees the hardlink as adb2 and skips it, so stock is reached in one
+    // hop (depth 1). Identity by path would run the link as a second adb2 first (depth 2).
+    let run_dir = tempdir("hl-run");
+    let me = run_dir.join("adb2.exe");
+    std::fs::copy(adb2_bin(), &me).unwrap();
+    let link_dir = tempdir("hl-link");
+    std::fs::hard_link(&me, link_dir.join("adb.exe")).unwrap();
+    let fake_dir = tempdir("hl-fake");
+    fake_adb(&fake_dir);
+    let path = format!("{};{}", link_dir.display(), fake_dir.display());
+    let mut c = Command::new(&me);
+    c.arg("shell");
+    let o = run_cmd(c, &path, &[]);
+    assert!(
+        out(&o).starts_with(&format!("{}\n", tag(&fake_dir))),
+        "{}",
+        err(&o)
+    );
+    assert!(out(&o).ends_with("depth:1\n"), "{}", out(&o));
+}
