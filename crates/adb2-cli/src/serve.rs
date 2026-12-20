@@ -486,16 +486,14 @@ pub struct GetpropErr {
 
 /// One `agent.getprop` batch through the same code as a `serve` request. `budget` bounds all of
 /// it: the first device list, the agent open and the request itself.
-fn agent_getprop_call(
-    s: &Settings,
-    names: &[String],
-    started: Instant,
-) -> Result<GetpropOk, GetpropErr> {
+fn agent_getprop_call(s: &Settings, names: &[String]) -> Result<GetpropOk, GetpropErr> {
     use crate::json::Kind;
     let timed_out = |s: &Settings| GetpropErr {
         kind: Kind::Timeout,
         message: s.budget.map_or_else(|| "timeout".into(), |b| b.message()),
     };
+    // setup first: it spends part of the budget, and the request gets what is left
+    let mut live = Live::new(s);
     let mut params = serde_json::json!({ "names": names });
     if let Some(b) = s.budget {
         let left = b.end().saturating_duration_since(Instant::now());
@@ -504,8 +502,6 @@ fn agent_getprop_call(
         }
         params["timeout_ms"] = (left.as_millis().max(1) as u64).into();
     }
-    let _ = started;
-    let mut live = Live::new(s);
     let req = serde_json::json!({"jsonrpc":"2.0","id":1,"method":"agent.getprop","params":params});
     let resp: serde_json::Value = rpc::handle_line(&req.to_string(), &mut live)
         .and_then(|r| serde_json::from_str(&r).ok())
@@ -541,8 +537,8 @@ fn agent_getprop_call(
 }
 
 /// Plain `agent getprop`: values one per line on stdout, route on stderr; a timeout is exit 124.
-fn agent_getprop(s: &Settings, names: &[String], started: Instant) -> ExitCode {
-    match agent_getprop_call(s, names, started) {
+fn agent_getprop(s: &Settings, names: &[String]) -> ExitCode {
+    match agent_getprop_call(s, names) {
         Ok(r) => {
             for v in &r.values {
                 let _ = writeln!(std::io::stdout(), "{}", v.as_deref().unwrap_or_default());
@@ -571,12 +567,14 @@ pub fn is_adb2_only(word: &str) -> bool {
     matches!(word, "serve" | "agent")
 }
 
-/// A property name a device shell passes through untouched: init's legal characters
-/// (`system/core/init/util.cpp:396`: alphanumerics and `._-@:`), and no leading `-`, which `getprop`
-/// would read as an option.
+/// A property name a device shell passes through untouched: init's `IsLegalPropertyName`
+/// (`init/util.cpp:381-405` at android-17.0.0_r2: alphanumerics and `._-@:`, no leading or
+/// trailing `.`, no `..`), and no leading `-`, which `getprop` would read as an option.
 fn valid_prop_name(n: &str) -> bool {
     !n.is_empty()
-        && !n.starts_with('-')
+        && !n.starts_with(['-', '.'])
+        && !n.ends_with('.')
+        && !n.contains("..")
         && n.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._-@:".contains(&b))
 }
@@ -701,26 +699,43 @@ fn utf8_args(sp: &crate::opts::Split, word: &str) -> Result<Vec<String>, Usage> 
         .ok_or_else(|| Usage(format!("{word}: arguments must be valid UTF-8")))
 }
 
+/// What `agent getprop` asked for, kept when the command line is rewritten into its stock recipe,
+/// so the JSON envelope can still be `agent getprop`'s (one shape for every route).
+#[derive(Clone)]
+pub struct Recipe {
+    pub names: Vec<String>,
+    /// The device the globals and the trailing options chose together.
+    pub selector: Selector,
+    /// `Some` in JSON mode: the line that ends each value in the recipe's output.
+    pub sentinel: Option<String>,
+}
+
 /// `--via stock agent getprop A B`, and `agent getprop A B` by default: rewrite the command line
 /// into its written stock recipe, `adb <globals> shell 'getprop A; getprop B'` (the route
-/// table's `stock` text), which then runs through the ordinary stock path.
-pub fn stock_recipe(sp: &mut crate::opts::Split) -> Result<(), Usage> {
+/// table's `stock` text), which then runs through the ordinary stock path. In JSON mode each
+/// value is followed by a sentinel line (`getprop A; echo S; getprop B; echo S`), so multi-line
+/// and empty values split exactly and the output becomes the same `values` object the agent gives.
+pub fn stock_recipe(sp: &mut crate::opts::Split) -> Result<Recipe, Usage> {
     let owned = utf8_args(sp, "agent")?;
     let strs: Vec<&str> = owned.iter().map(String::as_str).collect();
     let i = sp
         .command
         .ok_or_else(|| Usage("agent: usage `agent getprop <name>...`".into()))?;
-    let (positional, trailing) =
-        after_word(&strs[i + 1..]).map_err(|m| Usage(format!("agent: {m}")))?;
-    let names = getprop_names(&positional)?;
-    // same device rule as the agent path, when the prefix is one adb2 can read
-    match parse(&strs, "agent") {
-        Err(u) if !u.0.contains("cannot use these global options") => return Err(u),
-        _ => {}
-    }
+    let p = parse(&strs, "agent")?;
+    let names = getprop_names(&p.positional)?;
+    let (_, trailing) = after_word(&strs[i + 1..]).map_err(|m| Usage(format!("agent: {m}")))?;
+    let sentinel = sp.json.then(|| {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos());
+        format!("@@adb2-{}-{nanos}@@", std::process::id())
+    });
     let script = names
         .iter()
-        .map(|n| format!("getprop {n}"))
+        .map(|n| match &sentinel {
+            Some(s) => format!("getprop {n}; echo {s}"),
+            None => format!("getprop {n}"),
+        })
         .collect::<Vec<_>>()
         .join("; ");
     sp.args.truncate(i);
@@ -728,9 +743,14 @@ pub fn stock_recipe(sp: &mut crate::opts::Split) -> Result<(), Usage> {
         sp.args
             .extend(selector_tokens(&t).into_iter().map(Into::into));
     }
+    sp.command = Some(sp.args.len());
     sp.args.push("shell".into());
     sp.args.push(script.into());
-    Ok(())
+    Ok(Recipe {
+        names,
+        selector: p.selector,
+        sentinel,
+    })
 }
 
 /// Run `serve` or `agent` for a split command line. `None` when the word is not one of ours.
@@ -746,8 +766,13 @@ fn run_adb2_only(sp: &crate::opts::Split, word: &str, started: Instant) -> Resul
     let owned = utf8_args(sp, word)?;
     let strs: Vec<&str> = owned.iter().map(String::as_str).collect();
     let p = parse(&strs, word)?;
+    let server = p.g.server.map_err(|why| {
+        Usage(format!(
+            "{word}: cannot use this server option here ({why})"
+        ))
+    })?;
     let settings = Settings {
-        server: p.g.server,
+        server,
         selector: p.selector.clone(),
         // only the explicit flag is a session's default deadline: `ADB2_TIMEOUT_MS` is for
         // bounded plans, and a session is not one
@@ -779,10 +804,10 @@ fn run_adb2_only(sp: &crate::opts::Split, word: &str, started: Instant) -> Resul
                 settings.first_list = settings.first_list.min(left);
             }
             if sp.json {
-                let r = agent_getprop_call(&settings, &names, started);
-                return Ok(crate::json_run::agent_getprop(sp, &p.selector, started, r));
+                let r = agent_getprop_call(&settings, &names);
+                return Ok(crate::json_run::agent_getprop(&p.selector, started, r));
             }
-            Ok(agent_getprop(&settings, &names, started))
+            Ok(agent_getprop(&settings, &names))
         }
     }
 }

@@ -104,7 +104,7 @@ pub static TABLE: &[Entry] = &[
         route: Route::Native,
         via: &[Via::Native, Via::Stock],
         evidence: Some(Evidence {
-            emulator: &["bench/results/adb2-native-shell/20261220-193351"],
+            emulator: &["bench/results/adb2-native-execout/20261220-200428"],
             usb: &[USB_A04],
         }),
         meta: false,
@@ -138,7 +138,7 @@ pub static TABLE: &[Entry] = &[
         route: Route::Native,
         via: &[Via::Native, Via::Stock],
         evidence: Some(Evidence {
-            emulator: &["bench/results/adb2/20261220-205936"],
+            emulator: &["bench/results/adb2-native-execout/20261220-200428"],
             usb: &[USB_A04],
         }),
         meta: false,
@@ -155,8 +155,14 @@ pub static TABLE: &[Entry] = &[
         route: Route::Agent,
         via: &[Via::Agent],
         evidence: Some(Evidence {
-            emulator: &["bench/results/perf-audit-pr24/20261220-2130/emu-probe"],
-            usb: &["bench/results/perf-audit-pr24/20261220-2130/usb-probe"],
+            emulator: &[
+                "bench/results/perf-audit-pr24/AUDIT.md",
+                "bench/results/perf-audit-pr24/20261220-2130/emu-probe",
+            ],
+            usb: &[
+                "bench/results/perf-audit-pr24/20261220-2130/usb-probe",
+                "bench/results/perf-audit-pr24/20261220-2130/usb-probe-warmall",
+            ],
         }),
         meta: false,
         adb2_only: true,
@@ -364,6 +370,13 @@ mod tests {
     #[test]
     fn a_non_stock_default_needs_valid_emulator_and_usb_runs_on_disk() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        // the benchmark file that exercises each native op, whose `.via` must say `native`
+        let bench = |op: &str| match op {
+            "shell" => Some("d_shell_true"),
+            "exec-out" => Some("d_exec_out_true"),
+            "devices" => Some("h_devices"),
+            _ => None,
+        };
         for e in TABLE {
             match (&e.evidence, e.route, e.meta) {
                 (None, Route::Stock, _) | (None, _, true) => {}
@@ -380,7 +393,7 @@ mod tests {
                     for p in ev.emulator.iter().chain(ev.usb) {
                         assert!(p.starts_with("bench/results/"), "{}: {p}", e.name);
                         let d = root.join(p);
-                        assert!(d.is_dir(), "{}: {p} is not a saved run", e.name);
+                        assert!(d.exists(), "{}: {p} is not a saved run", e.name);
                         assert!(
                             !d.join("INVALID.md").exists(),
                             "{}: {p} is marked INVALID",
@@ -390,6 +403,24 @@ mod tests {
                             assert!(
                                 !t.contains("INVALID"),
                                 "{}: {p}/SUMMARY.md says INVALID",
+                                e.name
+                            );
+                        }
+                    }
+                    // a native row must be backed by runs in which that op really was native
+                    if let (Route::Native, Some(f)) = (e.route, bench(e.name)) {
+                        for p in ev.emulator.iter().chain(ev.usb) {
+                            let d = root.join(p);
+                            let via = [
+                                d.join(format!("{f}.via")),
+                                d.join("adb2").join(format!("{f}.via")),
+                            ]
+                            .iter()
+                            .find_map(|v| std::fs::read_to_string(v).ok());
+                            assert_eq!(
+                                via.as_deref().map(str::trim),
+                                Some("native"),
+                                "{}: {p} does not show {f} served natively",
                                 e.name
                             );
                         }

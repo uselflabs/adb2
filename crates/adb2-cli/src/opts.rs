@@ -338,7 +338,8 @@ pub fn split_json(
 /// native plan turns it into a decline (stock decides), adb2-only commands into a usage error.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Globals<'a> {
-    pub server: SocketAddr,
+    /// Where the adb server is, or why adb2 cannot say (`parse_tcp_spec` and the like).
+    pub server: Result<SocketAddr, &'static str>,
     pub selector: Selector,
     /// `--exit-on-write-error` (`commandline.cpp:1644-1645`).
     pub stop_on_write_error: bool,
@@ -428,58 +429,60 @@ pub fn parse_globals<'a>(
         i += 1;
     }
 
-    // Server: commandline.cpp:1654-1691.
-    if (host.is_some() || port.is_some()) && socket.is_some() {
-        return Err("-L with -H/-P");
-    }
-    let mut socket_env: Option<String> = None;
-    if host.is_none() && port.is_none() && socket.is_none() {
-        match env_str("ADB_SERVER_SOCKET") {
-            Ok(v) => socket_env = v,
-            Err(()) => return Err("non-UTF-8 ADB_SERVER_SOCKET"),
+    // Server: commandline.cpp:1654-1691. A server adb2 cannot reach natively is an error of the
+    // *server* only: the device and the command are still read for consumers (the stock recipe)
+    // that do not connect themselves.
+    let server = (|| -> Result<SocketAddr, &'static str> {
+        if (host.is_some() || port.is_some()) && socket.is_some() {
+            return Err("-L with -H/-P");
         }
-    }
-    let spec: String = match socket.map(str::to_owned).or(socket_env) {
-        Some(s) => s,
-        None => {
-            let host_env;
-            let host = match host {
-                Some(h) => Some(h),
-                None => match env_str("ANDROID_ADB_SERVER_ADDRESS") {
-                    Ok(v) => {
-                        host_env = v;
-                        host_env.as_deref()
-                    }
-                    Err(()) => return Err("non-UTF-8 ANDROID_ADB_SERVER_ADDRESS"),
-                },
-            };
-            let port_env;
-            let port_str = match port {
-                Some(p) => Some(p),
-                None => match env_str("ANDROID_ADB_SERVER_PORT") {
-                    Ok(v) => {
-                        port_env = v;
-                        port_env.as_deref()
-                    }
-                    Err(()) => return Err("non-UTF-8 ANDROID_ADB_SERVER_PORT"),
-                },
-            };
-            let port = match port_str.filter(|p| !p.is_empty()) {
-                None => DEFAULT_SERVER_PORT,
-                Some(p) => match p.parse::<u16>() {
-                    Ok(n) if n != 0 && p.bytes().all(|b| b.is_ascii_digit()) => n,
-                    _ => return Err("bad server port"),
-                },
-            };
-            match host {
-                Some(h) => format!("tcp:{h}:{port}"),
-                None => format!("tcp:{port}"),
+        let mut socket_env: Option<String> = None;
+        if host.is_none() && port.is_none() && socket.is_none() {
+            match env_str("ADB_SERVER_SOCKET") {
+                Ok(v) => socket_env = v,
+                Err(()) => return Err("non-UTF-8 ADB_SERVER_SOCKET"),
             }
         }
-    };
-    let Some(server) = parse_tcp_spec(&spec) else {
-        return Err("server socket spec not handled natively");
-    };
+        let spec: String = match socket.map(str::to_owned).or(socket_env) {
+            Some(s) => s,
+            None => {
+                let host_env;
+                let host = match host {
+                    Some(h) => Some(h),
+                    None => match env_str("ANDROID_ADB_SERVER_ADDRESS") {
+                        Ok(v) => {
+                            host_env = v;
+                            host_env.as_deref()
+                        }
+                        Err(()) => return Err("non-UTF-8 ANDROID_ADB_SERVER_ADDRESS"),
+                    },
+                };
+                let port_env;
+                let port_str = match port {
+                    Some(p) => Some(p),
+                    None => match env_str("ANDROID_ADB_SERVER_PORT") {
+                        Ok(v) => {
+                            port_env = v;
+                            port_env.as_deref()
+                        }
+                        Err(()) => return Err("non-UTF-8 ANDROID_ADB_SERVER_PORT"),
+                    },
+                };
+                let port = match port_str.filter(|p| !p.is_empty()) {
+                    None => DEFAULT_SERVER_PORT,
+                    Some(p) => match p.parse::<u16>() {
+                        Ok(n) if n != 0 && p.bytes().all(|b| b.is_ascii_digit()) => n,
+                        _ => return Err("bad server port"),
+                    },
+                };
+                match host {
+                    Some(h) => format!("tcp:{h}:{port}"),
+                    None => format!("tcp:{port}"),
+                }
+            }
+        };
+        parse_tcp_spec(&spec).ok_or("server socket spec not handled natively")
+    })();
 
     // Device: commandline.cpp:1702-1705, adb_client.cpp:83-98.
     let env_serial;
@@ -527,6 +530,10 @@ pub fn plan(args: &[OsString], env: &dyn Fn(&str) -> Option<OsString>) -> Plan {
         Ok(g) => g,
         Err(why) => return decline(why),
     };
+    let server = match g.server {
+        Ok(s) => s,
+        Err(why) => return decline(why),
+    };
     if g.listen_all {
         return decline("-a");
     }
@@ -534,7 +541,6 @@ pub fn plan(args: &[OsString], env: &dyn Fn(&str) -> Option<OsString>) -> Plan {
         return decline("attached -s/-t value");
     }
     let Globals {
-        server,
         selector,
         stop_on_write_error,
         rest,
@@ -682,12 +688,20 @@ mod tests {
             &env,
         )
         .unwrap();
-        assert_eq!(g.server, SocketAddr::from(([127, 0, 0, 1], 5146)));
+        assert_eq!(g.server, Ok(SocketAddr::from(([127, 0, 0, 1], 5146))));
         assert_eq!(g.selector, Selector::Serial("X".into()));
         assert_eq!((g.command, g.rest), (Some("serve"), &["--stdio"][..]));
         let g = parse_globals(&["-L", "tcp:5147", "-d", "agent", "getprop", "a"], &env).unwrap();
-        assert_eq!((g.server.port(), g.selector), (5147, Selector::Usb));
-        assert!(parse_globals(&["-L", "tcp:1", "-P", "2", "serve"], &env).is_err());
+        assert_eq!(
+            (g.server.unwrap().port(), g.selector),
+            (5147, Selector::Usb)
+        );
+        assert!(
+            parse_globals(&["-L", "tcp:1", "-P", "2", "serve"], &env)
+                .unwrap()
+                .server
+                .is_err()
+        );
         assert!(parse_globals(&["-a", "serve"], &env).unwrap().listen_all);
     }
 
@@ -1483,9 +1497,9 @@ mod review_walkers_agree {
                             };
                             if g.command != Some(word)
                                 || g.selector != want_sel
-                                || g.server.port() != want_port
+                                || g.server.as_ref().map(|s| s.port()) != Ok(want_port)
                             {
-                                a_bucket.push(format!("{argv:?}: adb2 cmd={:?} sel={:?} port={} | stock sel={want_sel:?} port={want_port}", g.command, g.selector, g.server.port()));
+                                a_bucket.push(format!("{argv:?}: adb2 cmd={:?} sel={:?} port={} | stock sel={want_sel:?} port={want_port}", g.command, g.selector, g.server.as_ref().map_or(0, |s| s.port())));
                             }
                         }
                         Err(e) => *b_bucket.entry(e).or_insert(0usize) += 1,

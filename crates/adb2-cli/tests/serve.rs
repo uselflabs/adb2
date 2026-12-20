@@ -742,3 +742,110 @@ fn adb2_timeout_ms_does_not_set_a_sessions_default_deadline() {
         "the env variable must not cut a session's requests at 300 ms"
     );
 }
+
+/// Answers the version check and the device list at once and then never says another word, so
+/// only the request itself can time out.
+fn half_hole() -> u16 {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for c in l.incoming().flatten() {
+            std::thread::spawn(move || {
+                let mut s = c;
+                if let Some(req) = read_request(&mut s) {
+                    if req == "host:version" {
+                        let _ = s.write_all(b"OKAY00040029");
+                        return;
+                    } else if req == "host:track-devices" {
+                        let _ = s.write_all(b"OKAY000cfake\tdevice\n");
+                    } else {
+                        let _ = s.write_all(b"OKAY");
+                    }
+                    let mut b = [0u8; 1];
+                    let _ = s.read(&mut b);
+                }
+            });
+        }
+    });
+    port
+}
+
+#[test]
+fn agent_getprop_never_overruns_its_budget() {
+    // the first device list takes the whole 2 s cap on this server, the request would take
+    // another budget: together they must still end at the budget
+    let port = black_hole();
+    let (o, took) = adb2_env(
+        &[
+            "--timeout",
+            "1000",
+            "--via",
+            "agent",
+            "agent",
+            "getprop",
+            "ro.a",
+        ],
+        port,
+        &[],
+    );
+    assert_eq!(o.status.code(), Some(124), "{o:?}");
+    assert!(took < Duration::from_millis(1400), "{took:?}");
+    let (o, took) = adb2_env(
+        &[
+            "--json",
+            "--timeout",
+            "1000",
+            "--via",
+            "agent",
+            "agent",
+            "getprop",
+            "ro.a",
+        ],
+        port,
+        &[],
+    );
+    let j: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(j["status"], 30, "{j}");
+    assert!(took < Duration::from_millis(1400), "{took:?}");
+}
+
+#[test]
+fn a_flag_deadline_cuts_a_session_request_but_the_env_variable_does_not() {
+    let mut s = Serve::start_args(&["--timeout", "300", "serve", "--stdio"], half_hole(), &[]);
+    s.send(&rpc(1, "shell", serde_json::json!({"command":"true"})));
+    let t = Instant::now();
+    let r = s.line();
+    assert_eq!(r["error"]["code"], -32001, "{r}");
+    assert!(
+        t.elapsed() < Duration::from_millis(1500),
+        "{:?}",
+        t.elapsed()
+    );
+    let mut s = Serve::start_on(
+        half_hole(),
+        &[("ADB2_TIMEOUT_MS", std::ffi::OsStr::new("300"))],
+    );
+    s.send(&rpc(1, "shell", serde_json::json!({"command":"true"})));
+    let (tx, rx) = std::sync::mpsc::channel();
+    // the thread owns the session (its Drop kills the child when the test ends)
+    std::thread::spawn(move || {
+        let mut s = s;
+        let mut l = String::new();
+        let _ = s.rx.read_line(&mut l);
+        let _ = tx.send(l);
+    });
+    assert!(
+        rx.recv_timeout(Duration::from_millis(1500)).is_err(),
+        "env cut a session request"
+    );
+}
+
+#[test]
+fn a_bad_adb2_timeout_ms_does_not_stop_serve() {
+    let mut s = Serve::start_on(
+        closed_port(),
+        &[("ADB2_TIMEOUT_MS", std::ffi::OsStr::new("abc"))],
+    );
+    s.send(&rpc(1, "ping", serde_json::json!({})));
+    assert_eq!(s.line()["result"], "pong");
+}

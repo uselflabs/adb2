@@ -27,6 +27,11 @@ fn main() -> ExitCode {
     }
     let mut split = opts::split_json(&args, &|k| std::env::var_os(k), argv0.as_deref());
     apply_env_exemption(&mut split, std::io::stdin().is_terminal());
+    if split.timeout_from_env && split.word() == Some("serve") {
+        // a session is not a bounded plan: a bad ADB2_TIMEOUT_MS is as irrelevant to it as a good one
+        split.timeout_ms = None;
+        split.timeout_error = None;
+    }
     if let Some(e) = split.via_error.as_ref().or(split.timeout_error.as_ref()) {
         return usage_exit(&split, e);
     }
@@ -47,10 +52,11 @@ fn main() -> ExitCode {
         route::Decision::Stock { reason } => {
             mode.force_stock = true;
             mode.reason = reason;
-            if entry.name == "agent getprop"
-                && let Err(serve::Usage(msg)) = serve::stock_recipe(&mut split)
-            {
-                return usage_exit(&split, &msg);
+            if entry.name == "agent getprop" {
+                match serve::stock_recipe(&mut split) {
+                    Ok(rc) => mode.getprop = Some(rc),
+                    Err(serve::Usage(msg)) => return usage_exit(&split, &msg),
+                }
             }
         }
         route::Decision::Proceed => {}

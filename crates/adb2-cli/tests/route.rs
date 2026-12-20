@@ -406,3 +406,131 @@ fn help_exit_statuses_are_real_contract_statuses() {
         .unwrap();
     assert!(help.get("evidence").is_none(), "help is not a speed route");
 }
+
+// ---- second review of #85 ---------------------------------------------------------------------
+
+/// A stock stand-in that runs the recipe's script against a fake `getprop`.
+fn getprop_stock(name: &str) -> Tmp {
+    let d = std::env::temp_dir().join(format!("adb2-route-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let p = d.join("adb");
+    std::fs::write(
+        &p,
+        r#"#!/bin/sh
+getprop() { case "$1" in ro.a) echo A;; ro.multi) printf 'l1\nl2\n';; ro.b) echo B;; *) echo;; esac; }
+for a in "$@"; do last="$a"; done
+eval "$last"
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    Tmp(d)
+}
+
+#[test]
+fn json_agent_getprop_has_one_shape_on_the_stock_route_too() {
+    let s = getprop_stock("shape");
+    let (port, n) = counting_server();
+    let o = adb2(
+        &[
+            "--json",
+            "-s",
+            "X",
+            "agent",
+            "getprop",
+            "ro.a",
+            "ro.multi",
+            "ro.missing",
+            "ro.b",
+        ],
+        port,
+        &s.0,
+    );
+    let j = json(&o);
+    assert_eq!(j["op"], "agent getprop", "{j}");
+    assert_eq!(j["ok"], true, "{j}");
+    assert_eq!(j["via"], "stock-adb");
+    assert_eq!(j["serial"], "X");
+    assert_eq!(
+        j["values"],
+        serde_json::json!({"ro.a":"A","ro.multi":"l1\nl2","ro.missing":"","ro.b":"B"}),
+        "{j}"
+    );
+    assert!(j["fallback_reason"].is_string());
+    assert!(
+        j.get("stdout").is_none() && j.get("exit_code").is_none(),
+        "{j}"
+    );
+    assert_eq!(n.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_device_option_after_the_names_is_in_the_stock_envelope_and_argv() {
+    let s = stock_dir("trail");
+    let (port, _) = counting_server();
+    for (args, key, want) in [
+        (
+            vec!["--json", "agent", "getprop", "ro.a", "-s", "SER"],
+            "serial",
+            serde_json::json!("SER"),
+        ),
+        (
+            vec![
+                "--json", "-s", "SER", "agent", "getprop", "ro.a", "-s", "SER",
+            ],
+            "serial",
+            serde_json::json!("SER"),
+        ),
+        (
+            vec!["--json", "agent", "getprop", "ro.a", "-t", "3"],
+            "transport_id",
+            serde_json::json!(3),
+        ),
+    ] {
+        let j = json(&adb2(&args, port, &s.0));
+        assert_eq!(j["op"], "agent getprop", "{args:?}: {j}");
+        assert_eq!(j[key], want, "{args:?}: {j}");
+    }
+    let o = adb2(&["agent", "getprop", "ro.a", "-s", "SER"], port, &s.0);
+    assert!(
+        out(&o).contains("arg:-s\narg:SER\narg:shell"),
+        "{}",
+        out(&o)
+    );
+}
+
+#[test]
+fn the_recipe_conflict_check_does_not_depend_on_the_server_options() {
+    let s = stock_dir("conflict");
+    let (port, _) = counting_server();
+    let o = adb2(
+        &[
+            "-L",
+            "localfilesystem:/x",
+            "-s",
+            "A",
+            "agent",
+            "getprop",
+            "ro.a",
+            "-s",
+            "B",
+        ],
+        port,
+        &s.0,
+    );
+    assert_eq!(o.status.code(), Some(2), "{o:?}");
+    assert!(out(&o).is_empty(), "stock must not run: {}", out(&o));
+}
+
+#[test]
+fn property_names_follow_inits_dot_rules() {
+    let s = stock_dir("dots");
+    let (port, _) = counting_server();
+    for bad in ["a..b", ".a", "a."] {
+        let o = adb2(&["agent", "getprop", bad], port, &s.0);
+        assert_eq!(o.status.code(), Some(2), "{bad}: {o:?}");
+    }
+    let o = adb2(&["agent", "getprop", "a.b.c"], port, &s.0);
+    assert!(out(&o).contains("arg:getprop a.b.c"), "{o:?}");
+}

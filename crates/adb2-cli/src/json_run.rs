@@ -23,8 +23,10 @@ const EXIT_COMMAND_FAILED: u8 = 20;
 type Fields = Vec<(&'static str, String)>;
 
 /// What `--via` and the route table decided for this run.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 pub struct Mode {
+    /// `agent getprop` run as its stock recipe: the envelope is still `agent getprop`'s.
+    pub getprop: Option<crate::serve::Recipe>,
     /// Run the stock recipe, not the native path.
     pub force_stock: bool,
     /// `fallback_reason` of the envelope when stock served a command whose default is not stock.
@@ -535,6 +537,14 @@ fn passthrough(
     budget: Option<Budget>,
     mode: Mode,
 ) -> ExitCode {
+    let (op, serial, transport_id) = match &mode.getprop {
+        Some(rc) => (
+            "agent getprop".to_string(),
+            serial_of(&rc.selector),
+            id_of(&rc.selector),
+        ),
+        None => (op, serial, transport_id),
+    };
     let out = Out {
         op,
         via: Some("stock-adb"),
@@ -582,6 +592,24 @@ fn passthrough(
                 let mut f = fields;
                 f.insert(0, ("exit_code", c.code.to_string()));
                 return out.error_with(kind, &msg, kind.exit(), f);
+            }
+            if let (Some(rc), 0) = (&mode.getprop, c.code) {
+                let sentinel = rc.sentinel.as_deref().unwrap_or_default();
+                return match parse_recipe_output(&c.stdout, rc.names.len(), sentinel) {
+                    Some((vals, raw)) => {
+                        let mut f = getprop_fields(&rc.names, &vals, &raw);
+                        if let Some(why) = mode.reason {
+                            f.push(("fallback_reason", json::string(why)));
+                        }
+                        out.emit(true, f, 0)
+                    }
+                    None => out.error_with(
+                        Kind::Protocol,
+                        "the stock recipe's output did not have one value per property name",
+                        Kind::Protocol.exit(),
+                        fields,
+                    ),
+                };
             }
             out.ran(c.code, fields)
         }
@@ -634,11 +662,71 @@ pub fn help() -> ExitCode {
     )
 }
 
+/// The `values` (and `values_b64`) fields of an `agent getprop` envelope, one shape for the agent
+/// and for the stock recipe. A name given twice appears once.
+fn getprop_fields(names: &[String], values: &[Option<String>], b64: &[Option<String>]) -> Fields {
+    let mut vals: Vec<String> = Vec::new();
+    let mut raw: Vec<String> = Vec::new();
+    let mut seen: Vec<&str> = Vec::new();
+    for (i, n) in names.iter().enumerate() {
+        if seen.contains(&n.as_str()) {
+            continue;
+        }
+        seen.push(n);
+        match values.get(i).and_then(|v| v.as_deref()) {
+            Some(v) => vals.push(format!("{}:{}", json::string(n), json::string(v))),
+            None => {
+                vals.push(format!("{}:null", json::string(n)));
+                if let Some(Some(b)) = b64.get(i) {
+                    raw.push(format!("{}:{}", json::string(n), json::string(b)));
+                }
+            }
+        }
+    }
+    let mut f: Fields = vec![("values", format!("{{{}}}", vals.join(",")))];
+    if !raw.is_empty() {
+        f.push(("values_b64", format!("{{{}}}", raw.join(","))));
+    }
+    f
+}
+
+/// The recipe's output, one value then one sentinel line per name, as values (`None` where the
+/// bytes are not UTF-8, with the base64 alongside). `None` when the output does not have the
+/// expected shape.
+#[allow(clippy::type_complexity)]
+fn parse_recipe_output(
+    out: &[u8],
+    names: usize,
+    sentinel: &str,
+) -> Option<(Vec<Option<String>>, Vec<Option<String>>)> {
+    let end = format!("{sentinel}\n").into_bytes();
+    let (mut vals, mut raw) = (Vec::new(), Vec::new());
+    let mut acc: Vec<u8> = Vec::new();
+    for line in out.split_inclusive(|b| *b == b'\n') {
+        if line == end.as_slice() {
+            let v = acc.strip_suffix(b"\n").unwrap_or(&acc);
+            match std::str::from_utf8(v) {
+                Ok(t) => {
+                    vals.push(Some(t.to_owned()));
+                    raw.push(None);
+                }
+                Err(_) => {
+                    vals.push(None);
+                    raw.push(Some(json::b64(v)));
+                }
+            }
+            acc.clear();
+        } else {
+            acc.extend_from_slice(line);
+        }
+    }
+    (vals.len() == names && acc.is_empty()).then_some((vals, raw))
+}
+
 /// `--json agent getprop`: the values as an object keyed by name (`values_b64` for any that is not
 /// UTF-8), the route in `via` (`agent`, or `native` when shell v2 answered, with the reason in
 /// `fallback_reason`), and failures as the typed statuses of the contract table.
 pub fn agent_getprop(
-    sp: &Split,
     selector: &Selector,
     started: Instant,
     r: Result<crate::serve::GetpropOk, crate::serve::GetpropErr>,
@@ -655,32 +743,10 @@ pub fn agent_getprop(
         Err(e) => out.error(e.kind, &e.message),
         Ok(r) => {
             out.via = Some(if r.via == "agent" { "agent" } else { "native" });
-            let mut vals: Vec<String> = Vec::new();
-            let mut b64: Vec<String> = Vec::new();
-            let mut seen: Vec<&str> = Vec::new();
-            for (i, n) in r.names.iter().enumerate() {
-                if seen.contains(&n.as_str()) {
-                    continue;
-                }
-                seen.push(n);
-                match r.values.get(i).and_then(|v| v.as_deref()) {
-                    Some(v) => vals.push(format!("{}:{}", json::string(n), json::string(v))),
-                    None => {
-                        vals.push(format!("{}:null", json::string(n)));
-                        if let Some(Some(b)) = r.b64.get(i) {
-                            b64.push(format!("{}:{}", json::string(n), json::string(b)));
-                        }
-                    }
-                }
-            }
-            let mut f: Fields = vec![("values", format!("{{{}}}", vals.join(",")))];
-            if !b64.is_empty() {
-                f.push(("values_b64", format!("{{{}}}", b64.join(","))));
-            }
+            let mut f = getprop_fields(&r.names, &r.values, &r.b64);
             if let Some(why) = &r.fallback_reason {
                 f.push(("fallback_reason", json::string(why)));
             }
-            let _ = sp;
             out.emit(true, f, 0)
         }
     }

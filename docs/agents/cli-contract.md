@@ -51,8 +51,8 @@ Stock's `--version` and `version` still go to stock.
 | `schema` | Always `1`. A breaking change bumps it. |
 | `op` | `shell`, `exec-out`, `devices` for native ops; for a passthrough run the command word (`install`, `get-state`, ...). |
 | `ok` | `true` exactly when `status` is 0: the operation completed and the command, if any, exited 0. |
-| `via` | `"native"` (adb2 served it) or `"stock-adb"` (passthrough, stock output captured). Absent on refusals (nothing ran). |
-| `fallback_reason` | Only with `--via stock` on a command whose default route is not stock: `"--via stock"`. |
+| `via` | `"native"` (adb2 served it), `"agent"` (`agent getprop --via agent`, answered by the on-device agent) or `"stock-adb"` (passthrough, stock output captured). Absent on refusals (nothing ran). |
+| `fallback_reason` | Why the fast path was not the one used: `"--via stock"` when forced on a command whose default is not stock; for `agent getprop` (default route stock) the reason the recipe ran, or, with `--via agent`, why shell v2 answered instead of the agent. Absent otherwise. |
 | `serial` | The serial requested with `-s` / `-s<digits>` / `ANDROID_SERIAL` (not when `-d`, `-e` or `-t` is given), on native and passthrough envelopes alike; absent when the device was chosen another way. |
 | `transport_id` | The id given with `-t`, or (`shell`) the one the server reported. With `-t` there is no `serial`: stock selects by transport id first (`adb_client.cpp:83-87`). |
 | `exit_code` | Exit status of the command that ran (device command, or stock). Present only when a command ran. |
@@ -120,7 +120,7 @@ Once the service request is written, adb2 waits for the device command like stoc
 | `native` | native only. No native path (`install`, `shell` forms stock must handle, a server spec adb2 cannot use): usage, status 2, nothing runs. Native attempt fails before anything ran: plain exit 1 with `adb2: --via native: ...`; JSON `server`, status 14. Never stock. |
 | `agent` | `serve`, `agent getprop` only; any other command is usage, status 2 |
 
-A bad, missing or repeated value (`--via`, `--timeout`) is a usage error in both modes, checked before anything (even `help --json`) runs. `agent getprop` (adb2-only) defaults to its stock recipe with `fallback_reason` explaining it; `--via agent` opts in. `serve`'s default per-request deadline comes from the explicit `--timeout` flag only, never from `ADB2_TIMEOUT_MS`. `serve` and `help` have no stock recipe, so `--via stock` on them is usage too. Envelope shape is unchanged: `via` is still `native` or `stock-adb`.
+A bad, missing or repeated value (`--via`, `--timeout`) is a usage error in both modes, checked before anything (even `help --json`) runs. `agent getprop` (adb2-only) defaults to its stock recipe with `fallback_reason` explaining it, and its `--json` envelope has one shape on every route (`op: "agent getprop"`, `values` object keyed by name, missing property = empty string as `getprop` prints it; in JSON mode the recipe puts a sentinel line after each value so multi-line values split exactly); `--via agent` opts in. `serve`'s default per-request deadline comes from the explicit `--timeout` flag only, never from `ADB2_TIMEOUT_MS`. `serve` and `help` have no stock recipe, so `--via stock` on them is usage too. Envelope shape is unchanged: `via` is still `native` or `stock-adb`.
 
 `adb2 help --json` (and `adb2 --json help`) returns an ordinary envelope (`op: "help"`, `via: "native"`) with `help_schema` (1, versions the `commands` layout), `global_options`, `commands` (one row per command, last row `*` = every other adb command: `name`, `summary`, `args`, `route`, `via`, `evidence` (`{emulator:[..],usb:[..]}`, absent for stock and `meta` rows), `exit` (statuses from the table above), `examples`, `stock`, `changes_device`) and `exit_codes`. The whole stdout is at most 8 KiB (a test asserts it). It is the same document `serve` returns for `rpc.discover`.
 
