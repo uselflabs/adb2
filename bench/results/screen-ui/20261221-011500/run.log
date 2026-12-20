@@ -1,0 +1,11 @@
+NOTE: load1=17.75 >= 5 at start: out of the adb-bench load rule. Use ratios from interleaved rounds only.
+/Users/tronglb/Task/adb2-wt-screen-ui/bench/probes/screen-ui/java/out/adb2-ui.jar: 1 file pushed, 0 skipped. 1.4 MB/s (5085 bytes in 0.004s)
+/Users/tronglb/Task/adb2-wt-screen-ui/bench/probes/screen-ui/rawenc/target/aarch64-linux-android/release/rawenc: 1 file pushed, 0 skipped. 71.0 MB/s (1070688 bytes in 0.014s)
+health gate ok (png 199246 bytes)
+candidate	bytes	pixcmp_vs_adjacent_stock_png
+raw	10471696	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}
+raw_hostpng	427637	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}
+dev_pngfast	427637	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}
+dev_lz4	239385	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}
+dev_zstd1	144655	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}
+stock_j	272751	lossy JPEG (quality 100, screencap.cpp); not pixel-compared
