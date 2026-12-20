@@ -1,1 +1,0 @@
-ANDROID_ADB_SERVER_PORT=5173 ADB_USB=0 ADB_LOCAL_TRANSPORT_MAX_PORT=5554 ADB_MDNS=0 bash -c 'python3 $FAKEPY 5173 stale & fp=$!; sleep 0.7; "$A" devices; rc=$?; kill $fp 2>/dev/null; adb -P 5173 kill-server >/dev/null 2>&1; exit $rc'

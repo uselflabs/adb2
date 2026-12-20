@@ -1,1 +1,0 @@
-cat $T/in10m | "$A" $SS exec-out cat | shasum -a 256; shasum -a 256 < $T/in10m
