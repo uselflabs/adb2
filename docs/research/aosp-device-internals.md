@@ -9,6 +9,10 @@ mechanism each adb2 helper should use. adb's own client, server and adbd are cov
 **Sources.** AOSP at tag `android-17.0.0_r2`, shallow clones. Each path is prefixed with its project:
 `frameworks_base/` = `platform/frameworks/base`, `frameworks_native/` = `platform/frameworks/native`,
 `system_core/`, `system_logging/`, `system_sepolicy/` (= `platform/system/sepolicy`). A `path:line` is a line at that tag.
+A bare file name repeats the last full path given for it. Bare sepolicy names (`shell.te`, `domain.te`, `runas_app.te`,
+`untrusted_app_all.te`, `genfs_contexts`, `file_contexts`, `seapp_contexts`, `mls`) mean `system_sepolicy/private/`;
+`te_macros` and `file.te` mean `system_sepolicy/public/`. Every `path:line` here was checked by script to exist at the tag
+and to contain the quoted construct (checker run before the PR; see the PR description).
 Files from projects that are not cloned (bionic) were fetched from
 `https://android.googlesource.com/<project>/+/refs/tags/android-17.0.0_r2/<file>` and are marked *(fetched)*.
 **Labels.** [C] cited (source line given), [M] measured (saved run given), [E] estimate or inference. This note takes
@@ -85,7 +89,7 @@ that fork. "Binder call" means one synchronous transaction.
 | Display choice | With no `-d` and more than one display, it takes the first one and **warns that the choice is not stable**. Agents on foldables, or with a cast display attached, must pass `-d` | `screencap.cpp:383-389` |
 | Capture | `ScreenshotClient::captureDisplay(...)`, then `SyncScreenCaptureListener::waitForResults()`. One binder call, plus a GPU composition and a fence wait | `frameworks_base/cmds/screencap/screencap_utils.cpp:25-28` |
 | Permission | `captureDisplayById` lets uid `AID_SHELL` through on the uid alone | `frameworks_native/services/surfaceflinger/SurfaceFlinger.cpp:11039` |
-| Secure windows | `isSecure = args.secureLayerMode == SecureLayerMode::Capture`. screencap never sets that mode, so `FLAG_SECURE` layers come out **black** | `SurfaceFlinger.cpp:8898` |
+| Secure windows | `isSecure = args.secureLayerMode == SecureLayerMode::Capture`. screencap never sets that mode, so `FLAG_SECURE` layers come out **black** | `SurfaceFlinger.cpp:8897` |
 | Encode | `ABitmap_compressWithGainmap(..., *format, 100, ...)`: PNG or JPEG at **quality 100** on the device CPU | `screencap.cpp:229-230` |
 | Raw (no `-p`/`-j`) | A 16-byte header (w, h, format, dataspace), then **one `write()` per row** | `screencap.cpp:252-259` |
 | File target | If a filename is given, `notifyMediaScanner` forks `am broadcast -a MEDIA_SCANNER_SCAN_FILE` and `wait()`s for it. That is a second sh → `cmd activity` → system_server round trip | `screencap.cpp:124-149`, `:242-243` |
@@ -308,14 +312,14 @@ The protocol, as a client sees it (system_logging, all [C]):
   `hdr_size`, `pid`, `tid`, `sec`, `nsec`, `lid`, `uid`; `system_logging/liblog/include/log/log_read.h:40-47`) followed by a
   payload of at most 4068 bytes (`system_logging/liblog/include/log/log.h:71`). A text payload is a priority byte, then
   `tag\0`, then `msg\0` (`system_logging/liblog/README.protocol.md:72`). An event payload is an `int32` tag followed by
-  typed elements (`README.protocol.md:34-59`; types at `log.h:102-106`). `logcat -B` writes these raw entries
+  typed elements (`README.protocol.md:34-59`; types at `system_logging/liblog/include/log/log.h:102-106`). `logcat -B` writes these raw entries
   (`logcat.cpp:1212`). This is a stable, compact binary format: the agent can parse it itself and never format text it
   will discard.
 - **Option semantics.** `-d` means `dumpAndClose` (`logcat.cpp:760`). `-t N`/`-T N` with an all-digit value is a
   **count** (`tail=`); anything else is a **time** (`start=`) (`logcat.cpp:765-768`, `:1036-1038`). `--pid` takes one pid
   and is pushed to logd (`logcat.cpp:697`). The default buffers are main, system and crash (`logcat.cpp:830`). `-L` reads
   pstore, not logd (`logcat.cpp:756`; `system_logging/liblog/pmsg_reader.cpp:44`). A non-blocking read ends on a 2 s
-  socket timeout (`logcat.cpp:1186`). The `--wrap` timeout only applies together with a start time
+  socket timeout (`logcat.cpp:1186-1187`). The `--wrap` timeout only applies together with a start time
   (`LogReader.cpp:239`).
 - **The control socket `logd`** (mode 0666; `system_logging/logd/logd.rc:2`): `clear`, `getLogSize`,
   `getStatistics`, `setPruneList`. With credentials, the shell clears **all** uids' entries
@@ -434,4 +438,92 @@ Layer 4 is not in these sources, so rows that depend on it say "needs device pro
 | App (`untrusted_app`) → shell abstract socket | **no allow rule** (default deny) | SELinux | searched for and not found. So an app cannot talk to the resident agent: good for #59's security, bad for in-app SDK ideas |
 | Execute from `/data/local/tmp` | shell only | SELinux | `shell.te:692` |
 
-<!-- SECTION-3 -->
+## 3. The fastest correct mechanism per helper (no root)
+
+Four device-side building blocks recur. They map onto the planned components as follows.
+
+| Block | Runs as | What it gives | Ticket |
+|---|---|---|---|
+| **A. Resident native agent** (Rust, `adb2-agent`, started by adbd) | shell domain, with adbd's groups (LOG, INPUT, READPROC, UHID, READTRACEFS) | logd reader, property read and wait, `/proc` scan, `/dev/uinput` injection, file ops, running `cmd` children | #56/#59 |
+| **B. Resident dex helper** (`app_process`, pushed jar) | shell uid | framework binder APIs: UiAutomation (tree mode and act mode), `IProcessObserver`, `IThermalService`, AMS/PM calls, clipboard | screen-ui note, PLAN Phase 4 |
+| **C. `abb_exec` / `cmd`** | system_server binder thread | any `cmd <svc>` verb without sh/cmd forks | #57 |
+| **D. In-sandbox agent** via `run-as` (debuggable apps only) | `runas_app` domain, app uid | app data (SQLite, prefs, DataStore), the app's `/proc` incl. smaps, the app's sockets | #41 (seed), new #67 |
+
+| Helper | Fastest correct mechanism | Why (source) | All app types? | Caveats |
+|---|---|---|---|---|
+| `wait boot` / `wait prop` (#35) | A: `__system_property_wait` on `sys.boot_completed` (or any readable prop) | §1.8 *(fetched bionic header)* | n/a | API ≥ 26; only readable contexts (`getprop -Z` to check) |
+| `wait log <RE>` / `--until` (#35, #40) | A: one `logdr` `stream` with `start=<t>`, binary parse, regex on device | logd filters only lids/pid/time (§1.9) | yes (all apps log through logd); Flutter `print` → tag `flutter` [E] | buffer overrun when a chatty app floods; report `dropped` (logd prunes) [E] |
+| `wait gone <pkg>` / process events (#35, #62) | B: `IProcessObserver.onProcessDied` (push), else A: logd events `am_proc_died` (30011) / `am_kill` (30023) | `IProcessObserver.aidl:30-34`; `ActivityManagerService.java:9132`; shell holds `SET_ACTIVITY_WATCHER` (`Shell/AndroidManifest.xml:190`); `am/EventLogTags.logtags:22`, `:34` | yes | events-buffer route needs no dex helper and works today |
+| `wait activity <A>` (#35, #62) | A: logd events `wm_set_resumed_activity` (30043) / `wm_activity_launch_time` (30009) | `wm/EventLogTags.logtags:24`, `:40` | yes (activity-level; Flutter/RN/games are one activity) | in-app navigation (Compose nav, Flutter routes) is invisible here → use `wait ui` |
+| `wait cool` (#35, #39) | B: `IThermalService.getCurrentTemperatures()` every N ms in the helper (binder call, no fork); else A: `cmd thermalservice`/`dumpsys thermalservice` once per poll inside the agent; battery temp from `sysfs_batteryinfo` where labelled | `ThermalManagerService.java:617-619` (needs `DEVICE_POWER`, held: `Shell/AndroidManifest.xml:215`); `/sys/class/thermal` is not shell-readable in platform policy (§2) | n/a | `registerThermalEventListener` (`ThermalManagerService.java:564`) only fires on throttling-status changes, not every degree [E] → poll, but in-process |
+| `wait ui --stable` (#35, #37) | B tree mode: own event clock + tree-hash stability; never `waitForIdle(1000,…)` | §1.2 | Views, Compose (with `testTagsAsResourceId` for ids [E]), Flutter only with semantics on [E]; games/SurfaceView: no tree → fall back to `shot` diff | attaching turns a11y on for all apps (§1.2) |
+| `shot` (#36) | SurfaceFlinger capture (raw) streamed by `exec-out screencap` or in B (`UiAutomation.takeScreenshot`), encode on host or lz4 | §1.1; screen-ui.md | **yes** — composited pixels include SurfaceView/GL/Flutter | `FLAG_SECURE` → black by design; pass `-d` on multi-display |
+| `ui dump/find/tap` (#37) | B tree mode, resident; tap by `ACTION_CLICK` on the node **or** by coordinates through B act mode / `abb_exec input tap` | §1.2, §1.3 | as `wait ui` | single UiAutomation slot: yield to `am instrument` |
+| `ui type` / `input text` (#37, #42) | B: `ACTION_SET_TEXT` on focused node; fallback clipboard + `KEYCODE_PASTE`; ASCII-only fast path `abb_exec input text` | §1.3 (`KeyCharacterMap` returns null for unmappable chars) | Views/Compose yes; Flutter if semantics on; games: clipboard/IME only [E] | verify by reading back node text |
+| gestures, record/replay (later, M8) | A: `/dev/uinput` virtual touchscreen (no JVM, exact timing, multi-touch); B act mode `injectInputEvent` as fallback; recording from `getevent` (`/dev/input` read allowed) | §1.12 | **yes**, incl. games (real input path) | new input device visible to apps; display association; needs device probe |
+| `app run --ready` (#38) | C/B: `am start -W` without `-S` + second readiness signal (log marker via A, `Fully drawn`, or UI text) | §1.4 | yes | `TotalTime` = first frame, not content |
+| `app stop` (#38) | C: `abb_exec activity force-stop` (or B `forceStopPackage`) — no 250 ms sleep | §1.4 | yes | — |
+| `app reset --keep` (#38) | B: `clearApplicationUserDataWithoutPermissionReset` (1 binder call); stock-tools route: `pm clear` + `pm grant --all-permissions <pkg>` (2 calls) | §1.5 | yes | `--all-permissions` grants *all requested*, not "previous" → snapshot via `dumpsys package` first for exact restore |
+| `info` / `checkpoint` / `restore` (#34, #63) | A: props from the property area (0 IPC); C: `settings list system\|secure\|global` (3 calls) + `appops`/`dumpsys package` per target pkg; restore = `settings put` batch + verify read-back | §1.5, §1.8 | n/a | `security` buffer, dropbox and some props unreadable by design |
+| `logcat --pkg` (#40) | A: logd reader, filter by **uid** of the package (stable across restarts) + tag/prio/regex on device | §1.9 | yes | logd keeps a bounded ring; "since launch" = `start=` at launch time |
+| crash triage (#40, #62) | A: `lids=4` (crash) stream: Java `FATAL EXCEPTION` (`RuntimeInit.java:80-93`, tag `AndroidRuntime`), native `Fatal signal` + `*** *** ***` dump (`debuggerd_handler.cpp:329-330`; `libdebuggerd/utility.cpp:94`; `tombstone.cpp:188`); ANR: `ANR in <proc>` (`ProcessErrorStateRecord.java:550`) + events `am_anr` (30008) + read `/data/anr/*` (shell-readable); tombstone protos `/data/tombstones/tombstone_NN.pb` (shell-readable, `tombstoned.cpp:122-193`) | §1.9, §2 | Java/Kotlin yes; native yes; Flutter Dart errors are *not* crashes (logged as `E/flutter`) [E]; RN JS fatal → Java exception [E] | `debuggerd -b` needs root; dropbox only via `dumpsys dropbox -p` |
+| `watch` (#62) | A: one `logdr` stream of `events`+`crash`(+main filter) parsed as binary events — no text parsing; B adds `IProcessObserver` for foreground/death pushes | §1.9, event tags above | yes | do **not** use `IActivityController` (`am monitor`'s single slot, `ActivityTaskManagerService.java:2795-2800`) |
+| `perf` (#66) | per-frame for **all** app types: SurfaceFlinger per-layer data (`--latency` ring of 128 frames, or perfetto FrameTimeline); HWUI detail: `gfxinfo framestats`; CPU: `/proc/<pid>/stat` from A (readable); memory: `dumpsys meminfo <pkg>` (smaps not shell-readable); Flutter: Dart VM service only for debug/profile builds | §1.7, §1.11, §2 | yes via SurfaceFlinger; gfxinfo is HWUI-only | `gfxinfo` skips frozen processes; detach UiAutomation during perf (§1.2) |
+| `lease` (#64) | A: bind an abstract socket `@adb2-lease`; held while the holder's connection lives | `domain.te:30` (self connectto); apps cannot connect to shell sockets (§2) | n/a | per beyond-adb.md §3.8 |
+| `sync` / `seed` into app sandbox (#41) | D: `run-as <pkg>` + tar stream on stdin; for agent-side work copy the agent into `code_cache/` (exec from `/data/local/tmp` is forbidden for runas_app) | §1.10 | debuggable builds only | `ro.boot.disable_runas`; no profileable path |
+| data inspection (Room/SQLite, SharedPreferences, DataStore) (new #67) | D: in-sandbox agent (copied to `code_cache/`) opens `databases/*.db` read-only with SQLite locking (same uid as the app), reads `shared_prefs/*.xml` and `files/datastore/*.preferences_pb` | §1.10 | debuggable apps of any framework (Flutter `sqflite`/`shared_preferences` use the same files [E]) | the app caches prefs in memory: writes from outside are not seen until restart [E]; never write while the app runs |
+
+### API-level caveats (Android 10 → 17)
+
+Only the android-17.0.0_r2 tag was read. The rows below are [E] unless they carry a source. Each one is a
+feature-detection rule for the helper, not an assumption.
+
+| Mechanism | Caveat | Detect by |
+|---|---|---|
+| `__system_property_wait` | API 26+ *(fetched header)*, so present on all targets | n/a |
+| `screencap -j` | only from 16.0.0_r1 (screen-ui.md) | `screencap -h` text or try and check the exit code |
+| `pm grant --all-permissions` | present at 17; not checked earlier [E] | try it; fall back to per-permission calls |
+| `clearApplicationUserDataWithoutPermissionReset` | present at 17; earlier [E] | reflection lookup in B |
+| `UiAutomation.FLAG_DONT_USE_ACCESSIBILITY` | present at 17; earlier [E] | reflection field lookup |
+| Protobuf tombstones (`.pb`) | `tombstoned` writes both at 17 (`tombstoned.cpp:189-193`); older releases have text only [E] | list `/data/tombstones` |
+| `/dev/input` write ban for shell | neverallow references b/30861057 (≈ Android 8) [E] | n/a: always use uinput |
+| `run-as` → `runas_app` domain | present at 17; older releases ran as the app's domain [E] | `run-as <pkg> id -Z` |
+| logd binary protocol | `logger_entry` v4 layout at 17; stable for years [E] | `hdr_size` field is in every entry: parse by it |
+| SurfaceFlinger FrameTimeline | `--frametimeline` at 17; perfetto data source availability per release [E] | `dumpsys SurfaceFlinger --frametimeline` non-empty |
+
+## 4. Ranked mechanisms to adopt
+
+Rank = (agent calls it saves × how often agents need it) ÷ build risk. Each row gives the ticket that carries it.
+
+| # | Mechanism | Wins | Ticket(s) | Build risk |
+|---|---|---|---|---|
+| 1 | **On-device logd reader** (binary `logdr` stream, uid/tag/regex filter on device) | every `wait log`, `logcat --pkg`, crash/ANR triage and `watch` without polling or text grep; survives app restarts (uid filter) | #40, #35, #62 (comment) | low: protocol is ~6 lines of command + a fixed header (§1.9) |
+| 2 | **Resident UiAutomation with own stability rule, two modes** (tree / act-only `FLAG_DONT_USE_ACCESSIBILITY`), yields to `am instrument` | removes the JVM start and the 1 s `waitForIdle` floor per dump; works on never-idle apps; act mode does not switch a11y on | #37, #35 (comment); PLAN M4 | medium: hidden-API reflection, single-slot handling |
+| 3 | **Property read + `__system_property_wait`** inside the agent | `wait boot`/`wait prop` and `info` props with 0 forks | #35, #34 (comment) | low |
+| 4 | **Framework calls through `abb_exec`/`cmd` instead of wrappers, and the right verbs** (`am start -W` without `-S`, `pm grant --all-permissions`, `settings list`) | drops sh+sh+cmd per call; drops the 250 ms sleep; N grants → 1 | #57, #38, #34, #63 (comment) | low |
+| 5 | **Dex-helper binder APIs**: `clearApplicationUserDataWithoutPermissionReset`, `IProcessObserver`, `IThermalService.getCurrentTemperatures` | `app reset --keep` in 1 call; pushed process events; `wait cool` without a process per poll | #38, #62, #35 (comment) | medium: hidden/system APIs, per-release |
+| 6 | **Screencap fixes**: stdout only (no media-scanner fork), always `-d`, raw + host encode, classify black frames (`FLAG_SECURE` / off / not drawn) | avoids the quality-100 encoder and a second process chain | #36 (comment) | low |
+| 7 | **SurfaceFlinger per-layer frame data** (`--latency`, `--frametimeline`, perfetto FrameTimeline) as the all-app-types frame source, `gfxinfo` only as HWUI detail | jank for Flutter/SurfaceView/games, which gfxinfo cannot see | #66 (comment) | medium |
+| 8 | **Unicode-safe text input** (`ACTION_SET_TEXT`, clipboard paste fallback, read-back verify) | `input text` cannot type non-ASCII at all (§1.3) | #42, #37 (comment) | low-medium |
+| 9 | **`/dev/uinput` virtual touchscreen from the native agent** | exact-timing multi-touch for games and replay, no JVM, no system_server | new issue (record/replay, M8) | medium: needs device probe for display association |
+| 10 | **In-sandbox agent via `run-as` (copied to `code_cache/`)** for data inspection and seeding | Room/SQLite, SharedPreferences, DataStore inspection without Android Studio; per-app smaps | #41 (comment), new issue | medium: debuggable apps only |
+
+Not adopted, with the reason:
+- `IActivityController` for crash/ANR: a single system-wide slot shared with `am monitor` and monkey
+  (`ActivityTaskManagerService.java:2795-2800`). It would break other tools.
+- `sendevent`: writes to `/dev/input` are neverallowed for shell (§1.12).
+- `debuggerd -b` for ANR-style native stacks: root only (§2).
+- Reading `/proc/<pid>/smaps` of apps from the shell agent: the kernel's ptrace-read check is expected to deny it. Use
+  `dumpsys meminfo` or `run-as` (needs device probe).
+- Raw Rust binder calls into Java services: transaction codes change per release (§1.6). The dex helper owns framework calls.
+
+## Needs a device probe (open)
+
+1. `/proc/<pid>/smaps|io` of an app from the shell agent (kernel ptrace mode).
+2. `FLAG_DONT_USE_ACCESSIBILITY`: confirm accessibility stays off for apps (`AccessibilityManager.isEnabled()` in a test app).
+3. `/dev/uinput` touchscreen: display association and injection latency on the emulator and on a USB phone.
+4. `input text` with non-ASCII: the exact failure output (NPE text and exit code).
+5. Whether vendor policy makes `/sys/class/thermal` or `power_supply` readable on the test phone.
+6. `adb forward … localabstract:` reaching a `runas_app` abstract socket.
+7. The perfetto data sources available on the emulator image and the USB phone.
+
