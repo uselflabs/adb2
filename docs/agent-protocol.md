@@ -33,7 +33,12 @@ count larger than the bytes left, or trailing bytes make the payload malformed (
 
 Right after the magic: `kind = 0x00`, `id = 0`, payload `u16 version` (= 2), `[u8; 32]` SHA-256 of the
 executable the agent runs from, then the ABI string. The client must check the version and that the
-hash is the one it deployed (this closes the gap between "file checked" and "file executed").
+hash is the one it deployed (this closes the gap between "file checked" and "file executed"). The
+hash is of the running inode (`/proc/self/exe`), so it stays right when a later deploy replaces the file
+under the same name. If the agent cannot hash itself it sends magic and one ERR frame (id 0, a message)
+instead of HELLO and exits; a client reports that message, never a made-up hash. The client's fast path
+runs the content-addressed file directly and treats HELLO as the proof; only a failure takes the
+push-and-verify path.
 
 ## Requests (`kind`)
 
@@ -50,7 +55,7 @@ hash is the one it deployed (this closes the gap between "file checked" and "fil
 
 The child runs with stdin at /dev/null. Its output is relayed as it arrives, never buffered whole:
 zero or more `0x10` STDOUT / `0x11` STDERR frames (payload <= 64 KiB of raw bytes, same `id`), then one
-final frame: `0x00` OK with `i32 code` (-1 = killed by a signal), or `0x01` ERR if the program could not be
+final frame: `0x00` OK with `i32 code` (128 + signal number when the child was killed by a signal, like a shell: 137 for SIGKILL), or `0x01` ERR if the program could not be
 started (nothing ran). The agent blocks on the socket when the client is slow, which stops reading the
 child, which fills its pipe: backpressure end to end. If the client goes away the child is killed.
 
