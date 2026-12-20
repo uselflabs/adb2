@@ -139,3 +139,15 @@ elif mode == "allnames":
     assert r["result"]["via"] == "agent", str(r)[:200]
     open(f"{out}/all_adb2.out", "wb").write("".join(x + "\n" for x in r["result"]["values"]).encode())
     print("allnames:", len(r["result"]["values"]), "values")
+
+elif mode == "warmall":  # same information both sides: every name vs dump-all, one serve process, interleaved
+    s = Serve(); s.call("ping", {})
+    allp = {"names": names, "timeout_ms": 60000}
+    for _ in range(20): s.call("getprop", allp); s.call("shell", {"command": "getprop"})
+    a, d = [], []
+    for _ in range(n):
+        t, r = s.call("getprop", allp); assert r["result"]["via"] == "agent" and len(r["result"]["values"]) == len(names); a.append(t)
+        t, r = s.call("shell", {"command": "getprop"}); assert r["result"]["exit"] == 0; d.append(t)
+    s.close()
+    save(f"warmall_serve_getprop_{len(names)}_names_one_request", a)
+    save("warmall_serve_shell_v2_getprop_dumpall", d)
