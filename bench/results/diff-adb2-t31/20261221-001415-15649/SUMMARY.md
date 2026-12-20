@@ -10,7 +10,7 @@
 | PASS | exec-out-3mb | stock rc=0 out=3145728B err=0B |
 | PASS | exec-out-quote | stock rc=0 out=14B err=0B |
 | PASS | exec-out-stdin | stock rc=0 out=5B err=0B |
-| PASS | exec-out-png | stock rc=0 out=1330725B err=0B |
+| PASS | exec-out-png | stock rc=0 out=1330444B err=0B |
 | PASS | shell-multiarg | stock rc=0 out=4B err=0B |
 | PASS | shell-3mb | stock rc=0 out=3145728B err=0B |
 | PASS | sockenv-shell | stock rc=0 out=3B err=0B |

@@ -120,7 +120,7 @@ Decisions and why:
 | 15 | `adb2 trial <pkg/act> --push cfg:dst --until-log RE --tags T --timeout S --json`: force-stop, place files, start, wait for a logcat match, collect logcat by tag since start, thermal + battery before/after, in one call | a 20–40-call benchmark trial loop, run 8–16×/hour by a real consumer [C: that project's session, 2026-12-20] |
 | 16 | `adb2 wait cool --max-temp C --timeout S --json` (thermal/battery polled on device) | sleep + `dumpsys thermalservice` polling, 5–12 min per wait (cooling is physics: the win is correctness and no host polling, not speed) |
 | 17 | Device lease: `adb2 lease <serial> --ttl` shared across sessions and hosts | ad-hoc lock scripts when many agent sessions share devices |
-| 19 | Global `--timeout` on every command plus a wedged-device latch (fail fast after one hang) | home-made timeout wrappers around every adb call: a wedged system server never answers `shell settings` |
+| 19 | Global `--timeout` on every command (done, #31) plus a wedged-device latch (fail fast after one hang; open, #47) | home-made timeout wrappers around every adb call: a wedged system server never answers `shell settings` |
 | 20 | `adb2 emu snapshot load/save`, `emu kill`, `emu gsm` with console auth handled (incl. Windows-side emulators from WSL2) | `adb emu …` + token plumbing |
 | 21 | `adb2 dialog dismiss` (permission/ANR/system dialogs) and `screenshot --guard-dialogs` | `dumpsys window` grep + hard-coded tap coordinates + sleep |
 | 22 | `adb2 app grant --keep` (re-grant after a tool reinstalls the app) | `pm grant` every 2 s for a whole test suite (300–2500 processes per run) |

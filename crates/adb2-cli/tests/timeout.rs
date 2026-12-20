@@ -136,7 +136,7 @@ fn stalled_exec() -> Fake {
     Fake::start_v(vec![vec![
         expect(TPORT_REQ),
         send(TPORT_OK),
-        expect(&svc("exec:sleep 30")),
+        expect(&svc("exec:sleep '30'")),
         send(b"OKAY"),
         send(b"partial"),
         Step::Sleep(4000),
@@ -203,6 +203,11 @@ fn json_native_shell_timeout_keeps_the_partial_output_and_never_runs_stock() {
         !marker.exists(),
         "a timeout after the service request must not fall back"
     );
+    assert_eq!(
+        *f.errors.lock().unwrap(),
+        Vec::<String>::new(),
+        "the fake saw other bytes"
+    );
     drop(f);
 }
 
@@ -235,6 +240,11 @@ fn json_native_exec_out_timeout_keeps_the_partial_output() {
     assert_eq!(v["stdout"], "partial");
     assert_eq!(v["truncated"], true);
     assert!(!marker.exists());
+    assert_eq!(
+        *f.errors.lock().unwrap(),
+        Vec::<String>::new(),
+        "the fake saw other bytes"
+    );
     drop(f);
 }
 
@@ -355,6 +365,11 @@ fn plain_native_shell_timeout_streams_then_says_so_and_exits_124() {
     assert_eq!(o.stdout, b"part\n");
     assert_eq!(stderr(&o), "adb2: timed out after 500 ms\n");
     assert!(!marker.exists());
+    assert_eq!(
+        *f.errors.lock().unwrap(),
+        Vec::<String>::new(),
+        "the fake saw other bytes"
+    );
     drop(f);
 }
 
@@ -385,6 +400,11 @@ fn plain_native_exec_out_timeout_exits_124() {
     assert_eq!(o.stdout, b"partial");
     assert_eq!(stderr(&o), "adb2: timed out after 500 ms\n");
     assert!(!marker.exists());
+    assert_eq!(
+        *f.errors.lock().unwrap(),
+        Vec::<String>::new(),
+        "the fake saw other bytes"
+    );
     drop(f);
 }
 
@@ -405,6 +425,11 @@ fn plain_silent_server_is_a_timeout_at_the_budget_not_a_hand_over_to_stock() {
     assert!(
         !marker.exists(),
         "the budget is spent: stock must not get a fresh one"
+    );
+    assert_eq!(
+        *f.errors.lock().unwrap(),
+        Vec::<String>::new(),
+        "the fake saw other bytes"
     );
     drop(f);
 }

@@ -38,7 +38,7 @@ fn a_stalled_shell_stream_ends_at_the_deadline_with_the_partial_output() {
         vec![
             expect(TPORT_REQ),
             send(TPORT_OK),
-            expect(b"0017shell,v2,raw:sleep 30 "),
+            expect(b"0016shell,v2,raw:sleep 30 "),
             send(b"OKAY"),
             expect(CLOSE),
             send(b"\x01\x05\0\0\0part\n"),
@@ -68,6 +68,11 @@ fn a_stalled_shell_stream_ends_at_the_deadline_with_the_partial_output() {
     assert!(e.command_may_have_started(), "{e:?}");
     assert_eq!(out, b"part\n");
     ends_at(d, t);
+    assert_eq!(
+        *f.errors.lock().unwrap(),
+        Vec::<String>::new(),
+        "the fake saw other bytes"
+    );
 }
 
 #[test]
@@ -102,4 +107,9 @@ fn a_stalled_exec_stream_ends_at_the_deadline_with_the_partial_output() {
     assert!(e.command_may_have_started(), "{e:?}");
     assert_eq!(out, b"partial");
     ends_at(d, t);
+    assert_eq!(
+        *f.errors.lock().unwrap(),
+        Vec::<String>::new(),
+        "the fake saw other bytes"
+    );
 }

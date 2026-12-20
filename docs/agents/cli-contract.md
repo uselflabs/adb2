@@ -9,6 +9,7 @@ Decided in ADR-0003, exit codes from PLAN §4. Every example below is real outpu
 | | Plain mode | JSON mode |
 |---|---|---|
 | Enabled by | default | global `--json` before the subcommand, or `ADB2_JSON=1` (exactly `1`; any other value is off) |
+| Time bound | none (stock waits), unless adb2's own `--timeout <ms>` is passed: then exit 124 | none, unless `--timeout <ms>`: then `timeout`, status 30 (section below) |
 | stdout / stderr / exit status | identical to stock adb (the oracle) | one envelope on stdout (one line, `\n` terminated), stderr empty |
 | Exit status | stock's | typed, table below |
 
@@ -44,7 +45,7 @@ unset `ADB2_JSON`.
 | `transport_id` | The id given with `-t`, or (`shell`) the one the server reported. With `-t` there is no `serial`: stock selects by transport id first (`adb_client.cpp:83-87`). |
 | `exit_code` | Exit status of the command that ran (device command, or stock). Present only when a command ran. |
 | `error` | `{"kind", "message"}`. Present when no command ran to completion, and when a failed passthrough run printed a device-selection error (then `exit_code` is stock's too). |
-| `truncated` | `true` when output was cut: a stream reset mid-output (`protocol`), or the cap (`output_limit`). |
+| `truncated` | `true` when output was cut: a stream reset mid-output (`protocol`), the cap (`output_limit`), or a `--timeout` that ran out (`timeout`, partial output kept). |
 | `status` | adb2's own process exit code (table below). Always present, so a caller that lost the process status can still read it. |
 | `duration_ms` | Wall time of the operation. |
 | `stdout`, `stderr` | Command output. See the `_b64` rule. `exec-out` has `stdout` only (the service has no stderr and no exit code). |
@@ -109,7 +110,8 @@ to see the plain-mode behaviour below (`docs/agents/compat-exceptions.md` sectio
 
 It bounds the whole run from process start: connect and setup, native `shell` / `exec-out` / `devices`
 streams, and a stock passthrough run. Each stage spends what is left, never a fresh allowance. The 5 s
-setup cap still applies inside a longer budget (a setup timeout with budget left goes to stock, which gets the rest).
+setup cap still applies inside a longer budget: in plain mode a setup timeout with budget left goes to stock, which gets the
+rest; in JSON mode it is final (`timeout`, status 30, message from the socket, not `timed out after`).
 
 | | no `--timeout` | `--timeout` not reached | `--timeout` reached |
 |---|---|---|---|
