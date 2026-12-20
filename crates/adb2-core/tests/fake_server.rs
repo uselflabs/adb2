@@ -128,6 +128,24 @@ impl Fake {
     }
 }
 
+/// The `host:version` connection stock opens first (capture bench/probes/captures/c/conn1.*:
+/// `000chost:version` answered `OKAY00040029`, version 41); the server then closes it.
+pub fn version_conn() -> Vec<Step> {
+    vec![
+        Step::Expect(include_bytes!("../../../bench/probes/captures/c/conn1.c2s").to_vec()),
+        Step::Send(include_bytes!("../../../bench/probes/captures/c/conn1.s2c").to_vec()),
+    ]
+}
+
+impl Fake {
+    /// Like [`Fake::start`] with the version check connection in front of `scripts`.
+    pub fn start_v(scripts: Vec<Vec<Step>>) -> Fake {
+        let mut all = vec![version_conn()];
+        all.extend(scripts);
+        Fake::start(all)
+    }
+}
+
 pub fn expect(s: &[u8]) -> Step {
     Step::Expect(s.to_vec())
 }

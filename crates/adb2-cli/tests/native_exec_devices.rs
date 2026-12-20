@@ -25,6 +25,12 @@ const NOSUCH_S2C: &[u8] = include_bytes!("../../../bench/probes/captures/f/conn2
 const MULTI_C2S: &[u8] = include_bytes!("../../../bench/probes/captures/g/conn2.c2s");
 const MULTI_S2C: &[u8] = include_bytes!("../../../bench/probes/captures/g/conn2.s2c");
 const TPORT_LEN: usize = 4 + 31;
+#[cfg(target_os = "macos")]
+const STRERROR_0: &str = "Undefined error: 0";
+#[cfg(all(unix, not(target_os = "macos")))]
+const STRERROR_0: &str = "Success";
+#[cfg(windows)]
+const STRERROR_0: &str = "No error";
 const EXEC_ARGS: [&str; 6] = ["-s", "emulator-5574", "exec-out", "echo", "a b", "c'd"];
 
 struct Tmp(PathBuf);
@@ -118,7 +124,7 @@ fn exec_script(after_request: Vec<Step>) -> Vec<Step> {
 fn exec_out_streams_binary_exactly_and_exits_zero() {
     let t = tempdir("exec1");
     let blob: Vec<u8> = (0..=255u8).cycle().take(200_000).collect();
-    let f = Fake::start(vec![exec_script(vec![send(&blob)])]);
+    let f = Fake::start_v(vec![exec_script(vec![send(&blob)])]);
     let port = f.addr.port().to_string();
     let mut argv = vec!["-P", port.as_str()];
     argv.extend(EXEC_ARGS);
@@ -137,7 +143,7 @@ fn exec_out_streams_binary_exactly_and_exits_zero() {
 fn exec_out_ignores_stdin_like_stock() {
     // stock never reads stdin for exec-out (commandline.cpp:1830-1834): nothing may be sent
     let t = tempdir("exec2");
-    let f = Fake::start(vec![exec_script(vec![
+    let f = Fake::start_v(vec![exec_script(vec![
         Step::ExpectSilence(200),
         send(b"out"),
     ])]);
@@ -171,7 +177,7 @@ fn exec_out_device_selection_errors_are_stock_text_and_255() {
         let t = tempdir(name);
         #[cfg(unix)]
         fake_stock(&t);
-        let f = Fake::start(vec![vec![expect(req), send(rep)]]);
+        let f = Fake::start_v(vec![vec![expect(req), send(rep)]]);
         let port = f.addr.port().to_string();
         let log = t.join("via.log");
         let mut argv = vec!["-P", port.as_str()];
@@ -196,7 +202,7 @@ fn exec_out_failure_after_the_request_is_reported_not_retried() {
         let mut script = exec_script(vec![]);
         script.pop(); // no OKAY
         script.extend(after);
-        let f = Fake::start(vec![script]);
+        let f = Fake::start_v(vec![script]);
         let port = f.addr.port().to_string();
         let mut argv = vec!["-P", port.as_str()];
         argv.extend(EXEC_ARGS);
@@ -206,10 +212,13 @@ fn exec_out_failure_after_the_request_is_reported_not_retried() {
             (name, o.status.code(), o.stdout.len()),
             (name, Some(255), 0)
         );
-        assert!(err.starts_with("error: "), "{name}: {err}");
-        if name == "fail" {
-            assert_eq!(err, "error: unknown svc\n");
-        }
+        // full text: stock's adb_status (adb_client.cpp:134-153); strerror(0) after a clean EOF
+        let want = if name == "fail" {
+            "error: unknown svc\n".to_owned()
+        } else {
+            format!("error: protocol fault (couldn't read status): {STRERROR_0}\n")
+        };
+        assert_eq!(err, want, "{name}");
         f.finish();
     }
 }
@@ -218,7 +227,7 @@ fn exec_out_failure_after_the_request_is_reported_not_retried() {
 fn exec_out_cut_stream_still_exits_zero() {
     // stock ignores how the stream ended (copy_to_file result unused, commandline.cpp:1833-1835)
     let t = tempdir("exec5");
-    let f = Fake::start(vec![exec_script(vec![send(b"partial")])]);
+    let f = Fake::start_v(vec![exec_script(vec![send(b"partial")])]);
     let port = f.addr.port().to_string();
     let mut argv = vec!["-P", port.as_str()];
     argv.extend(EXEC_ARGS);
@@ -256,7 +265,7 @@ fn devices_prints_header_reply_and_a_trailing_newline() {
         ("long", vec!["devices", "-l"], DEVICES_L_C2S, DEVICES_L_S2C),
     ] {
         let t = tempdir(name);
-        let f = Fake::start(vec![vec![expect(req), send(rep)]]);
+        let f = Fake::start_v(vec![vec![expect(req), send(rep)]]);
         let port = f.addr.port().to_string();
         let log = t.join("via.log");
         let mut argv = vec!["-P", port.as_str()];
@@ -276,7 +285,7 @@ fn devices_prints_header_reply_and_a_trailing_newline() {
 fn devices_with_no_device_is_header_and_blank_line() {
     // stock with an empty server (observed): "List of devices attached\n\n"
     let t = tempdir("dev3");
-    let f = Fake::start(vec![vec![expect(DEVICES_C2S), send(b"OKAY0000")]]);
+    let f = Fake::start_v(vec![vec![expect(DEVICES_C2S), send(b"OKAY0000")]]);
     let port = f.addr.port().to_string();
     let o = adb2(&["-P", &port, "devices"], &[], b"", &t);
     assert_eq!(o.stdout, b"List of devices attached\n\n");
@@ -288,7 +297,7 @@ fn devices_with_no_device_is_header_and_blank_line() {
 fn devices_server_failure_prints_the_header_then_error_and_exits_1() {
     // stock prints the header before it queries; on failure `error: <msg>` and return 1
     let t = tempdir("dev4");
-    let f = Fake::start(vec![vec![
+    let f = Fake::start_v(vec![vec![
         expect(DEVICES_C2S),
         send(b"FAIL000bunknown svc"),
     ]]);
@@ -326,4 +335,75 @@ fn via_log_says_stock_adb_when_devices_is_declined() {
         &t,
     );
     assert_eq!(std::fs::read_to_string(&log).unwrap(), "stock-adb\n");
+}
+
+#[test]
+fn exec_out_fail_message_is_written_raw() {
+    let t = tempdir("raw");
+    let f = Fake::start_v(vec![vec![
+        expect(&EXEC_C2S[..TPORT_LEN]),
+        send(&EXEC_S2C[..12]),
+        expect(&EXEC_C2S[TPORT_LEN..]),
+        send(b"FAIL0003\xff\xfeZ"),
+    ]]);
+    let port = f.addr.port().to_string();
+    let mut argv = vec!["-P", port.as_str()];
+    argv.extend(EXEC_ARGS);
+    let o = adb2(&argv, &[], b"", &t);
+    assert_eq!(o.stderr, b"error: \xff\xfeZ\n");
+    assert_eq!(o.status.code(), Some(255));
+    f.finish();
+}
+
+#[test]
+fn bad_status_after_the_exec_request_prints_stock_text() {
+    let t = tempdir("badstatus");
+    let f = Fake::start_v(vec![vec![
+        expect(&EXEC_C2S[..TPORT_LEN]),
+        send(&EXEC_S2C[..12]),
+        expect(&EXEC_C2S[TPORT_LEN..]),
+        send(b"JUNK"),
+    ]]);
+    let port = f.addr.port().to_string();
+    let mut argv = vec!["-P", port.as_str()];
+    argv.extend(EXEC_ARGS);
+    let o = adb2(&argv, &[], b"", &t);
+    assert_eq!(
+        String::from_utf8_lossy(&o.stderr),
+        "error: protocol fault (status 4a 55 4e 4b?!)\n"
+    );
+    assert_eq!(o.status.code(), Some(255));
+    f.finish();
+}
+
+/// A server that is not version 41 is stock's to kill and restart: adb2 must write no device or
+/// query request, and stock gets the original argv.
+#[cfg(unix)]
+#[test]
+fn stale_server_version_goes_to_stock_before_any_request() {
+    for (name, argv_tail) in [
+        ("exec", vec!["exec-out", "true"]),
+        ("devices", vec!["devices"]),
+        ("devices-l", vec!["devices", "-l"]),
+        ("shell", vec!["shell", "true"]),
+    ] {
+        let t = tempdir(&format!("stale-{name}"));
+        fake_stock(&t);
+        let f = Fake::start(vec![vec![
+            expect(b"000chost:version"),
+            send(b"OKAY00040028"),
+        ]]);
+        let port = f.addr.port().to_string();
+        let log = t.join("via.log");
+        let mut argv = vec!["-P", port.as_str()];
+        argv.extend(argv_tail);
+        let o = adb2(&argv, &[("ADB2_VIA_LOG", log.to_str().unwrap())], b"", &t);
+        assert_ran_stock(&o, &argv);
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap(),
+            "stock-adb\n",
+            "{name}"
+        );
+        f.finish();
+    }
 }

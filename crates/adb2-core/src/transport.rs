@@ -16,14 +16,43 @@ const NO_EXIT_PACKET: i32 = 255;
 /// SIGPIPE + 128 (`client/commandline.cpp:308,313`).
 const EXIT_WRITE_ERROR: i32 = 141;
 const FEATURE_SHELL_V2: &str = "shell_v2";
+/// The only `host:version` answer adb2 accepts: `OKAY`, length `0004`, version `0029` (41 =
+/// `ADB_SERVER_VERSION`, adb.h:72; capture bench/probes/captures/c/conn1.s2c).
+pub const SERVER_VERSION_REPLY: &[u8] = b"OKAY00040029";
+
+/// `strerror(0)`: what stock's `perror_str` appends after a clean EOF (errno is 0,
+/// `adb_io.cpp:91-93`). Platform text: "Undefined error: 0" on macOS, "Success" on glibc.
+fn strerror_0() -> String {
+    #[cfg(unix)]
+    {
+        // SAFETY: strerror returns a NUL-terminated string that is valid until the next call.
+        unsafe { std::ffi::CStr::from_ptr(libc::strerror(0)) }
+            .to_string_lossy()
+            .into_owned()
+    }
+    #[cfg(not(unix))]
+    {
+        "No error".to_owned() // MSVC strerror(0)
+    }
+}
 
 #[derive(Debug)]
 pub enum Error {
     /// Could not connect to the server (not running, wrong address).
     Connect(std::io::Error),
     Io(std::io::Error),
-    /// The server answered FAIL with this message.
-    Fail(String),
+    /// The server answered FAIL with this message (raw bytes, not necessarily UTF-8).
+    Fail(Vec<u8>),
+    /// The server ended the stream where a reply was due. Callers see it as [`Error::Status`]
+    /// when the failure is in a status read.
+    Eof,
+    /// A status read failed the way stock's `adb_status` reports it; the text is stock's, ready
+    /// to print after `error: ` (`client/adb_client.cpp:134-153`).
+    Status(String),
+    /// `host:version` did not answer exactly [`SERVER_VERSION_REPLY`]. Stock kills and restarts a
+    /// server of another version (`client/adb_client.cpp:308-333`); nothing has been written to
+    /// the device, so the caller hands the whole command to stock.
+    StaleServer(String),
     Protocol(String),
     /// A required feature is missing on the selected device.
     Unsupported(String),
@@ -39,7 +68,10 @@ impl std::fmt::Display for Error {
         match self {
             Error::Connect(e) => write!(f, "cannot connect to server: {e}"),
             Error::Io(e) => write!(f, "i/o error: {e}"),
-            Error::Fail(m) => write!(f, "{m}"),
+            Error::Fail(m) => write!(f, "{}", String::from_utf8_lossy(m)),
+            Error::Eof => write!(f, "server closed the connection"),
+            Error::Status(m) => write!(f, "{m}"),
+            Error::StaleServer(m) => write!(f, "{m}"),
             Error::Protocol(m) => write!(f, "protocol error: {m}"),
             Error::Unsupported(feat) => write!(f, "device lacks feature {feat}"),
             Error::ServiceRequested(e) => write!(f, "{e}"),
@@ -53,6 +85,16 @@ impl Error {
     pub fn command_may_have_started(&self) -> bool {
         matches!(self, Error::ServiceRequested(_))
     }
+
+    /// The message as bytes, for printing after `error: `: a server FAIL message is written raw,
+    /// as stock does, whatever its encoding.
+    pub fn message_bytes(&self) -> Vec<u8> {
+        match self {
+            Error::Fail(m) => m.clone(),
+            Error::ServiceRequested(e) => e.message_bytes(),
+            other => other.to_string().into_bytes(),
+        }
+    }
 }
 
 impl std::error::Error for Error {}
@@ -65,7 +107,13 @@ impl From<std::io::Error> for Error {
 
 impl From<ReplyError> for Error {
     fn from(e: ReplyError) -> Self {
-        Error::Protocol(format!("{e:?}"))
+        match e {
+            // adb_status (client/adb_client.cpp:146-149)
+            ReplyError::BadStatus([a, b, c, d]) => Error::Status(format!(
+                "protocol fault (status {a:02x} {b:02x} {c:02x} {d:02x}?!)"
+            )),
+            other => Error::Protocol(format!("{other:?}")),
+        }
     }
 }
 
@@ -115,7 +163,7 @@ impl Conn {
             let chunk = if self.pending.is_empty() {
                 let n = self.stream.read(&mut buf)?;
                 if n == 0 {
-                    return Err(Error::Protocol("server closed the connection".into()));
+                    return Err(Error::Eof);
                 }
                 buf[..n].to_vec()
             } else {
@@ -131,9 +179,19 @@ impl Conn {
 
     fn expect_okay(&mut self) -> Result<(), Error> {
         let mut d = ReplyDecoder::new();
-        match self.wait(|b| d.feed(b))? {
+        let reply = match self.wait(|b| d.feed(b)) {
+            Ok(r) => r,
+            Err(Error::Eof) => {
+                return Err(Error::Status(format!(
+                    "protocol fault (couldn't read status): {}",
+                    strerror_0()
+                )));
+            }
+            Err(e) => return Err(e),
+        };
+        match reply {
             Reply::Okay => Ok(()),
-            Reply::Fail(m) => Err(Error::Fail(String::from_utf8_lossy(&m).into_owned())),
+            Reply::Fail(m) => Err(Error::Fail(m)),
         }
     }
 }
@@ -141,6 +199,35 @@ impl Conn {
 impl Server {
     pub fn new(addr: SocketAddr) -> Self {
         Self { addr }
+    }
+
+    /// `host:version` on its own connection, as stock does before any other request
+    /// (`__adb_check_server_version`, `client/adb_client.cpp:251-338`, called from `adb_connect` :358). Only
+    /// the exact reply [`SERVER_VERSION_REPLY`] passes; every other outcome (older or newer
+    /// version, FAIL, junk, EOF, a timeout) is [`Error::StaleServer`] and means: let stock decide
+    /// (it kills and restarts the server, or starts one).
+    pub fn check_version(&self) -> Result<(), Error> {
+        let stale = |e: &dyn std::fmt::Display| Error::StaleServer(format!("host:version: {e}"));
+        let mut c = Conn::connect(self.addr)?;
+        c.send_request("host:version")?;
+        let mut got = Vec::with_capacity(SERVER_VERSION_REPLY.len());
+        let mut buf = [0u8; 64];
+        while got.len() < SERVER_VERSION_REPLY.len() {
+            match c.stream.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => got.extend_from_slice(&buf[..n]),
+                Err(e) => return Err(stale(&e)),
+            }
+            if !SERVER_VERSION_REPLY.starts_with(&got[..got.len().min(SERVER_VERSION_REPLY.len())])
+            {
+                break;
+            }
+        }
+        if got == SERVER_VERSION_REPLY {
+            Ok(())
+        } else {
+            Err(stale(&String::from_utf8_lossy(&got)))
+        }
     }
 
     /// `host[-serial:..]:features` on its own connection (it cannot share the shell connection:
@@ -173,6 +260,7 @@ impl Server {
         command: &str,
         gate_on_features: bool,
     ) -> Result<ShellSession, Error> {
+        self.check_version()?;
         if gate_on_features && !smart::has_feature(&self.features(sel)?, FEATURE_SHELL_V2) {
             return Err(Error::Unsupported(FEATURE_SHELL_V2.into()));
         }
@@ -189,6 +277,7 @@ impl Server {
     /// the request (`client/commandline.cpp:1823-1824`), and nothing is ever written to the
     /// device afterwards (`exec-out` copies only device to stdout, `:1830-1834`).
     pub fn open_exec(&self, sel: &Selector, service: &str) -> Result<ExecSession, Error> {
+        self.check_version()?;
         let (conn, _) = self.open_service(sel, service)?;
         Ok(ExecSession { conn })
     }
@@ -197,6 +286,7 @@ impl Server {
     /// `client/commandline.cpp:1491-1499`). Returns the reply text exactly as the server sent it.
     /// The query is read-only, so any failure is safe to retry elsewhere.
     pub fn devices(&self, long: bool) -> Result<Vec<u8>, Error> {
+        self.check_version()?;
         let mut c = Conn::connect(self.addr)?;
         c.send_request(smart::devices_service(long))?;
         c.expect_okay()?;
@@ -215,7 +305,7 @@ impl Server {
         let transport_id = match c.wait(|b| d.feed(b))? {
             TportReply::Okay(id) => id,
             TportReply::Fail(m) => {
-                return Err(Error::Fail(String::from_utf8_lossy(&m).into_owned()));
+                return Err(Error::Fail(m));
             }
         };
         // Boundary: up to here a failure (including the 5 s setup timeout) means nothing ran, so the

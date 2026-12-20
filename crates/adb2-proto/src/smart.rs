@@ -306,21 +306,32 @@ pub fn parse_devices(text: &str) -> Vec<DeviceEntry> {
                 None => (line, ""),
             },
         };
-        let mut words = rest.split_whitespace();
-        let mut e = entry(serial, words.next().unwrap_or(""));
-        for w in words {
-            if let Some(v) = w.strip_prefix("product:") {
-                e.product = Some(v.to_owned());
-            } else if let Some(v) = w.strip_prefix("model:") {
-                e.model = Some(v.to_owned());
-            } else if let Some(v) = w.strip_prefix("device:") {
-                e.device = Some(v.to_owned());
-            } else if let Some(v) = w.strip_prefix("transport_id:") {
-                e.transport_id = v.parse().ok();
-            } else if e.devpath.is_none() {
-                e.devpath = Some(w.to_owned());
+        // Right to left: the state may contain spaces (kCsNoPerm), the tail is fixed.
+        let mut rest = rest.trim();
+        let mut e = entry(serial, "");
+        if let Some((head, id)) = rest.rsplit_once(" transport_id:") {
+            e.transport_id = id.parse().ok();
+            rest = head;
+        }
+        for (key, slot) in [
+            ("device:", &mut e.device),
+            ("model:", &mut e.model),
+            ("product:", &mut e.product),
+        ] {
+            if let Some((head, v)) = rest.rsplit_once(' ')
+                && let Some(v) = v.strip_prefix(key)
+            {
+                *slot = Some(v.to_owned());
+                rest = head.trim_end();
             }
         }
+        if let Some((head, last)) = rest.rsplit_once(' ')
+            && last.starts_with("usb:")
+        {
+            e.devpath = Some(last.to_owned());
+            rest = head.trim_end();
+        }
+        e.state = rest.to_owned();
         out.push(e);
     }
     out
@@ -570,11 +581,30 @@ mod tests {
 
     #[test]
     fn short_listing_variants_and_empty() {
-        // transport.cpp:1483-1487 (`serial\tstate`)
+        // transport.cpp:1484-1488 (`serial\tstate`)
         let l = parse_devices("(no serial number)\toffline\nabc\tdevice\n");
         assert_eq!(l[0].serial, "(no serial number)");
         assert_eq!(l[0].state, "offline");
         assert_eq!(l[1].serial, "abc");
         assert!(parse_devices("").is_empty());
+    }
+
+    #[test]
+    fn long_listing_state_with_spaces_is_parsed_from_the_right() {
+        // kCsNoPerm prints UsbNoPermissionsShortHelpText() as the state (adb.cpp:158-159), which has
+        // spaces; the tail (devpath, product:, model:, device:, transport_id:) is parsed first.
+        let t = "0123456789ABCDEF       no permissions (user in plugdev group; are your udev rules wrong?); see [https://developer.android.com/r/studio-ui/device-permission-help] usb:1-1 product:p model:M device:d transport_id:5\n";
+        let l = parse_devices(t);
+        assert_eq!(l.len(), 1);
+        assert_eq!(l[0].serial, "0123456789ABCDEF");
+        assert_eq!(
+            l[0].state,
+            "no permissions (user in plugdev group; are your udev rules wrong?); see [https://developer.android.com/r/studio-ui/device-permission-help]"
+        );
+        assert_eq!(l[0].devpath.as_deref(), Some("usb:1-1"));
+        assert_eq!(l[0].product.as_deref(), Some("p"));
+        assert_eq!(l[0].model.as_deref(), Some("M"));
+        assert_eq!(l[0].device.as_deref(), Some("d"));
+        assert_eq!(l[0].transport_id, Some(5));
     }
 }

@@ -27,9 +27,13 @@ pub fn try_run(args: &[OsString]) -> Option<ExitCode> {
     }
 }
 
-/// `error: <msg>` on stderr, ignoring a closed stderr (`eprintln!` would panic).
-fn error_line(e: &dyn std::fmt::Display) {
-    let _ = writeln!(std::io::stderr(), "error: {e}");
+/// `error: <msg>` on stderr, the message as raw bytes, ignoring a closed stderr (`eprintln!`
+/// would panic, and a server FAIL message need not be UTF-8).
+fn error_line(e: &Error) {
+    let mut line = b"error: ".to_vec();
+    line.extend_from_slice(&e.message_bytes());
+    line.push(b'\n');
+    let _ = std::io::stderr().write_all(&line);
 }
 
 fn shell(n: NativeShell) -> Option<ExitCode> {
@@ -38,7 +42,7 @@ fn shell(n: NativeShell) -> Option<ExitCode> {
         Ok(s) => s,
         Err(e) if e.command_may_have_started() => {
             via::note("native");
-            eprintln!("error: {e}");
+            error_line(&e);
             return Some(ExitCode::from(1));
         }
         Err(_) => return None,

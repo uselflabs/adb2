@@ -169,7 +169,7 @@ oracle() {
   local n=$1 d=$2 rc; rc=$(cat "$d/rc")
   local want=0
   case $n in shell-exit7) want=7;; bad-serial|no-device|multi-device|devices-badusage|shell-unauth|shell-offline) want=1;;
-    exec-out-nosuch|exec-out-nodevice|exec-out-multi|exec-out-unauth|exec-out-offline) want=255;; esac
+    exec-out-nosuch|exec-out-nodevice|exec-out-multi|exec-out-unauth|exec-out-offline|stale-exec-out) want=255;; esac
   [ "$rc" = "$want" ] || { echo "stock rc=$rc want $want"; return 1; }
   case $n in
     shell-stderr) cmp -s "$d/err" <(printf 'x\n') || { echo "stock stderr not exactly x\\n"; return 1; };;
@@ -178,9 +178,11 @@ oracle() {
     shell-3mb) cmp -s "$d/out" "$FIX3" || { echo "stock stdout is not the 3 MiB fixture"; return 1; };;
     sockenv-shell|lflag-shell|pflag-shell|tflag-shell) cmp -s "$d/out" <(printf 'ok\n') || { echo "stock stdout not exactly ok\\n"; return 1; };;
     exec-out-binary) cmp -s "$d/out" "$FIXF" || { echo "stock stdout is not the fixture"; return 1; };;
-    devices|devices-l) grep -q "^$S[[:space:]]" "$d/out" || { echo "stock list lacks $S"; return 1; };;
+    devices|devices-l|sockenv-devices|lflag-devices|pflag-devices) grep -q "^$S[[:space:]]" "$d/out" || { echo "stock list lacks $S"; return 1; };;
     devices-empty) cmp -s "$d/out" <(printf 'List of devices attached\n\n') || { echo "stock output is not header + blank line"; return 1; };;
     devices-badusage) grep -q "adb devices \[-l\]" "$d/err" || { echo "stock stderr lacks usage"; return 1; };;
+    stale-devices|stale-exec-out) grep -q "doesn't match this client" "$d/err" || { echo "stock stderr lacks the version mismatch message"; return 1; };;
+    tflag-exec-out) cmp -s "$d/out" <(printf 'ok\n') || { echo "stock stdout not exactly ok\\n"; return 1; };;
     devices-down) grep -q "daemon not running" "$d/err" || { echo "stock stderr lacks the daemon banner"; return 1; };;
     exec-out-3mb) cmp -s "$d/out" "$FIX3" || { echo "stock stdout is not the 3 MiB fixture"; return 1; };;
     exec-out-quote) cmp -s "$d/out" <(printf "a b c'd \$HOME\n") || { echo "stock stdout not exactly the quoted words"; return 1; };;
@@ -216,7 +218,7 @@ run_case() {
   # Native-eligible cases must be served by adb2 itself: a wrong server or device choice would
   # otherwise fall back to stock and still produce identical bytes. Stock ignores ADB2_VIA_LOG.
   if [ "$BIN" != "$STOCK" ]; then
-    case $name in shell-true|shell-exit7|shell-stderr|shell-stdin-pipe|shell-multiarg|shell-3mb|sockenv-shell|lflag-shell|pflag-shell|tflag-shell|exec-out-*|devices|devices-l|devices-empty)
+    case $name in shell-true|shell-exit7|shell-stderr|shell-stdin-pipe|shell-multiarg|shell-3mb|sockenv-shell|lflag-shell|pflag-shell|tflag-shell|exec-out-*|tflag-exec-out|devices|devices-l|devices-empty|sockenv-devices|lflag-devices|pflag-devices)
       [ "$(cat "$d/a/via" 2>/dev/null)" = native ] || bad="$bad NOT-NATIVE(via=$(tr '\n' ',' < "$d/a/via" 2>/dev/null))";;
     esac
   fi
@@ -254,6 +256,10 @@ if [[ $TID =~ ^[0-9]+$ ]]; then run_case tflag-shell "$PORT" $N -t "$TID" shell 
 else skip tflag-shell "could not get a transport id from stock"; fi
 run_case devices          "$PORT" $N devices
 run_case devices-l        "$PORT" $N devices -l
+XENV=ADB_SERVER_SOCKET=tcp:127.0.0.1:$PORT
+run_case sockenv-devices  "$EMPTY" $N devices
+run_case lflag-devices    "$EMPTY" $N -L tcp:$PORT devices -l
+run_case pflag-devices    "$EMPTY" $N -P $PORT devices
 run_case bad-serial       "$PORT" $N -s no-such-serial-xyz shell true
 run_case no-device        "$EMPTY" $N shell true
 run_case devices-empty    "$EMPTY" $N devices
@@ -284,6 +290,32 @@ down_case() {
   else printf '%s\tdevices-down\tdiffers in:%s\n' "$status" "$bad" >> "$OUT/results.tsv"; mkdir -p "$OUT/devices-down"; cp -R "$d/a" "$OUT/devices-down/bin"; cp -R "$d/s" "$OUT/devices-down/stock"; FAILS=$((FAILS+1)); fi
 }
 down_case
+# A server of another version: stock kills and restarts it. adb2 must notice (host:version) before any
+# device request and hand the whole command to stock, so the stderr (kill message, banner) is identical.
+stale_case() {
+  local name=$1; shift
+  local d="$WORK/$name"; mkdir -p "$d/a" "$d/s"
+  local dxe="ADB_USB=0 ADB_LOCAL_TRANSPORT_MAX_PORT=5554 ADB_MDNS=0" side bin fp
+  for side in a s; do
+    bin=$BIN; [ $side = s ] && bin=$STOCK
+    ANDROID_ADB_SERVER_PORT=$DOWN tmo 15 "$STOCK" kill-server >/dev/null 2>&1
+    python3 bench/probes/fake_adb_server.py "$DOWN" stale >/dev/null 2>&1 & fp=$!
+    for _ in $(seq 1 50); do listening "$DOWN" && break; sleep 0.1; done
+    XENV=$dxe capture "$d/$side" "$DOWN" $N "$bin" "$@"
+    kill "$fp" >/dev/null 2>&1
+    ANDROID_ADB_SERVER_PORT=$DOWN tmo 15 "$STOCK" kill-server >/dev/null 2>&1
+  done
+  local bad="" why status
+  for f in out err rc; do cmp -s "$d/a/$f" "$d/s/$f" || bad="$bad $f"; done
+  if [ "$BIN" != "$STOCK" ] && [ "$(cat "$d/a/via" 2>/dev/null)" != stock-adb ]; then
+    bad="$bad WRONG-VIA(want stock-adb, got $(tr '\n' ',' < "$d/a/via" 2>/dev/null))"; fi
+  if ! why=$(oracle "$name" "$d/s"); then status=INVALID; bad="$bad ORACLE($why)"
+  elif [ -n "$bad" ]; then status=FAIL; else status=PASS; fi
+  if [ "$status" = PASS ]; then printf 'PASS\t%s\tstock rc=%s out=%sB err=%sB\n' "$name" "$(cat "$d/s/rc")" "$(wc -c < "$d/s/out" | tr -d ' ')" "$(wc -c < "$d/s/err" | tr -d ' ')" >> "$OUT/results.tsv"
+  else printf '%s\t%s\tdiffers in:%s\n' "$status" "$name" "$bad" >> "$OUT/results.tsv"; mkdir -p "$OUT/$name"; cp -R "$d/a" "$OUT/$name/bin"; cp -R "$d/s" "$OUT/$name/stock"; FAILS=$((FAILS+1)); fi
+}
+stale_case stale-devices devices
+stale_case stale-exec-out exec-out true
 NDEV=$(count_devices R) || NDEV=0
 if [ "$NDEV" -le 1 ] && [[ $CONSOLE =~ ^[0-9]+$ ]]; then
   # Same emulator over a second transport: `adb connect` to its adb port (console+1). Success is the
@@ -295,7 +327,10 @@ fi
 if [ "$NDEV" -gt 1 ]; then
   run_case multi-device   "$PORT" $N shell true
   run_case exec-out-multi "$PORT" $N exec-out true
+  # with two devices attached, dropping -t would make this "more than one device"
+  [[ $TID =~ ^[0-9]+$ ]] && run_case tflag-exec-out "$PORT" $N -t "$TID" exec-out echo ok
 else
+  skip tflag-exec-out "only $NDEV device attached and forcing a second transport failed"
   skip exec-out-multi "only $NDEV device attached and forcing a second transport failed"
   skip multi-device "only $NDEV device attached and forcing a second transport failed"
 fi

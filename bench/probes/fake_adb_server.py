@@ -1,16 +1,22 @@
 #!/usr/bin/env python3
 """A fake adb server that only ever fails, for differential tests of error text.
 
-  fake_adb_server.py PORT        # private port 5130-5199; runs until killed
+  fake_adb_server.py PORT [stale]   # private port 5130-5199; runs until killed
 
 `host:version` answers OKAY with version 0x0029 (what stock 1.0.41 expects), so the client goes on
 to select a device. Any `host:tport:` / `host:transport-id:` / `host-*:features` request then gets
 FAIL with the message the real server (transport.cpp:1049-1071 at android-17.0.0_r2) gives for a
 device in that state, chosen by the serial in the request: `unauth-dev`, `offline-dev`,
 `connecting-dev`, `authorizing-dev`. Any other request gets FAIL "unknown host service".
+
+With `stale` it plays a server of the previous version: `host:version` answers 0x0028 and `host:kill`
+answers OKAY and exits, freeing the port so the client's restart (client/adb_client.cpp:308-333) can
+start a real server there. Used to prove that adb2 hands such a server to stock.
 """
+import os
 import socket, sys, threading
 port = int(sys.argv[1])
+STALE = len(sys.argv) > 2 and sys.argv[2] == "stale"
 assert 5130 <= port <= 5199, "use a private port 5130-5199"
 MSG = {
     b"unauth-dev": b"device unauthorized.\nThis adb server's $ADB_VENDOR_KEYS is not set\n"
@@ -37,7 +43,9 @@ def handle(c):
             if req == b"host:version":
                 # like the real server, close after a host service: the client waits for that
                 # (ReadOrderlyShutdown, client/adb_client.cpp:__adb_check_server_version)
-                c.sendall(b"OKAY00040029"); return
+                c.sendall(b"OKAY00040028" if STALE else b"OKAY00040029"); return
+            if STALE and req == b"host:kill":
+                c.sendall(b"OKAY"); c.close(); os._exit(0)
             if req.startswith((b"host:tport:", b"host:transport-id:")) or req.endswith(b":features"):
                 for k, m in MSG.items():
                     if k in req: fail(c, m); break
