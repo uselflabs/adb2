@@ -180,7 +180,10 @@ fn start() -> Fake {
             let (dev, mut s) = (d2.clone(), c.unwrap());
             std::thread::spawn(move || {
                 while let Some(req) = read_request(&mut s) {
-                    if req.starts_with("host:tport:") {
+                    if req == "host:version" {
+                        s.write_all(b"OKAY00040029").unwrap();
+                        return;
+                    } else if req.starts_with("host:tport:") {
                         s.write_all(b"OKAY\x01\0\0\0\0\0\0\0").unwrap();
                     } else {
                         serve_service(&dev, &req, s);

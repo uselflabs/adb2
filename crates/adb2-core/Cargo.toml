@@ -12,3 +12,7 @@ sha2 = "0.11.3"
 
 [dev-dependencies]
 adb2-agent = { path = "../adb2-agent" }
+
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

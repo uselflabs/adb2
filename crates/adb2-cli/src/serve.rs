@@ -210,7 +210,7 @@ impl Ops for Live {
             DevState::Down(why) => why.clone(),
         };
         // The tracker is down: ask the server directly rather than answer from a stale cache.
-        match self.server.devices(DEVICES_FALLBACK_TIMEOUT) {
+        match self.server.devices_timeout(DEVICES_FALLBACK_TIMEOUT) {
             Ok(l) => Ok(devices_to_json(&l)),
             Err(e) => Err(OpErr {
                 msg: format!("adb server unreachable: {e} (tracker: {why})"),
