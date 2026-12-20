@@ -14,15 +14,17 @@ tag=v0.1.0-alpha; t=x86_64-unknown-linux-musl          # change both to what you
 base=https://github.com/USelfLabs/adb2/releases/download/$tag
 curl -fLO $base/adb2-$tag-$t.tar.gz -O $base/SHA256SUMS
 sha256sum -c SHA256SUMS --ignore-missing                # macOS: shasum -a 256 -c SHA256SUMS --ignore-missing
-mkdir -p ~/.local/share && tar xzf adb2-$tag-$t.tar.gz -C ~/.local/share
+mkdir -p ~/.local/share ~/.local/bin && tar xzf adb2-$tag-$t.tar.gz -C ~/.local/share
 chmod +x ~/.local/share/adb2-$tag-$t/adb2*             # tar keeps the bit; this is belt and braces
 ln -sf ~/.local/share/adb2-$tag-$t/adb2 ~/.local/bin/adb2   # ~/.local/bin must be on PATH
-adb2 --adb2-version                                     # adb2 0.1.0 (v0.1.0-alpha): quote this in bug reports
+adb2 --adb2-version                                     # prints `adb2 0.1.0-alpha (v0.1.0-alpha)` for a release build; quote it in bug reports
 adb2 --json --adb2-version                              # same, as {"adb2":{"version","git","target"}}
 ```
 
 Run it as `adb2`, **next to** stock `adb`. Do not put it on `PATH` as `adb` and do not replace your adb: adb2 finds the real adb itself (`$ADB2_STOCK_ADB`, else the first `adb` on `PATH` that is not adb2) and hands it everything it does not implement. `adb2 --version` and `adb2 version` print stock's text, on purpose (plain mode is byte-identical to stock); `--adb2-version` is adb2's own.
-Roll back: delete the symlink and the folder (`rm ~/.local/bin/adb2; rm -r ~/.local/share/adb2-*`). Nothing else was touched; stock adb was never changed. On the device, the helper lives in `/data/local/tmp` and is replaced on the next deploy; `adb shell rm /data/local/tmp/adb2-agent*` removes it.
+Roll back: delete the symlink, the folder and the downloads (`rm ~/.local/bin/adb2; rm -r ~/.local/share/adb2-*; rm -f adb2-v*.tar.gz SHA256SUMS`). Stock adb was never changed. On a device, adb2 deploys its helper to `/data/local/tmp/adb2-agent-<first 12 hex of its sha256>`: the name is content-addressed, so a new release adds a new file and the old ones stay. Clean up with `adb shell 'rm -f /data/local/tmp/adb2-agent-*'` (any running helper is replaced on the next call).
+
+macOS: a binary downloaded with a browser carries the quarantine flag and Gatekeeper may refuse it; `xattr -dr com.apple.quarantine ~/.local/share/adb2-*` clears it. (Unverified: the CI binaries are not signed or notarized and this was not tried on a Mac with a browser download; `curl` downloads are not quarantined.)
 
 ### Trying adb2 on WSL2
 

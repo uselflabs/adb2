@@ -1,32 +1,52 @@
 name: release
-# Tag `v*` builds every target, smoke-runs it, and publishes a GitHub release with SHA256SUMS
-# (a tag with a `-` in it, like v0.1.0-alpha, is a pre-release). workflow_dispatch and edits to this
-# file in a PR build and upload the same artifacts to the run but never publish a release.
+# A tag `v*` builds every target, smoke-runs it, and publishes a GitHub release with SHA256SUMS (a tag
+# with a `-` in it, like v0.1.0-alpha, is a pre-release). The tag must equal `v<workspace version>`.
+# The publish job runs for any run whose ref is a tag, so a workflow_dispatch started ON A TAG REF
+# publishes too. Runs on a branch (workflow_dispatch) and PRs that touch the build inputs build and
+# upload the same artifacts to the run but never publish.
 on:
   push: { tags: ["v*"] }
   workflow_dispatch:
   pull_request:
-    paths: [".github/workflows/release.yml"]
+    paths:
+      - ".github/workflows/release.yml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/**"
+      - "tools/release-sums.py"
+      - "tools/setup-ndk.sh"
 permissions: { contents: read }
 env:
   CARGO_TERM_COLOR: always
+  # Third-party actions are pinned to commit SHAs (tag in the comment).
+  # checkout fbc6f399 = v5; rust-toolchain 79536f04 = 1.95.0; rust-cache d1527c8f = v2;
+  # upload-artifact ea165f8d = v4; download-artifact d3f86a10 = v4.
 jobs:
   # The device helper adb2 deploys to Android (adb2-agent-<rust-triple>, found next to the adb2 binary).
   agents:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@1.95.0
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@79536f047a033aa558f358128a1e991ee36b3583 # 1.95.0
         with: { targets: "aarch64-linux-android, x86_64-linux-android" }
-      - run: ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" tools/setup-ndk.sh
-      - run: |
+      - name: NDK 28.2.13676358 (pinned)
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358"
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" tools/setup-ndk.sh
+      - name: Build agents
+        run: |
           cargo build --release --locked -p adb2-agent --target aarch64-linux-android
           cargo build --release --locked -p adb2-agent --target x86_64-linux-android
           mkdir agents
           for t in aarch64-linux-android x86_64-linux-android; do
             cp "target/$t/release/adb2-agent" "agents/adb2-agent-$t"
           done
-      - uses: actions/upload-artifact@v4
+          cd agents
+          python3 -I ../tools/release-sums.py write adb2-agent-* > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: agents, path: agents, if-no-files-found: error }
   build:
     needs: agents
@@ -42,45 +62,61 @@ jobs:
           - { target: x86_64-pc-windows-msvc, os: windows-latest, ext: zip }
     runs-on: ${{ matrix.os }}
     defaults: { run: { shell: bash } }
+    # Everything from the matrix and from steps reaches scripts through env, never `${{ }}` inside run.
+    env:
+      TARGET: ${{ matrix.target }}
+      EXT: ${{ matrix.ext }}
     steps:
-      - uses: actions/checkout@v5
-        with: { fetch-depth: 0 }   # git describe needs the tags
-      - uses: dtolnay/rust-toolchain@1.95.0
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { fetch-depth: 0, persist-credentials: false }   # git describe needs the tags
+      - uses: dtolnay/rust-toolchain@79536f047a033aa558f358128a1e991ee36b3583 # 1.95.0
         with: { targets: "${{ matrix.target }}" }
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: github.ref_type != 'tag'   # a release build never reads a cache
         with: { key: "${{ matrix.target }}" }
       - if: matrix.musl
         run: sudo apt-get update && sudo apt-get install -y musl-tools
       - name: Version
         id: v
         run: |
-          if [ "$GITHUB_REF_TYPE" = tag ]; then tag="$GITHUB_REF_NAME"; else tag="ci-$(git rev-parse --short HEAD)"; fi
+          ver=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            tag="$GITHUB_REF_NAME"
+            [ "$tag" = "v$ver" ] || { echo "tag $tag does not match workspace version v$ver" >&2; exit 1; }
+          else
+            tag="ci-$(git rev-parse --short HEAD)"
+          fi
+          # only characters of a version or a short sha ever reach the scripts below
+          printf '%s' "$tag" | grep -Eq '^[A-Za-z0-9.+-]+$' || { echo "unexpected tag characters" >&2; exit 1; }
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "describe=$(git describe --tags --always --dirty)" >> "$GITHUB_OUTPUT"
       - name: Build
         env: { ADB2_GIT_DESCRIBE: "${{ steps.v.outputs.describe }}" }
-        run: cargo build --release --locked -p adb2-cli --target "${{ matrix.target }}"
-      - uses: actions/download-artifact@v4
+        run: cargo build --release --locked -p adb2-cli --target "$TARGET"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with: { name: agents, path: agents }
       - name: Package
         id: pkg
+        env: { TAG: "${{ steps.v.outputs.tag }}" }
         run: |
-          name="adb2-${{ steps.v.outputs.tag }}-${{ matrix.target }}"
-          exe=adb2; [ "${{ matrix.ext }}" = zip ] && exe=adb2.exe
+          (cd agents && python3 -I ../tools/release-sums.py check SHA256SUMS 2 'adb2-agent-*')   # same bytes the agents job built
+          name="adb2-$TAG-$TARGET"
+          exe=adb2; [ "$EXT" = zip ] && exe=adb2.exe
           mkdir -p "dist/$name"
-          cp "target/${{ matrix.target }}/release/$exe" "dist/$name/"
+          cp "target/$TARGET/release/$exe" "dist/$name/"
           cp agents/adb2-agent-* LICENSE NOTICE "dist/$name/"
           chmod +x "dist/$name/$exe" dist/"$name"/adb2-agent-*
           cd dist
-          if [ "${{ matrix.ext }}" = zip ]; then 7z a -bso0 "$name.zip" "$name"; else tar czf "$name.tar.gz" "$name"; fi
-          python3 -I -c "import hashlib,sys; f=sys.argv[1]; print(hashlib.sha256(open(f,'rb').read()).hexdigest()+'  '+f)" "$name.${{ matrix.ext }}" > "$name.${{ matrix.ext }}.sha256"
-          cat "$name.${{ matrix.ext }}.sha256"
+          if [ "$EXT" = zip ]; then 7z a -bso0 "$name.zip" "$name"; else tar czf "$name.tar.gz" "$name"; fi
+          python3 -I ../tools/release-sums.py write "$name.$EXT" > "$name.$EXT.sha256"   # LF only, also on Windows
+          cat "$name.$EXT.sha256"
           echo "dir=$name" >> "$GITHUB_OUTPUT"
       - name: Smoke (runs the packaged binary on this runner)
         # x86_64-apple-darwin is cross-built on an arm runner and run under Rosetta
+        env: { DIR: "${{ steps.pkg.outputs.dir }}" }
         run: |
-          cd "dist/${{ steps.pkg.outputs.dir }}"
-          exe=./adb2; [ "${{ matrix.ext }}" = zip ] && exe=./adb2.exe
+          cd "dist/$DIR"
+          exe=./adb2; [ "$EXT" = zip ] && exe=./adb2.exe
           $exe --adb2-version
           $exe --json --adb2-version
           # no adb server and no stock adb on PATH: a typed error (exit 14, kind stock_adb), not a crash
@@ -90,14 +126,15 @@ jobs:
           [ "$rc" = 14 ] && echo "$out" | grep -q '"kind":"stock_adb"'
       - name: Smoke (old glibc and Alpine containers)
         if: matrix.target == 'x86_64-unknown-linux-musl'
+        env: { DIR: "${{ steps.pkg.outputs.dir }}" }
         run: |
           for img in ubuntu:20.04 debian:11 alpine:3.19; do
             echo "== $img"
-            docker run --rm -e ANDROID_ADB_SERVER_PORT=5199 -v "$PWD/dist/${{ steps.pkg.outputs.dir }}:/a:ro" "$img" sh -c '
+            docker run --rm -e ANDROID_ADB_SERVER_PORT=5199 -v "$PWD/dist/$DIR:/a:ro" "$img" sh -c '
               /a/adb2 --adb2-version; /a/adb2 --json devices; echo "rc=$?"'
           done
-          file "dist/${{ steps.pkg.outputs.dir }}/adb2" || true
-      - uses: actions/upload-artifact@v4
+          file "dist/$DIR/adb2" || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: adb2-${{ matrix.target }}
           path: dist/*.${{ matrix.ext }}*
@@ -108,14 +145,20 @@ jobs:
     runs-on: ubuntu-latest
     permissions: { contents: write }
     steps:
-      - uses: actions/download-artifact@v4
+      # the checkout is only for tools/release-sums.py; no credentials are kept
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with: { pattern: "adb2-*", path: out, merge-multiple: true }
       - name: SHA256SUMS
         run: |
           cd out
-          cat adb2-*.sha256 | sort -k2 > SHA256SUMS
+          # Windows-built lines must not carry CR (BSD shasum and coreutils < 9 reject them)
+          cat adb2-*.sha256 | tr -d '\r' | LC_ALL=C sort -k2 > SHA256SUMS
           rm adb2-*.sha256
-          sha256sum -c SHA256SUMS
+          cat SHA256SUMS
+          # every archive is listed and verified, and there are exactly 5 (the build matrix)
+          python3 -I ../tools/release-sums.py check SHA256SUMS 5 '*.tar.gz' '*.zip'
           ls -l
       - name: Release
         env:
@@ -124,4 +167,4 @@ jobs:
         run: |
           pre=(); case "$GITHUB_REF_NAME" in *-*) pre=(--prerelease);; esac
           gh release create "$GITHUB_REF_NAME" "${pre[@]}" --verify-tag --title "adb2 $GITHUB_REF_NAME" \
-            --notes "Prebuilt adb2. Verify with \`sha256sum -c SHA256SUMS --ignore-missing\`; install notes: docs/agents/USING-ADB2.md (Install)." out/*
+            --notes "Prebuilt adb2. Verify with \`sha256sum -c SHA256SUMS --ignore-missing\` (macOS: \`shasum -a 256 -c SHA256SUMS --ignore-missing\`); install notes: docs/agents/USING-ADB2.md (Install)." out/*
