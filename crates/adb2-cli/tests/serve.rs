@@ -21,14 +21,21 @@ impl Serve {
     }
 
     fn start_on(port: u16, env: &[(&str, &std::ffi::OsStr)]) -> Serve {
+        Serve::start_args(&["serve", "--stdio"], port, env)
+    }
+
+    /// `adb2 <args>` with `ANDROID_ADB_SERVER_PORT=<port>` (the tests then name another server
+    /// with a global option or `ADB_SERVER_SOCKET`).
+    fn start_args(args: &[&str], port: u16, env: &[(&str, &std::ffi::OsStr)]) -> Serve {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_adb2"));
+        cmd.env_remove("ANDROID_SERIAL");
+        cmd.env_remove("ADB_SERVER_SOCKET");
         for (k, v) in env {
             cmd.env(k, v);
         }
         let mut child = cmd
-            .args(["serve", "--stdio"])
+            .args(args)
             .env("ANDROID_ADB_SERVER_PORT", port.to_string())
-            .env_remove("ADB_SERVER_SOCKET")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -419,4 +426,426 @@ fn a_missing_agent_file_says_which_file_and_where() {
     );
     let _ = std::fs::remove_dir_all(&empty);
     let _ = std::fs::remove_dir_all(&d.dir);
+}
+
+// ---- #46: global options before an adb2-only subcommand -----------------------------------
+
+/// `getprop` on a root fake device (the agent is skipped, shell v2 answers "Pixel"): proves which
+/// server the session talked to, and what it asked for.
+fn getprop_pixel(s: &mut Serve) {
+    s.send(&rpc(
+        1,
+        "agent.getprop",
+        serde_json::json!({"name":"ro.build.id","timeout_ms":5000}),
+    ));
+    let r = s.line();
+    assert_eq!(r["result"]["value"], "Pixel", "{r}");
+}
+
+#[test]
+fn global_server_options_before_serve_pick_the_server() {
+    let d = dying_agent_device("globals", true);
+    let p = d.port.to_string();
+    let sock = format!("tcp:{}", d.port);
+    let agent_dir = d.dir.clone();
+    let env = [("ADB2_AGENT_DIR", agent_dir.as_os_str())];
+    let closed = closed_port();
+    type Env<'a> = Vec<(&'a str, &'a std::ffi::OsStr)>;
+    let cases: Vec<(Vec<&str>, Env)> = vec![
+        (vec!["-P", &p, "serve", "--stdio"], vec![]),
+        (vec!["-P", &p, "--json", "serve", "--stdio"], vec![]),
+        (
+            vec!["-H", "127.0.0.1", "-P", &p, "serve", "--stdio"],
+            vec![],
+        ),
+        (vec!["-L", &sock, "serve", "--stdio"], vec![]),
+        (
+            vec!["serve", "--stdio"],
+            vec![("ADB_SERVER_SOCKET", std::ffi::OsStr::new(&sock))],
+        ),
+    ];
+    for (args, extra) in cases {
+        let mut e: Vec<(&str, &std::ffi::OsStr)> = env.to_vec();
+        e.extend(extra);
+        let mut s = Serve::start_args(&args, closed, &e);
+        getprop_pixel(&mut s);
+    }
+    let _ = std::fs::remove_dir_all(&d.dir);
+}
+
+#[test]
+fn device_selectors_before_serve_become_the_default_device() {
+    let cases: [(&[&str], &str); 3] = [
+        (
+            &["-s", "SER1", "serve", "--stdio"],
+            "host:tport:serial:SER1",
+        ),
+        (&["-d", "serve", "--stdio"], "host:tport:usb"),
+        (&["-t", "7", "serve", "--stdio"], "host:transport-id:7"),
+    ];
+    for (i, (args, want)) in cases.into_iter().enumerate() {
+        let d = dying_agent_device(&format!("sel{i}"), true);
+        let mut s = Serve::start_args(args, d.port, &[("ADB2_AGENT_DIR", d.dir.as_os_str())]);
+        s.send(&rpc(
+            1,
+            "shell",
+            serde_json::json!({"command":"true","timeout_ms":5000}),
+        ));
+        let _ = s.line();
+        let log = d.log.lock().unwrap().clone();
+        assert!(
+            log.iter().any(|q| q.starts_with(want)),
+            "{args:?}: wanted a request starting {want}, got {log:?}"
+        );
+        let _ = std::fs::remove_dir_all(&d.dir);
+    }
+}
+
+#[test]
+fn global_timeout_is_the_default_per_request_deadline_of_a_session() {
+    let mut s = Serve::start_args(&["--timeout", "300", "serve", "--stdio"], black_hole(), &[]);
+    let t = Instant::now();
+    s.send(&rpc(1, "shell", serde_json::json!({"command":"true"})));
+    let r = s.line();
+    assert_eq!(r["error"]["code"], -32001, "{r}");
+    assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
+}
+
+fn adb2(args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_adb2"))
+        .args(args)
+        .env("ADB2_STOCK_ADB", "/nonexistent-stock-adb")
+        .env_remove("ADB2_JSON")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn serve_without_stdio_is_an_adb2_usage_error_never_stock() {
+    let o = adb2(&["-s", "X", "serve"]);
+    assert_eq!(o.status.code(), Some(2), "{o:?}");
+    let e = String::from_utf8_lossy(&o.stderr);
+    assert!(e.contains("serve") && e.contains("--stdio"), "{e}");
+    assert!(!e.contains("nonexistent"), "reached stock: {e}");
+}
+
+// ---- review of #85 ---------------------------------------------------------------------------
+
+/// The `shell` request the fake device saw, to learn which device the session picked.
+fn selection_of(args: &[&str], tag: &str) -> Vec<String> {
+    let d = dying_agent_device(tag, true);
+    let mut s = Serve::start_args(args, d.port, &[("ADB2_AGENT_DIR", d.dir.as_os_str())]);
+    s.send(&rpc(
+        1,
+        "shell",
+        serde_json::json!({"command":"true","timeout_ms":5000}),
+    ));
+    let _ = s.line();
+    let log = d.log.lock().unwrap().clone();
+    let _ = std::fs::remove_dir_all(&d.dir);
+    log
+}
+
+#[test]
+fn serve_options_after_stdio_still_select_the_device_in_either_order() {
+    for (i, args) in [
+        &["serve", "--stdio", "-s", "SER1"][..],
+        &["-s", "SER1", "serve", "--stdio"],
+        &["-s", "SER1", "serve", "--stdio", "-s", "SER1"],
+        &["serve", "-s", "SER1", "--stdio"],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let log = selection_of(args, &format!("trail{i}"));
+        assert!(
+            log.iter().any(|q| q.starts_with("host:tport:serial:SER1")),
+            "{args:?}: {log:?}"
+        );
+    }
+    for (i, (args, want)) in [
+        (&["serve", "--stdio", "-d"][..], "host:tport:usb"),
+        (&["serve", "--stdio", "-t", "7"][..], "host:transport-id:7"),
+        (&["-t3", "serve", "--stdio"][..], "host:transport-id:3"),
+        (
+            &["-s5555", "serve", "--stdio"][..],
+            "host:tport:serial:5555",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let log = selection_of(args, &format!("trailb{i}"));
+        assert!(log.iter().any(|q| q.starts_with(want)), "{args:?}: {log:?}");
+    }
+}
+
+#[test]
+fn conflicting_or_unknown_serve_arguments_are_usage_errors() {
+    for args in [
+        &["-s", "A", "serve", "--stdio", "-s", "B"][..],
+        &["-d", "serve", "--stdio", "-e"],
+        &["serve", "--stdio", "extra"],
+        &["serve", "--stdio", "--stdio"],
+        &["serve", "--stdio", "-s"],
+    ] {
+        let o = adb2(args);
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {o:?}");
+    }
+}
+
+#[test]
+fn a_prefix_the_global_walkers_disagree_on_is_a_usage_error_not_a_session_on_defaults() {
+    for args in [
+        &["nodaemon", "serve", "--stdio"][..],
+        &["server", "serve", "--stdio"],
+        &["--one-device", "x", "serve", "--stdio"],
+        &["--reply-fd", "3", "agent", "getprop", "a"],
+    ] {
+        let o = adb2(args);
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {o:?}");
+    }
+}
+
+fn adb2_env(args: &[&str], port: u16, env: &[(&str, &str)]) -> (std::process::Output, Duration) {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_adb2"));
+    c.args(args)
+        .env("ADB2_STOCK_ADB", "/nonexistent-stock-adb")
+        .env("ANDROID_ADB_SERVER_PORT", port.to_string())
+        .env_remove("ADB2_JSON")
+        .env_remove("ADB2_TIMEOUT_MS")
+        .env_remove("ADB_SERVER_SOCKET")
+        .env_remove("ANDROID_SERIAL")
+        .stdin(Stdio::null());
+    for (k, v) in env {
+        c.env(k, v);
+    }
+    let t = Instant::now();
+    let o = c.output().unwrap();
+    (o, t.elapsed())
+}
+
+#[test]
+fn json_agent_getprop_is_a_full_envelope() {
+    let d = dying_agent_device("envelope", true);
+    let env = [("ADB2_AGENT_DIR", d.dir.to_str().unwrap())];
+    let (o, _) = adb2_env(
+        &[
+            "--json", "--via", "agent", "-s", "SER1", "agent", "getprop", "ro.a", "ro.b",
+        ],
+        d.port,
+        &env,
+    );
+    let j: serde_json::Value =
+        serde_json::from_slice(&o.stdout).unwrap_or_else(|e| panic!("{e}: {o:?}"));
+    assert_eq!(j["schema"], 1, "{j}");
+    assert_eq!(j["op"], "agent getprop");
+    assert_eq!(j["ok"], true);
+    assert_eq!(j["status"], 0);
+    assert_eq!(j["serial"], "SER1");
+    assert_eq!(
+        j["values"],
+        serde_json::json!({"ro.a":"Pixel","ro.b":"Pixel"}),
+        "{j}"
+    );
+    assert!(j["via"].is_string());
+    assert!(
+        j["fallback_reason"].as_str().unwrap().contains("agent"),
+        "root adbd: {j}"
+    );
+    assert!(j["duration_ms"].is_number());
+    let _ = std::fs::remove_dir_all(&d.dir);
+    // an unreachable server is a typed error, never exit 1 text
+    let (o, _) = adb2_env(
+        &["--json", "--via", "agent", "agent", "getprop", "ro.a"],
+        closed_port(),
+        &[],
+    );
+    let j: serde_json::Value =
+        serde_json::from_slice(&o.stdout).unwrap_or_else(|e| panic!("{e}: {o:?}"));
+    assert_eq!(j["ok"], false);
+    assert_eq!(j["op"], "agent getprop");
+    assert!(matches!(j["status"].as_u64(), Some(10..=14 | 30)), "{j}");
+    assert_eq!(o.status.code().map(i64::from), j["status"].as_i64());
+}
+
+#[test]
+fn timeout_bounds_agent_getprop_including_its_setup() {
+    let port = black_hole();
+    let (o, took) = adb2_env(
+        &[
+            "--timeout",
+            "400",
+            "--via",
+            "agent",
+            "agent",
+            "getprop",
+            "ro.a",
+        ],
+        port,
+        &[],
+    );
+    assert_eq!(o.status.code(), Some(124), "{o:?}");
+    assert!(String::from_utf8_lossy(&o.stderr).contains("timed out after 400 ms"));
+    assert!(took < Duration::from_millis(1500), "{took:?}");
+    let (o, took) = adb2_env(
+        &[
+            "--json",
+            "--timeout",
+            "400",
+            "--via",
+            "agent",
+            "agent",
+            "getprop",
+            "ro.a",
+        ],
+        port,
+        &[],
+    );
+    let j: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(
+        (j["status"].as_u64(), j["error"]["kind"].as_str()),
+        (Some(30), Some("timeout")),
+        "{j}"
+    );
+    assert!(took < Duration::from_millis(1500), "{took:?}");
+}
+
+#[test]
+fn adb2_timeout_ms_does_not_set_a_sessions_default_deadline() {
+    let mut s = Serve::start_on(
+        black_hole(),
+        &[("ADB2_TIMEOUT_MS", std::ffi::OsStr::new("300"))],
+    );
+    s.send(&rpc(1, "shell", serde_json::json!({"command":"true"})));
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut rx_line = std::mem::replace(
+        &mut s.rx,
+        BufReader::new(
+            Command::new("true")
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap()
+                .stdout
+                .take()
+                .unwrap(),
+        ),
+    );
+    std::thread::spawn(move || {
+        let mut l = String::new();
+        let _ = rx_line.read_line(&mut l);
+        let _ = tx.send(l);
+    });
+    assert!(
+        rx.recv_timeout(Duration::from_millis(4000)).is_err(),
+        "the env variable must not cut a session's requests at 300 ms"
+    );
+}
+
+/// Answers the version check and the device list at once and then never says another word, so
+/// only the request itself can time out.
+fn half_hole() -> u16 {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for c in l.incoming().flatten() {
+            std::thread::spawn(move || {
+                let mut s = c;
+                if let Some(req) = read_request(&mut s) {
+                    if req == "host:version" {
+                        let _ = s.write_all(b"OKAY00040029");
+                        return;
+                    } else if req == "host:track-devices" {
+                        let _ = s.write_all(b"OKAY000cfake\tdevice\n");
+                    } else {
+                        let _ = s.write_all(b"OKAY");
+                    }
+                    let mut b = [0u8; 1];
+                    let _ = s.read(&mut b);
+                }
+            });
+        }
+    });
+    port
+}
+
+#[test]
+fn agent_getprop_never_overruns_its_budget() {
+    // the first device list takes the whole 2 s cap on this server, the request would take
+    // another budget: together they must still end at the budget
+    let port = black_hole();
+    let (o, took) = adb2_env(
+        &[
+            "--timeout",
+            "1000",
+            "--via",
+            "agent",
+            "agent",
+            "getprop",
+            "ro.a",
+        ],
+        port,
+        &[],
+    );
+    assert_eq!(o.status.code(), Some(124), "{o:?}");
+    assert!(took < Duration::from_millis(1400), "{took:?}");
+    let (o, took) = adb2_env(
+        &[
+            "--json",
+            "--timeout",
+            "1000",
+            "--via",
+            "agent",
+            "agent",
+            "getprop",
+            "ro.a",
+        ],
+        port,
+        &[],
+    );
+    let j: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(j["status"], 30, "{j}");
+    assert!(took < Duration::from_millis(1400), "{took:?}");
+}
+
+#[test]
+fn a_flag_deadline_cuts_a_session_request_but_the_env_variable_does_not() {
+    let mut s = Serve::start_args(&["--timeout", "300", "serve", "--stdio"], half_hole(), &[]);
+    s.send(&rpc(1, "shell", serde_json::json!({"command":"true"})));
+    let t = Instant::now();
+    let r = s.line();
+    assert_eq!(r["error"]["code"], -32001, "{r}");
+    assert!(
+        t.elapsed() < Duration::from_millis(1500),
+        "{:?}",
+        t.elapsed()
+    );
+    let mut s = Serve::start_on(
+        half_hole(),
+        &[("ADB2_TIMEOUT_MS", std::ffi::OsStr::new("300"))],
+    );
+    s.send(&rpc(1, "shell", serde_json::json!({"command":"true"})));
+    let (tx, rx) = std::sync::mpsc::channel();
+    // the thread owns the session (its Drop kills the child when the test ends)
+    std::thread::spawn(move || {
+        let mut s = s;
+        let mut l = String::new();
+        let _ = s.rx.read_line(&mut l);
+        let _ = tx.send(l);
+    });
+    assert!(
+        rx.recv_timeout(Duration::from_millis(1500)).is_err(),
+        "env cut a session request"
+    );
+}
+
+#[test]
+fn a_bad_adb2_timeout_ms_does_not_stop_serve() {
+    let mut s = Serve::start_on(
+        closed_port(),
+        &[("ADB2_TIMEOUT_MS", std::ffi::OsStr::new("abc"))],
+    );
+    s.send(&rpc(1, "ping", serde_json::json!({})));
+    assert_eq!(s.line()["result"], "pong");
 }

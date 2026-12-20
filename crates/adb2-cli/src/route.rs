@@ -1,0 +1,508 @@
+//! The route table (ADR-0004 §1): one place that says, per command or helper, which path serves it
+//! by default (`native`, `agent` or `stock`), which `--via` values it accepts, the saved
+//! benchmark that justifies a non-stock default, and the stock recipe it replaces. It is data:
+//! dispatch asks [`decide`], and `help --json` / `rpc.discover` print [`help_value`] from the same
+//! rows, so the documentation of a route cannot drift from the route.
+//!
+//! Plain-mode routing is unchanged by the table: `Via::Auto` proceeds exactly as before (native
+//! where `opts::plan` accepts, else stock). Only an explicit `--via` changes anything.
+
+use serde_json::{Value, json};
+
+/// `--via`: which path must serve the command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Via {
+    #[default]
+    Auto,
+    Native,
+    Agent,
+    Stock,
+}
+
+impl Via {
+    pub fn parse(v: &str) -> Result<Via, String> {
+        match v {
+            "auto" => Ok(Via::Auto),
+            "native" => Ok(Via::Native),
+            "agent" => Ok(Via::Agent),
+            "stock" => Ok(Via::Stock),
+            _ => Err(format!(
+                "--via takes auto, native, agent or stock, got '{v}'"
+            )),
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Via::Auto => "auto",
+            Via::Native => "native",
+            Via::Agent => "agent",
+            Via::Stock => "stock",
+        }
+    }
+}
+
+/// The path a command takes by default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Route {
+    Native,
+    Agent,
+    Stock,
+}
+
+impl Route {
+    fn name(self) -> &'static str {
+        match self {
+            Route::Native => "native",
+            Route::Agent => "agent",
+            Route::Stock => "stock",
+        }
+    }
+}
+
+/// Saved runs, as paths from the repository root.
+pub struct Evidence {
+    pub emulator: &'static [&'static str],
+    pub usb: &'static [&'static str],
+}
+
+const USB_A04: &str = "bench/results/adb2-usb-a04/20261220-234442";
+
+pub struct Entry {
+    pub name: &'static str,
+    pub summary: &'static str,
+    pub args: &'static str,
+    /// Where `--via auto` goes (native commands still hand over to stock when the native path
+    /// declines, ADR-0004 §2).
+    pub route: Route,
+    /// The `--via` values the command accepts besides `auto`.
+    pub via: &'static [Via],
+    /// The saved benchmark runs that justify a non-stock default (ADR-0004 §1): at least one on
+    /// an emulator and one on a USB phone. `None` for a stock route and for a `meta` row.
+    pub evidence: Option<Evidence>,
+    /// Not a speed route (self-description): no evidence is owed.
+    pub meta: bool,
+    /// Only adb2 has this command. With a stock route its default is the written stock recipe,
+    /// and the faster path is opt-in (`--via`).
+    pub adb2_only: bool,
+    /// Process exit statuses of the JSON mode this command can produce (cli-contract.md).
+    pub exit: &'static [u8],
+    pub examples: &'static [&'static str],
+    /// The stock recipe `--via stock` runs, or what to run by hand when it cannot.
+    pub stock: &'static str,
+    /// The command changes the device.
+    pub changes_device: bool,
+}
+
+const EXIT_CMD: &[u8] = &[0, 2, 10, 11, 12, 13, 14, 20, 30];
+
+pub static TABLE: &[Entry] = &[
+    Entry {
+        name: "shell",
+        summary: "run a command on the device (shell v2, split stdout/stderr, device exit code)",
+        args: "[-e c] [-nTtx] [--exit-on-write-error] <command...>",
+        route: Route::Native,
+        via: &[Via::Native, Via::Stock],
+        evidence: Some(Evidence {
+            emulator: &["bench/results/adb2-native-execout/20261220-200428"],
+            usb: &[USB_A04],
+        }),
+        meta: false,
+        adb2_only: false,
+        exit: EXIT_CMD,
+        examples: &["adb2 --json -s emulator-5554 shell getprop ro.build.id"],
+        stock: "adb -s SERIAL shell <command...>",
+        changes_device: true,
+    },
+    Entry {
+        name: "exec-out",
+        summary: "run a command, raw binary stdout (screencap, tar)",
+        args: "<command...>",
+        route: Route::Native,
+        via: &[Via::Native, Via::Stock],
+        evidence: Some(Evidence {
+            emulator: &["bench/results/adb2-native-execout/20261220-200428"],
+            usb: &[USB_A04],
+        }),
+        meta: false,
+        adb2_only: false,
+        exit: EXIT_CMD,
+        examples: &["adb2 exec-out screencap -p > shot.png"],
+        stock: "adb -s SERIAL exec-out <command...>",
+        changes_device: true,
+    },
+    Entry {
+        name: "devices",
+        summary: "list devices with state (and -l details)",
+        args: "[-l]",
+        route: Route::Native,
+        via: &[Via::Native, Via::Stock],
+        evidence: Some(Evidence {
+            emulator: &["bench/results/adb2-native-execout/20261220-200428"],
+            usb: &[USB_A04],
+        }),
+        meta: false,
+        adb2_only: false,
+        exit: EXIT_CMD,
+        examples: &["adb2 --json devices -l"],
+        stock: "adb devices [-l]",
+        changes_device: false,
+    },
+    Entry {
+        name: "serve",
+        summary: "warm JSON-RPC 2.0 session on stdin/stdout; methods: ping devices getprop shell agent.getprop agent.exec agent.stat agent.read_file rpc.discover; per-request timeout_ms",
+        args: "--stdio",
+        route: Route::Agent,
+        via: &[Via::Agent],
+        evidence: Some(Evidence {
+            emulator: &[
+                "bench/results/perf-audit-pr24/AUDIT.md",
+                "bench/results/perf-audit-pr24/20261220-2130/emu-probe",
+            ],
+            usb: &[
+                "bench/results/perf-audit-pr24/20261220-2130/usb-probe",
+                "bench/results/perf-audit-pr24/20261220-2130/usb-probe-warmall",
+            ],
+        }),
+        meta: false,
+        adb2_only: true,
+        exit: &[0, 2],
+        examples: &["adb2 -s emulator-5554 --timeout 5000 serve --stdio"],
+        stock: "none: one `adb` process per call; use it for one or two calls",
+        changes_device: true,
+    },
+    Entry {
+        name: "agent getprop",
+        summary: "read properties, one value per line. Default: the stock recipe, because a cold agent start from a one-shot is 0.36-0.67x of stock [M, perf-audit-pr24]; --via agent uses the agent; for many reads use serve",
+        args: "<name>...",
+        route: Route::Stock,
+        via: &[Via::Agent, Via::Stock],
+        evidence: None,
+        meta: false,
+        adb2_only: true,
+        exit: &[0, 2, 10, 11, 12, 13, 14, 30],
+        examples: &["adb2 -s emulator-5554 agent getprop ro.build.id ro.product.model"],
+        stock: "adb -s SERIAL shell 'getprop N1; getprop N2'",
+        changes_device: false,
+    },
+    Entry {
+        name: "help",
+        summary: "this document (plain `adb2 help` is stock's text)",
+        args: "--json",
+        route: Route::Native,
+        via: &[Via::Native],
+        evidence: None,
+        meta: true,
+        adb2_only: true,
+        exit: &[0, 2],
+        examples: &["adb2 help --json"],
+        stock: "none: stock has no machine-readable help; `adb help`",
+        changes_device: false,
+    },
+    Entry {
+        name: "*",
+        summary: "every other adb command: stock adb runs it, output and status as stock's",
+        args: "<stock adb arguments>",
+        route: Route::Stock,
+        via: &[Via::Stock],
+        evidence: None,
+        meta: false,
+        adb2_only: false,
+        exit: EXIT_CMD,
+        examples: &["adb2 --json -s emulator-5554 get-state"],
+        stock: "adb <same arguments>",
+        changes_device: true,
+    },
+];
+
+fn entry(name: &str) -> &'static Entry {
+    TABLE.iter().find(|e| e.name == name).unwrap_or_else(|| {
+        TABLE
+            .last()
+            .expect("the table ends with the stock catch-all")
+    })
+}
+
+/// The row for a command line (the word after the global options, and the arguments after it).
+/// `help` has a row only for its `--json` form: plain `adb2 help` is stock's.
+pub fn entry_for(word: Option<&str>, rest: &[String], json: bool) -> &'static Entry {
+    match word {
+        Some("agent") => entry("agent getprop"),
+        Some("help") if rest == ["--json"] || (json && rest.is_empty()) => entry("help"),
+        Some(w @ ("shell" | "exec-out" | "devices" | "serve")) => entry(w),
+        _ => entry("*"),
+    }
+}
+
+/// `adb2 help --json`, or `--json help`.
+pub fn is_help_json(word: Option<&str>, rest: &[String], json: bool) -> bool {
+    word == Some("help") && (rest == ["--json"] || (json && rest.is_empty()))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Decision {
+    /// `--via auto`, or the one path the command has: dispatch as always.
+    Proceed,
+    /// Run the stock recipe. `reason` is the `fallback_reason` of the JSON envelope when stock is
+    /// not this command's default route.
+    Stock { reason: Option<&'static str> },
+    /// The command has no such path: a usage error (status 2), nothing runs.
+    Reject(String),
+}
+
+pub fn decide(via: Via, e: &Entry, word: &str) -> Decision {
+    match via {
+        // an adb2-only command whose default route is stock: the recipe runs unless the faster
+        // path is asked for (ADR-0004 §1, §4)
+        Via::Auto if e.adb2_only && e.route == Route::Stock => Decision::Stock {
+            reason: Some("default for a one-shot is the stock recipe; --via agent uses the agent"),
+        },
+        Via::Auto => Decision::Proceed,
+        v if e.via.contains(&v) => match v {
+            Via::Stock => Decision::Stock {
+                reason: (e.route != Route::Stock).then_some("--via stock"),
+            },
+            _ => Decision::Proceed,
+        },
+        v => {
+            let paths: Vec<&str> = std::iter::once("auto")
+                .chain(e.via.iter().map(|p| p.name()))
+                .collect();
+            Decision::Reject(format!(
+                "--via {}: '{}' has no {} path (route: {}; accepts --via {}); `adb2 help --json` lists every route and its stock recipe",
+                v.name(),
+                word,
+                v.name(),
+                e.route.name(),
+                paths.join("|")
+            ))
+        }
+    }
+}
+
+/// Version of the `commands` document layout (the `help` envelope's own `schema` is the JSON
+/// contract's, 1).
+pub const HELP_SCHEMA: u32 = 1;
+
+const STATUS: &[(u8, &str)] = &[
+    (0, "ok"),
+    (2, "usage: nothing ran"),
+    (10, "no_device / device_not_found"),
+    (11, "multiple_devices: pick one with -s"),
+    (12, "unauthorized: accept the RSA prompt on the device"),
+    (13, "offline"),
+    (14, "server / protocol / stock_adb / output_limit"),
+    (20, "the command ran and exited non-zero (exit_code)"),
+    (30, "timeout"),
+];
+
+/// The fields `help --json` and `rpc.discover` carry, built from [`TABLE`].
+pub fn help_fields() -> Vec<(&'static str, Value)> {
+    let commands: Vec<Value> = TABLE
+        .iter()
+        .map(|e| {
+            let mut v = json!({
+                "name": e.name,
+                "summary": e.summary,
+                "args": e.args,
+                "route": e.route.name(),
+                "via": std::iter::once("auto")
+                    .chain(e.via.iter().map(|p| p.name()))
+                    .collect::<Vec<_>>(),
+                "exit": e.exit,
+                "examples": e.examples,
+                "stock": e.stock,
+                "changes_device": e.changes_device,
+            });
+            if e.meta {
+                v["meta"] = true.into();
+            }
+            if let Some(ev) = &e.evidence {
+                v["evidence"] = json!({"emulator": ev.emulator, "usb": ev.usb});
+            }
+            v
+        })
+        .collect();
+    let codes: Vec<Value> = STATUS
+        .iter()
+        .map(|(c, m)| json!({"status": c, "meaning": m}))
+        .collect();
+    vec![
+        ("help_schema", HELP_SCHEMA.into()),
+        (
+            "global_options",
+            json!(
+                "--json --via auto|native|agent|stock --timeout MS -s SERIAL -t ID -d -e -H HOST -P PORT -L SOCKET (before the command)"
+            ),
+        ),
+        ("commands", Value::Array(commands)),
+        ("exit_codes", Value::Array(codes)),
+    ]
+}
+
+pub fn help_value() -> Value {
+    Value::Object(
+        help_fields()
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use adb2_core::ops::NAMES;
+
+    #[test]
+    fn the_native_rows_are_exactly_the_registered_ops() {
+        let mut native: Vec<&str> = TABLE
+            .iter()
+            .filter(|e| e.route == Route::Native && !e.meta)
+            .map(|e| e.name)
+            .collect();
+        let mut ops: Vec<&str> = NAMES.to_vec();
+        native.sort();
+        ops.sort();
+        assert_eq!(native, ops);
+    }
+
+    #[test]
+    fn a_non_stock_default_needs_valid_emulator_and_usb_runs_on_disk() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        // the benchmark file that exercises each native op, whose `.via` must say `native`
+        let bench = |op: &str| match op {
+            "shell" => Some("d_shell_true"),
+            "exec-out" => Some("d_exec_out_true"),
+            "devices" => Some("h_devices"),
+            _ => None,
+        };
+        for e in TABLE {
+            match (&e.evidence, e.route, e.meta) {
+                (None, Route::Stock, _) | (None, _, true) => {}
+                (Some(_), Route::Stock, _) | (Some(_), _, true) => {
+                    panic!("{}: a stock or meta row owes no evidence", e.name)
+                }
+                (None, _, false) => panic!(
+                    "{}: a non-stock default needs evidence (ADR-0004 §1)",
+                    e.name
+                ),
+                (Some(ev), _, false) => {
+                    assert!(!ev.emulator.is_empty(), "{}: no emulator run", e.name);
+                    assert!(!ev.usb.is_empty(), "{}: no USB run", e.name);
+                    for p in ev.emulator.iter().chain(ev.usb) {
+                        assert!(p.starts_with("bench/results/"), "{}: {p}", e.name);
+                        let d = root.join(p);
+                        assert!(d.exists(), "{}: {p} is not a saved run", e.name);
+                        assert!(
+                            !d.join("INVALID.md").exists(),
+                            "{}: {p} is marked INVALID",
+                            e.name
+                        );
+                        if let Ok(t) = std::fs::read_to_string(d.join("SUMMARY.md")) {
+                            assert!(
+                                !t.contains("INVALID"),
+                                "{}: {p}/SUMMARY.md says INVALID",
+                                e.name
+                            );
+                        }
+                    }
+                    // a native row must be backed by runs in which that op really was native
+                    if let (Route::Native, Some(f)) = (e.route, bench(e.name)) {
+                        for p in ev.emulator.iter().chain(ev.usb) {
+                            let d = root.join(p);
+                            let via = [
+                                d.join(format!("{f}.via")),
+                                d.join("adb2").join(format!("{f}.via")),
+                            ]
+                            .iter()
+                            .find_map(|v| std::fs::read_to_string(v).ok());
+                            assert_eq!(
+                                via.as_deref().map(str::trim),
+                                Some("native"),
+                                "{}: {p} does not show {f} served natively",
+                                e.name
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_one_shot_agent_getprop_defaults_to_stock_and_the_agent_is_opt_in() {
+        let e = entry_for(Some("agent"), &[], false);
+        assert_eq!(e.route, Route::Stock);
+        assert!(matches!(
+            decide(Via::Auto, e, "agent"),
+            Decision::Stock { .. }
+        ));
+        assert_eq!(decide(Via::Agent, e, "agent"), Decision::Proceed);
+        // serve is a session: it keeps its agent route
+        let s = entry_for(Some("serve"), &[], false);
+        assert_eq!(
+            (s.route, decide(Via::Auto, s, "serve")),
+            (Route::Agent, Decision::Proceed)
+        );
+    }
+
+    #[test]
+    fn rows_are_unique_end_in_the_catch_all_and_carry_a_recipe_and_an_example() {
+        let mut names: Vec<_> = TABLE.iter().map(|e| e.name).collect();
+        assert_eq!(names.last(), Some(&"*"));
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), TABLE.len());
+        for e in TABLE {
+            assert!(!e.stock.is_empty() && !e.examples.is_empty(), "{}", e.name);
+            assert!(!e.via.contains(&Via::Auto), "{}: auto is implicit", e.name);
+        }
+    }
+
+    #[test]
+    fn help_is_within_budget() {
+        let v = serde_json::to_string(&help_value()).unwrap();
+        assert!(
+            v.len() <= 7 * 1024,
+            "{} bytes leaves no room for the envelope",
+            v.len()
+        );
+    }
+
+    #[test]
+    fn decide_follows_the_rows() {
+        let shell = entry_for(Some("shell"), &[], false);
+        assert_eq!(decide(Via::Auto, shell, "shell"), Decision::Proceed);
+        assert_eq!(decide(Via::Native, shell, "shell"), Decision::Proceed);
+        assert_eq!(
+            decide(Via::Stock, shell, "shell"),
+            Decision::Stock {
+                reason: Some("--via stock")
+            }
+        );
+        assert!(
+            matches!(decide(Via::Agent, shell, "shell"), Decision::Reject(m) if m.contains("no agent path"))
+        );
+        let other = entry_for(Some("install"), &[], false);
+        assert_eq!(
+            decide(Via::Stock, other, "install"),
+            Decision::Stock { reason: None }
+        );
+        assert!(
+            matches!(decide(Via::Native, other, "install"), Decision::Reject(m) if m.contains("'install'"))
+        );
+        let serve = entry_for(Some("serve"), &["--stdio".into()], false);
+        assert!(matches!(
+            decide(Via::Stock, serve, "serve"),
+            Decision::Reject(_)
+        ));
+        // plain `help` is stock's; only the --json form has a row
+        assert_eq!(entry_for(Some("help"), &[], false).name, "*");
+        assert_eq!(
+            entry_for(Some("help"), &["--json".into()], false).name,
+            "help"
+        );
+        assert_eq!(entry_for(Some("help"), &[], true).name, "help");
+    }
+}

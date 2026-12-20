@@ -105,9 +105,22 @@ $ adb2 --json logcat
 
 A device `exit 255` is still 20. Failures printed by stock in a passthrough run that name a device-selection problem get the same kind and status as a native failure.
 
+## Discover what adb2 can do: `adb2 help --json`
+
+One call, no server needed, at most 8 KiB: every command and helper with its `args`, default `route` (`native`, `agent` or `stock`), accepted `--via` values, the saved benchmark that justifies a non-stock default (`evidence`), JSON exit statuses, an example, whether it changes the device, and its `stock` recipe; plus the global options and the exit-code table. `adb2 --json help` is the same. Plain `adb2 help` (no `--json`) is stock's usage text. The `*` row stands for every other adb command, which runs through stock.
+
+```
+$ adb2 help --json        # abridged: `...` marks omitted rows and fields
+{"schema":1,"op":"help","ok":true,"via":"native","help_schema":1,"global_options":"...","commands":[{"name":"shell","route":"native","via":["auto","native","stock"],"evidence":"bench/results/adb2-native-shell/20261220-193351","stock":"adb -s SERIAL shell <command...>",...},...],"exit_codes":[{"status":0,"meaning":"ok"},...],"status":0,"duration_ms":0}
+```
+
+## Choose the path: `--via`
+
+A global option before the command, like `--json` (after the command it is the command's own argument): `--via auto|native|agent|stock`. `auto` (default) is the route table. `stock` runs the written stock recipe (`adb2 --via stock agent getprop a b` runs `adb shell 'getprop a; getprop b'`); in JSON mode the envelope says `via: "stock-adb"` and `fallback_reason: "--via stock"`. `native` never falls back: a command with no native path is a usage error (status 2), and a native attempt that fails before anything ran is `server` (status 14) in JSON, exit 1 plain, not a silent stock run. `agent` is accepted by `serve` and `agent getprop`. `agent getprop` is a one-shot, and a cold agent start is slower than stock (0.36-0.67x [M], perf-audit-pr24), so its default is the stock recipe `adb shell 'getprop A; getprop B'`; `--via agent` uses the agent. `--json` returns the same envelope on both routes (the stock recipe's output is parsed into it; `via` is `stock-adb`, `agent` or `native`; `fallback_reason` is present when the fast path was not used, including the default-stock case) (`op: "agent getprop"`, `values` object, typed statuses) and `--timeout` bounds setup and request (plain exit 124, JSON status 30). Names must be init-legal (`A-Za-z0-9._-@:`, no leading `-`), else usage. A repeated `--via` or `--timeout` is a usage error. A command that has no such path, or a bad value, is a usage error. `--via` is removed before stock sees the arguments.
+
 ## `adb2 serve --stdio`: JSON-RPC 2.0, one request per line
 
-- It must be the **first** argument: `adb2 serve --stdio [-s SERIAL]`. `adb2 -s X serve --stdio` and `adb2 --json serve --stdio` are not recognised and go to stock, which fails (checked live). Server port comes from `ANDROID_ADB_SERVER_PORT` only; the default serial from `-s` or `ANDROID_SERIAL`.
+- Global options go **before** `serve`, like for every command: `adb2 -s X serve --stdio`, `adb2 --json -P 5146 serve --stdio`, `-H`, `-P`, `-L`, `ADB_SERVER_SOCKET`, `ANDROID_ADB_SERVER_PORT` choose the adb server; `-s`, `-t`, `-d`, `-e` (or `ANDROID_SERIAL`) choose the default device; `--timeout <ms>` is the default per-request deadline (a request's `timeout_ms` overrides it; `ADB2_TIMEOUT_MS` does not set it, a session is not a bounded plan). The older spelling `adb2 serve --stdio -s SER` (also `-t N`, `-d`, `-e`) still works; it may repeat a device option given in front of the command but not contradict it (usage, exit 2), and any other extra argument is a usage error. A prefix stock itself refuses (`server`, `nodaemon`, `--one-device`...) in front of `serve`/`agent` is a usage error too. `serve` and `agent` are never handed to stock; a bad form is a usage error (exit 2). `--json` has no effect on `serve`, which always speaks JSON-RPC. `rpc.discover` returns the same command list as `adb2 help --json`.
 - Send one JSON object per line on stdin; read one line per reply on stdout (replies arrive in order). A request with no `id` is a notification: it runs, no reply.
 - `serve` has **no stock passthrough**. An unknown method is `-32601`. It has its own `via` values: `agent` or `shell-v2` (the CLI's are `native` / `stock-adb`), and its exit field is `exit`, not `exit_code`.
 - Per request: `params.serial` (else the default, else the only device), `params.timeout_ms` (default 30000), `params.max_output_bytes` (default 8 MiB per stream).
