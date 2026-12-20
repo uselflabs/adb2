@@ -1,0 +1,2 @@
+"$A2" --via stock -s $S exec-out "head -c 3145728 /dev/zero" | shasum -a 256
+adb -s $S exec-out "head -c 3145728 /dev/zero" | shasum -a 256

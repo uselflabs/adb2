@@ -1,0 +1,6 @@
+"$A2" --json -s $S agent getprop ro.build.version.sdk ro.nonexistent.prop | python3 -I -c "
+import json,sys
+def hook(p):
+    assert len({k for k,v in p})==len(p), \"duplicate key\"
+    return dict(p)
+d=json.load(sys.stdin, object_pairs_hook=hook); assert d[\"values\"][\"ro.build.version.sdk\"]==\"37\" and d[\"values\"][\"ro.nonexistent.prop\"]==\"\"; print(\"OK\")"

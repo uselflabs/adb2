@@ -95,7 +95,7 @@ SAME	p-s-and-env	rc=0	rc=0	0/0	 1 native 	3/3	0/0
 SAME	p-t-id	rc=0	rc=0	0/0	 1 native 	3/3	0/0
 SAME	p-t-attached	rc=0	rc=0	0/0	 1 stock-adb 	3/3	0/0
 SAME	p-t-bad	rc=1	rc=1	0/0	 1 stock-adb 	0/0	41/41
-SAME	p-e-flag	rc=0	rc=0	0/0	 1 native 	3/3	0/0
+SAME	p-e-flag	rc=1	rc=1	0/0	 1 stock-adb 	0/0	28/28
 SAME	p-d-flag	rc=1	rc=1	0/0	 1 stock-adb 	0/0	22/22
 SAME	p-ed-both	rc=1	rc=1	0/0	 1 stock-adb 	0/0	22/22
 SAME	p-H-P	rc=0	rc=0	0/0	 1 native 	3/3	0/0
@@ -143,13 +143,13 @@ DIFF-stdout-stderr-rc	p-json-after-sub	rc=0	rc=1	0/0	 1 native 	162/0	0/28
 SAME	p-help-shell	rc=1	rc=1	0/0	 1 stock-adb 	0/0	31/31
 SAME	p-ver	rc=0	rc=0	0/0	 1 stock-adb 	160/160	0/0
 SAME	p-global-d-s	rc=0	rc=0	0/0	 1 native 	3/3	0/0
-SAME	p-dashdash-s	rc=1	rc=1	0/0	 1 stock-adb 	0/0	31/31
-SAME	p-shell-s-after	rc=0	rc=0	0/0	 1 native 	20/20	0/0
+SAME	p-dashdash-s	rc=1	rc=1	0/0	 1 stock-adb 	0/0	35/35
+SAME	p-shell-s-after	rc=1	rc=1	0/0	 1 stock-adb 	0/0	35/35
 SAME	p-case-Shell	rc=1	rc=1	0/0	 1 stock-adb 	0/0	27/27
 SAME	p-sh-alias	rc=1	rc=1	0/0	 1 stock-adb 	0/0	24/24
 SAME	p-shell-longname	rc=0	rc=0	0/0	 1 native 	4/4	0/0
 SAME	e-bad-serial	rc=1	rc=1	0/0	 1 stock-adb 	0/0	31/31
-SAME	e-empty-serial	rc=0	rc=0	0/0	 1 stock-adb 	0/0	0/0
+SAME	e-empty-serial	rc=1	rc=1	0/0	 1 stock-adb 	0/0	35/35
 SAME	e-bad-serial-emu	rc=1	rc=1	0/0	 1 stock-adb 	0/0	38/38
 SAME	e-bad-serial-tcp	rc=1	rc=1	0/0	 1 stock-adb 	0/0	36/36
 SAME	e-no-device	rc=1	rc=1	0/0	 1 stock-adb 	0/0	32/32

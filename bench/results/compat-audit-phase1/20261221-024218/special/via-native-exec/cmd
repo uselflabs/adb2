@@ -1,0 +1,2 @@
+"$A2" --via native -s $S exec-out "printf \"\\r\\n\\0\\377\""
+adb -s $S exec-out "printf \"\\r\\n\\0\\377\""

@@ -1,0 +1,7 @@
+case	via_pr30	via_now	(rc_stock,out,err)_pr30	(rc_stock,out,err)_now
+m-env-serial	1 stock-adb	1 native	('rc=1', '0', '38')	('rc=0', '3', '0')
+m-s-emu	1 stock-adb	1 native	('rc=1', '0', '38')	('rc=0', '3', '0')
+m-s-emu-exec	1 native	1 native	('rc=255', '0', '40')	('rc=0', '3', '0')
+t-push-missing	1 stock-adb	1 stock-adb	('rc=1', '0', '176')	('rc=1', '0', '161')
+t-push-small	1 native 1 stock-adb	1 native 1 stock-adb	('rc=0', '12', '179')	('rc=0', '12', '164')
+t-push-unicode	1 native 1 stock-adb	1 native 1 stock-adb	('rc=0', '38', '178')	('rc=0', '38', '163')
