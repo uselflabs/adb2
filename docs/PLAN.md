@@ -117,6 +117,10 @@ Decisions and why:
 | 12 | `adb2 record` (screenrecord) with auto-pull and stop on signal | 3-step dance |
 | 13 | `adb2 input text` with unicode and escaping done right | `input text` quoting hell |
 | 14 | `adb2 deeplink <uri>`, `adb2 settings get/put` batch | am start -a VIEW -d … |
+| 15 | `adb2 trial <pkg/act> --push cfg:dst --until-log RE --tags T --timeout S --json`: force-stop, place files, start, wait for a logcat match, collect logcat by tag since start, thermal + battery before/after, in one call | a 20–40-call benchmark trial loop, run 8–16×/hour by a real consumer [C: that project's session, 2026-12-20] |
+| 16 | `adb2 wait cool --max-temp C --timeout S --json` (thermal/battery polled on device) | sleep + `dumpsys thermalservice` polling, 5–12 min per wait (cooling is physics: the win is correctness and no host polling, not speed) |
+| 17 | Device lease: `adb2 lease <serial> --ttl` shared across sessions and hosts | ad-hoc lock scripts when many agent sessions share devices |
+| 18 | adb2 installed as `adb` under build tools (Flutter, Gradle) that spawn adb many times per run | every tool-spawned adb call pays stock client overhead; measure with a recorded call trace |
 
 ## 6. Phases (single source of truth for ordering; §8 moonshots map onto these)
 
@@ -147,7 +151,7 @@ Each phase ends **green**: tests pass, `bench/run.sh` verification passes, and i
 ## 7. Risks / open questions
 
 - Emulator numbers ≠ USB phone numbers. Phase 1 sign-off includes a same-session stock vs adb2 run on a USB phone (the user has one available, 2026-12-20).
-- **Windows is a first-class host** (2026-12-20: LeziBook, the main real consumer, works on Windows). Passthrough cannot `exec` there (spawn + wait + forward exit code and Ctrl-C), process spawn is likely costlier [E], so the warm path matters more. Every phase's CI builds and tests on Windows; Windows numbers need a Windows machine with its own same-session stock baseline.
+- **Hosts.** The main real consumer runs adb (Linux build, platform-tools 37.0.3) inside **WSL2 on Windows 11**, talking to Windows-side `emulator.exe` instances and a USB phone (reported by that project's session, 2026-12-20). So **Linux x86_64 is the first host to support after macOS**, including WSL2 quirks (emulators started on the Windows side; device list unstable across the WSL/Windows boundary). Native Windows is second: passthrough cannot `exec` there (spawn + wait + forward exit code and Ctrl-C), and spawn is likely costlier [E]. CI builds and tests on Linux, macOS and Windows; speed numbers for a host need a saved run on that host beside a same-session stock run.
 - An `adb2-agent` running as the shell uid has limited permissions; some ops still need framework services (abb_exec, dex helper).
 - Compatibility surface: which stock `adb` subcommands must be drop-in identical (flags, output) vs adb2-only?
 - License: Apache-2.0. Name: `adb2`. Public at github.com/USelfLabs/adb2 (all confirmed by the user 2026-12-20; the repo is not created yet).
