@@ -9,9 +9,6 @@ use std::process::{Command, ExitCode};
 
 use super::{DEPTH_ENV, fail};
 
-/// An empty PATH entry means the cwd (POSIX).
-pub const EMPTY_PATH_ENTRY_IS_CWD: bool = true;
-
 /// Same device and inode: symlinks and hardlinks to adb2 match, a plain copy does not (and is
 /// therefore a valid hop).
 pub type FileId = (u64, u64);

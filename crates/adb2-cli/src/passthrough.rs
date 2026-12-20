@@ -12,7 +12,7 @@
 //!   explicit setting, there is no silent skip: if the match is adb2 itself, adb2 refuses with
 //!   one stderr line.
 //! - otherwise the first `adb` on PATH that we can execute and that is not adb2 itself (see
-//!   `sys::file_id`). An empty PATH entry means the cwd (POSIX; skipped on Windows, see
+//!   `sys::file_id`). An empty PATH entry means the cwd (POSIX; Windows has no such rule, see
 //!   `passthrough/windows.rs`).
 //!
 //! The launch target is always an absolute path. `ADB2_PASSTHROUGH_DEPTH` counts hops (missing or
@@ -46,7 +46,6 @@ fn path_candidates(name: &OsStr) -> Vec<PathBuf> {
         return Vec::new();
     };
     std::env::split_paths(&path)
-        .filter(|d| sys::EMPTY_PATH_ENTRY_IS_CWD || !d.as_os_str().is_empty())
         .map(|d| if d.is_absolute() { d } else { cwd.join(d) })
         .flat_map(|d| {
             sys::candidate_names(name)

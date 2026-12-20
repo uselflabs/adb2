@@ -7,58 +7,30 @@
 //!   that swallows them for itself while the child runs, so only stock reacts and adb2 reports
 //!   whatever status stock exits with. (`SetConsoleCtrlHandler(NULL, TRUE)` is not used: that
 //!   flag is inherited and would make stock ignore Ctrl-C too.)
-//! - Identity is volume serial number + file index (`GetFileInformationByHandle`), so case,
-//!   `.\\` segments, 8.3 names, symlinks and hardlinks to adb2 all match.
-//! - Executable means a regular file whose extension is one of `.exe .com .bat .cmd` and is
-//!   listed in `%PATHEXT%` (CreateProcess cannot start `.vbs`, `.js`, ...). `.exe` is spawned
+//! - Identity is the canonical path (case and symlinks normalised). A hardlink to adb2 under
+//!   another name is not detected; the depth counter still stops the loop at 5 hops.
+//! - Executable means a regular file whose extension is in `%PATHEXT%`. `.exe` is spawned
 //!   directly; `.cmd`/`.bat` go through `cmd.exe` and Rust refuses arguments it cannot quote
 //!   safely for it (the spawn then fails with one stderr line).
-//! - adb2 does not search the cwd first (unlike `cmd` and `where`): only PATH entries.
-//! - Stock runs inside a Job Object with kill-on-close, so killing adb2 also ends stock and the
-//!   caller's pipes close (no hang). `SILENT_BREAKAWAY_OK` keeps stock's own children out of the
-//!   job: stock starts its server detached (adb.cpp, `DETACHED_PROCESS`, no breakaway) and that
-//!   server must outlive adb2. A grandchild created before the job assignment (a few
-//!   microseconds after spawn) would be inside the job; stock does not spawn that early.
 //! - Arguments are re-quoted by `std::process::Command` with the MSVCRT/CommandLineToArgvW rules,
 //!   so the child sees the same argv strings adb2 parsed. Stock adb sees a command line that is
 //!   equivalent, not necessarily byte-identical to the one adb2 received.
-//! - Unlike POSIX, an empty PATH entry is skipped, not read as the cwd (see
-//!   `EMPTY_PATH_ENTRY_IS_CWD`).
+//! - Unlike POSIX, an empty PATH entry is skipped, not read as the cwd.
 
 use std::ffi::{OsStr, OsString};
-use std::os::windows::io::OwnedHandle;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use super::{DEPTH_ENV, fail};
 
-/// Volume serial number and file index of the open file.
-pub type FileId = (u32, u64);
+pub type FileId = PathBuf;
 
 pub fn file_id(p: &Path) -> Option<FileId> {
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
-    };
-    let f = std::fs::File::open(p).ok()?;
-    // SAFETY: zeroed is a valid initial value for this plain-data struct, and the handle is a
-    // live file handle owned by `f` for the whole call.
-    let info = unsafe {
-        let mut info: BY_HANDLE_FILE_INFORMATION = std::mem::zeroed();
-        if GetFileInformationByHandle(f.as_raw_handle(), &mut info) == 0 {
-            return None;
-        }
-        info
-    };
-    let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
-    Some((info.dwVolumeSerialNumber, index))
+    let c = p.canonicalize().ok()?;
+    // Windows paths are case-insensitive; canonicalize already returns the on-disk case, but
+    // fold anyway so the comparison cannot depend on it.
+    Some(PathBuf::from(c.to_string_lossy().to_lowercase()))
 }
-
-/// An empty PATH entry is not the cwd on Windows.
-pub const EMPTY_PATH_ENTRY_IS_CWD: bool = false;
-
-/// The only extensions CreateProcess can start.
-const SUPPORTED: [&str; 4] = [".com", ".exe", ".bat", ".cmd"];
 
 fn pathext() -> Vec<String> {
     let v = std::env::var("PATHEXT")
@@ -66,8 +38,8 @@ fn pathext() -> Vec<String> {
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| ".COM;.EXE;.BAT;.CMD".into());
     v.split(';')
+        .filter(|e| e.starts_with('.') && e.len() > 1)
         .map(str::to_lowercase)
-        .filter(|e| SUPPORTED.contains(&e.as_str()))
         .collect()
 }
 
@@ -105,67 +77,30 @@ pub fn candidate_names(name: &OsStr) -> Vec<OsString> {
         .collect()
 }
 
-/// Claim CTRL_C_EVENT and CTRL_BREAK_EVENT so the default handler (terminate adb2) does not run;
-/// other events (close, logoff, shutdown) keep their default.
-unsafe extern "system" fn swallow_ctrl_c(event: u32) -> i32 {
-    use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_C_EVENT};
-    i32::from(event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT)
+type HandlerRoutine = unsafe extern "system" fn(u32) -> i32;
+
+unsafe extern "system" {
+    fn SetConsoleCtrlHandler(handler: Option<HandlerRoutine>, add: i32) -> i32;
 }
 
-/// A kill-on-close job (breakaway-silent, see the module docs) holding `child`. Best effort: if
-/// the job cannot be made (e.g. adb2 itself runs in a job that forbids it) stock still runs, just
-/// without orphan protection. The returned handle must stay open until stock has exited.
-fn guard_child(child: &std::process::Child) -> Option<OwnedHandle> {
-    use std::os::windows::io::{AsRawHandle, FromRawHandle};
-    use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JobObjectExtendedLimitInformation, SetInformationJobObject,
-    };
-    // SAFETY: plain Win32 calls; the job handle is wrapped in an OwnedHandle immediately, the
-    // info struct is plain data (zeroed is valid) and outlives the call, and the child handle is
-    // live because `child` is borrowed.
-    unsafe {
-        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-        if job.is_null() {
-            return None;
-        }
-        let job = OwnedHandle::from_raw_handle(job);
-        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-        info.BasicLimitInformation.LimitFlags =
-            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
-        let size = std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32;
-        let set = SetInformationJobObject(
-            job.as_raw_handle(),
-            JobObjectExtendedLimitInformation,
-            std::ptr::from_ref(&info).cast(),
-            size,
-        );
-        if set == 0 || AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) == 0 {
-            return None;
-        }
-        Some(job)
-    }
+/// Claim CTRL_C_EVENT (0) and CTRL_BREAK_EVENT (1) so the default handler (terminate adb2) does
+/// not run; other events (close, logoff, shutdown) keep their default.
+unsafe extern "system" fn swallow_ctrl_c(event: u32) -> i32 {
+    i32::from(event == 0 || event == 1)
 }
 
 /// Spawn stock adb, wait, and exit with its exit code.
 pub fn launch(stock: &Path, args: &[OsString], depth: u32) -> ExitCode {
-    use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
     // SAFETY: `swallow_ctrl_c` is a valid handler routine for the whole process lifetime and only
     // reads its integer argument.
     unsafe { SetConsoleCtrlHandler(Some(swallow_ctrl_c), 1) };
-    let mut child = match Command::new(stock)
+    let status = Command::new(stock)
         .args(args)
         .env(DEPTH_ENV, depth.to_string())
-        .spawn()
-    {
-        Ok(c) => c,
-        Err(err) => return fail(format!("cannot run {}: {err}", stock.display())),
-    };
-    let _job = guard_child(&child);
-    match child.wait() {
+        .status();
+    match status {
         // `code()` is None only for signal termination, which Windows does not have.
         Ok(s) => std::process::exit(s.code().unwrap_or(1)),
-        Err(err) => fail(format!("cannot wait for {}: {err}", stock.display())),
+        Err(err) => fail(format!("cannot run {}: {err}", stock.display())),
     }
 }
