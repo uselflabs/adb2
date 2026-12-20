@@ -4,7 +4,7 @@ Goal: a Rust replacement/accelerator for Google platform-tools `adb`, ~x100 fast
 with helpers that collapse multi-step chores into one call, and an interface built for AI agents.
 Where x100 is impossible, this plan states the measured floor and the best achievable ratio.
 
-Status: **Phase 0 done** (environment, baseline, floors). The plan, both ADRs, and the phase and moonshot order were approved by the user on 2026-12-20. Next: phase 1.
+Status: **Phase 0 done** (environment, baseline, floors). The plan, both ADRs, and the phase and moonshot order were approved by the user on 2026-12-20. Next: phase 1 (in progress: spec and tickets on GitHub Issues).
 
 **Verification labels** — every number in this repo carries one:
 - **[M]** measured here; the result dir is cited.
@@ -91,8 +91,9 @@ Decisions and why:
 
 ## 4. Agent-facing contract
 
+- Two modes (ADR-0003): plain mode is byte- and exit-identical to stock adb; JSON mode is opted into with a global `--json` before the subcommand, or `ADB2_JSON=1`.
 - Every command takes `--json`. Streams (logcat, track-devices, frames meta) emit NDJSON. The schema is versioned and documented in `docs/agents/cli-contract.md` (to write in phase 1).
-- Exit codes are stable and typed: 0 ok, 2 usage, 10 no device, 11 multiple devices / ambiguous serial, 12 unauthorized, 13 offline, 20 command failed on device (carries the device exit code), 30 timeout. These are proposed, to be confirmed in phase 1.
+- Exit codes are stable and typed: 0 ok, 2 usage, 10 no device, 11 multiple devices / ambiguous serial, 12 unauthorized, 13 offline, 20 command failed on device (carries the device exit code), 30 timeout. They apply in JSON mode only (confirmed 2026-12-20, ADR-0003); plain mode keeps stock exit codes.
 - Nothing is interactive. Every wait has `--timeout`, and every error carries a machine code plus a human hint.
 - Wait primitives instead of sleeps: `wait boot`, `wait activity <pkg/act>`, `wait idle`, `wait ui --text X`, `wait log --match RE`.
 - An MCP server (`adb2 mcp`) exposes the same ops as typed tools.
@@ -139,7 +140,7 @@ Each phase ends **green**: tests pass, `bench/run.sh` verification passes, and i
 
 ## 7. Risks / open questions
 
-- Emulator numbers ≠ USB phone numbers. We need a real device for phase 1 sign-off on transport claims.
+- Emulator numbers ≠ USB phone numbers. Phase 1 sign-off includes a same-session stock vs adb2 run on a USB phone (the user has one available, 2026-12-20).
 - An `adb2-agent` running as the shell uid has limited permissions; some ops still need framework services (abb_exec, dex helper).
 - Compatibility surface: which stock `adb` subcommands must be drop-in identical (flags, output) vs adb2-only?
 - License: Apache-2.0. Name: `adb2`. Public at github.com/USelfLabs/adb2 (all confirmed by the user 2026-12-20; the repo is not created yet).
