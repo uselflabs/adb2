@@ -1,0 +1,25 @@
+# ADR-0003: Plain mode is stock-identical; `--json` mode is typed
+
+Status: accepted (2026-12-20, decided by the user at the start of phase 1). Refines PLAN §4 and ADR-0002 §2.
+
+## Context
+PLAN §4 proposed typed exit codes (10 no device, 20 command failed on device, …). The phase 1 exit criterion
+requires adb2 output to be byte-identical to stock adb. Both cannot hold in one mode: stock `adb shell 'exit 7'` exits 7,
+and stock with no device exits 1. Scripts that do `adb shell …; echo $?` depend on the stock behaviour.
+
+## Decision
+1. **Plain mode** (no `--json`): stdout, stderr and exit status match the installed stock adb (the oracle, ADR-0002 §3).
+   Nothing adb2-specific is printed. A passthrough run prints nothing extra either.
+2. **JSON mode**: enabled by the global flag `--json` placed **before** the subcommand (`adb2 --json shell ls`,
+   `adb2 --json devices`), or by the environment variable `ADB2_JSON=1`. The flag is never read from the subcommand's own
+   arguments, so a device command's argv is passed through untouched.
+3. In JSON mode the exit code is typed: 0 ok, 2 usage, 10 no device, 11 multiple devices / ambiguous serial,
+   12 unauthorized, 13 offline, 20 command failed on device (the device exit code is in the JSON), 30 timeout.
+   Output is one versioned envelope (`"schema": 1`) on stdout; `via: "stock-adb"` marks a passthrough run.
+4. The contract is documented in `docs/agents/cli-contract.md`.
+
+## Consequences
+- Drop-in compatibility is testable with `cmp` on stdout, stderr and exit status against stock adb.
+- Agents must opt in to JSON mode to get typed codes; the env var lets them do that once per session.
+- A passthrough run in JSON mode must capture stock output to wrap it, so it cannot simply `exec`; it is still labelled
+  `via: stock-adb` and benchmarks at ~1×.
