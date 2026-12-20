@@ -1,19 +1,27 @@
 //! Client side of the resident `adb2-agent` (`docs/agent-protocol.md`): deploy the binary once
 //! (content-addressed), start it over `exec:`, and talk to it over one long-lived stream.
 
-use crate::transport::{Error, RawSession, Server};
+use crate::transport::{Deadline, Error, RawSession, Server, is_timeout};
 use adb2_proto::agent::*;
 use adb2_proto::smart::Selector;
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 const REMOTE_DIR: &str = "/data/local/tmp";
+/// Requests per write in a pipelined batch: small enough that the whole write fits the socket
+/// buffers, so a writer never blocks behind responses it is not reading yet.
+const PIPELINE_BATCH: usize = 1024;
+/// Setup timeout for the connection to the server (the per-request deadline takes over after).
+const SETUP_IO: Duration = Duration::from_secs(5);
 
 #[derive(Debug)]
 pub enum AgentError {
     Transport(Error),
     Io(std::io::Error),
+    /// The request's deadline passed. The agent stream is out of step now: drop the session.
+    Timeout,
     Protocol(String),
     /// The agent answered ERR or BAD_REQUEST.
     Remote(String),
@@ -26,6 +34,7 @@ impl std::fmt::Display for AgentError {
         match self {
             AgentError::Transport(e) => write!(f, "{e}"),
             AgentError::Io(e) => write!(f, "agent i/o: {e}"),
+            AgentError::Timeout => write!(f, "timed out"),
             AgentError::Protocol(m) => write!(f, "agent protocol: {m}"),
             AgentError::Remote(m) => write!(f, "{m}"),
             AgentError::NoBinary(a) => write!(f, "no adb2-agent binary for ABI {a}"),
@@ -37,94 +46,137 @@ impl std::error::Error for AgentError {}
 
 impl From<Error> for AgentError {
     fn from(e: Error) -> Self {
-        AgentError::Transport(e)
+        match e {
+            Error::Io(io) | Error::Connect(io) if is_timeout(&io) => AgentError::Timeout,
+            e => AgentError::Transport(e),
+        }
     }
 }
 impl From<std::io::Error> for AgentError {
     fn from(e: std::io::Error) -> Self {
-        AgentError::Io(e)
+        if is_timeout(&e) {
+            AgentError::Timeout
+        } else {
+            AgentError::Io(e)
+        }
     }
 }
 impl From<FrameError> for AgentError {
     fn from(e: FrameError) -> Self {
-        AgentError::Protocol(format!("{e:?}"))
+        match e {
+            FrameError::BadMagic(got) => AgentError::Protocol(format!(
+                "not an adb2-agent: stream began with {:?}",
+                String::from_utf8_lossy(&got).trim()
+            )),
+            e => AgentError::Protocol(format!("{e:?}")),
+        }
     }
 }
 
 /// Run `cmd` through `exec:` (adbd: `sh -c`, no PTY), optionally feeding `stdin`, and return all
-/// stdout until the command ends.
+/// stdout until the command ends or `deadline` passes.
 pub fn exec_capture(
     server: &Server,
     sel: &Selector,
     cmd: &str,
     stdin: Option<&[u8]>,
-    timeout: Duration,
-) -> Result<Vec<u8>, Error> {
-    let mut s = server.open_raw(sel, &format!("exec:{cmd}"), timeout)?;
+    deadline: Deadline,
+) -> Result<Vec<u8>, AgentError> {
+    let mut s = server.open_raw(sel, &format!("exec:{cmd}"), SETUP_IO)?;
+    s.set_deadline(Some(deadline));
     if let Some(b) = stdin {
         s.write_all(b)?;
     }
     Ok(s.read_to_end_vec()?)
 }
 
-fn sha256_hex(b: &[u8]) -> String {
-    Sha256::digest(b)
-        .iter()
-        .map(|x| format!("{x:02x}"))
-        .collect()
+fn sha256(b: &[u8]) -> [u8; 32] {
+    Sha256::digest(b).into()
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
 /// Device path for a binary: `/data/local/tmp/adb2-agent-<first 12 hex of sha256>`.
 pub fn remote_path(bin: &[u8]) -> String {
-    format!("{REMOTE_DIR}/adb2-agent-{}", &sha256_hex(bin)[..12])
+    format!("{REMOTE_DIR}/adb2-agent-{}", &hex(&sha256(bin))[..12])
 }
 
-/// Push `bin` unless the file is already there with the same sha256; returns its path and
-/// whether a push happened. Pushes via `head -c N` so the stream needs no half-close.
+/// Is `path` on the device exactly `bin`, mode 755, owned by the user adbd runs `exec:` as?
+/// (One round trip: `sha256sum`, `stat`, `id -un`.)
+fn verified(
+    server: &Server,
+    sel: &Selector,
+    path: &str,
+    hash_hex: &str,
+    deadline: Deadline,
+) -> Result<bool, AgentError> {
+    let out = exec_capture(
+        server,
+        sel,
+        &format!("sha256sum {path} 2>/dev/null; stat -c '%a %U' {path} 2>/dev/null; id -un"),
+        None,
+        deadline,
+    )?;
+    let text = String::from_utf8_lossy(&out);
+    let lines: Vec<&str> = text.lines().collect();
+    // present: [hash line, "755 owner", user]; absent: [user]
+    let [h, st, user] = lines[..] else {
+        return Ok(false);
+    };
+    Ok(h.split_whitespace().next() == Some(hash_hex) && st == format!("755 {user}"))
+}
+
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// A temp name no concurrent deploy (this process or another) shares.
+fn unique_suffix() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    format!(
+        "{}.{}.{nanos:x}",
+        std::process::id(),
+        TEMP_SEQ.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+/// Make sure `/data/local/tmp/adb2-agent-<hash>` is `bin` (mode 755, right owner); returns its
+/// path and whether a push happened. The push goes to a unique temp name via `head -c N` (the
+/// stream needs no half-close), then an atomic `mv`; the result is verified after the rename.
 pub fn deploy(
     server: &Server,
     sel: &Selector,
     bin: &[u8],
-    timeout: Duration,
+    deadline: Deadline,
 ) -> Result<(String, bool), AgentError> {
-    let hash = sha256_hex(bin);
+    let hash = hex(&sha256(bin));
     let path = remote_path(bin);
-    let check = || -> Result<bool, AgentError> {
-        let out = exec_capture(
-            server,
-            sel,
-            &format!("sha256sum {path} 2>/dev/null"),
-            None,
-            timeout,
-        )?;
-        Ok(String::from_utf8_lossy(&out).starts_with(&hash))
-    };
-    if check()? {
+    if verified(server, sel, &path, &hash, deadline)? {
         return Ok((path, false));
     }
-    let part = format!("{path}.part");
+    let part = format!("{path}.part.{}", unique_suffix());
     let cmd = format!(
-        "head -c {} > {part} && chmod 755 {part} && mv {part} {path}",
+        "head -c {} > {part} && chmod 755 {part} && mv {part} {path} || rm -f {part}",
         bin.len()
     );
-    exec_capture(
-        server,
-        sel,
-        &cmd,
-        Some(bin),
-        timeout.max(Duration::from_secs(30)),
-    )?;
-    if !check()? {
+    exec_capture(server, sel, &cmd, Some(bin), deadline)?;
+    if !verified(server, sel, &path, &hash, deadline)? {
         return Err(AgentError::Protocol(
-            "pushed agent failed its hash check".into(),
+            "pushed agent failed its hash/mode check".into(),
         ));
     }
     Ok((path, true))
 }
 
 /// Pick the binary for the device ABI (`ro.product.cpu.abi`).
-pub fn device_abi(server: &Server, sel: &Selector, timeout: Duration) -> Result<String, Error> {
-    let out = exec_capture(server, sel, "getprop ro.product.cpu.abi", None, timeout)?;
+pub fn device_abi(
+    server: &Server,
+    sel: &Selector,
+    deadline: Deadline,
+) -> Result<String, AgentError> {
+    let out = exec_capture(server, sel, "getprop ro.product.cpu.abi", None, deadline)?;
     Ok(String::from_utf8_lossy(&out).trim().to_string())
 }
 
@@ -134,6 +186,15 @@ pub fn rust_triple_for_abi(abi: &str) -> Option<&'static str> {
         "x86_64" => Some("x86_64-linux-android"),
         _ => None,
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExecOutput {
+    pub code: i32,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+    /// Output beyond the caller's cap was read and dropped.
+    pub truncated: bool,
 }
 
 /// One open agent process.
@@ -153,28 +214,32 @@ impl AgentSession {
         server: &Server,
         sel: &Selector,
         bin_for: &dyn Fn(&str) -> Option<Vec<u8>>,
-        timeout: Duration,
+        deadline: Deadline,
     ) -> Result<Self, AgentError> {
-        let abi = device_abi(server, sel, timeout)?;
+        let abi = device_abi(server, sel, deadline)?;
         let triple = rust_triple_for_abi(&abi).ok_or_else(|| AgentError::NoBinary(abi.clone()))?;
         let bin = bin_for(triple).ok_or_else(|| AgentError::NoBinary(abi.clone()))?;
-        let (path, pushed) = deploy(server, sel, &bin, timeout)?;
-        let mut s = Self::start(server, sel, &path, timeout)?;
+        let (path, pushed) = deploy(server, sel, &bin, deadline)?;
+        let mut s = Self::start(server, sel, &path, Some(sha256(&bin)), deadline)?;
         s.pushed = pushed;
         Ok(s)
     }
 
-    /// Start an already deployed agent and check its HELLO.
+    /// Start an already deployed agent and check its HELLO: protocol version and, when
+    /// `expect_sha` is given, that the process runs the binary we verified (closing the window
+    /// between checking the file and executing it).
     pub fn start(
         server: &Server,
         sel: &Selector,
         path: &str,
-        timeout: Duration,
+        expect_sha: Option<[u8; 32]>,
+        deadline: Deadline,
     ) -> Result<Self, AgentError> {
-        let io = server.open_raw(sel, &format!("exec:{path}"), timeout)?;
+        let mut io = server.open_raw(sel, &format!("exec:{path}"), SETUP_IO)?;
+        io.set_deadline(Some(deadline));
         let mut s = AgentSession {
             io,
-            dec: FrameDecoder::new(),
+            dec: FrameDecoder::expecting_magic(),
             ready: Default::default(),
             next_id: 1,
             path: path.to_string(),
@@ -185,29 +250,41 @@ impl AgentSession {
         if hello.kind != KIND_HELLO {
             return Err(AgentError::Protocol("first frame is not HELLO".into()));
         }
-        let (version, abi) = parse_hello(&hello.payload)?;
-        if version != PROTOCOL_VERSION {
+        let h = parse_hello(&hello.payload)?;
+        if h.version != PROTOCOL_VERSION {
             return Err(AgentError::Protocol(format!(
-                "agent speaks v{version}, client v{PROTOCOL_VERSION}"
+                "agent speaks v{}, client v{PROTOCOL_VERSION}",
+                h.version
             )));
         }
-        s.abi = abi;
+        if expect_sha.is_some_and(|want| want != h.sha256) {
+            return Err(AgentError::Protocol(
+                "agent is not the binary that was deployed (sha256 mismatch)".into(),
+            ));
+        }
+        s.abi = h.abi;
+        s.io.set_deadline(None);
         Ok(s)
     }
 
-    /// Queue nothing: write one request now and return its id.
+    /// Bound the following requests by `d` (None: back to the 5 s per-call setup timeout).
+    pub fn set_deadline(&mut self, d: Option<Deadline>) {
+        self.io.set_deadline(d);
+    }
+
+    /// Write one request now and return its id.
     pub fn send(&mut self, op: u8, payload: &[u8]) -> Result<u32, AgentError> {
         let mut buf = Vec::with_capacity(9 + payload.len());
-        let id = self.push(op, payload, &mut buf);
+        let id = self.push(op, payload, &mut buf)?;
         self.io.write_all(&buf)?;
         Ok(id)
     }
 
-    fn push(&mut self, op: u8, payload: &[u8], out: &mut Vec<u8>) -> u32 {
+    fn push(&mut self, op: u8, payload: &[u8], out: &mut Vec<u8>) -> Result<u32, AgentError> {
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1);
-        encode_frame(op, id, payload, out);
-        id
+        encode_frame(op, id, payload, out)?;
+        Ok(id)
     }
 
     /// Next response frame, in request order.
@@ -235,9 +312,12 @@ impl AgentSession {
         }
         match f.kind {
             STATUS_OK => Ok(f.payload),
-            _ => Err(AgentError::Remote(
+            STATUS_ERR | STATUS_BAD_REQUEST => Err(AgentError::Remote(
                 String::from_utf8_lossy(&f.payload).into_owned(),
             )),
+            k => Err(AgentError::Protocol(format!(
+                "unexpected frame kind {k:#04x}"
+            ))),
         }
     }
 
@@ -261,26 +341,70 @@ impl AgentSession {
         Ok(decode_names(&self.call(OP_GETPROP_MANY, &p)?)?)
     }
 
-    /// N GETPROP requests in one write, then N reads.
+    /// N GETPROP requests, written in batches of [`PIPELINE_BATCH`] (one write per batch), then
+    /// read back in order.
     pub fn getprop_pipelined(&mut self, names: &[&str]) -> Result<Vec<Vec<u8>>, AgentError> {
-        let mut buf = Vec::new();
-        let ids: Vec<u32> = names
-            .iter()
-            .map(|n| self.push(OP_GETPROP, n.as_bytes(), &mut buf))
-            .collect();
-        self.io.write_all(&buf)?;
-        ids.into_iter()
-            .map(|id| {
+        let mut values = Vec::with_capacity(names.len());
+        for batch in names.chunks(PIPELINE_BATCH) {
+            let mut buf = Vec::new();
+            let mut ids = Vec::with_capacity(batch.len());
+            for n in batch {
+                ids.push(self.push(OP_GETPROP, n.as_bytes(), &mut buf)?);
+            }
+            self.io.write_all(&buf)?;
+            for id in ids {
                 let f = self.recv()?;
-                Self::check(f, id)
-            })
-            .collect()
+                values.push(Self::check(f, id)?);
+            }
+        }
+        Ok(values)
     }
 
-    pub fn exec(&mut self, argv: &[&str]) -> Result<ExecOutput, AgentError> {
+    /// Run `argv` on the device, handing output to `on_chunk(is_stderr, bytes)` as it arrives
+    /// (chunks are at most 64 KiB; nothing is accumulated here). Returns the exit code.
+    /// `Remote` means the program could not be started.
+    pub fn exec_stream(
+        &mut self,
+        argv: &[&str],
+        mut on_chunk: impl FnMut(bool, &[u8]),
+    ) -> Result<i32, AgentError> {
         let mut p = Vec::new();
         encode_argv(argv, &mut p);
-        Ok(parse_exec(&self.call(OP_EXEC, &p)?)?)
+        let id = self.send(OP_EXEC, &p)?;
+        loop {
+            let f = self.recv()?;
+            if f.id != id {
+                return Err(AgentError::Protocol(format!(
+                    "response id {} for request {id}",
+                    f.id
+                )));
+            }
+            match f.kind {
+                KIND_STDOUT => on_chunk(false, &f.payload),
+                KIND_STDERR => on_chunk(true, &f.payload),
+                _ => return Ok(parse_exit(&Self::check(f, id)?)?),
+            }
+        }
+    }
+
+    /// As [`exec_stream`](Self::exec_stream), collecting at most `max_output` bytes per stream;
+    /// the rest is read and dropped (`truncated`), so memory stays bounded and the session in step.
+    pub fn exec(&mut self, argv: &[&str], max_output: usize) -> Result<ExecOutput, AgentError> {
+        let (mut stdout, mut stderr, mut truncated) = (Vec::new(), Vec::new(), false);
+        let code = self.exec_stream(argv, |is_err, c| {
+            let v = if is_err { &mut stderr } else { &mut stdout };
+            let room = max_output.saturating_sub(v.len());
+            if c.len() > room {
+                truncated = true;
+            }
+            v.extend_from_slice(&c[..c.len().min(room)]);
+        })?;
+        Ok(ExecOutput {
+            code,
+            stdout,
+            stderr,
+            truncated,
+        })
     }
 
     pub fn stat(&mut self, path: &str) -> Result<(u32, u64, i64), AgentError> {

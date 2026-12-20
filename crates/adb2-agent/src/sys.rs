@@ -1,0 +1,154 @@
+//! The real backend: bionic property area, `std::process`, `std::fs`.
+
+use crate::{Backend, ExecFail, Sink};
+use adb2_proto::agent::{KIND_STDERR, KIND_STDOUT, MAX_CHUNK};
+use sha2::{Digest, Sha256};
+use std::io::Read;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
+use std::process::{Command, Stdio};
+use std::sync::mpsc::sync_channel;
+
+const MAX_READ_FILE: u64 = 1024 * 1024;
+
+#[cfg(target_os = "android")]
+mod props {
+    use std::ffi::{CString, c_char, c_void};
+
+    unsafe extern "C" {
+        fn __system_property_find(name: *const c_char) -> *const c_void;
+        fn __system_property_read_callback(
+            pi: *const c_void,
+            cb: extern "C" fn(*mut c_void, *const c_char, *const c_char, u32),
+            cookie: *mut c_void,
+        );
+    }
+
+    extern "C" fn collect(cookie: *mut c_void, _n: *const c_char, value: *const c_char, _s: u32) {
+        // SAFETY: cookie is the &mut Vec<u8> passed below; value is a NUL-terminated string
+        // valid for the duration of the callback (bionic sys/system_properties.h).
+        unsafe {
+            let out = &mut *(cookie as *mut Vec<u8>);
+            out.extend_from_slice(std::ffi::CStr::from_ptr(value).to_bytes());
+        }
+    }
+
+    /// Read in the property area (mmap), no fork and no socket. Unset reads as empty, like getprop.
+    pub fn get(name: &str) -> Result<Vec<u8>, String> {
+        let c = CString::new(name).map_err(|_| "NUL in name".to_string())?;
+        let mut out = Vec::new();
+        // SAFETY: c outlives both calls; the callback only touches `out`.
+        unsafe {
+            let pi = __system_property_find(c.as_ptr());
+            if !pi.is_null() {
+                __system_property_read_callback(
+                    pi,
+                    collect,
+                    &mut out as *mut Vec<u8> as *mut c_void,
+                );
+            }
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+mod props {
+    pub fn get(_name: &str) -> Result<Vec<u8>, String> {
+        Err("properties are only available on Android".into())
+    }
+}
+
+pub struct Sys;
+
+/// Read `r` in chunks of at most MAX_CHUNK and send them; the bounded channel is what stops a fast
+/// child from outrunning a slow client (the reader blocks, the pipe fills, the child blocks).
+fn pump(mut r: impl Read, kind: u8, tx: std::sync::mpsc::SyncSender<(u8, Vec<u8>)>) {
+    let mut buf = vec![0u8; MAX_CHUNK];
+    loop {
+        match r.read(&mut buf) {
+            Ok(0) | Err(_) => return,
+            Ok(n) => {
+                if tx.send((kind, buf[..n].to_vec())).is_err() {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+impl Backend for Sys {
+    fn abi(&self) -> &str {
+        if cfg!(target_arch = "aarch64") {
+            "aarch64-linux-android"
+        } else if cfg!(target_arch = "x86_64") {
+            "x86_64-linux-android"
+        } else {
+            "unknown"
+        }
+    }
+
+    fn sha256(&self) -> [u8; 32] {
+        // Hash what is actually executing (not the path we were told): the client compares it with
+        // the binary it deployed.
+        std::env::current_exe()
+            .and_then(std::fs::read)
+            .map(|b| Sha256::digest(&b).into())
+            .unwrap_or([0; 32])
+    }
+
+    fn getprop(&mut self, name: &str) -> Result<Vec<u8>, String> {
+        props::get(name)
+    }
+
+    fn exec(&mut self, argv: &[Vec<u8>], sink: &mut Sink<'_>) -> Result<i32, ExecFail> {
+        let prog = std::ffi::OsStr::from_bytes(&argv[0]);
+        let mut child = Command::new(prog)
+            .args(argv[1..].iter().map(|a| std::ffi::OsStr::from_bytes(a)))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| ExecFail::Spawn(e.to_string()))?;
+        let (tx, rx) = sync_channel::<(u8, Vec<u8>)>(2);
+        let out = child.stdout.take().expect("piped");
+        let err = child.stderr.take().expect("piped");
+        let tx2 = tx.clone();
+        let t1 = std::thread::spawn(move || pump(out, KIND_STDOUT, tx));
+        let t2 = std::thread::spawn(move || pump(err, KIND_STDERR, tx2));
+        let mut sink_err = None;
+        for (kind, data) in rx {
+            if let Err(e) = sink(kind, &data) {
+                sink_err = Some(e);
+                break;
+            }
+        }
+        if let Some(e) = sink_err {
+            // Client gone: stop the child; dropping `rx` unblocks the readers.
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = (t1.join(), t2.join());
+            return Err(ExecFail::Sink(e));
+        }
+        let _ = (t1.join(), t2.join());
+        let status = child.wait().map_err(|e| ExecFail::Spawn(e.to_string()))?;
+        Ok(status.code().unwrap_or(-1))
+    }
+
+    fn stat(&mut self, path: &str) -> Result<(u32, u64, i64), String> {
+        let m = std::fs::metadata(path).map_err(|e| e.to_string())?;
+        Ok((m.mode(), m.size(), m.mtime()))
+    }
+
+    fn read_file(&mut self, path: &str) -> Result<Vec<u8>, String> {
+        let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        let mut v = Vec::new();
+        f.take(MAX_READ_FILE + 1)
+            .read_to_end(&mut v)
+            .map_err(|e| e.to_string())?;
+        if v.len() as u64 > MAX_READ_FILE {
+            return Err("file larger than 1 MiB".into());
+        }
+        Ok(v)
+    }
+}

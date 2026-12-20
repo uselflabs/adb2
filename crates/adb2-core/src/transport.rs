@@ -6,7 +6,7 @@ use adb2_proto::smart::{
 };
 use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Bound on connecting and on each setup reply. Streaming a command's output has no bound.
 const SETUP_TIMEOUT: Duration = Duration::from_secs(5);
@@ -16,6 +16,34 @@ const NO_EXIT_PACKET: i32 = 255;
 /// SIGPIPE + 128 (`client/commandline.cpp:308,313`).
 const EXIT_WRITE_ERROR: i32 = 141;
 const FEATURE_SHELL_V2: &str = "shell_v2";
+
+/// An absolute point in time by which a whole request must be finished.
+#[derive(Debug, Clone, Copy)]
+pub struct Deadline(Instant);
+
+impl Deadline {
+    pub fn after(d: Duration) -> Self {
+        Deadline(Instant::now() + d)
+    }
+
+    /// Time left, or a `TimedOut` error once it has passed. Never zero (a zero socket timeout
+    /// means "block forever").
+    pub fn remaining(&self) -> std::io::Result<Duration> {
+        let left = self.0.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        Ok(left.max(Duration::from_millis(1)))
+    }
+}
+
+/// True for the errors a socket read or write returns when its timeout fires.
+pub fn is_timeout(e: &std::io::Error) -> bool {
+    matches!(
+        e.kind(),
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+    )
+}
 
 #[derive(Debug)]
 pub enum Error {
@@ -172,6 +200,8 @@ impl Server {
             stream: c.stream,
             pending: c.pending,
             pos: 0,
+            io_timeout,
+            deadline: None,
         })
     }
 
@@ -224,7 +254,7 @@ impl Server {
         Ok(ShellSession {
             conn: c,
             transport_id,
-            read_timeout: None,
+            deadline: None,
         })
     }
 }
@@ -233,14 +263,14 @@ impl Server {
 pub struct ShellSession {
     conn: Conn,
     transport_id: Option<u64>,
-    read_timeout: Option<Duration>,
+    deadline: Option<Deadline>,
 }
 
 impl ShellSession {
-    /// Give up on a silent device after `t` (default: wait forever, like stock). A timeout ends
-    /// the run like a dropped stream: exit code 255 unless an exit packet came first.
-    pub fn with_read_timeout(mut self, t: Duration) -> Self {
-        self.read_timeout = Some(t);
+    /// Give up when `d` passes (default: wait forever, like stock). `run` then fails with
+    /// `TimedOut`, so a caller can tell it from a command that ended.
+    pub fn with_deadline(mut self, d: Deadline) -> Self {
+        self.deadline = Some(d);
         self
     }
 
@@ -263,14 +293,12 @@ impl ShellSession {
         err: &mut impl Write,
         stop_on_write_error: bool,
     ) -> std::io::Result<i32> {
-        let ShellSession {
-            conn, read_timeout, ..
-        } = self;
+        let ShellSession { conn, deadline, .. } = self;
         let Conn {
             mut stream,
             pending,
         } = conn;
-        stream.set_read_timeout(read_timeout)?;
+        stream.set_read_timeout(None)?;
         stream.set_write_timeout(None)?;
 
         let mut writer = stream.try_clone()?;
@@ -329,10 +357,23 @@ impl ShellSession {
         }
         let mut buf = vec![0u8; 64 * 1024];
         loop {
+            if let Some(d) = deadline {
+                match d.remaining() {
+                    Ok(t) => stream.set_read_timeout(Some(t))?,
+                    Err(e) => {
+                        let _ = stream.shutdown(Shutdown::Both);
+                        return Err(e);
+                    }
+                }
+            }
             let n = match stream.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => n,
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) if deadline.is_some() && is_timeout(&e) => {
+                    let _ = stream.shutdown(Shutdown::Both);
+                    return Err(std::io::ErrorKind::TimedOut.into());
+                }
                 // stock: `Read()` false on error ends the loop (shell_service_protocol.cpp:33-36)
                 Err(_) => break,
             };
@@ -351,6 +392,43 @@ pub struct RawSession {
     stream: TcpStream,
     pending: Vec<u8>,
     pos: usize,
+    io_timeout: Duration,
+    deadline: Option<Deadline>,
+}
+
+impl RawSession {
+    /// Bound every following read and write by `d` (replaces the per-call timeout).
+    /// With `None` the per-call timeout given to `open_raw` applies again.
+    pub fn set_deadline(&mut self, d: Option<Deadline>) {
+        self.deadline = d;
+        if d.is_none() {
+            let _ = self.stream.set_read_timeout(Some(self.io_timeout));
+            let _ = self.stream.set_write_timeout(Some(self.io_timeout));
+        }
+    }
+
+    fn arm(&self, read: bool) -> std::io::Result<()> {
+        let t = match self.deadline {
+            Some(d) => d.remaining()?,
+            None => return Ok(()),
+        };
+        if read {
+            self.stream.set_read_timeout(Some(t))
+        } else {
+            self.stream.set_write_timeout(Some(t))
+        }
+    }
+
+    /// Read until the service ends (or the deadline passes: `TimedOut`).
+    pub fn read_to_end_vec(&mut self) -> std::io::Result<Vec<u8>> {
+        let mut v = Vec::new();
+        self.read_to_end(&mut v)?;
+        Ok(v)
+    }
+
+    pub fn io_timeout(&self) -> Duration {
+        self.io_timeout
+    }
 }
 
 impl Read for RawSession {
@@ -361,29 +439,18 @@ impl Read for RawSession {
             self.pos += n;
             return Ok(n);
         }
+        self.arm(true)?;
         self.stream.read(buf)
     }
 }
 
 impl Write for RawSession {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.arm(false)?;
         self.stream.write(buf)
     }
     fn flush(&mut self) -> std::io::Result<()> {
         self.stream.flush()
-    }
-}
-
-impl RawSession {
-    pub fn set_read_timeout(&self, t: Option<Duration>) -> std::io::Result<()> {
-        self.stream.set_read_timeout(t)
-    }
-
-    /// Read until the service ends.
-    pub fn read_to_end_vec(&mut self) -> std::io::Result<Vec<u8>> {
-        let mut v = Vec::new();
-        self.read_to_end(&mut v)?;
-        Ok(v)
     }
 }
 
@@ -404,9 +471,27 @@ impl Server {
 }
 
 impl DeviceTracker {
+    /// Bound each wait for the next list (None: wait forever, the steady state).
+    pub fn set_timeout(&mut self, t: Option<Duration>) -> Result<(), Error> {
+        self.conn.stream.set_read_timeout(t)?;
+        Ok(())
+    }
+
     /// Block until the next list arrives.
     pub fn next_list(&mut self) -> Result<Vec<u8>, Error> {
         let mut d = LenDecoder::new();
         self.conn.wait(|b| d.feed(b))
+    }
+}
+
+impl Server {
+    /// `host:devices` once: `serial\tstate\n` lines (the track-devices cache's fallback).
+    pub fn devices(&self, timeout: Duration) -> Result<Vec<u8>, Error> {
+        let mut c = Conn::connect(self.addr)?;
+        c.stream.set_read_timeout(Some(timeout))?;
+        c.send_request("host:devices")?;
+        c.expect_okay()?;
+        let mut d = LenDecoder::new();
+        c.wait(|b| d.feed(b))
     }
 }

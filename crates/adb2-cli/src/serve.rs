@@ -6,18 +6,22 @@
 
 use crate::rpc::{self, ExecResult, OpErr, Ops};
 use adb2_core::agent::{AgentError, AgentSession};
-use adb2_core::transport::Server;
+use adb2_core::transport::{Deadline, Server};
 use adb2_proto::smart::Selector;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::{BufRead, Write};
 use std::net::SocketAddr;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-const AGENT_TIMEOUT: Duration = Duration::from_secs(10);
-const SHELL_TIMEOUT: Duration = Duration::from_secs(30);
+/// An agent that failed is not retried for this long.
+const AGENT_RETRY: Duration = Duration::from_secs(3);
+const FIRST_LIST_TIMEOUT: Duration = Duration::from_secs(2);
+const DEVICES_FALLBACK_TIMEOUT: Duration = Duration::from_secs(2);
+/// Per-stream cap on what `agent.exec` returns inline (the rest is read and dropped).
+const MAX_EXEC_OUTPUT: usize = 8 * 1024 * 1024;
 
 struct Settings {
     server: SocketAddr,
@@ -53,12 +57,20 @@ fn devices_to_json(list: &[u8]) -> Arc<str> {
     Arc::from(serde_json::Value::Array(v).to_string())
 }
 
+/// What the track-devices thread knows. `Down` means the tracker connection broke: the cache is
+/// not trusted until it reconnects.
+enum DevState {
+    Fresh(Arc<str>),
+    Down(String),
+}
+
 struct Live {
     server: Server,
     default_serial: Option<String>,
     sessions: HashMap<String, AgentSession>,
-    broken: HashSet<String>,
-    devices: Arc<Mutex<Arc<str>>>,
+    /// Devices whose agent failed, and when: retried after [`AGENT_RETRY`].
+    broken: HashMap<String, Instant>,
+    devices: Arc<Mutex<DevState>>,
 }
 
 fn bin_for(triple: &str) -> Option<Vec<u8>> {
@@ -68,21 +80,30 @@ fn bin_for(triple: &str) -> Option<Vec<u8>> {
     std::fs::read(dir.join(format!("adb2-agent-{triple}"))).ok()
 }
 
+fn op_err(e: &AgentError, may_have_run: bool) -> OpErr {
+    OpErr {
+        msg: e.to_string(),
+        may_have_run,
+        timeout: matches!(e, AgentError::Timeout),
+    }
+}
+
 impl Live {
     fn new(s: &Settings) -> Live {
         let server = Server::new(s.server);
-        let devices = Arc::new(Mutex::new(Arc::<str>::from("[]")));
-        // First list synchronously, so the very first `devices` is already right; then a thread
-        // keeps it current. A dead server leaves "[]" and the thread retries.
-        let first = server.track_devices().ok().and_then(|mut t| {
-            let l = t.next_list().ok()?;
-            Some((t, l))
+        // First list synchronously (bounded), so the very first `devices` is already right; then
+        // a thread keeps it current and flips the state to Down the moment the tracker breaks.
+        let first = server.track_devices().and_then(|mut t| {
+            t.set_timeout(Some(FIRST_LIST_TIMEOUT))?;
+            let l = t.next_list()?;
+            t.set_timeout(None)?;
+            Ok((t, l))
         });
-        let mut tracker = None;
-        if let Some((t, l)) = first {
-            *devices.lock().unwrap() = devices_to_json(&l);
-            tracker = Some(t);
-        }
+        let (state, mut tracker) = match first {
+            Ok((t, l)) => (DevState::Fresh(devices_to_json(&l)), Some(t)),
+            Err(e) => (DevState::Down(e.to_string()), None),
+        };
+        let devices = Arc::new(Mutex::new(state));
         let (cache, srv) = (devices.clone(), server.clone());
         std::thread::spawn(move || {
             loop {
@@ -90,22 +111,30 @@ impl Live {
                     Some(t) => t,
                     None => match srv.track_devices() {
                         Ok(t) => t,
-                        Err(_) => {
+                        Err(e) => {
+                            *cache.lock().unwrap() = DevState::Down(e.to_string());
                             std::thread::sleep(Duration::from_secs(1));
                             continue;
                         }
                     },
                 };
-                while let Ok(l) = t.next_list() {
-                    *cache.lock().unwrap() = devices_to_json(&l);
+                loop {
+                    match t.next_list() {
+                        Ok(l) => *cache.lock().unwrap() = DevState::Fresh(devices_to_json(&l)),
+                        Err(e) => {
+                            *cache.lock().unwrap() = DevState::Down(e.to_string());
+                            break;
+                        }
+                    }
                 }
+                std::thread::sleep(Duration::from_millis(200));
             }
         });
         Live {
             server,
             default_serial: s.serial.clone(),
             sessions: HashMap::new(),
-            broken: HashSet::new(),
+            broken: HashMap::new(),
             devices,
         }
     }
@@ -117,81 +146,139 @@ impl Live {
         }
     }
 
-    fn session(&mut self, serial: Option<&str>) -> Result<&mut AgentSession, String> {
+    /// Run `f` on the device's agent session, opening it if needed. `idempotent` says whether a
+    /// failure after the request was sent is safe to hand to shell v2.
+    fn with_agent<T>(
+        &mut self,
+        serial: Option<&str>,
+        dl: Deadline,
+        idempotent: bool,
+        f: impl FnOnce(&mut AgentSession) -> Result<T, AgentError>,
+    ) -> Result<T, OpErr> {
         let (key, sel) = self.selector(serial);
-        if self.broken.contains(&key) {
-            return Err("agent unavailable for this device (earlier failure)".into());
+        if let Some(at) = self.broken.get(&key) {
+            if at.elapsed() < AGENT_RETRY {
+                return Err(OpErr {
+                    msg: "agent unavailable for this device (recent failure)".into(),
+                    may_have_run: false,
+                    timeout: false,
+                });
+            }
+            self.broken.remove(&key);
         }
         if !self.sessions.contains_key(&key) {
-            match AgentSession::open(&self.server, &sel, &bin_for, AGENT_TIMEOUT) {
+            match AgentSession::open(&self.server, &sel, &bin_for, dl) {
                 Ok(s) => {
                     self.sessions.insert(key.clone(), s);
                 }
                 Err(e) => {
-                    self.broken.insert(key);
-                    return Err(e.to_string());
+                    if !matches!(e, AgentError::Timeout) {
+                        self.broken.insert(key, Instant::now());
+                    }
+                    return Err(op_err(&e, false));
                 }
             }
         }
-        Ok(self.sessions.get_mut(&key).expect("inserted above"))
-    }
-
-    fn drop_session(&mut self, serial: Option<&str>) {
-        let (key, _) = self.selector(serial);
-        self.sessions.remove(&key);
-        self.broken.insert(key);
-    }
-}
-
-fn not_run(msg: String) -> OpErr {
-    OpErr {
-        msg,
-        may_have_run: false,
+        let s = self.sessions.get_mut(&key).expect("inserted above");
+        s.set_deadline(Some(dl));
+        match f(s) {
+            Ok(v) => Ok(v),
+            // The agent answered with an error and is still in step. For EXEC this means the
+            // program could not be started, so nothing ran.
+            Err(AgentError::Remote(msg)) => Err(OpErr {
+                msg,
+                may_have_run: false,
+                timeout: false,
+            }),
+            Err(e) => {
+                // Out of step (timeout, closed stream, bad frame): drop it. A timeout is not the
+                // agent's fault, so the next request may reopen at once; other failures back off.
+                self.sessions.remove(&key);
+                if !matches!(e, AgentError::Timeout) {
+                    self.broken.insert(key, Instant::now());
+                }
+                Err(op_err(&e, !idempotent))
+            }
+        }
     }
 }
 
 impl Ops for Live {
-    fn devices_json(&mut self) -> Arc<str> {
-        self.devices.lock().unwrap().clone()
-    }
-
-    fn agent_getprop(&mut self, serial: Option<&str>, name: &str) -> Result<Vec<u8>, OpErr> {
-        let s = self.session(serial).map_err(not_run)?;
-        match s.getprop(name) {
-            Ok(v) => Ok(v),
-            Err(e) => {
-                // getprop is a pure read: safe to hand to shell v2.
-                let msg = e.to_string();
-                if !matches!(e, AgentError::Remote(_)) {
-                    self.drop_session(serial);
-                }
-                Err(not_run(msg))
-            }
+    fn devices_json(&mut self) -> Result<Arc<str>, OpErr> {
+        let why = match &*self.devices.lock().unwrap() {
+            DevState::Fresh(j) => return Ok(j.clone()),
+            DevState::Down(why) => why.clone(),
+        };
+        // The tracker is down: ask the server directly rather than answer from a stale cache.
+        match self.server.devices(DEVICES_FALLBACK_TIMEOUT) {
+            Ok(l) => Ok(devices_to_json(&l)),
+            Err(e) => Err(OpErr {
+                msg: format!("adb server unreachable: {e} (tracker: {why})"),
+                may_have_run: false,
+                timeout: false,
+            }),
         }
     }
 
-    fn agent_exec(&mut self, serial: Option<&str>, argv: &[String]) -> Result<ExecResult, OpErr> {
-        let s = self.session(serial).map_err(not_run)?;
-        let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
-        match s.exec(&argv) {
-            Ok(o) => Ok(ExecResult {
+    fn agent_getprop(
+        &mut self,
+        serial: Option<&str>,
+        name: &str,
+        dl: Deadline,
+    ) -> Result<Vec<u8>, OpErr> {
+        self.with_agent(serial, dl, true, |s| s.getprop(name))
+    }
+
+    fn agent_getprop_many(
+        &mut self,
+        serial: Option<&str>,
+        names: &[String],
+        dl: Deadline,
+    ) -> Result<Vec<Vec<u8>>, OpErr> {
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        self.with_agent(serial, dl, true, |s| s.getprop_pipelined(&refs))
+    }
+
+    fn agent_exec(
+        &mut self,
+        serial: Option<&str>,
+        argv: &[String],
+        dl: Deadline,
+    ) -> Result<ExecResult, OpErr> {
+        let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+        self.with_agent(serial, dl, false, |s| s.exec(&refs, MAX_EXEC_OUTPUT))
+            .map(|o| ExecResult {
                 code: o.code,
                 stdout: o.stdout,
                 stderr: o.stderr,
-            }),
-            // The agent could not start the program: nothing ran.
-            Err(AgentError::Remote(msg)) => Err(not_run(msg)),
-            Err(e) => {
-                self.drop_session(serial);
-                Err(OpErr {
-                    msg: e.to_string(),
-                    may_have_run: true,
-                })
-            }
-        }
+                truncated: o.truncated,
+            })
     }
 
-    fn shell_v2(&mut self, serial: Option<&str>, command: &str) -> Result<ExecResult, OpErr> {
+    fn agent_stat(
+        &mut self,
+        serial: Option<&str>,
+        path: &str,
+        dl: Deadline,
+    ) -> Result<(u32, u64, i64), OpErr> {
+        self.with_agent(serial, dl, true, |s| s.stat(path))
+    }
+
+    fn agent_read_file(
+        &mut self,
+        serial: Option<&str>,
+        path: &str,
+        dl: Deadline,
+    ) -> Result<Vec<u8>, OpErr> {
+        self.with_agent(serial, dl, true, |s| s.read_file(path))
+    }
+
+    fn shell_v2(
+        &mut self,
+        serial: Option<&str>,
+        command: &str,
+        dl: Deadline,
+    ) -> Result<ExecResult, OpErr> {
         let (_, sel) = self.selector(serial);
         let session = self
             .server
@@ -199,19 +286,22 @@ impl Ops for Live {
             .map_err(|e| OpErr {
                 msg: e.to_string(),
                 may_have_run: e.command_may_have_started(),
+                timeout: false,
             })?;
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let code = session
-            .with_read_timeout(SHELL_TIMEOUT)
+            .with_deadline(dl)
             .run(std::io::empty(), &mut out, &mut err, false)
             .map_err(|e| OpErr {
                 msg: e.to_string(),
                 may_have_run: true,
+                timeout: e.kind() == std::io::ErrorKind::TimedOut,
             })?;
         Ok(ExecResult {
             code,
             stdout: out,
             stderr: err,
+            truncated: false,
         })
     }
 }
@@ -220,17 +310,20 @@ fn serve_stdio(s: &Settings) -> ExitCode {
     let mut live = Live::new(s);
     let mut out = std::io::stdout().lock();
     let mut input = std::io::stdin().lock();
-    let mut line = String::new();
+    let mut line = Vec::new();
     loop {
         line.clear();
-        match input.read_line(&mut line) {
+        // Bytes, not a String: a line that is not UTF-8 is a parse error for that line only.
+        match input.read_until(b'\n', &mut line) {
             Ok(0) | Err(_) => return ExitCode::SUCCESS,
             Ok(_) => {}
         }
-        if line.trim().is_empty() {
-            continue;
-        }
-        let mut resp = rpc::handle_line(&line, &mut live);
+        let reply = match std::str::from_utf8(&line) {
+            Ok(t) if t.trim().is_empty() => continue,
+            Ok(t) => rpc::handle_line(t, &mut live),
+            Err(_) => Some(rpc::parse_error()),
+        };
+        let Some(mut resp) = reply else { continue };
         resp.push('\n');
         if out
             .write_all(resp.as_bytes())
@@ -246,8 +339,9 @@ fn serve_stdio(s: &Settings) -> ExitCode {
 fn agent_getprop(s: &Settings, names: &[String]) -> ExitCode {
     let mut live = Live::new(s);
     let req = serde_json::json!({"jsonrpc":"2.0","id":1,"method":"agent.getprop","params":{"names":names}});
-    let resp: serde_json::Value =
-        serde_json::from_str(&rpc::handle_line(&req.to_string(), &mut live)).unwrap_or_default();
+    let resp: serde_json::Value = rpc::handle_line(&req.to_string(), &mut live)
+        .and_then(|r| serde_json::from_str(&r).ok())
+        .unwrap_or_default();
     if let Some(r) = resp.get("result") {
         for v in r["values"].as_array().into_iter().flatten() {
             println!("{}", v.as_str().unwrap_or_default());

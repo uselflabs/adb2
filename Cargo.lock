@@ -8,6 +8,7 @@ version = "0.0.1"
 dependencies = [
  "adb2-proto",
  "libc",
+ "sha2",
 ]
 
 [[package]]
@@ -25,6 +26,7 @@ dependencies = [
 name = "adb2-core"
 version = "0.0.1"
 dependencies = [
+ "adb2-agent",
  "adb2-proto",
  "sha2",
 ]
