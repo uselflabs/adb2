@@ -1,0 +1,86 @@
+Benchmark 1: /private/tmp/claude-501/s/375343187251/scratchpad/pa22/target/release/adb2 version (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     14.6 ms  ±     0.6 ms      13.5 ms  …    15.9 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: /private/tmp/claude-501/s/375343187251/scratchpad/pa22/target/release/adb2 devices (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     14.9 ms  ±     0.5 ms      14.1 ms  …    16.0 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: /private/tmp/claude-501/s/375343187251/scratchpad/pa22/target/release/adb2 -s emulator-5582 shell true (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      6.7 ms  ±     0.7 ms       5.5 ms  …     9.4 ms
+  Memory         1.8 MiB ±     0.0 MiB      1.8 MiB …     1.9 MiB
+ 
+Benchmark 1: /private/tmp/claude-501/s/375343187251/scratchpad/pa22/target/release/adb2 -s emulator-5582 shell getprop ro.product.model (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     12.0 ms  ±     5.6 ms       7.6 ms  …    26.9 ms
+  Memory         1.8 MiB ±     0.0 MiB      1.8 MiB …     1.9 MiB
+ 
+Benchmark 1: /private/tmp/claude-501/s/375343187251/scratchpad/pa22/target/release/adb2 -s emulator-5582 exec-out true (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     20.0 ms  ±     0.7 ms      18.3 ms  …    21.8 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: bash (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.0 ms  ±     0.3 ms       1.6 ms  …     2.4 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: Command took less than 5 ms to complete. Note that the wall-clock measurements might be inaccurate because hyperfine can not calibrate the shell startup time much more precise than this limit. You can try to use the `-N`/`--shell=none` option to disable the shell completely.
+ 
+Benchmark 2: for i in $(seq 50); do /private/tmp/claude-501/s/375343187251/scratchpad/pa22/target/release/adb2 -s emulator-5582 shell getprop ro.product.model >/dev/null; done (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    439.4 ms  ±     3.8 ms     434.6 ms  …   443.5 ms        +22142.9%  (222.4x slower)
+  Memory         2.3 MiB ±     0.0 MiB      2.3 MiB …     2.3 MiB           +6.2%
+ 
+Benchmark 1: /private/tmp/claude-501/s/375343187251/scratchpad/pa22/target/release/adb2 -s emulator-5582 shell 'for i in $(seq 50); do getprop ro.product.model; done' (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    127.4 ms  ±    13.0 ms     116.7 ms  …   158.9 ms
+  Memory         1.9 MiB ±     0.0 MiB      1.8 MiB …     1.9 MiB
+ 
+Benchmark 1: /private/tmp/claude-501/s/375343187251/scratchpad/pa22/target/release/adb2 -s emulator-5582 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    205.5 ms  ±     6.8 ms     198.1 ms  …   212.7 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: /private/tmp/claude-501/s/375343187251/scratchpad/pa22/target/release/adb2 -s emulator-5582 pull /data/local/tmp/adb2-bench/big.bin bench/results/adb2/20261220-203851/pulled.bin (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    438.5 ms  ±    35.7 ms     382.0 ms  …   465.9 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: /private/tmp/claude-501/s/375343187251/scratchpad/pa22/target/release/adb2 -s emulator-5582 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    211.4 ms  ±    16.1 ms     202.7 ms  …   240.1 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+  Warning: The first benchmarking run for this command was significantly slower than the rest (240.1 ms). This could be caused by (filesystem) caches that were not filled until after the first run. You are already using both the '--warmup' option as well as the '--prepare' option. Consider re-running the benchmark on a quiet system. Maybe it was a random outlier. Alternatively, consider increasing the warmup count.
+ 
+Benchmark 1: bash (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.1 ms  ±     0.8 ms       1.5 ms  …     4.3 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: Command took less than 5 ms to complete. Note that the wall-clock measurements might be inaccurate because hyperfine can not calibrate the shell startup time much more precise than this limit. You can try to use the `-N`/`--shell=none` option to disable the shell completely.
+ 
+Benchmark 2: /private/tmp/claude-501/s/375343187251/scratchpad/pa22/target/release/adb2 -s emulator-5582 exec-out screencap -p > bench/results/adb2/20261220-203851/s.png (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    572.6 ms  ±     3.6 ms     568.8 ms  …   580.0 ms        +27658.7%  (277.6x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +362.4%  (4.6x more)
+ 
+Benchmark 1: /private/tmp/claude-501/s/375343187251/scratchpad/pa22/target/release/adb2 -s emulator-5582 shell pm list packages (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     12.6 ms  ±     0.4 ms      12.0 ms  …    13.6 ms
+  Memory         1.8 MiB ±     0.0 MiB      1.8 MiB …     1.9 MiB
+ 
+Benchmark 1: /private/tmp/claude-501/s/375343187251/scratchpad/pa22/target/release/adb2 -s emulator-5582 exec-out uiautomator dump /dev/tty (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    2.181 s   ±   0.040 s      2.137 s   …   2.213 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: /private/tmp/claude-501/s/375343187251/scratchpad/pa22/target/release/adb2 -s emulator-5582 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     16.3 ms  ±     2.4 ms      13.9 ms  …    21.0 ms
+  Memory         1.8 MiB ±     0.0 MiB      1.8 MiB …     1.9 MiB
+ 
