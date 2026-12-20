@@ -8,9 +8,15 @@
 #   ADB_BENCH_SERIAL=emulator-5580 ADB_BENCH_PORT=5137 [ADB_BIN=target/release/adb2] [LABEL=adb2] bench/run.sh
 #   BENCH_VERIFY_ONLY=1   run the verification step only (no timing)
 #   BENCH_ALLOW_LOAD=1    don't abort when cargo/rustc are running on the host
+#   ADB_BENCH_SESSION=<id>  REQUIRED. Export the SAME value for the stock run and the adb2 run you want compared;
+#                         bench/showcase.py pairs runs only on equal session + device boot_id + stock binary + command.
+#   ADB2_VIA_LOG          exported per workload during verification, naming a file. A binary that honours it appends
+#                         `native` or `stock-adb` per invocation; the single distinct value is saved as <workload>.via
+#                         (`unknown` if the file is missing or mixed; `stock` for the stock binary itself).
 # Results: bench/results/<LABEL>/<timestamp>/ (hyperfine JSON, *.na, verify.log, SUMMARY.md)
 set -uo pipefail
 : "${ADB_BENCH_SERIAL:?set ADB_BENCH_SERIAL}"
+: "${ADB_BENCH_SESSION:?set ADB_BENCH_SESSION (same value for the stock run and the adb2 run to compare)}"
 PORT="${ADB_BENCH_PORT:-5137}"
 [ "$PORT" = 5037 ] && { echo "refusing to bench on shared port 5037" >&2; exit 2; }
 export ANDROID_ADB_SERVER_PORT=$PORT
@@ -38,8 +44,14 @@ BIG_SHA=$(shasum -a 256 "$FIX/big-100m.bin" | cut -d' ' -f1)
 SMALL_SHA=$(cd "$FIX/small-1000" && cat $(ls | sort) | shasum -a 256 | cut -d' ' -f1)
 
 case $S in emulator-*) TRANSPORT="emulator TCP";; *:*) TRANSPORT="TCP/wifi";; *) TRANSPORT="USB ($($R get-devpath 2>/dev/null))";; esac
+BIN_SHA=$(shasum -a 256 "$(command -v "$BIN")" | cut -d' ' -f1)
+STOCK_SHA=$(shasum -a 256 "$(command -v "$STOCK")" | cut -d' ' -f1)
+USB_LINK=""   # best effort, macOS only: link speed of the USB device with this serial; empty = unknown
+case $TRANSPORT in USB*) USB_LINK=$(system_profiler SPUSBHostDataType 2>/dev/null | awk -v s="$S" 'BEGIN{RS=""} index($0,s) && /Link Speed/ {match($0,/Link Speed: [^\n]*/); print substr($0,RSTART+12,RLENGTH-12); exit}');; esac
 { echo "date: $(date -u +%FT%TZ)"; echo "bin: $BIN label: $LABEL"; "$BIN" version 2>&1 | head -2
-  echo "serial: $S"; echo "transport: $TRANSPORT"
+  echo "serial: $S"; echo "transport: $TRANSPORT"; [ -n "$USB_LINK" ] && echo "usb-link: $USB_LINK"
+  echo "session: $ADB_BENCH_SESSION"; echo "boot_id: $($R shell cat /proc/sys/kernel/random/boot_id | tr -d '\r')"
+  echo "bin-sha256: $BIN_SHA"; echo "stock-sha256: $STOCK_SHA"
   echo "android: $($R shell getprop ro.build.version.release)"; echo "uptime: $($R shell cat /proc/uptime | cut -d' ' -f1)s"
   echo "host: $(sysctl -n machdep.cpu.brand_string), loadavg $(sysctl -n vm.loadavg)"; } > "$OUT/env.txt"
 $R shell "rm -rf $T; mkdir -p $T"
@@ -54,8 +66,15 @@ same_stdout() {
 exit0()       { eval "$1" >/dev/null 2>&1; }
 dev_sha()     { $R shell "sha256sum $1" | cut -d' ' -f1; }
 
-verify() { # name check_expression
-  if eval "$2" >>"$OUT/verify.log" 2>&1; then echo "PASS $1" >>"$OUT/verify.log"; return 0; fi
+verify() { # name check_expression; also records <name>.via from ADB2_VIA_LOG (see header)
+  local rc=0 vl; vl=$(mktemp); export ADB2_VIA_LOG=$vl
+  eval "$2" >>"$OUT/verify.log" 2>&1 || rc=1
+  unset ADB2_VIA_LOG
+  if [ "$BIN_SHA" = "$STOCK_SHA" ]; then echo stock > "$OUT/$1.via"
+  elif [ "$(sort -u "$vl" | wc -l | tr -d ' ')" = 1 ]; then sort -u "$vl" > "$OUT/$1.via"
+  else echo unknown > "$OUT/$1.via"; fi
+  rm -f "$vl"
+  if [ $rc = 0 ]; then echo "PASS $1" >>"$OUT/verify.log"; return 0; fi
   echo "FAIL $1" >>"$OUT/verify.log"; echo "verification failed: $2" > "$OUT/$1.na"; return 1
 }
 bench() { # name warmup runs command [extra hyperfine args...]
