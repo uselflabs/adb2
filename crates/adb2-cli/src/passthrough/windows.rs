@@ -258,3 +258,14 @@ pub fn kill(h: KillHandle) {
     // SAFETY: the handle belongs to a child that stays open until its readers have finished.
     unsafe { TerminateProcess(h as _, 1) };
 }
+
+/// Windows has no gentler stop: the process is terminated, and the job object of `track` takes
+/// stock's children with it when the guard drops.
+pub fn terminate(h: KillHandle) {
+    kill(h);
+}
+
+/// Stock's exit code, as `launch` reports it.
+pub fn exit_like(s: &std::process::ExitStatus) -> ExitCode {
+    std::process::exit(s.code().unwrap_or(1))
+}

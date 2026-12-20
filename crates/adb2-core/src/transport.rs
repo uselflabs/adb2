@@ -47,6 +47,11 @@ impl Deadline {
         Deadline(Instant::now() + d)
     }
 
+    /// The deadline at a given instant (a whole-run budget that started before this call).
+    pub fn at(t: Instant) -> Self {
+        Deadline(t)
+    }
+
     /// Time left, or a `TimedOut` error once it has passed. Never zero (a zero socket timeout
     /// means "block forever").
     pub fn remaining(&self) -> std::io::Result<Duration> {
@@ -406,7 +411,7 @@ impl Server {
         Ok(ShellSession {
             conn: c,
             transport_id,
-            deadline: None,
+            deadline: self.deadline,
         })
     }
 
@@ -418,7 +423,10 @@ impl Server {
     pub fn open_exec(&self, sel: &Selector, service: &str) -> Result<ExecSession, Error> {
         self.check_version()?;
         let (conn, _) = self.open_service(sel, service)?;
-        Ok(ExecSession { conn })
+        Ok(ExecSession {
+            conn,
+            deadline: self.deadline,
+        })
     }
 
     /// `host:devices` / `host:devices-l` on its own connection (`adb_query_command`,
@@ -453,6 +461,8 @@ impl Server {
 #[derive(Debug)]
 pub struct ExecSession {
     conn: Conn,
+    /// Inherited from the [`Server`] that opened it: the whole copy ends by then.
+    deadline: Option<Deadline>,
 }
 
 impl ExecSession {
@@ -465,7 +475,11 @@ impl ExecSession {
 
     /// As [`ExecSession::copy_to`], but reports how the copy ended, and with `stop_on_write_error`
     /// stops at the first write error instead of draining (JSON mode's output cap).
+    ///
+    /// With a deadline (see [`Server::with_deadline`]) a silent device ends the copy with a
+    /// `TimedOut` error at that moment, so a caller can tell it from a clean end.
     pub fn copy(self, out: &mut impl Write, stop_on_write_error: bool) -> std::io::Result<CopyEnd> {
+        let deadline = self.deadline;
         let Conn {
             mut stream,
             pending,
@@ -481,6 +495,15 @@ impl ExecSession {
         }
         let mut buf = vec![0u8; 64 * 1024];
         loop {
+            if let Some(d) = deadline {
+                match d.remaining() {
+                    Ok(t) => stream.set_read_timeout(Some(t))?,
+                    Err(e) => {
+                        let _ = stream.shutdown(Shutdown::Both);
+                        return Err(e);
+                    }
+                }
+            }
             match stream.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => {
@@ -492,6 +515,10 @@ impl ExecSession {
                     }
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) if deadline.is_some() && is_timeout(&e) => {
+                    let _ = stream.shutdown(Shutdown::Both);
+                    return Err(std::io::ErrorKind::TimedOut.into());
+                }
                 Err(e) => {
                     end.read_error = Some(e);
                     break;

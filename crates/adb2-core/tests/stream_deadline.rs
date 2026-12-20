@@ -1,0 +1,105 @@
+//! A `Server::with_deadline` bounds the service streams too, not only the setup: a device that
+//! sends some output and then goes silent ends the op with a timeout error at the deadline, and
+//! the bytes that arrived are kept. Without a deadline the stream waits (stock's behaviour).
+
+#[path = "fake_server.rs"]
+mod fake_server;
+
+use adb2_core::ops::{ExecOut, ExecOutRequest, Io, Op, Shell, ShellRequest};
+use adb2_core::transport::{Deadline, Server};
+use adb2_proto::smart::Selector;
+use fake_server::*;
+use std::time::{Duration, Instant};
+
+const FEATURES_REQ: &[u8] = b"0022host-serial:emulator-5572:features";
+const FEATURES_OK: &[u8] = b"OKAY0015shell_v2,cmd,stat_v2,abb";
+const TPORT_REQ: &[u8] = b"001fhost:tport:serial:emulator-5572";
+const TPORT_OK: &[u8] = b"OKAY\x01\0\0\0\0\0\0\0";
+const CLOSE: &[u8] = b"\x04\0\0\0\0";
+
+fn sel() -> Selector {
+    Selector::Serial("emulator-5572".into())
+}
+
+/// The elapsed time must be the deadline's, give or take scheduler slack: not early, not never.
+fn ends_at(deadline: Duration, started: Instant) {
+    let took = started.elapsed();
+    assert!(took >= deadline * 3 / 4, "ended early: {took:?}");
+    assert!(
+        took < deadline + Duration::from_secs(1),
+        "ended late: {took:?}"
+    );
+}
+
+#[test]
+fn a_stalled_shell_stream_ends_at_the_deadline_with_the_partial_output() {
+    let f = Fake::start_v(vec![
+        vec![expect(FEATURES_REQ), send(FEATURES_OK)],
+        vec![
+            expect(TPORT_REQ),
+            send(TPORT_OK),
+            expect(b"0017shell,v2,raw:sleep 30 "),
+            send(b"OKAY"),
+            expect(CLOSE),
+            send(b"\x01\x05\0\0\0part\n"),
+            Step::Sleep(3000),
+        ],
+    ]);
+    let d = Duration::from_millis(500);
+    let t = Instant::now();
+    let server = Server::new(f.addr).with_deadline(Deadline::after(d));
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let r = Shell::run(
+        &server,
+        &ShellRequest {
+            selector: sel(),
+            term: None,
+            command: "sleep 30 ".into(),
+            stop_on_write_error: false,
+        },
+        Io {
+            stdin: None,
+            out: &mut out,
+            err: &mut err,
+        },
+    );
+    let e = r.expect_err("a stalled stream is not a command result");
+    assert!(e.is_timeout(), "{e:?}");
+    assert!(e.command_may_have_started(), "{e:?}");
+    assert_eq!(out, b"part\n");
+    ends_at(d, t);
+}
+
+#[test]
+fn a_stalled_exec_stream_ends_at_the_deadline_with_the_partial_output() {
+    let f = Fake::start_v(vec![vec![
+        expect(TPORT_REQ),
+        send(TPORT_OK),
+        expect(b"000dexec:sleep 30"),
+        send(b"OKAY"),
+        send(b"partial"),
+        Step::Sleep(3000),
+    ]]);
+    let d = Duration::from_millis(500);
+    let t = Instant::now();
+    let server = Server::new(f.addr).with_deadline(Deadline::after(d));
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let r = ExecOut::run(
+        &server,
+        &ExecOutRequest {
+            selector: sel(),
+            service: "exec:sleep 30".into(),
+            stop_on_write_error: false,
+        },
+        Io {
+            stdin: None,
+            out: &mut out,
+            err: &mut err,
+        },
+    );
+    let e = r.expect_err("a stalled stream is not a clean end");
+    assert!(e.is_timeout(), "{e:?}");
+    assert!(e.command_may_have_started(), "{e:?}");
+    assert_eq!(out, b"partial");
+    ends_at(d, t);
+}

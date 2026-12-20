@@ -2,6 +2,7 @@
 //! same `adb2_core::ops` registry as plain mode; whatever adb2 does not serve natively runs stock
 //! with captured output and is labelled `via: "stock-adb"`. See `docs/agents/cli-contract.md`.
 
+use crate::budget::Budget;
 use crate::json::{self, Kind};
 use crate::opts::{self, NativeDevices, NativeExec, NativeShell, Plan, Split};
 use crate::refuse::refusal;
@@ -158,7 +159,7 @@ fn text(name: &'static str, bytes: &[u8]) -> (&'static str, String) {
     }
 }
 
-pub fn run(sp: &Split) -> ExitCode {
+pub fn run(sp: &Split, budget: Option<Budget>) -> ExitCode {
     let started = Instant::now();
     let word = sp
         .command
@@ -170,6 +171,16 @@ pub fn run(sp: &Split) -> ExitCode {
             .map(|a| a.to_string_lossy().into_owned())
             .collect()
     });
+    if let Some(e) = &sp.timeout_error {
+        let out = Out {
+            op: word.clone().unwrap_or_default(),
+            via: None,
+            serial: None,
+            transport_id: None,
+            started,
+        };
+        return out.error(Kind::Usage, e);
+    }
     let refused = if sp.server_mode {
         Some("a server process")
     } else {
@@ -188,9 +199,9 @@ pub fn run(sp: &Split) -> ExitCode {
     }
     let env = |k: &str| std::env::var_os(k);
     let native = match opts::plan(&sp.args, &env) {
-        Plan::Shell(n) => shell(n, started),
-        Plan::ExecOut(n) => exec_out(n, started),
-        Plan::Devices(n) => devices(n, started),
+        Plan::Shell(n) => shell(n, started, budget),
+        Plan::ExecOut(n) => exec_out(n, started, budget),
+        Plan::Devices(n) => devices(n, started, budget),
         Plan::Decline(_) => None,
     };
     if native.is_some() {
@@ -204,6 +215,7 @@ pub fn run(sp: &Split) -> ExitCode {
             sp.serial.clone(),
             sp.transport_id,
             started,
+            budget,
         )
     })
 }
@@ -231,9 +243,23 @@ fn serial_of(sel: &Selector) -> Option<String> {
 
 /// A native failure as an envelope; `None` means stock may serve the command instead (nothing has
 /// run on the device and stock can do something about it, like starting a server).
-fn native_error(out: &Out, e: &Error) -> Option<ExitCode> {
-    let msg = String::from_utf8_lossy(&e.message_bytes()).into_owned();
+fn native_error(out: &Out, e: &Error, budget: Option<Budget>) -> Option<ExitCode> {
+    native_error_with(out, e, budget, Vec::new())
+}
+
+/// [`native_error`], with `partial` (what a stream produced before it failed) in the envelope of
+/// a timeout.
+fn native_error_with(
+    out: &Out,
+    e: &Error,
+    budget: Option<Budget>,
+    partial: Fields,
+) -> Option<ExitCode> {
+    let mut msg = String::from_utf8_lossy(&e.message_bytes()).into_owned();
     let kind = if e.is_timeout() {
+        if let Some(b) = budget.filter(|b| e.command_may_have_started() || b.expired()) {
+            msg = b.message();
+        }
         Kind::Timeout
     } else {
         match e {
@@ -246,10 +272,14 @@ fn native_error(out: &Out, e: &Error) -> Option<ExitCode> {
             _ => return None,
         }
     };
-    Some(out.error(kind, &msg))
+    Some(if kind == Kind::Timeout && !partial.is_empty() {
+        out.error_with(kind, &msg, kind.exit(), partial)
+    } else {
+        out.error(kind, &msg)
+    })
 }
 
-fn shell(n: NativeShell, started: Instant) -> Option<ExitCode> {
+fn shell(n: NativeShell, started: Instant, budget: Option<Budget>) -> Option<ExitCode> {
     let mut out = Out {
         op: Shell::NAME.into(),
         via: Some("native"),
@@ -275,7 +305,11 @@ fn shell(n: NativeShell, started: Instant) -> Option<ExitCode> {
         stop_on_write_error: true,
         ..req
     };
-    match Shell::run(&Server::new(n.server), &req, io) {
+    let server = match budget {
+        Some(b) => Server::new(n.server).with_deadline(b.deadline()),
+        None => Server::new(n.server),
+    };
+    match Shell::run(&server, &req, io) {
         Ok(_) if hit.get() => Some(output_limit(&out, cap)),
         Ok(r) => {
             let mut f: Fields = Vec::new();
@@ -293,11 +327,19 @@ fn shell(n: NativeShell, started: Instant) -> Option<ExitCode> {
             }
             Some(out.ran(r.exit_code, f))
         }
-        Err(e) => native_error(&out, &e),
+        Err(e) if e.is_timeout() && e.command_may_have_started() && !hit.get() => {
+            let f = vec![
+                text("stdout", &stdout.buf),
+                text("stderr", &stderr.buf),
+                ("truncated", "true".into()),
+            ];
+            native_error_with(&out, &e, budget, f)
+        }
+        Err(e) => native_error(&out, &e, budget),
     }
 }
 
-fn exec_out(n: NativeExec, started: Instant) -> Option<ExitCode> {
+fn exec_out(n: NativeExec, started: Instant, budget: Option<Budget>) -> Option<ExitCode> {
     let out = Out {
         op: ExecOut::NAME.into(),
         via: Some("native"),
@@ -321,7 +363,11 @@ fn exec_out(n: NativeExec, started: Instant) -> Option<ExitCode> {
         stop_on_write_error: true,
         ..req
     };
-    match ExecOut::run(&Server::new(n.server), &req, io) {
+    let server = match budget {
+        Some(b) => Server::new(n.server).with_deadline(b.deadline()),
+        None => Server::new(n.server),
+    };
+    match ExecOut::run(&server, &req, io) {
         Ok(_) if hit.get() => Some(output_limit(&out, cap)),
         Ok(r) => match r.read_error {
             None => Some(out.emit(true, vec![text("stdout", &stdout.buf)], 0)),
@@ -332,11 +378,15 @@ fn exec_out(n: NativeExec, started: Instant) -> Option<ExitCode> {
                 vec![text("stdout", &stdout.buf), ("truncated", "true".into())],
             )),
         },
-        Err(e) => native_error(&out, &e),
+        Err(e) if e.is_timeout() && e.command_may_have_started() && !hit.get() => {
+            let f = vec![text("stdout", &stdout.buf), ("truncated", "true".into())];
+            native_error_with(&out, &e, budget, f)
+        }
+        Err(e) => native_error(&out, &e, budget),
     }
 }
 
-fn devices(n: NativeDevices, started: Instant) -> Option<ExitCode> {
+fn devices(n: NativeDevices, started: Instant, budget: Option<Budget>) -> Option<ExitCode> {
     let out = Out {
         op: Devices::NAME.into(),
         via: Some("native"),
@@ -350,7 +400,11 @@ fn devices(n: NativeDevices, started: Instant) -> Option<ExitCode> {
         out: &mut o,
         err: &mut e,
     };
-    match Devices::run(&Server::new(n.server), &DevicesRequest { long: n.long }, io) {
+    let server = match budget {
+        Some(b) => Server::new(n.server).with_deadline(b.deadline()),
+        None => Server::new(n.server),
+    };
+    match Devices::run(&server, &DevicesRequest { long: n.long }, io) {
         Ok(r) => {
             let raw = match text("stdout", &r.raw) {
                 ("stdout", v) => ("raw", v),
@@ -358,7 +412,7 @@ fn devices(n: NativeDevices, started: Instant) -> Option<ExitCode> {
             };
             Some(out.emit(true, vec![("devices", device_list(&r.raw)), raw], 0))
         }
-        Err(e) => native_error(&out, &e),
+        Err(e) => native_error(&out, &e, budget),
     }
 }
 
@@ -401,6 +455,7 @@ fn passthrough(
     serial: Option<String>,
     transport_id: Option<u64>,
     started: Instant,
+    budget: Option<Budget>,
 ) -> ExitCode {
     let out = Out {
         op,
@@ -410,8 +465,21 @@ fn passthrough(
         started,
     };
     let cap = max_output();
-    match crate::passthrough::run_captured(args, cap) {
+    match crate::passthrough::run_captured(args, cap, budget.map(|b| b.end())) {
         Ok(c) if c.over_cap => output_limit(&out, cap),
+        Ok(c) if c.timed_out => {
+            let msg = budget.map_or_else(String::new, |b| b.message());
+            out.error_with(
+                Kind::Timeout,
+                &format!("{msg}; stock adb was stopped"),
+                Kind::Timeout.exit(),
+                vec![
+                    text("stdout", &c.stdout),
+                    text("stderr", &c.stderr),
+                    ("truncated", "true".into()),
+                ],
+            )
+        }
         Ok(c) => {
             let fields = vec![text("stdout", &c.stdout), text("stderr", &c.stderr)];
             if let Some(n) = c.signal {
@@ -449,6 +517,7 @@ fn passthrough(
     serial: Option<String>,
     transport_id: Option<u64>,
     started: Instant,
+    _budget: Option<Budget>,
 ) -> ExitCode {
     let out = Out {
         op,

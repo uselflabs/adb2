@@ -153,3 +153,32 @@ pub fn kill(h: KillHandle) {
     // SAFETY: plain kill(2); the pid belongs to a child that is not reaped before its readers end.
     unsafe { libc::kill(h, libc::SIGKILL) };
 }
+
+/// Ask the child to stop (a timeout): SIGTERM, which a child may handle or ignore.
+pub fn terminate(h: KillHandle) {
+    // SAFETY: plain kill(2); the pid belongs to a child that is not reaped while its watchdog runs.
+    unsafe { libc::kill(h, libc::SIGTERM) };
+}
+
+/// Our own end after a bounded plain run: stock's exit code, or the same fatal signal (so the
+/// parent shell sees what `exec` would have shown). A signal that dumps core is not re-raised
+/// (no second core dump or crash report): it becomes the shell's 128 + signal.
+pub fn exit_like(s: &std::process::ExitStatus) -> ExitCode {
+    use std::os::unix::process::ExitStatusExt;
+    if let Some(n) = s.signal() {
+        if !s.core_dumped() {
+            // SAFETY: restore the default action for `n`, unblock it, and raise it on ourselves;
+            // plain libc calls on integers and a zeroed sigset_t.
+            unsafe {
+                libc::signal(n, libc::SIG_DFL);
+                let mut set: libc::sigset_t = std::mem::zeroed();
+                libc::sigemptyset(&mut set);
+                libc::sigaddset(&mut set, n);
+                libc::pthread_sigmask(libc::SIG_UNBLOCK, &set, std::ptr::null_mut());
+                libc::raise(n);
+            }
+        }
+        return ExitCode::from((128 + n) as u8);
+    }
+    ExitCode::from(s.code().unwrap_or(255) as u8)
+}

@@ -33,6 +33,8 @@ mod sys;
 const STOCK_ENV: &str = "ADB2_STOCK_ADB";
 const DEPTH_ENV: &str = "ADB2_PASSTHROUGH_DEPTH";
 const MAX_DEPTH: u32 = 5;
+/// After SIGTERM (a timeout) stock gets this long to go before it is killed outright.
+const KILL_GRACE: std::time::Duration = std::time::Duration::from_millis(500);
 
 fn fail(msg: String) -> ExitCode {
     eprintln!("adb2: {msg}");
@@ -127,6 +129,86 @@ pub fn exec_stock(args: &[OsString]) -> ExitCode {
     }
 }
 
+/// Stops a stock child at `end`: SIGTERM, then (Windows: the same, there is no gentler way) a kill
+/// after [`KILL_GRACE`] if it is still there. Uses the same `alive` protocol as the output pump, so
+/// the pid it signals is never a recycled one. Dropping it (the child exited) cancels the timer.
+struct Watchdog {
+    fired: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    _stop: std::sync::mpsc::Sender<()>,
+}
+
+impl Watchdog {
+    fn start(
+        end: std::time::Instant,
+        kill: sys::KillHandle,
+        alive: std::sync::Arc<std::sync::Mutex<bool>>,
+    ) -> Watchdog {
+        use std::sync::atomic::Ordering::SeqCst;
+        use std::sync::mpsc::RecvTimeoutError::Timeout;
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let fired = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = fired.clone();
+        std::thread::spawn(move || {
+            let left = end.saturating_duration_since(std::time::Instant::now());
+            if !matches!(rx.recv_timeout(left), Err(Timeout)) {
+                return;
+            }
+            {
+                let alive = alive.lock().unwrap();
+                if !*alive {
+                    return;
+                }
+                flag.store(true, SeqCst);
+                sys::terminate(kill);
+            }
+            if matches!(rx.recv_timeout(KILL_GRACE), Err(Timeout)) && *alive.lock().unwrap() {
+                sys::kill(kill);
+            }
+        });
+        Watchdog { fired, _stop: tx }
+    }
+
+    fn fired(&self) -> bool {
+        self.fired.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+/// Plain mode with `--timeout`: run stock with inherited stdio like the Unix `exec` does (same
+/// argv and environment, stdin/stdout/stderr untouched, signals forwarded, stock's exit status,
+/// or its fatal signal, becomes ours), but as a child, so the budget can be enforced. When it runs
+/// out stock is stopped and the result is `adb2: timed out after <ms> ms`, exit 124.
+pub fn run_bounded(args: &[OsString], budget: crate::budget::Budget) -> ExitCode {
+    use std::sync::{Arc, Mutex};
+    let (stock, depth) = match prepare() {
+        Ok(x) => x,
+        Err(msg) => return fail(msg),
+    };
+    sys::prepare();
+    let mut child = match std::process::Command::new(&stock)
+        .args(args)
+        .env(DEPTH_ENV, depth.to_string())
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(e) => return fail(format!("cannot run {}: {e}", stock.display())),
+    };
+    let _guard = sys::track(&child);
+    let alive = Arc::new(Mutex::new(true));
+    let dog = Watchdog::start(budget.end(), sys::kill_handle(&child), alive.clone());
+    sys::wait_unreaped(&mut child);
+    *alive.lock().unwrap() = false;
+    sys::release();
+    let status = child.wait();
+    if dog.fired() {
+        eprintln!("adb2: {}", budget.message());
+        return ExitCode::from(crate::budget::EXIT_TIMEOUT);
+    }
+    match status {
+        Ok(s) => sys::exit_like(&s),
+        Err(e) => fail(format!("cannot wait for {}: {e}", stock.display())),
+    }
+}
+
 /// What a captured stock run produced (JSON mode, ADR-0003).
 pub struct Captured {
     /// Stock's exit status; 128 + signal when it was killed by one (Unix), 255 otherwise unknown.
@@ -137,6 +219,8 @@ pub struct Captured {
     pub signal: Option<i32>,
     /// More than `cap` bytes came out: stock was killed and the output is not kept.
     pub over_cap: bool,
+    /// The budget ran out and stock was stopped; the output is what it had written by then.
+    pub timed_out: bool,
 }
 
 /// Read one pipe into a buffer shared with the main thread, counting every byte against `cap`
@@ -184,7 +268,14 @@ fn pump(
 /// both pipes close. SIGINT/SIGTERM/SIGHUP (Unix) are forwarded to stock, so it is never orphaned;
 /// a signal that arrives while waiting for the pipes to close (a grandchild holding them) ends the
 /// wait after a short grace period.
-pub fn run_captured(args: &[OsString], cap: usize) -> Result<Captured, String> {
+///
+/// With `end`, stock is stopped at that instant (SIGTERM, then a kill after 500 ms) and
+/// [`Captured::timed_out`] is set; what it wrote until then is kept.
+pub fn run_captured(
+    args: &[OsString],
+    cap: usize,
+    end: Option<std::time::Instant>,
+) -> Result<Captured, String> {
     use std::process::Stdio;
     use std::sync::{
         Arc, Mutex,
@@ -232,6 +323,7 @@ pub fn run_captured(args: &[OsString], cap: usize) -> Result<Captured, String> {
         );
     }
     drop(tx);
+    let dog = end.map(|end| Watchdog::start(end, kill, alive.clone()));
     // exit without reaping, then make the pid unreachable for signals and kills, then reap
     sys::wait_unreaped(&mut child);
     *alive.lock().unwrap() = false;
@@ -241,13 +333,14 @@ pub fn run_captured(args: &[OsString], cap: usize) -> Result<Captured, String> {
         .map_err(|e| format!("cannot wait for {}: {e}", stock.display()))?;
     // wait for both readers; a signal during this wait gets a grace period, not a hang
     let mut pending = 2;
+    let timed_out = dog.as_ref().is_some_and(Watchdog::fired);
     let mut deadline: Option<Instant> = None;
     while pending > 0 {
         match rx.recv_timeout(Duration::from_millis(20)) {
             Ok(()) => pending -= 1,
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                if sys::signal_received().is_some() {
+                if timed_out || sys::signal_received().is_some() {
                     let d = *deadline.get_or_insert(Instant::now() + Duration::from_millis(200));
                     if Instant::now() >= d {
                         break;
@@ -271,5 +364,6 @@ pub fn run_captured(args: &[OsString], cap: usize) -> Result<Captured, String> {
         stderr: take(&err_buf),
         signal,
         over_cap: over.load(SeqCst),
+        timed_out,
     })
 }
