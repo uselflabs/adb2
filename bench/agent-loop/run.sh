@@ -26,10 +26,11 @@ export ADB2_BIN="${ADB2_BIN:-target/release/adb2}"
 S=$ADB_BENCH_SERIAL; LABEL="${LABEL:-agent-loop}"
 OUT=bench/results/$LABEL/$(date +%Y%m%d-%H%M%S); mkdir -p "$OUT"
 R="$STOCK -s $S"
+case $S in emulator-*) TRANSPORT="emulator TCP";; *) TRANSPORT="other (name it)";; esac
 $R get-state >/dev/null 2>&1 || { echo "device $S not on server port $PORT" >&2; exit 2; }
 dirty=$(git status --porcelain | { grep -v '^?? bench/results/' || true; } | wc -l | tr -d ' ')
 { echo "date: $(date -u +%FT%TZ)"; echo "session: ${ADB_BENCH_SESSION:-${CLAUDE_SESSION:-unset}}"
-  echo "serial: $S  server_port: $PORT  transport: $(case $S in emulator-*) echo "emulator TCP";; *) echo "other (name it)";; esac)"
+  echo "serial: $S  server_port: $PORT  transport: $TRANSPORT"
   echo "boot_id(device): $($R shell cat /proc/sys/kernel/random/boot_id | tr -d '\r')"
   echo "boot_id(host): $(sysctl -n kern.bootsessionuuid 2>/dev/null || cat /proc/sys/kernel/random/boot_id)"
   echo "device: $($R shell getprop ro.product.model | tr -d '\r') / android $($R shell getprop ro.build.version.release | tr -d '\r') / $($R shell getprop ro.product.cpu.abi | tr -d '\r')"
