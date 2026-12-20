@@ -1,0 +1,84 @@
+Benchmark 1: /private/tmp/claude-501/s/375343187251/scratchpad/pa22/target/release/adb2 version (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     14.9 ms  ±     0.4 ms      13.8 ms  …    15.9 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: /private/tmp/claude-501/s/375343187251/scratchpad/pa22/target/release/adb2 devices (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     15.6 ms  ±     0.4 ms      14.7 ms  …    16.3 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: /private/tmp/claude-501/s/375343187251/scratchpad/pa22/target/release/adb2 -s R5CX90W6V6W shell true (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     38.3 ms  ±     3.9 ms      30.2 ms  …    47.1 ms
+  Memory         1.8 MiB ±     0.0 MiB      1.8 MiB …     1.9 MiB
+ 
+Benchmark 1: /private/tmp/claude-501/s/375343187251/scratchpad/pa22/target/release/adb2 -s R5CX90W6V6W shell getprop ro.product.model (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     48.4 ms  ±     5.4 ms      38.1 ms  …    59.0 ms
+  Memory         1.8 MiB ±     0.0 MiB      1.8 MiB …     1.9 MiB
+ 
+Benchmark 1: /private/tmp/claude-501/s/375343187251/scratchpad/pa22/target/release/adb2 -s R5CX90W6V6W exec-out true (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     54.4 ms  ±     4.3 ms      45.5 ms  …    61.9 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: bash (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      1.6 ms  ±     0.3 ms       1.4 ms  …     2.1 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: Command took less than 5 ms to complete. Note that the wall-clock measurements might be inaccurate because hyperfine can not calibrate the shell startup time much more precise than this limit. You can try to use the `-N`/`--shell=none` option to disable the shell completely.
+ 
+Benchmark 2: for i in $(seq 50); do /private/tmp/claude-501/s/375343187251/scratchpad/pa22/target/release/adb2 -s R5CX90W6V6W shell getprop ro.product.model >/dev/null; done (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   2510.7 ms  ±   114.0 ms    2316.5 ms  …  2607.2 ms       +153958.0%  (1540.6x slower)
+  Memory         2.3 MiB ±     0.0 MiB      2.3 MiB …     2.3 MiB           +6.0%
+ 
+Benchmark 1: /private/tmp/claude-501/s/375343187251/scratchpad/pa22/target/release/adb2 -s R5CX90W6V6W shell 'for i in $(seq 50); do getprop ro.product.model; done' (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    1.272 s   ±   0.040 s      1.208 s   …   1.326 s
+  Memory         1.8 MiB ±     0.0 MiB      1.8 MiB …     1.9 MiB
+ 
+Benchmark 1: /private/tmp/claude-501/s/375343187251/scratchpad/pa22/target/release/adb2 -s R5CX90W6V6W push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    2.963 s   ±   0.024 s      2.932 s   …   2.994 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: /private/tmp/claude-501/s/375343187251/scratchpad/pa22/target/release/adb2 -s R5CX90W6V6W pull /data/local/tmp/adb2-bench/big.bin bench/results/adb2-usb/20261220-200218/pulled.bin (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    2.583 s   ±   0.162 s      2.449 s   …   2.786 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: /private/tmp/claude-501/s/375343187251/scratchpad/pa22/target/release/adb2 -s R5CX90W6V6W push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    519.4 ms  ±     6.9 ms     508.5 ms  …   527.3 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: bash (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      1.8 ms  ±     0.4 ms       1.4 ms  …     2.7 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: Command took less than 5 ms to complete. Note that the wall-clock measurements might be inaccurate because hyperfine can not calibrate the shell startup time much more precise than this limit. You can try to use the `-N`/`--shell=none` option to disable the shell completely.
+ 
+Benchmark 2: /private/tmp/claude-501/s/375343187251/scratchpad/pa22/target/release/adb2 -s R5CX90W6V6W exec-out screencap -p > bench/results/adb2-usb/20261220-200218/s.png (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    579.9 ms  ±    13.2 ms     560.2 ms  …   603.1 ms        +32070.5%  (321.7x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +362.8%  (4.6x more)
+ 
+Benchmark 1: /private/tmp/claude-501/s/375343187251/scratchpad/pa22/target/release/adb2 -s R5CX90W6V6W shell pm list packages (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     97.9 ms  ±     7.0 ms      84.3 ms  …   107.0 ms
+  Memory         1.9 MiB ±     0.0 MiB      1.9 MiB …     1.9 MiB
+ 
+Benchmark 1: /private/tmp/claude-501/s/375343187251/scratchpad/pa22/target/release/adb2 -s R5CX90W6V6W exec-out uiautomator dump /dev/tty (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    2.249 s   ±   0.022 s      2.231 s   …   2.286 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: /private/tmp/claude-501/s/375343187251/scratchpad/pa22/target/release/adb2 -s R5CX90W6V6W shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     94.5 ms  ±     5.3 ms      86.5 ms  …   103.3 ms
+  Memory         1.9 MiB ±     0.0 MiB      1.9 MiB …     1.9 MiB
+ 
