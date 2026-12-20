@@ -98,7 +98,7 @@ fn main() {
             .as_array()
             .unwrap()
             .iter()
-            .map(|x| format!("{}\n", x.as_str().unwrap()))
+            .map(|x| format!("{}\n", x.as_str().expect("property value is not UTF-8")))
             .collect();
         std::fs::write(&a[4], out).unwrap();
         return;
@@ -111,6 +111,33 @@ fn main() {
     let thousand: Vec<String> = (0..1000).map(|i| all[i % all.len()].clone()).collect();
     let distinct: std::collections::HashSet<&String> = thousand.iter().collect();
     println!("names: 1000 used, {} distinct", distinct.len());
+    // Cold new process: spawn a fresh `serve --stdio`, send the 1000-name request at once, and time
+    // from before spawn to the response line. Includes process start, the device-list tracker
+    // setup, the agent start and HELLO check (the agent file is already deployed, as it is after
+    // the first ever run) but not a deploy. This is the number to hold against one stock process.
+    let mut cold1000 = Vec::new();
+    let mut cold_one = Vec::new();
+    for _ in 0..10 {
+        let t = Instant::now();
+        let mut c = Serve::start(&a[1]);
+        let (_, r) = c.call("getprop", &json!({"names": thousand, "timeout_ms": 60000}));
+        assert!(r.contains("\"via\":\"agent\""), "{r}");
+        cold1000.push(t.elapsed().as_nanos());
+        drop(c);
+        let t = Instant::now();
+        let mut c = Serve::start(&a[1]);
+        let (_, r) = c.call("agent.getprop", &json!({"name": all[0]}));
+        assert!(r.contains("\"via\":\"agent\""), "{r}");
+        cold_one.push(t.elapsed().as_nanos());
+    }
+    let save0 = |name: &str, v: &[u128]| {
+        let body: String = v.iter().map(|x| format!("{x}\n")).collect();
+        std::fs::write(out.join(format!("{name}.ns")), body).unwrap();
+    };
+    save0("cold_new_process_1000_names_spawn_to_response", &cold1000);
+    save0("cold_new_process_one_getprop_spawn_to_response", &cold_one);
+    println!("COLD new process, 1000 names, spawn to response: {}", stats(&cold1000));
+    println!("COLD new process, one getprop, spawn to response: {}", stats(&cold_one));
     let mut s = Serve::start(&a[1]);
     let save = |name: &str, v: &[u128]| {
         let body: String = v.iter().map(|x| format!("{x}\n")).collect();
