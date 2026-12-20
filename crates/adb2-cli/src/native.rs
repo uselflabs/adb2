@@ -13,6 +13,9 @@
 
 use crate::opts::{self, NativeDevices, NativeExec, NativeShell, Plan};
 use crate::via;
+use adb2_core::ops::{
+    Devices, DevicesRequest, ExecOut, ExecOutRequest, Io, Op, Shell, ShellRequest,
+};
 use adb2_core::transport::{Error, Server};
 use std::ffi::OsString;
 use std::io::Write;
@@ -37,28 +40,31 @@ fn error_line(e: &Error) {
 }
 
 fn shell(n: NativeShell) -> Option<ExitCode> {
-    let term = std::env::var("TERM").ok();
-    let session = match Server::new(n.server).open_shell(&n.selector, term.as_deref(), &n.command) {
-        Ok(s) => s,
+    let req = ShellRequest {
+        selector: n.selector,
+        term: std::env::var("TERM").ok(),
+        command: n.command,
+        stop_on_write_error: n.stop_on_write_error,
+    };
+    let stdout = std::io::stdout();
+    let stderr = std::io::stderr();
+    let io = Io {
+        stdin: Some(Box::new(std::io::stdin())),
+        out: &mut stdout.lock(),
+        err: &mut stderr.lock(),
+    };
+    match Shell::run(&Server::new(n.server), &req, io) {
+        Ok(r) => {
+            via::note("native");
+            Some(ExitCode::from(r.exit_code as u8))
+        }
         Err(e) if e.command_may_have_started() => {
             via::note("native");
             error_line(&e);
-            return Some(ExitCode::from(1));
+            Some(ExitCode::from(1))
         }
-        Err(_) => return None,
-    };
-    via::note("native");
-    let stdout = std::io::stdout();
-    let stderr = std::io::stderr();
-    let code = session
-        .run(
-            std::io::stdin(),
-            &mut stdout.lock(),
-            &mut stderr.lock(),
-            n.stop_on_write_error,
-        )
-        .unwrap_or(1);
-    Some(ExitCode::from(code as u8))
+        Err(_) => None,
+    }
 }
 
 /// `exec-out`: `host:tport:` then `exec:`, device output copied raw to stdout, stdin untouched.
@@ -66,19 +72,29 @@ fn shell(n: NativeShell) -> Option<ExitCode> {
 /// exit 255 (`return -1`, commandline.cpp:1824-1828), so it is printed here rather than handed
 /// over; only failures that carry no such message (server down, odd replies) go to stock.
 fn exec_out(n: NativeExec) -> Option<ExitCode> {
-    let session = match Server::new(n.server).open_exec(&n.selector, &n.service) {
-        Ok(s) => s,
+    let req = ExecOutRequest {
+        selector: n.selector,
+        service: n.service,
+    };
+    let stdout = std::io::stdout();
+    let stderr = std::io::stderr();
+    let io = Io {
+        stdin: None,
+        out: &mut stdout.lock(),
+        err: &mut stderr.lock(),
+    };
+    match ExecOut::run(&Server::new(n.server), &req, io) {
+        Ok(()) => {
+            via::note("native");
+            Some(ExitCode::SUCCESS)
+        }
         Err(e @ (Error::Fail(_) | Error::ServiceRequested(_))) => {
             via::note("native");
             error_line(&e);
-            return Some(ExitCode::from(255));
+            Some(ExitCode::from(255))
         }
-        Err(_) => return None,
-    };
-    via::note("native");
-    let stdout = std::io::stdout();
-    let _ = session.copy_to(&mut stdout.lock());
-    Some(ExitCode::SUCCESS)
+        Err(_) => None,
+    }
 }
 
 /// `devices [-l]`: stock prints the header, then `<reply>\n`; on a server error the header is
@@ -87,12 +103,18 @@ fn exec_out(n: NativeExec) -> Option<ExitCode> {
 fn devices(n: NativeDevices) -> Option<ExitCode> {
     const HEADER: &[u8] = b"List of devices attached\n";
     let stdout = std::io::stdout();
-    match Server::new(n.server).devices(n.long) {
-        Ok(list) => {
+    let stderr = std::io::stderr();
+    let io = Io {
+        stdin: None,
+        out: &mut stdout.lock(),
+        err: &mut stderr.lock(),
+    };
+    match Devices::run(&Server::new(n.server), &DevicesRequest { long: n.long }, io) {
+        Ok(r) => {
             via::note("native");
-            let mut out = Vec::with_capacity(HEADER.len() + list.len() + 1);
+            let mut out = Vec::with_capacity(HEADER.len() + r.raw.len() + 1);
             out.extend_from_slice(HEADER);
-            out.extend_from_slice(&list);
+            out.extend_from_slice(&r.raw);
             out.push(b'\n');
             let mut w = stdout.lock();
             let _ = w.write_all(&out).and_then(|()| w.flush());

@@ -101,9 +101,8 @@ fn resolve_stock(me: &Option<sys::FileId>) -> Result<PathBuf, String> {
     }
 }
 
-/// Hand over to stock adb. Unix: replaces this process, only returns on failure. Windows: runs
-/// stock to completion and exits with its code.
-pub fn exec_stock(args: &[OsString]) -> ExitCode {
+/// Locate stock and the next hop count, or the one-line reason adb2 cannot hand over.
+fn prepare() -> Result<(PathBuf, u32), String> {
     let depth = depth();
     if depth >= MAX_DEPTH {
         let hint = if std::env::var_os(STOCK_ENV).is_some() {
@@ -111,13 +110,51 @@ pub fn exec_stock(args: &[OsString]) -> ExitCode {
         } else {
             format!("set ${STOCK_ENV} to the stock adb")
         };
-        return fail(format!(
+        return Err(format!(
             "adb2 re-ran itself {depth} times (a wrapper or a copy of adb2 named adb on PATH?); {hint}"
         ));
     }
     let me = std::env::current_exe().ok().and_then(|p| sys::file_id(&p));
-    match resolve_stock(&me) {
-        Ok(stock) => sys::launch(&stock, args, depth + 1),
+    resolve_stock(&me).map(|stock| (stock, depth + 1))
+}
+
+/// Hand over to stock adb. Unix: replaces this process, only returns on failure. Windows: runs
+/// stock to completion and exits with its code.
+pub fn exec_stock(args: &[OsString]) -> ExitCode {
+    match prepare() {
+        Ok((stock, depth)) => sys::launch(&stock, args, depth),
         Err(msg) => fail(msg),
     }
+}
+
+/// What a captured stock run produced (JSON mode, ADR-0003).
+pub struct Captured {
+    /// Stock's exit status; 128 + signal when it was killed by one (Unix), 255 otherwise unknown.
+    pub code: i32,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+/// Run stock with stdout and stderr captured, stdin inherited, same argv and environment as a
+/// plain hand-over. Blocks until stock exits and both pipes close.
+pub fn run_captured(args: &[OsString]) -> Result<Captured, String> {
+    let (stock, depth) = prepare()?;
+    let out = std::process::Command::new(&stock)
+        .args(args)
+        .env(DEPTH_ENV, depth.to_string())
+        .stdin(std::process::Stdio::inherit())
+        .output()
+        .map_err(|e| format!("cannot run {}: {e}", stock.display()))?;
+    #[cfg(unix)]
+    let signal = {
+        use std::os::unix::process::ExitStatusExt;
+        out.status.signal().map(|s| 128 + s)
+    };
+    #[cfg(not(unix))]
+    let signal = None;
+    Ok(Captured {
+        code: out.status.code().or(signal).unwrap_or(255),
+        stdout: out.stdout,
+        stderr: out.stderr,
+    })
 }

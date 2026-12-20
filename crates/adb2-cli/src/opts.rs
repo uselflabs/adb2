@@ -84,6 +84,60 @@ fn flag_value<'a>(args: &'a [&str], i: &mut usize, attached_ok: bool) -> Option<
     args.get(*i).copied()
 }
 
+/// Result of [`split_json`].
+#[derive(Debug, PartialEq, Eq)]
+pub struct Split {
+    /// JSON mode is on: `--json` among the global options, or `ADB2_JSON` set (ADR-0003 §2).
+    pub json: bool,
+    /// The original argv with our `--json` tokens removed: what stock and the planner see.
+    pub args: Vec<OsString>,
+    /// Index into `args` of the subcommand word, if there is one.
+    pub command: Option<usize>,
+}
+
+/// Find JSON mode and the subcommand without disturbing stock's option parsing.
+///
+/// Walks the global options the way stock's loop does (`commandline.cpp:1546-1650`): `-d -e -a
+/// --exit-on-write-error` stand alone, `-s -t -H -P -L` take the next token unless the value is
+/// attached (`-P5141`), so `-s --json` names a serial and `--json` is not ours there. `--json` is
+/// removed only inside that prefix. The first token that is not a known global option ends the
+/// scan: it is the subcommand, or an option stock will reject, and everything from it on reaches
+/// stock and the device untouched.
+pub fn split_json(args: &[OsString], env: &dyn Fn(&str) -> Option<OsString>) -> Split {
+    let mut json = env("ADB2_JSON").is_some_and(|v| !v.is_empty() && v != "0");
+    let mut out: Vec<OsString> = Vec::with_capacity(args.len());
+    let mut i = 0;
+    while i < args.len() {
+        let Some(a) = args[i].to_str() else { break };
+        match a {
+            "--json" => json = true,
+            "-d" | "-e" | "-a" | "--exit-on-write-error" => out.push(args[i].clone()),
+            "-s" | "-t" | "-H" | "-P" | "-L" => {
+                out.push(args[i].clone());
+                if let Some(v) = args.get(i + 1) {
+                    out.push(v.clone());
+                    i += 1;
+                }
+            }
+            _ if ["-s", "-t", "-H", "-P", "-L"]
+                .iter()
+                .any(|f| a.starts_with(f) && a.len() > 2) =>
+            {
+                out.push(args[i].clone());
+            }
+            _ => break,
+        }
+        i += 1;
+    }
+    let command = (i < args.len()).then_some(out.len());
+    out.extend(args[i..].iter().cloned());
+    Split {
+        json,
+        args: out,
+        command,
+    }
+}
+
 pub fn plan(args: &[OsString], env: &dyn Fn(&str) -> Option<OsString>) -> Plan {
     let env_str = |k: &str| -> Result<Option<String>, ()> {
         match env(k) {
@@ -98,10 +152,6 @@ pub fn plan(args: &[OsString], env: &dyn Fn(&str) -> Option<OsString>) -> Plan {
     else {
         return decline("non-UTF-8 argument");
     };
-    // JSON mode (ADR-0003) is not native yet: let the existing path handle it.
-    if env("ADB2_JSON").is_some_and(|v| !v.is_empty()) {
-        return decline("ADB2_JSON set");
-    }
 
     let (mut serial, mut transport_id, mut usb_local): (Option<&str>, u64, Selector) =
         (None, 0, Selector::Any);
@@ -319,6 +369,106 @@ mod tests {
         plan(&a, &|k| m.get(k).cloned())
     }
 
+    fn split(args: &[&str], env: &[(&str, &str)]) -> Split {
+        let m: HashMap<String, OsString> = env
+            .iter()
+            .map(|(k, v)| (k.to_string(), OsString::from(v)))
+            .collect();
+        let a: Vec<OsString> = args.iter().map(OsString::from).collect();
+        split_json(&a, &|k| m.get(k).cloned())
+    }
+
+    fn strs(s: &Split) -> Vec<&str> {
+        s.args.iter().map(|a| a.to_str().unwrap()).collect()
+    }
+
+    #[test]
+    fn json_flag_before_the_subcommand_is_ours_and_stripped() {
+        let s = split(&["--json", "shell", "ls"], &[]);
+        assert!(s.json);
+        assert_eq!(strs(&s), ["shell", "ls"]);
+        assert_eq!(s.command, Some(0));
+        // among the global options, in any position
+        let s = split(&["-s", "emu", "--json", "-d", "devices"], &[]);
+        assert!(s.json);
+        assert_eq!(strs(&s), ["-s", "emu", "-d", "devices"]);
+        assert_eq!(s.command, Some(3));
+        let s = split(&["--json", "--json", "devices"], &[]);
+        assert_eq!(strs(&s), ["devices"]);
+    }
+
+    #[test]
+    fn json_flag_after_the_subcommand_belongs_to_the_device() {
+        // ADR-0003 §2: never read from the subcommand's own arguments
+        let s = split(&["shell", "echo", "--json"], &[]);
+        assert!(!s.json);
+        assert_eq!(strs(&s), ["shell", "echo", "--json"]);
+        let s = split(&["--json", "shell", "echo", "--json"], &[]);
+        assert_eq!(strs(&s), ["shell", "echo", "--json"]);
+    }
+
+    #[test]
+    fn a_value_taking_global_option_swallows_json_as_its_value() {
+        // `-s --json` names a serial called "--json"; it is not our flag
+        let s = split(&["-s", "--json", "shell", "x"], &[]);
+        assert!(!s.json);
+        assert_eq!(strs(&s), ["-s", "--json", "shell", "x"]);
+        assert_eq!(s.command, Some(2));
+        for flag in ["-t", "-H", "-P", "-L"] {
+            let s = split(&[flag, "--json", "devices"], &[]);
+            assert!(!s.json, "{flag}");
+        }
+    }
+
+    #[test]
+    fn attached_values_and_valueless_flags_are_one_token() {
+        let s = split(
+            &[
+                "-P5141",
+                "-a",
+                "-e",
+                "--exit-on-write-error",
+                "--json",
+                "shell",
+                "x",
+            ],
+            &[],
+        );
+        assert!(s.json);
+        assert_eq!(
+            strs(&s),
+            ["-P5141", "-a", "-e", "--exit-on-write-error", "shell", "x"]
+        );
+        assert_eq!(s.command, Some(4));
+    }
+
+    #[test]
+    fn an_unknown_global_option_ends_the_scan() {
+        // stock rejects it; the later --json is not ours to guess about
+        let s = split(&["--bogus", "--json", "devices"], &[]);
+        assert!(!s.json);
+        assert_eq!(strs(&s), ["--bogus", "--json", "devices"]);
+        assert_eq!(s.command, Some(0));
+    }
+
+    #[test]
+    fn env_enables_json_mode_without_touching_argv() {
+        for (v, on) in [("1", true), ("true", true), ("", false), ("0", false)] {
+            let s = split(&["devices"], &[("ADB2_JSON", v)]);
+            assert_eq!(s.json, on, "ADB2_JSON={v:?}");
+            assert_eq!(strs(&s), ["devices"]);
+        }
+        assert!(split(&["--json", "devices"], &[("ADB2_JSON", "0")]).json);
+    }
+
+    #[test]
+    fn no_subcommand() {
+        let s = split(&["--json"], &[]);
+        assert!(s.json);
+        assert!(s.args.is_empty());
+        assert_eq!(s.command, None);
+    }
+
     fn native(args: &[&str], env: &[(&str, &str)]) -> NativeShell {
         match run(args, env) {
             Plan::Shell(n) => n,
@@ -532,7 +682,6 @@ mod tests {
         declined(&["shell", "-l"], &[]);
         declined(&["-a", "shell", "ls"], &[]);
         declined(&["--json", "shell", "ls"], &[]);
-        declined(&["shell", "ls"], &[("ADB2_JSON", "1")]);
         declined(&["--one-device", "x", "shell", "ls"], &[]);
         declined(&["-s"], &[]);
         declined(&["-s5555", "shell", "ls"], &[]); // stock's attached-digit form
@@ -592,7 +741,6 @@ mod tests {
         declined(&["exec-out"], &[]); // stock: "usage: adb exec-out command", exit 1
         declined(&["exec-out", ""], &[]); // `exec:` with nothing: leave to stock
         declined(&["exec-in", "cat"], &[]); // not implemented
-        declined(&["exec-out", "x"], &[("ADB2_JSON", "1")]);
         declined(&["exec-out", &"x".repeat(0x10000)], &[]);
     }
 
@@ -618,7 +766,6 @@ mod tests {
         declined(&["devices", "-l", "x"], &[]);
         declined(&["devices", "x"], &[]);
         declined(&["devices", "-L"], &[]);
-        declined(&["devices"], &[("ADB2_JSON", "1")]);
         declined(&["wait-for-device", "devices"], &[]);
     }
 

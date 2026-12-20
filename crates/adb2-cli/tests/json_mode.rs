@@ -1,0 +1,641 @@
+//! JSON mode (ADR-0003) of the adb2 binary against a scripted fake adb server: envelope shape,
+//! `schema`, typed exit codes, `--json` placement, passthrough capture and refusals. Wire bytes
+//! are captures of stock adb 1.0.41 (bench/probes/captures/{c,d,e,f,g}); the FAIL texts are
+//! `transport.cpp:918-1010` (also present in the stock binary). Output is parsed with serde_json,
+//! an independent decoder; `duration_ms` is only checked to be a number.
+
+#[path = "../../adb2-core/tests/fake_server.rs"]
+mod fake_server;
+
+use fake_server::*;
+use serde_json::{Value, json};
+use std::io::Write;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+const DEVICES_C2S: &[u8] = include_bytes!("../../../bench/probes/captures/c/conn2.c2s");
+const DEVICES_S2C: &[u8] = include_bytes!("../../../bench/probes/captures/c/conn2.s2c");
+const DEVICES_L_C2S: &[u8] = include_bytes!("../../../bench/probes/captures/d/conn2.c2s");
+const DEVICES_L_S2C: &[u8] = include_bytes!("../../../bench/probes/captures/d/conn2.s2c");
+const EXEC_C2S: &[u8] = include_bytes!("../../../bench/probes/captures/e/conn2.c2s");
+const EXEC_S2C: &[u8] = include_bytes!("../../../bench/probes/captures/e/conn2.s2c");
+const NOSUCH_C2S: &[u8] = include_bytes!("../../../bench/probes/captures/f/conn2.c2s");
+const NOSUCH_S2C: &[u8] = include_bytes!("../../../bench/probes/captures/f/conn2.s2c");
+const MULTI_C2S: &[u8] = include_bytes!("../../../bench/probes/captures/g/conn2.c2s");
+const MULTI_S2C: &[u8] = include_bytes!("../../../bench/probes/captures/g/conn2.s2c");
+const TPORT_LEN: usize = 4 + 31;
+const FEATURES_REQ: &[u8] = b"0022host-serial:emulator-5572:features";
+const FEATURES_OK: &[u8] = b"OKAY0015shell_v2,cmd,stat_v2,abb";
+const TPORT_REQ: &[u8] = b"001fhost:tport:serial:emulator-5572";
+const TPORT_OK: &[u8] = b"OKAY\x01\0\0\0\0\0\0\0";
+const CLOSE: &[u8] = b"\x04\0\0\0\0";
+const SERIAL: &str = "emulator-5572";
+
+struct Tmp(PathBuf);
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+impl std::ops::Deref for Tmp {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+fn tempdir(name: &str) -> Tmp {
+    let d = std::env::temp_dir().join(format!("adb2-json-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    Tmp(d)
+}
+
+/// A stock stand-in that prints its argv and exits `code`.
+#[cfg(unix)]
+fn fake_stock(dir: &Path, code: i32) {
+    let p = dir.join("adb");
+    std::fs::write(
+        &p,
+        format!(
+            "#!/bin/sh\necho STOCK\nfor a in \"$@\"; do echo \"arg:$a\"; done\necho oops >&2\nexit {code}\n"
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn adb2(args: &[&str], envs: &[(&str, &str)], stdin: &[u8], stock_dir: &Path) -> Output {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_adb2"));
+    c.args(args)
+        .env_remove("ADB_SERVER_SOCKET")
+        .env_remove("ANDROID_ADB_SERVER_ADDRESS")
+        .env_remove("ANDROID_ADB_SERVER_PORT")
+        .env_remove("ANDROID_SERIAL")
+        .env_remove("ADB2_JSON")
+        .env_remove("ADB2_STOCK_ADB")
+        .env_remove("ADB2_VIA_LOG")
+        .env("PATH", stock_dir)
+        .env("TERM", "xterm")
+        .envs(envs.iter().copied())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = c.spawn().unwrap();
+    let mut si = child.stdin.take().unwrap();
+    let data = stdin.to_vec();
+    let w = std::thread::spawn(move || {
+        let _ = si.write_all(&data);
+    });
+    let o = child.wait_with_output().unwrap();
+    let _ = w.join();
+    o
+}
+
+/// Parse the single envelope: stdout is exactly one JSON object and a newline, stderr is empty.
+fn envelope(o: &Output) -> Value {
+    assert!(
+        o.stderr.is_empty(),
+        "stderr: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert_eq!(o.stdout.last(), Some(&b'\n'), "not newline-terminated");
+    let body = &o.stdout[..o.stdout.len() - 1];
+    assert!(!body.contains(&b'\n'), "envelope spans several lines");
+    let v: Value = serde_json::from_slice(body).expect("stdout is one JSON object");
+    assert_eq!(v["schema"], 1);
+    assert!(v["duration_ms"].is_u64(), "{v}");
+    v
+}
+
+fn features() -> Vec<Step> {
+    vec![expect(FEATURES_REQ), send(FEATURES_OK)]
+}
+
+fn shell(service: &[u8], data: Vec<Step>) -> Vec<Step> {
+    let mut v = vec![
+        expect(TPORT_REQ),
+        send(TPORT_OK),
+        expect(service),
+        send(b"OKAY"),
+        expect(CLOSE),
+    ];
+    v.extend(data);
+    v
+}
+
+const SVC_ECHO: &[u8] = b"0020shell,v2,TERM=xterm,raw:echo a b";
+
+fn fail(msg: &str) -> Vec<u8> {
+    format!("FAIL{:04x}{msg}", msg.len()).into_bytes()
+}
+
+#[test]
+fn shell_device_exit_7_is_status_20_with_the_device_code_in_the_envelope() {
+    let t = tempdir("s1");
+    let f = Fake::start_v(vec![
+        features(),
+        shell(
+            SVC_ECHO,
+            vec![send(
+                b"\x01\x04\0\0\0a b\n\x02\x04\0\0\0err\n\x03\x01\0\0\0\x07",
+            )],
+        ),
+    ]);
+    let port = f.addr.port().to_string();
+    let o = adb2(
+        &["--json", "-P", &port, "-s", SERIAL, "shell", "echo", "a b"],
+        &[],
+        b"",
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(20));
+    let v = envelope(&o);
+    let want = json!({"schema":1,"op":"shell","ok":false,"via":"native","serial":SERIAL,
+        "exit_code":7,"stdout":"a b\n","stderr":"err\n","status":20});
+    for (k, w) in want.as_object().unwrap() {
+        assert_eq!(&v[k], w, "{k} in {v}");
+    }
+    assert!(v.get("error").is_none(), "{v}");
+    f.finish();
+}
+
+#[test]
+fn shell_success_and_the_env_switch() {
+    for (name, argv, env) in [
+        ("flag", vec!["--json"], vec![]),
+        ("env", vec![], vec![("ADB2_JSON", "1")]),
+    ] {
+        let t = tempdir(name);
+        let f = Fake::start_v(vec![
+            features(),
+            shell(SVC_ECHO, vec![send(b"\x01\x04\0\0\0a b\n\x03\x01\0\0\0\0")]),
+        ]);
+        let port = f.addr.port().to_string();
+        let mut a = argv.clone();
+        a.extend(["-P", &port, "-s", SERIAL, "shell", "echo", "a b"]);
+        let o = adb2(&a, &env, b"", &t);
+        assert_eq!(o.status.code(), Some(0), "{name}");
+        let v = envelope(&o);
+        assert_eq!(
+            (
+                &v["ok"],
+                &v["exit_code"],
+                &v["stdout"],
+                &v["stderr"],
+                &v["status"]
+            ),
+            (
+                &json!(true),
+                &json!(0),
+                &json!("a b\n"),
+                &json!(""),
+                &json!(0)
+            ),
+            "{name}"
+        );
+        f.finish();
+    }
+}
+
+#[test]
+fn non_utf8_output_is_base64_under_b64_field_names() {
+    // the text field is replaced by <field>_b64 only when the bytes are not valid UTF-8
+    let t = tempdir("s2");
+    let f = Fake::start_v(vec![
+        features(),
+        shell(
+            SVC_ECHO,
+            vec![send(
+                b"\x01\x03\0\0\0\xff\xfe\0\x02\x02\0\0\0ok\x03\x01\0\0\0\0",
+            )],
+        ),
+    ]);
+    let port = f.addr.port().to_string();
+    let o = adb2(
+        &["--json", "-P", &port, "-s", SERIAL, "shell", "echo", "a b"],
+        &[],
+        b"",
+        &t,
+    );
+    let v = envelope(&o);
+    assert_eq!(v["stdout_b64"], "//4A");
+    assert!(v.get("stdout").is_none(), "{v}");
+    assert_eq!(v["stderr"], "ok");
+    assert!(v.get("stderr_b64").is_none(), "{v}");
+    f.finish();
+}
+
+#[test]
+fn json_after_the_subcommand_reaches_the_device_untouched() {
+    // ADR-0003 §2: the device sees `echo --json` and the output is NOT an envelope
+    let t = tempdir("s3");
+    let svc = b"0023shell,v2,TERM=xterm,raw:echo --json";
+    let f = Fake::start_v(vec![
+        features(),
+        shell(svc, vec![send(b"\x01\x07\0\0\0--json\n\x03\x01\0\0\0\0")]),
+    ]);
+    let port = f.addr.port().to_string();
+    let o = adb2(
+        &["-P", &port, "-s", SERIAL, "shell", "echo", "--json"],
+        &[],
+        b"",
+        &t,
+    );
+    assert_eq!(
+        (o.status.code(), &o.stdout[..]),
+        (Some(0), &b"--json\n"[..])
+    );
+    f.finish();
+    // and with the global flag too: it is stripped, the trailing one is kept
+    let f = Fake::start_v(vec![
+        features(),
+        shell(svc, vec![send(b"\x03\x01\0\0\0\0")]),
+    ]);
+    let port = f.addr.port().to_string();
+    let o = adb2(
+        &[
+            "--json", "-P", &port, "-s", SERIAL, "shell", "echo", "--json",
+        ],
+        &[],
+        b"",
+        &t,
+    );
+    assert_eq!(envelope(&o)["exit_code"], 0);
+    f.finish();
+}
+
+#[test]
+fn device_selection_failures_are_typed() {
+    // (name, features/tport script, argv after the port, kind, status)
+    struct C {
+        name: &'static str,
+        script: Vec<Step>,
+        args: Vec<&'static str>,
+        kind: &'static str,
+        status: i32,
+        msg: String,
+    }
+    let unauth = "device unauthorized.\nThis adb server's $ADB_VENDOR_KEYS is not set\nTry 'adb kill-server' if that seems wrong.\nOtherwise check for a confirmation dialog on your device.";
+    let cases = vec![
+        // captures f and g (stock's exec-out, real server replies)
+        C {
+            name: "nosuch",
+            script: vec![expect(NOSUCH_C2S), send(NOSUCH_S2C)],
+            args: vec!["-s", "nosuch", "exec-out", "true"],
+            kind: "device_not_found",
+            status: 10,
+            msg: "device 'nosuch' not found".into(),
+        },
+        C {
+            name: "multi",
+            script: vec![expect(MULTI_C2S), send(MULTI_S2C)],
+            args: vec!["exec-out", "true"],
+            kind: "multiple_devices",
+            status: 11,
+            msg: "more than one device/emulator".into(),
+        },
+        // shell: the device selection fails on the features query, before any service request
+        C {
+            name: "nodev",
+            script: vec![
+                expect(b"000dhost:features"),
+                send(&fail("no devices/emulators found")),
+            ],
+            args: vec!["shell", "true"],
+            kind: "no_device",
+            status: 10,
+            msg: "no devices/emulators found".into(),
+        },
+        C {
+            name: "unauth",
+            script: vec![expect(FEATURES_REQ), send(&fail(unauth))],
+            args: vec!["-s", SERIAL, "shell", "true"],
+            kind: "unauthorized",
+            status: 12,
+            msg: unauth.into(),
+        },
+        C {
+            name: "offline",
+            script: vec![expect(FEATURES_REQ), send(&fail("device offline"))],
+            args: vec!["-s", SERIAL, "shell", "true"],
+            kind: "offline",
+            status: 13,
+            msg: "device offline".into(),
+        },
+        // devices: the server's own FAIL
+        C {
+            name: "devfail",
+            script: vec![expect(DEVICES_C2S), send(&fail("unknown svc"))],
+            args: vec!["devices"],
+            kind: "server",
+            status: 1,
+            msg: "unknown svc".into(),
+        },
+    ];
+    for c in cases {
+        let t = tempdir(c.name);
+        #[cfg(unix)]
+        fake_stock(&t, 9);
+        let f = Fake::start_v(vec![c.script]);
+        let port = f.addr.port().to_string();
+        let mut argv = vec!["--json", "-P", port.as_str()];
+        argv.extend(c.args.iter().copied());
+        let o = adb2(&argv, &[], b"", &t);
+        assert_eq!(o.status.code(), Some(c.status), "{}", c.name);
+        let v = envelope(&o);
+        assert_eq!(v["ok"], false, "{}", c.name);
+        assert_eq!(v["via"], "native", "{}", c.name);
+        assert_eq!(
+            v["op"],
+            c.args
+                .iter()
+                .find(|a| ["shell", "exec-out", "devices"].contains(a))
+                .copied()
+                .unwrap()
+        );
+        assert_eq!(v["error"]["kind"], c.kind, "{}", c.name);
+        assert_eq!(v["error"]["message"], c.msg.as_str(), "{}", c.name);
+        assert_eq!(v["status"], c.status, "{}", c.name);
+        assert!(v.get("exit_code").is_none(), "{}: {v}", c.name);
+        f.finish();
+    }
+}
+
+#[test]
+fn failure_after_the_service_request_is_reported_not_retried() {
+    let t = tempdir("after");
+    #[cfg(unix)]
+    fake_stock(&t, 9);
+    let mut script = vec![
+        expect(&EXEC_C2S[..TPORT_LEN]),
+        send(&EXEC_S2C[..12]),
+        expect(&EXEC_C2S[TPORT_LEN..]),
+    ];
+    script.push(send(b"FAIL000bunknown svc"));
+    let f = Fake::start_v(vec![script]);
+    let port = f.addr.port().to_string();
+    let o = adb2(
+        &[
+            "--json",
+            "-P",
+            &port,
+            "-s",
+            "emulator-5574",
+            "exec-out",
+            "echo",
+            "a b",
+            "c'd",
+        ],
+        &[],
+        b"",
+        &t,
+    );
+    let v = envelope(&o);
+    assert_eq!(v["via"], "native");
+    assert_eq!(v["error"]["kind"], "server");
+    assert_eq!(v["error"]["message"], "unknown svc");
+    assert_eq!(o.status.code(), Some(1));
+    f.finish();
+}
+
+#[test]
+fn exec_out_envelope_carries_the_bytes() {
+    let t = tempdir("e1");
+    let script = |after: Vec<Step>| {
+        let mut v = vec![
+            expect(&EXEC_C2S[..TPORT_LEN]),
+            send(&EXEC_S2C[..12]),
+            expect(&EXEC_C2S[TPORT_LEN..]),
+            send(b"OKAY"),
+        ];
+        v.extend(after);
+        v
+    };
+    let argv = |port: &str| {
+        vec![
+            "--json".to_string(),
+            "-P".into(),
+            port.to_string(),
+            "-s".into(),
+            "emulator-5574".into(),
+            "exec-out".into(),
+            "echo".into(),
+            "a b".into(),
+            "c'd".into(),
+        ]
+    };
+    for (name, body, key, want) in [
+        ("text", &b"a b c'd\n"[..], "stdout", json!("a b c'd\n")),
+        (
+            "bin",
+            &b"\x89PNG\r\n\x1a\n\0\xff"[..],
+            "stdout_b64",
+            json!("iVBORw0KGgoA/w=="),
+        ),
+    ] {
+        let f = Fake::start_v(vec![script(vec![send(body)])]);
+        let port = f.addr.port().to_string();
+        let a = argv(&port);
+        let a: Vec<&str> = a.iter().map(String::as_str).collect();
+        let o = adb2(&a, &[], b"", &t);
+        assert_eq!(o.status.code(), Some(0), "{name}");
+        let v = envelope(&o);
+        assert_eq!(v[key], want, "{name}: {v}");
+        assert_eq!(
+            (&v["op"], &v["ok"], &v["via"], &v["serial"]),
+            (
+                &json!("exec-out"),
+                &json!(true),
+                &json!("native"),
+                &json!("emulator-5574")
+            )
+        );
+        assert!(
+            v.get("exit_code").is_none() && v.get("stderr").is_none(),
+            "{v}"
+        );
+        f.finish();
+    }
+}
+
+#[test]
+fn devices_envelope_lists_entries() {
+    let t = tempdir("d1");
+    let f = Fake::start_v(vec![vec![expect(DEVICES_C2S), send(DEVICES_S2C)]]);
+    let port = f.addr.port().to_string();
+    let o = adb2(&["--json", "-P", &port, "devices"], &[], b"", &t);
+    assert_eq!(o.status.code(), Some(0));
+    let v = envelope(&o);
+    assert_eq!(
+        (&v["op"], &v["ok"], &v["via"]),
+        (&json!("devices"), &json!(true), &json!("native"))
+    );
+    assert_eq!(
+        v["devices"],
+        json!([
+            {"serial":"emulator-5568","state":"device","info":{}},
+            {"serial":"emulator-5574","state":"device","info":{}},
+        ])
+    );
+    f.finish();
+
+    let f = Fake::start_v(vec![vec![expect(DEVICES_L_C2S), send(DEVICES_L_S2C)]]);
+    let port = f.addr.port().to_string();
+    let o = adb2(&["--json", "-P", &port, "devices", "-l"], &[], b"", &t);
+    let v = envelope(&o);
+    let first = &v["devices"][0];
+    assert_eq!(
+        (&first["serial"], &first["state"]),
+        (&json!("emulator-5568"), &json!("device"))
+    );
+    assert_eq!(
+        first["info"],
+        json!({"product":"sdk_gphone64_arm64","model":"sdk_gphone64_arm64","device":"emu64a","transport_id":"1"})
+    );
+    f.finish();
+
+    // no device: an empty list, not an error (stock prints just the header)
+    let f = Fake::start_v(vec![vec![expect(DEVICES_C2S), send(b"OKAY0000")]]);
+    let port = f.addr.port().to_string();
+    let v = envelope(&adb2(&["--json", "-P", &port, "devices"], &[], b"", &t));
+    assert_eq!((&v["ok"], &v["devices"]), (&json!(true), &json!([])));
+    f.finish();
+}
+
+#[cfg(unix)]
+#[test]
+fn passthrough_is_captured_labelled_and_never_sees_our_flag() {
+    for (code, status, ok) in [(0, 0, true), (9, 20, false)] {
+        let t = tempdir(&format!("p{code}"));
+        fake_stock(&t, code);
+        let o = adb2(
+            &["--json", "-s", "x", "install", "--json", "a.apk"],
+            &[],
+            b"",
+            &t,
+        );
+        assert_eq!(o.status.code(), Some(status));
+        let v = envelope(&o);
+        assert_eq!(v["via"], "stock-adb");
+        assert_eq!(v["op"], "install");
+        assert_eq!(
+            (&v["ok"], &v["exit_code"], &v["status"]),
+            (&json!(ok), &json!(code), &json!(status))
+        );
+        // `--json` before the subcommand is stripped, the one after it is the device's
+        assert_eq!(
+            v["stdout"],
+            "STOCK\narg:-s\narg:x\narg:install\narg:--json\narg:a.apk\n"
+        );
+        assert_eq!(v["stderr"], "oops\n");
+        assert!(v.get("error").is_none(), "{v}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_declined_native_op_runs_stock_under_json_too() {
+    // server down: stock would start it; same decision in JSON mode, labelled stock-adb
+    let t = tempdir("down");
+    fake_stock(&t, 0);
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port().to_string();
+    drop(l);
+    let o = adb2(&["--json", "-P", &port, "devices"], &[], b"", &t);
+    let v = envelope(&o);
+    assert_eq!(
+        (&v["via"], &v["op"], &v["exit_code"]),
+        (&json!("stock-adb"), &json!("devices"), &json!(0))
+    );
+    assert!(v["stdout"].as_str().unwrap().contains("arg:devices"), "{v}");
+}
+
+#[cfg(unix)]
+#[test]
+fn stock_missing_is_a_typed_error_envelope() {
+    let t = tempdir("nostock"); // empty PATH dir: no adb
+    let o = adb2(&["--json", "install", "a.apk"], &[], b"", &t);
+    assert_eq!(o.status.code(), Some(1));
+    let v = envelope(&o);
+    assert_eq!(
+        (&v["ok"], &v["via"], &v["error"]["kind"]),
+        (&json!(false), &json!("stock-adb"), &json!("stock_adb"))
+    );
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("stock adb not found"),
+        "{v}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn unbounded_commands_are_refused_with_usage_and_stock_never_runs() {
+    let t = tempdir("refuse");
+    fake_stock(&t, 0);
+    let cases: &[&[&str]] = &[
+        &["shell"],
+        &["-s", "x", "shell"],
+        &["logcat"],
+        &["logcat", "-v", "time"],
+        &["track-devices"],
+        &["wait-for-device"],
+        &["-d", "wait-for-usb-recovery"],
+        &["jdwp"],
+        &["server"],
+        &["nodaemon", "server"],
+    ];
+    for c in cases {
+        let mut argv = vec!["--json"];
+        argv.extend(*c);
+        let o = adb2(&argv, &[], b"", &t);
+        assert_eq!(o.status.code(), Some(2), "{c:?}");
+        let v = envelope(&o);
+        assert_eq!(
+            (&v["ok"], &v["error"]["kind"], &v["status"]),
+            (&json!(false), &json!("usage"), &json!(2)),
+            "{c:?}"
+        );
+        assert!(
+            v["error"]["message"].as_str().unwrap().contains("--json"),
+            "{c:?}: {v}"
+        );
+        assert!(
+            v.get("via").is_none() && !v.to_string().contains("STOCK"),
+            "{c:?}: {v}"
+        );
+    }
+    // bounded forms of the same commands are served (by stock here)
+    for c in [
+        &["logcat", "-d"][..],
+        &["logcat", "-t", "5"],
+        &["shell", "ls"],
+    ] {
+        let mut argv = vec!["--json"];
+        argv.extend(c);
+        let o = adb2(&argv, &[("ADB_SERVER_SOCKET", "tcp:5999")], b"", &t);
+        assert_ne!(o.status.code(), Some(2), "{c:?}");
+    }
+}
+
+#[test]
+fn a_silent_server_is_a_timeout_not_a_hang() {
+    // accepts, never answers: the 5 s setup timeout, status 30
+    let t = tempdir("silent");
+    #[cfg(unix)]
+    fake_stock(&t, 9);
+    let f = Fake::start(vec![vec![Step::Sleep(5600)]]);
+    let port = f.addr.port().to_string();
+    let o = adb2(&["--json", "-P", &port, "devices"], &[], b"", &t);
+    assert_eq!(o.status.code(), Some(30));
+    let v = envelope(&o);
+    assert_eq!(
+        (&v["ok"], &v["error"]["kind"], &v["status"]),
+        (&json!(false), &json!("timeout"), &json!(30))
+    );
+    drop(f);
+}

@@ -79,7 +79,23 @@ impl std::fmt::Display for Error {
     }
 }
 
+fn is_timeout_kind(k: std::io::ErrorKind) -> bool {
+    matches!(
+        k,
+        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+    )
+}
+
 impl Error {
+    /// A connect or setup read hit the 5 s bound (`SETUP_TIMEOUT`).
+    pub fn is_timeout(&self) -> bool {
+        match self {
+            Error::Connect(e) | Error::Io(e) => is_timeout_kind(e.kind()),
+            Error::ServiceRequested(e) => e.is_timeout(),
+            _ => false,
+        }
+    }
+
     /// True if the service request was (or may have been) delivered. Only failures for which
     /// this is false are safe to hand to another client: nothing has run on the device.
     pub fn command_may_have_started(&self) -> bool {
@@ -216,6 +232,9 @@ impl Server {
             match c.stream.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => got.extend_from_slice(&buf[..n]),
+                // A silent server is a timeout, not a stale one: JSON mode reports it (exit 30)
+                // instead of handing the command to a stock client that would block as long.
+                Err(e) if is_timeout_kind(e.kind()) => return Err(Error::Io(e)),
                 Err(e) => return Err(stale(&e)),
             }
             if !SERVER_VERSION_REPLY.starts_with(&got[..got.len().min(SERVER_VERSION_REPLY.len())])
