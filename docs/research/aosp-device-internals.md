@@ -241,4 +241,197 @@ real work runs on a system_server binder thread.
 - Calling Java services over raw binder from Rust would need each service's AIDL transaction codes, which change from release
   to release [E]. Not a base to build on.
 
-<!-- SECTION-1b -->
+### 1.7 `dumpsys` and the per-service cost
+
+`dumpsys` (`frameworks_native/cmds/dumpsys/dumpsys.cpp`):
+- It lists services through servicemanager (`dumpsys.cpp:317`) and looks each one up (`:431`). The shell may list them
+  (`system_sepolicy/private/shell.te:389`) and find most services (`shell.te:394-414`).
+- For each service it opens a pipe and starts a thread that runs the binder `dump()` call (`dumpsys.cpp:439-470`). The output
+  is then copied with a `poll()` timeout (`:526`).
+- The default timeout is **10 s per service** (`:139`); `-t` takes seconds and `-T` milliseconds (`:194`, `:205`).
+- The shell package holds `DUMP` (`frameworks_base/packages/Shell/AndroidManifest.xml:175`).
+
+So one `dumpsys X` is one process, 2 binder calls and the service's own work. Per service:
+
+| Service | Where the work happens | Cost driver | Source |
+|---|---|---|---|
+| `activity` (sub-verbs) | system_server, under the AM lock for most sections | whole-state text, tens of KB | [E] |
+| `window` | system_server, under the WM lock | the full `dumpsys window` is ~52 KB per poll [M bytes, beyond-adb.md §3] | beyond-adb.md |
+| `gfxinfo <pkg>` | system_server calls **into the app**: `thread.dumpGfxInfo(tp.getWriteFd(), args)` through a `TransferPipe`. A **frozen** (cached) process is skipped with `Skipped: process is frozen` | one IPC into the app per process. Only HWUI's renderer reports, so Flutter, SurfaceView, games and video report nothing useful [E] | `frameworks_base/services/core/java/com/android/server/am/ActivityManagerService.java:2260`, `:13225-13240` |
+| `meminfo` | system_server asks each process (or one, with a pid/pkg) | walks every process when no target is given | `ActivityManagerService.java:2258`, `:2434` |
+| `battery` | BatteryService state | cheap | `frameworks_base/services/core/java/com/android/server/BatteryService.java:1419-1469` (shell) |
+| `thermalservice` | ThermalManagerService prints `Current temperatures from HAL:` and calls the thermal HAL | one HAL call | `frameworks_base/services/core/java/com/android/server/power/thermal/ThermalManagerService.java:1006` |
+| `SurfaceFlinger --latency <layer>` | SurfaceFlinger main thread: per-layer timestamps from a ring of `NUM_FRAME_RECORDS = 128` | cheap, and **works for any app type**, because it is per layer and not per renderer | `frameworks_native/services/surfaceflinger/SurfaceFlinger.cpp:7230-7231`; `frameworks_native/services/surfaceflinger/FrameTracker.h:42` |
+| `SurfaceFlinger --frametimeline` | the frame timeline (jank classification per frame) | text dump | `SurfaceFlinger.cpp:7226` |
+| `SurfaceFlinger` (full) | SurfaceFlinger allows uid shell without `DUMP` | large | `SurfaceFlinger.cpp:7200` |
+
+### 1.8 `getprop` / `setprop` and the property area
+
+- `getprop` (`system_core/toolbox/getprop.cpp`) is a plain native binary. With no arguments it walks
+  `__system_property_foreach` + `__system_property_read_callback` (`getprop.cpp:41-43`), and `-T`/`-Z` print each
+  property's type or SELinux context (`getprop.cpp:111-128`). It reads the **mmapped property files under
+  `/dev/__properties__/`**. Reading a property costs no IPC at all: the whole call is process start-up.
+- Who may read: every domain may search `/dev/__properties__` and read `properties_serial` and `property_info`
+  (`system_sepolicy/private/domain.te:123-125`). `get_prop` is `{ getattr open read map }` on the context's file
+  (`system_sepolicy/public/te_macros:389`). The shell may read `core_property_type` and `exported3_system_prop`
+  (`domain.te:512-513`), plus `serialno_prop` (`shell.te:212`) and others. Contexts the shell may not read are skipped
+  silently by `foreach`, so "no value" and "not readable" look the same. Feature-detect with `getprop -Z <name>`.
+- **Waiting without polling**: bionic exports `__system_property_wait(pi, old_serial, &new_serial, timeout)` (API 26+,
+  *(fetched)* `bionic/libc/include/sys/system_properties.h:95-109`). It blocks on the property's serial (a futex) and
+  returns when the value changes. A resident agent can therefore implement `wait prop sys.boot_completed=1`, or any `wait
+  prop`, with **0 forks and 0 polls**, inside the same process that answers other requests.
+- `setprop` sends to init's `property_service` socket (`set_prop` = `unix_socket_connect($1, property, init)`,
+  `te_macros:378`). init checks SELinux `property_service:set` (`system_core/init/property_service.cpp:162-175`). The shell
+  may set `debug.*` (`shell.te:181`), `log.tag.*` (`shell.te:184`), `persist.traced.enable` (`shell.te:188`), and on
+  userdebug/eng builds only, `log.*` and `persist.debug.*` (`shell.te:192`, `:253`). Only init writes property files
+  (`domain.te:793`).
+
+### 1.9 `logcat` and logd
+
+The protocol, as a client sees it (system_logging, all [C]):
+- **Opening a reader.** liblog opens `logdr` as `SOCK_SEQPACKET` (`system_logging/liblog/logd_reader.cpp:294`). It writes
+  **one** command line: `stream` or `dumpAndClose`, then ` lids=<n,…>`, ` tail=<n>`, ` start=<sec.nsec>`,
+  ` timeout=<s>`, ` pid=<n>` (`logd_reader.cpp:303-344`). logd reads at most 254 bytes and allows one command per
+  connection (`system_logging/logd/LogReader.cpp:114`, `:123`).
+- **What logd filters itself.** Only log id mask, pid, start time, tail count and deadline
+  (`LogReader.cpp:246`; `system_logging/logd/LogReaderThread.cpp:134-152`). **Tag, priority, regex, `--uid` and `-m`
+  are all filtered in the client** (`system_logging/logcat/logcat.cpp:240-243`, `:1206`, `:1173`;
+  `system_logging/liblog/logprint.cpp:198-200`). So `logcat -s MyTag:V` still moves every entry of the selected buffers
+  out of logd and through the client.
+- **Who sees what.** A reader without log credentials sees only entries of its own uid
+  (`system_logging/logd/SerializedLogBuffer.cpp:267`). Credentials are uid root/system/log or the `AID_LOG` supplementary
+  group (`system_logging/logd/LogPermissions.cpp:47`, `:142`). adbd gives the shell `AID_LOG`
+  (`packages_modules_adb/daemon/main.cpp:105`, `:118`). Anything adbd starts, the resident agent included, therefore reads
+  every uid's logs. SELinux agrees: `read_logd(shell)` and `control_logd(shell)` (`shell.te:325-326`). The `security`
+  buffer is dropped from the mask without an error for anyone but system (`LogReader.cpp:49`, `:191`).
+- **Wire format.** One entry per `recv` (`logd_reader.cpp:377-378`). Each entry is a `logger_entry` header (`len`,
+  `hdr_size`, `pid`, `tid`, `sec`, `nsec`, `lid`, `uid`; `system_logging/liblog/include/log/log_read.h:40-47`) followed by a
+  payload of at most 4068 bytes (`system_logging/liblog/include/log/log.h:71`). A text payload is a priority byte, then
+  `tag\0`, then `msg\0` (`system_logging/liblog/README.protocol.md:72`). An event payload is an `int32` tag followed by
+  typed elements (`README.protocol.md:34-59`; types at `log.h:102-106`). `logcat -B` writes these raw entries
+  (`logcat.cpp:1212`). This is a stable, compact binary format: the agent can parse it itself and never format text it
+  will discard.
+- **Option semantics.** `-d` means `dumpAndClose` (`logcat.cpp:760`). `-t N`/`-T N` with an all-digit value is a
+  **count** (`tail=`); anything else is a **time** (`start=`) (`logcat.cpp:765-768`, `:1036-1038`). `--pid` takes one pid
+  and is pushed to logd (`logcat.cpp:697`). The default buffers are main, system and crash (`logcat.cpp:830`). `-L` reads
+  pstore, not logd (`logcat.cpp:756`; `system_logging/liblog/pmsg_reader.cpp:44`). A non-blocking read ends on a 2 s
+  socket timeout (`logcat.cpp:1186`). The `--wrap` timeout only applies together with a start time
+  (`LogReader.cpp:239`).
+- **The control socket `logd`** (mode 0666; `system_logging/logd/logd.rc:2`): `clear`, `getLogSize`,
+  `getStatistics`, `setPruneList`. With credentials, the shell clears **all** uids' entries
+  (`system_logging/logd/CommandListener.cpp:90`).
+
+What the agent can do with this:
+- Open `logdr` once with `stream lids=0,2,3,4 start=<t>`, parse the binary entries, and filter by package uid/pid, tag,
+  priority and regex **on the device**.
+- Push only matches (NDJSON) or summaries to the host. That covers `logcat --pkg/--until` (#40), `wait log` (#35), crash
+  triage, and `watch` log events (#62).
+- Because filtering is by **uid** (from the entry header), the stream survives app restarts. Stock's `--pid` loses the app
+  as soon as its pid changes.
+
+### 1.10 `run-as`
+
+- **Conditions** (`system_core/run-as/run-as.cpp`): the caller is shell or root (`:211`); run-as is not disabled by
+  `ro.boot.disable_runas` (`:217`); the target is an app uid (`:254`); and the app is **debuggable** (`:259`). There is
+  no path for `profileable`.
+- **What it does:**
+  1. keeps the caller's supplementary groups and adds the shared app gid (`:154`, `:162`);
+  2. changes uid/gid (`:278-280`);
+  3. sets the SELinux context with seinfo `…:fromRunAs` (`:283-284`), which `seapp_contexts` maps to the **`runas_app`**
+     domain (`system_sepolicy/private/seapp_contexts:219`);
+  4. `chdir`s to `/data/user/<u>/<pkg>` (`:265`, `:289`);
+  5. `execvp`s the command (`:306`).
+- **Exec from `/data/local/tmp`: no.** `neverallow { domain -shell } shell_data_file:file no_x_file_perms`
+  (`system_sepolicy/private/shell.te:692`). runas_app **may read** shell data files (`untrusted_app_all.te:58`) and **may
+  execute files in the app's own data dir** (`allow runas_app app_data_file:file execute_no_trans`,
+  `system_sepolicy/private/runas_app.te:11`).
+  - So the deploy route for an in-sandbox agent is: `run-as <pkg> cp /data/local/tmp/adb2-agent code_cache/` (or `cat |`
+    into it), then `run-as <pkg> ./code_cache/adb2-agent`.
+  - This is the same pattern Android Studio's inspectors use [E].
+- **runas_app powers** (`runas_app.te:14-18`): ptrace the app, read its `/proc` entries, and connect to the app's unix
+  sockets. Apps may connect to runas_app's abstract sockets (`untrusted_app_all.te:101-104`).
+- **No shell↔runas_app socket rule** was found. The host must reach an in-sandbox agent through a `run-as` pipe (its
+  stdio) or through adbd (`adbd` may connect to app sockets, `adbd.te:129`; runas_app is an appdomain [E]). In other
+  words: `adb forward tcp:X localabstract:adb2.<pkg>` reaches it, but the resident shell agent cannot [E: needs a device
+  probe].
+
+### 1.11 `perfetto`, `atrace`, `simpleperf`
+
+- `perfetto` run from the shell transitions to the `perfetto` domain (`shell.te:51`) and talks to `traced` through
+  `traced_consumer` (`shell.te:37`). The shell may read and delete the trace files (`shell.te:66`), and it may set
+  `persist.traced.enable` (`shell.te:188`).
+- `atrace` runs as shell with no domain change (`shell.te:11`) and writes the permitted tracefs nodes (`shell.te:9`).
+  The tracefs root is only writable on debug builds (`shell.te:14`). Thermal tracepoints
+  (`events/thermal/thermal_temperature`) are labelled `debugfs_tracing` (`system_sepolicy/private/genfs_contexts:317`),
+  so a trace can include temperatures even where `/sys/class/thermal` is unreadable.
+- `simpleperf` runs as shell (`shell.te:136`), but `perf_event` is allowed only on `self` (`shell.te:154`). Profiling an
+  app needs it to be profileable/debuggable [E].
+- The perfetto source is not cloned. The data-source names (`android.surfaceflinger.frametimeline`, `linux.process_stats`,
+  `android.power`) and their availability per release are [E], to be checked against perfetto docs at implementation
+  time (#66).
+
+### 1.12 `getevent` / `sendevent` / `uhid` / `uinput`
+
+| Path | Shell can | Source [C] |
+|---|---|---|
+| `/dev/input/event*` read (`getevent`) | **yes**: DAC `0660 root input` + `AID_INPUT` from adbd + SELinux `input_device:chr_file r_file_perms`. `getevent` opens it `O_RDONLY` | `system_core/rootdir/ueventd.rc:75`; `packages_modules_adb/daemon/main.cpp:118`; `shell.te:374`; `system_core/toolbox/getevent.c:323` |
+| `/dev/input/event*` write (`sendevent`) | **no**: `neverallow shell input_device:chr_file no_w_file_perms` ("b/30861057: Shell access to existing input devices is an abuse") | `shell.te:588-595` |
+| `/dev/uhid`, `/dev/uinput` (create a virtual device) | **yes**: both are labelled `uhid_device` (`system_sepolicy/private/file_contexts:257` for uinput), the shell has `rw` on it (`shell.te:4`), DAC is `0660 uhid uhid`, and adbd adds `AID_UHID` | `ueventd.rc:70-71`; `packages_modules_adb/daemon/main.cpp:121` |
+
+The platform's own `hid` (`/dev/uhid`) and `uinput` (`/dev/uinput`) commands are `app_process` tools
+(`frameworks_base/cmds/hid/hid.sh`; `frameworks_base/cmds/hid/jni/com_android_commands_hid_Device.cpp:50`;
+`frameworks_base/cmds/uinput/jni/com_android_commands_uinput_Device.cpp:49`). A **native agent can open `/dev/uinput`
+itself** and register a virtual multitouch screen. It then injects touches with microsecond timing, no JVM and no
+system_server call, and they arrive through the real input pipeline. That matters for games and for record/replay. Costs
+and caveats [E, needs device probe]:
+- a new input device appears, which apps can see;
+- the touchscreen must be associated with the display (`INPUT_PROP_DIRECT` and axis ranges matching the display size);
+- the device is removed when the fd closes.
+
+### 1.13 `app_process` helpers (dex) and hidden APIs
+
+- `app_process` without `--zygote` starts `RuntimeInit` with the given class (`frameworks_base/cmds/app_process/app_main.cpp:271-338`).
+  It needs `ANDROID_DATA` for its dalvik-cache (`app_main.cpp:141-146`), which is why `uiautomator.sh` points it at
+  `/data/local/tmp`.
+- `uiautomator.jar` itself calls `@hide` platform APIs from the classpath: `DisplayManagerGlobal.getInstance()`
+  (`DumpCommand.java:98`, `:107`). That is evidence that classpath code under `app_process` is not blocked from hidden
+  APIs [C-derived]. ART's enforcement source is not cloned, so per-release behaviour is [E]. The resident UiAutomation
+  probe on the screen-ui branch ran on Android 17 (screen-ui.md).
+- Cost: one JVM start per invocation, unless the helper stays resident. The screen-ui note puts a JVM start in the
+  hundreds of ms [see screen-ui.md; PLAN §1: "uiautomator's JVM start + dump ~2.1 s"].
+
+## 2. What the `shell` uid (SELinux domain `shell`) can and cannot do
+
+Four layers decide every "shell can X":
+1. SELinux allow rules;
+2. neverallows;
+3. DAC and groups (adbd's supplementary groups, `packages_modules_adb/daemon/main.cpp:118-123`);
+4. kernel checks (ptrace access mode on some `/proc/<pid>` files).
+
+Layer 4 is not in these sources, so rows that depend on it say "needs device probe".
+
+| Resource | Verdict | Layers verified | Source [C] |
+|---|---|---|---|
+| `/proc/<pid>/` dirs and `stat`, `status`, `cmdline` of apps | **yes** | SELinux: `allow shell domain:dir …` / `domain:{file lnk_file} { open read getattr }`. DAC: `/proc` is mounted `hidepid=2,gid=readproc` and adbd adds `AID_READPROC` | `shell.te:459-460`; `system_core/init/first_stage_init.cpp:367`; `packages_modules_adb/daemon/main.cpp:113`, `:121` |
+| `/proc/<pid>/smaps`, `maps`, `io`, `environ` of apps | **probably no** | SELinux allows the read (above) and the app-file neverallow exempts shell (`system_sepolicy/public/te_macros:196`), but the kernel's ptrace-read check needs the same uid or `CAP_SYS_PTRACE`. The shell may only ptrace itself (`shell.te:483`; `te_macros:205`) | needs device probe. Use `dumpsys meminfo <pkg>` (the app reports itself), or `run-as` for debuggable apps |
+| `/proc/stat`, `/proc/meminfo`, `/proc/pressure/io` | **yes** | SELinux | `shell.te:428-441`; `genfs_contexts:25`, `:41`, `:37` |
+| `/proc/pressure/cpu`, `/proc/pressure/memory` | **no** (no shell rule) | SELinux | `genfs_contexts:36`, `:38` (only `virtualizationmanager.te:99` is granted) |
+| cpufreq `/sys/devices/system/cpu` | **yes** (every domain) | SELinux | `system_sepolicy/private/domain.te:226`; `genfs_contexts:135` |
+| battery `sysfs_batteryinfo` (power_supply) | **yes, if the vendor labels it so** | SELinux | `shell.te:487-488`; the label is vendor policy |
+| `/sys/class/thermal` (`sysfs_thermal`) | **no** in platform policy (only system_server) | SELinux | `system_sepolicy/public/file.te:163`; `system_server.te:547`. Use `IThermalService` (the shell holds `DEVICE_POWER`) or `dumpsys thermalservice` |
+| GPU frequency (`sysfs_gpu`, `/sys/class/gpu`) | **no** (only `gpu_sphal_domain`) | SELinux | `genfs_contexts:139`; `gpu_sphal_domain.te:5`. Vendor paths (kgsl, mali) are vendor-labelled |
+| System properties | core + exported3 + several named contexts; set `debug.*`, `log.tag.*` | SELinux | §1.8 |
+| `/dev/input/*` | read yes, write **no** | SELinux, DAC, groups | §1.12 |
+| `/dev/uinput`, `/dev/uhid` | rw **yes** | SELinux, DAC, groups | §1.12 |
+| logd `logdr`/`logd` | all uids, control too | SELinux, DAC, logd credentials | §1.9 |
+| `/data/tombstones`, `/data/anr` | read **yes** | SELinux | `shell.te:21-22`, `:336-337`; `file_contexts:692`, `:673` |
+| `/data/system/dropbox` | **no** direct access (only init, system_server and dumpstate) | SELinux | `domain.te:1771`. Use `dumpsys dropbox -p` (needs DUMP + usage stats; the shell holds `DUMP` and `PACKAGE_USAGE_STATS`) |
+| `debuggerd -b <pid>` | **no** ("root is required") | code | `system_core/debuggerd/debuggerd.cpp:66-67`. Use `kill -3 <pid>` on a debuggable app or `am dumpheap`; [E] |
+| Binder: list and find services | yes, except a list of excluded ones | SELinux + servicemanager | `shell.te:389-414`; `frameworks_native/cmds/servicemanager/ServiceManager.cpp:598` |
+| SurfaceFlinger capture by display id | yes (uid check) | code | `SurfaceFlinger.cpp:11039` |
+| Framework permissions held by the Shell package | `DUMP`, `INJECT_EVENTS`, `READ_FRAME_BUFFER`, `READ_LOGS`, `PACKAGE_USAGE_STATS`, `SET_ACTIVITY_WATCHER`, `CLEAR_APP_USER_DATA`, `FORCE_STOP_PACKAGES`, `GRANT_RUNTIME_PERMISSIONS`, `MANAGE_APP_OPS_MODES`, `WRITE_SECURE_SETTINGS`, `SET_ANIMATION_SCALE`, `DEVICE_POWER`, `INTERACT_ACROSS_USERS_FULL`, `MANAGE_ACCESSIBILITY`, `INSTALL_PACKAGES`, … | manifest | `frameworks_base/packages/Shell/AndroidManifest.xml:75-583` |
+| Abstract unix sockets shell↔shell | yes | SELinux (`allow domain self:unix_stream_socket … connectto`); shell is `mlstrustedsubject` | `domain.te:30`; `system_sepolicy/private/mls:37-38`; `shell.te:1` |
+| App (`untrusted_app`) → shell abstract socket | **no allow rule** (default deny) | SELinux | searched for and not found. So an app cannot talk to the resident agent: good for #59's security, bad for in-app SDK ideas |
+| Execute from `/data/local/tmp` | shell only | SELinux | `shell.te:692` |
+
+<!-- SECTION-3 -->
