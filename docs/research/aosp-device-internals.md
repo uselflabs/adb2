@@ -11,8 +11,8 @@ mechanism each adb2 helper should use. adb's own client, server and adbd are cov
 `system_core/`, `system_logging/`, `system_sepolicy/` (= `platform/system/sepolicy`). A `path:line` is a line at that tag.
 A bare file name repeats the last full path given for it. Bare sepolicy names (`shell.te`, `domain.te`, `runas_app.te`,
 `untrusted_app_all.te`, `genfs_contexts`, `file_contexts`, `seapp_contexts`, `mls`) mean `system_sepolicy/private/`;
-`te_macros` and `file.te` mean `system_sepolicy/public/`. Every `path:line` was checked by script to exist at the tag, and each line's text was read against the claim; three
-wrong lines were fixed that way.
+`te_macros` and `file.te` mean `system_sepolicy/public/`. Every cited line was checked to exist at the tag (by script for full and bare paths, by hand for `:N` continuations),
+and its text was read against the claim; four wrong lines were fixed that way.
 Files from projects that are not cloned (bionic) were fetched from
 `https://android.googlesource.com/<project>/+/refs/tags/android-17.0.0_r2/<file>` and are marked *(fetched)*.
 **Labels.** [C] cited (source line given), [M] measured (saved run given), [E] estimate or inference. This note takes
@@ -359,7 +359,7 @@ What the agent can do with this:
   - This is the same pattern Android Studio's inspectors use [E].
 - **runas_app powers** (`runas_app.te:14-18`): ptrace the app, read its `/proc` entries, and connect to the app's unix
   sockets. Apps may connect to runas_app's abstract sockets (`untrusted_app_all.te:101-104`).
-- **No shell↔runas_app socket rule** was found. The host must reach an in-sandbox agent through a `run-as` pipe (its
+- **No shell↔runas_app socket rule** was found (runas_app → shell is measured denied, agent-cold-start.md §1). The host must reach an in-sandbox agent through a `run-as` pipe (its
   stdio) or through adbd (`adbd` may connect to app sockets, `system_sepolicy/private/adbd.te:129`; runas_app is an appdomain [E]). In other
   words: `adb forward tcp:X localabstract:adb2.<pkg>` reaches it, but the resident shell agent cannot [E: needs a device
   probe].
@@ -402,10 +402,13 @@ and caveats [E, needs device probe]:
 - `app_process` without `--zygote` starts `RuntimeInit` with the given class (`frameworks_base/cmds/app_process/app_main.cpp:271-338`).
   It needs `ANDROID_DATA` for its dalvik-cache (`app_main.cpp:141-146`), which is why `uiautomator.sh` points it at
   `/data/local/tmp`.
-- `uiautomator.jar` itself calls `@hide` platform APIs from the classpath: `DisplayManagerGlobal.getInstance()`
-  (`DumpCommand.java:98`, `:107`). That is evidence that classpath code under `app_process` is not blocked from hidden
-  APIs [C-derived]. ART's enforcement source is not cloned, so per-release behaviour is [E]. The resident UiAutomation
-  probe on the screen-ui branch ran on Android 17 (screen-ui.md).
+- **Hidden APIs are not enforced in an `app_process` runtime.** ART's runtime option `HiddenApiPolicy` defaults to
+  `hiddenapi::EnforcementPolicy::kDisabled` *(fetched: `art/runtime/runtime_options.def:144-146`; also the member
+  initialiser at `art/runtime/runtime.cc:368`)*. `AndroidRuntime.cpp` passes no hidden-API option (a grep of
+  `frameworks_base/core/jni/AndroidRuntime.cpp` for `hidden-api`/`hiddenapi` finds nothing). Enforcement is set per app by
+  the zygote at fork, which `app_process --application`/non-zygote starts never go through. So a jar pushed to
+  `/data/local/tmp` may call `@hide` APIs by reflection [C]. The resident UiAutomation probe in the screen-ui note is a
+  pushed jar that did so on Android 17 (screen-ui.md). Releases before 17 are [E].
 - Cost: one JVM start per invocation, unless the helper stays resident. The screen-ui note puts a JVM start in the
   hundreds of ms [see screen-ui.md; PLAN §1: "uiautomator's JVM start + dump ~2.1 s"].
 
@@ -440,7 +443,7 @@ Layer 4 is not in these sources, so rows that depend on it say "needs device pro
 | SurfaceFlinger capture by display id | yes (uid check) | code | `SurfaceFlinger.cpp:11039` |
 | Framework permissions held by the Shell package | `DUMP`, `INJECT_EVENTS`, `READ_FRAME_BUFFER`, `READ_LOGS`, `PACKAGE_USAGE_STATS`, `SET_ACTIVITY_WATCHER`, `CLEAR_APP_USER_DATA`, `FORCE_STOP_PACKAGES`, `GRANT_RUNTIME_PERMISSIONS`, `MANAGE_APP_OPS_MODES`, `WRITE_SECURE_SETTINGS`, `SET_ANIMATION_SCALE`, `DEVICE_POWER`, `INTERACT_ACROSS_USERS_FULL`, `MANAGE_ACCESSIBILITY`, `INSTALL_PACKAGES`, … | manifest | `frameworks_base/packages/Shell/AndroidManifest.xml:75-583` |
 | Abstract unix sockets shell↔shell | yes | SELinux (`allow domain self:unix_stream_socket … connectto`); shell is `mlstrustedsubject` | `domain.te:30`; `system_sepolicy/private/mls:37-38`; `shell.te:1` |
-| App (`untrusted_app`) → shell abstract socket | **no allow rule** (default deny) | SELinux | searched for and not found. So an app cannot talk to the resident agent: good for #59's security, bad for in-app SDK ideas |
+| App (`untrusted_app`) → shell abstract socket | **no**: no allow rule (default deny), and **measured denied** from `untrusted_app` and `runas_app` (`avc: denied { connectto } … tcontext=u:r:shell:s0`) [M, `docs/research/agent-cold-start.md` §1 "Who can connect"] | SELinux | searched for and not found. So an app cannot talk to the resident agent: good for #59's security, bad for in-app SDK ideas |
 | Execute from `/data/local/tmp` | shell only | SELinux | `shell.te:692` |
 
 ## 3. The fastest correct mechanism per helper (no root)
