@@ -110,6 +110,18 @@ pub struct Split {
     pub timeout_error: Option<String>,
 }
 
+impl Split {
+    /// The subcommand word, when it is valid UTF-8.
+    pub fn word(&self) -> Option<&str> {
+        self.args.get(self.command?)?.to_str()
+    }
+
+    /// The command is one only adb2 has (`serve`, `agent`): it is never handed to stock.
+    pub fn is_adb2_only(&self) -> bool {
+        self.word().is_some_and(crate::serve::is_adb2_only)
+    }
+}
+
 /// The bytes of an argument; on Windows (UTF-16 internally) the lossy UTF-8 form, which keeps every
 /// ASCII option name and prefix intact.
 fn arg_bytes(a: &OsString) -> std::borrow::Cow<'_, [u8]> {
@@ -284,26 +296,41 @@ pub fn split_json(
     }
 }
 
-pub fn plan(args: &[OsString], env: &dyn Fn(&str) -> Option<OsString>) -> Plan {
+/// What the global options in front of the subcommand resolve to: the one reading shared by the
+/// native plans, the adb2-only subcommands (`serve`, `agent`) and anything else that needs the
+/// server or the device stock would use (#46). Every refusal is a `&'static str` reason; the
+/// native plan turns it into a decline (stock decides), adb2-only commands into a usage error.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Globals<'a> {
+    pub server: SocketAddr,
+    pub selector: Selector,
+    /// `--exit-on-write-error` (`commandline.cpp:1644-1645`).
+    pub stop_on_write_error: bool,
+    /// `-a`: stock would make the server listen on all interfaces; meaningless to a client of ours.
+    pub listen_all: bool,
+    /// The subcommand word, if any, and the arguments after it.
+    pub command: Option<&'a str>,
+    pub rest: &'a [&'a str],
+}
+
+/// Parse the global options of `args` (already UTF-8) as `adb_commandline` does for the forms
+/// adb2 serves itself (`client/commandline.cpp:1569-1705`).
+pub fn parse_globals<'a>(
+    args: &'a [&'a str],
+    env: &dyn Fn(&str) -> Option<OsString>,
+) -> Result<Globals<'a>, &'static str> {
     let env_str = |k: &str| -> Result<Option<String>, ()> {
         match env(k) {
             None => Ok(None),
             Some(v) => v.into_string().map(Some).map_err(|_| ()),
         }
     };
-    let Some(args) = args
-        .iter()
-        .map(|a| a.to_str())
-        .collect::<Option<Vec<&str>>>()
-    else {
-        return decline("non-UTF-8 argument");
-    };
-
     let (mut serial, mut transport_id, mut usb_local): (Option<&str>, u64, Selector) =
         (None, 0, Selector::Any);
     let (mut host, mut port, mut socket): (Option<&str>, Option<&str>, Option<&str>) =
         (None, None, None);
     let mut stop_on_write_error = false;
+    let mut listen_all = false;
 
     let mut i = 0;
     while i < args.len() {
@@ -312,47 +339,48 @@ pub fn plan(args: &[OsString], env: &dyn Fn(&str) -> Option<OsString>) -> Plan {
             "-d" => usb_local = Selector::Usb,
             "-e" => usb_local = Selector::Local,
             "--exit-on-write-error" => stop_on_write_error = true,
+            "-a" => listen_all = true,
             "-L" => {
                 i += 1;
                 match args.get(i) {
                     Some(v) => socket = Some(v),
-                    None => return decline("-L without argument"),
+                    None => return Err("-L without argument"),
                 }
             }
             _ if a.starts_with("-s") => {
                 // `-s5555` (attached digit) is stock's own special form: leave it to stock.
                 if a != "-s" {
-                    return decline("attached -s value");
+                    return Err("attached -s value");
                 }
                 i += 1;
                 match args.get(i) {
                     Some(v) => serial = Some(v),
-                    None => return decline("-s without argument"),
+                    None => return Err("-s without argument"),
                 }
             }
             _ if a.starts_with("-t") => {
                 if a != "-t" {
-                    return decline("attached -t value");
+                    return Err("attached -t value");
                 }
                 i += 1;
                 let Some(v) = args.get(i) else {
-                    return decline("-t without argument");
+                    return Err("-t without argument");
                 };
                 if v.is_empty() || !v.bytes().all(|b| b.is_ascii_digit()) {
-                    return decline("bad transport id");
+                    return Err("bad transport id");
                 }
                 let Ok(id) = v.parse::<u64>() else {
-                    return decline("bad transport id");
+                    return Err("bad transport id");
                 };
                 transport_id = id;
             }
             _ if a.starts_with("-H") => match flag_value(&args, &mut i, true) {
                 Some(v) => host = Some(v),
-                None => return decline("-H without argument"),
+                None => return Err("-H without argument"),
             },
             _ if a.starts_with("-P") => match flag_value(&args, &mut i, true) {
                 Some(v) => port = Some(v),
-                None => return decline("-P without argument"),
+                None => return Err("-P without argument"),
             },
             _ => break,
         }
@@ -361,13 +389,13 @@ pub fn plan(args: &[OsString], env: &dyn Fn(&str) -> Option<OsString>) -> Plan {
 
     // Server: commandline.cpp:1654-1691.
     if (host.is_some() || port.is_some()) && socket.is_some() {
-        return decline("-L with -H/-P");
+        return Err("-L with -H/-P");
     }
     let mut socket_env: Option<String> = None;
     if host.is_none() && port.is_none() && socket.is_none() {
         match env_str("ADB_SERVER_SOCKET") {
             Ok(v) => socket_env = v,
-            Err(()) => return decline("non-UTF-8 ADB_SERVER_SOCKET"),
+            Err(()) => return Err("non-UTF-8 ADB_SERVER_SOCKET"),
         }
     }
     let spec: String = match socket.map(str::to_owned).or(socket_env) {
@@ -381,7 +409,7 @@ pub fn plan(args: &[OsString], env: &dyn Fn(&str) -> Option<OsString>) -> Plan {
                         host_env = v;
                         host_env.as_deref()
                     }
-                    Err(()) => return decline("non-UTF-8 ANDROID_ADB_SERVER_ADDRESS"),
+                    Err(()) => return Err("non-UTF-8 ANDROID_ADB_SERVER_ADDRESS"),
                 },
             };
             let port_env;
@@ -392,14 +420,14 @@ pub fn plan(args: &[OsString], env: &dyn Fn(&str) -> Option<OsString>) -> Plan {
                         port_env = v;
                         port_env.as_deref()
                     }
-                    Err(()) => return decline("non-UTF-8 ANDROID_ADB_SERVER_PORT"),
+                    Err(()) => return Err("non-UTF-8 ANDROID_ADB_SERVER_PORT"),
                 },
             };
             let port = match port_str.filter(|p| !p.is_empty()) {
                 None => DEFAULT_SERVER_PORT,
                 Some(p) => match p.parse::<u16>() {
                     Ok(n) if n != 0 && p.bytes().all(|b| b.is_ascii_digit()) => n,
-                    _ => return decline("bad server port"),
+                    _ => return Err("bad server port"),
                 },
             };
             match host {
@@ -409,7 +437,7 @@ pub fn plan(args: &[OsString], env: &dyn Fn(&str) -> Option<OsString>) -> Plan {
         }
     };
     let Some(server) = parse_tcp_spec(&spec) else {
-        return decline("server socket spec not handled natively");
+        return Err("server socket spec not handled natively");
     };
 
     // Device: commandline.cpp:1702-1705, adb_client.cpp:83-98.
@@ -420,23 +448,61 @@ pub fn plan(args: &[OsString], env: &dyn Fn(&str) -> Option<OsString>) -> Plan {
                 env_serial = v;
                 serial = env_serial.as_deref();
             }
-            Err(()) => return decline("non-UTF-8 ANDROID_SERIAL"),
+            Err(()) => return Err("non-UTF-8 ANDROID_SERIAL"),
         }
     }
     let selector = if transport_id != 0 {
         Selector::TransportId(transport_id)
     } else if let Some(s) = serial {
         if s.is_empty() {
-            return decline("empty serial");
+            return Err("empty serial");
         }
         Selector::Serial(s.to_owned())
     } else {
         usb_local
     };
 
-    // Command.
     let rest = args.get(i + 1..).unwrap_or(&[]);
-    match args.get(i).copied() {
+    Ok(Globals {
+        server,
+        selector,
+        stop_on_write_error,
+        listen_all,
+        command: args.get(i).copied(),
+        rest,
+    })
+}
+
+pub fn plan(args: &[OsString], env: &dyn Fn(&str) -> Option<OsString>) -> Plan {
+    let Some(args) = args
+        .iter()
+        .map(|a| a.to_str())
+        .collect::<Option<Vec<&str>>>()
+    else {
+        return decline("non-UTF-8 argument");
+    };
+    let g = match parse_globals(&args, env) {
+        Ok(g) => g,
+        Err(why) => return decline(why),
+    };
+    if g.listen_all {
+        return decline("-a");
+    }
+    let Globals {
+        server,
+        selector,
+        stop_on_write_error,
+        rest,
+        ..
+    } = g;
+    let env_str = |k: &str| -> Result<Option<String>, ()> {
+        match env(k) {
+            None => Ok(None),
+            Some(v) => v.into_string().map(Some).map_err(|_| ()),
+        }
+    };
+    // Command.
+    match g.command {
         Some("shell") => plan_shell(server, selector, stop_on_write_error, rest, env_str("TERM")),
         Some("exec-out") => plan_exec_out(server, selector, rest),
         // `devices` talks to the server only: the device selectors are parsed (and may still

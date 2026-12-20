@@ -220,6 +220,22 @@ pub fn run(sp: &Split, budget: Option<Budget>) -> ExitCode {
     })
 }
 
+/// A usage error of adb2's own as an envelope (status 2): nothing ran, no `via`.
+pub fn usage(sp: &Split, msg: &str) -> ExitCode {
+    let op = sp
+        .command
+        .and_then(|i| sp.args.get(i))
+        .map_or_else(String::new, |w| w.to_string_lossy().into_owned());
+    Out {
+        op,
+        via: None,
+        serial: None,
+        transport_id: None,
+        started: Instant::now(),
+    }
+    .error(Kind::Usage, msg)
+}
+
 fn refusal_text(word: &str, what: &str) -> String {
     format!(
         "'{word}' is {what} and does not end on its own, so --json mode refuses it; run it \

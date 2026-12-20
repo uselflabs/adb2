@@ -21,14 +21,21 @@ impl Serve {
     }
 
     fn start_on(port: u16, env: &[(&str, &std::ffi::OsStr)]) -> Serve {
+        Serve::start_args(&["serve", "--stdio"], port, env)
+    }
+
+    /// `adb2 <args>` with `ANDROID_ADB_SERVER_PORT=<port>` (the tests then name another server
+    /// with a global option or `ADB_SERVER_SOCKET`).
+    fn start_args(args: &[&str], port: u16, env: &[(&str, &std::ffi::OsStr)]) -> Serve {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_adb2"));
+        cmd.env_remove("ANDROID_SERIAL");
+        cmd.env_remove("ADB_SERVER_SOCKET");
         for (k, v) in env {
             cmd.env(k, v);
         }
         let mut child = cmd
-            .args(["serve", "--stdio"])
+            .args(args)
             .env("ANDROID_ADB_SERVER_PORT", port.to_string())
-            .env_remove("ADB_SERVER_SOCKET")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -347,4 +354,107 @@ fn on_a_root_adbd_the_agent_is_not_used_and_shell_v2_answers_with_the_reason() {
     let starts = log.iter().filter(|q| q.starts_with("exec:if [")).count();
     assert!(starts <= 1, "agent started {starts} times: {log:?}");
     let _ = std::fs::remove_dir_all(&d.dir);
+}
+
+// ---- #46: global options before an adb2-only subcommand -----------------------------------
+
+/// `getprop` on a root fake device (the agent is skipped, shell v2 answers "Pixel"): proves which
+/// server the session talked to, and what it asked for.
+fn getprop_pixel(s: &mut Serve) {
+    s.send(&rpc(
+        1,
+        "agent.getprop",
+        serde_json::json!({"name":"ro.build.id","timeout_ms":5000}),
+    ));
+    let r = s.line();
+    assert_eq!(r["result"]["value"], "Pixel", "{r}");
+}
+
+#[test]
+fn global_server_options_before_serve_pick_the_server() {
+    let d = dying_agent_device("globals", true);
+    let p = d.port.to_string();
+    let sock = format!("tcp:{}", d.port);
+    let agent_dir = d.dir.clone();
+    let env = [("ADB2_AGENT_DIR", agent_dir.as_os_str())];
+    let closed = closed_port();
+    let cases: Vec<(Vec<&str>, Vec<(&str, &std::ffi::OsStr)>)> = vec![
+        (vec!["-P", &p, "serve", "--stdio"], vec![]),
+        (vec!["-P", &p, "--json", "serve", "--stdio"], vec![]),
+        (vec!["-H", "127.0.0.1", "-P", &p, "serve", "--stdio"], vec![]),
+        (vec!["-L", &sock, "serve", "--stdio"], vec![]),
+        (
+            vec!["serve", "--stdio"],
+            vec![("ADB_SERVER_SOCKET", std::ffi::OsStr::new(&sock))],
+        ),
+    ];
+    for (args, extra) in cases {
+        let mut e: Vec<(&str, &std::ffi::OsStr)> = env.to_vec();
+        e.extend(extra);
+        let mut s = Serve::start_args(&args, closed, &e);
+        getprop_pixel(&mut s);
+    }
+    let _ = std::fs::remove_dir_all(&d.dir);
+}
+
+#[test]
+fn device_selectors_before_serve_become_the_default_device() {
+    let cases: [(&[&str], &str); 3] = [
+        (&["-s", "SER1", "serve", "--stdio"], "host:tport:serial:SER1"),
+        (&["-d", "serve", "--stdio"], "host:tport:usb"),
+        (&["-t", "7", "serve", "--stdio"], "host:transport-id:7"),
+    ];
+    for (i, (args, want)) in cases.into_iter().enumerate() {
+        let d = dying_agent_device(&format!("sel{i}"), true);
+        let mut s = Serve::start_args(
+            args,
+            d.port,
+            &[("ADB2_AGENT_DIR", d.dir.as_os_str())],
+        );
+        s.send(&rpc(
+            1,
+            "shell",
+            serde_json::json!({"command":"true","timeout_ms":5000}),
+        ));
+        let _ = s.line();
+        let log = d.log.lock().unwrap().clone();
+        assert!(
+            log.iter().any(|q| q.starts_with(want)),
+            "{args:?}: wanted a request starting {want}, got {log:?}"
+        );
+        let _ = std::fs::remove_dir_all(&d.dir);
+    }
+}
+
+#[test]
+fn global_timeout_is_the_default_per_request_deadline_of_a_session() {
+    let mut s = Serve::start_args(
+        &["--timeout", "300", "serve", "--stdio"],
+        black_hole(),
+        &[],
+    );
+    let t = Instant::now();
+    s.send(&rpc(1, "shell", serde_json::json!({"command":"true"})));
+    let r = s.line();
+    assert_eq!(r["error"]["code"], -32001, "{r}");
+    assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
+}
+
+fn adb2(args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_adb2"))
+        .args(args)
+        .env("ADB2_STOCK_ADB", "/nonexistent-stock-adb")
+        .env_remove("ADB2_JSON")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn serve_without_stdio_is_an_adb2_usage_error_never_stock() {
+    let o = adb2(&["-s", "X", "serve"]);
+    assert_eq!(o.status.code(), Some(2), "{o:?}");
+    let e = String::from_utf8_lossy(&o.stderr);
+    assert!(e.contains("serve") && e.contains("--stdio"), "{e}");
+    assert!(!e.contains("nonexistent"), "reached stock: {e}");
 }

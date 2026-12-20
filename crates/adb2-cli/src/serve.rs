@@ -9,7 +9,6 @@ use adb2_core::agent::{AgentError, AgentSession};
 use adb2_core::transport::{Deadline, Error, Server};
 use adb2_proto::smart::Selector;
 use std::collections::HashMap;
-use std::ffi::OsString;
 use std::io::{BufRead, Write};
 use std::net::SocketAddr;
 use std::process::ExitCode;
@@ -23,24 +22,11 @@ const DEVICES_FALLBACK_TIMEOUT: Duration = Duration::from_secs(2);
 
 struct Settings {
     server: SocketAddr,
-    serial: Option<String>,
-}
-
-fn settings(args: &[String]) -> Settings {
-    let port = std::env::var("ANDROID_ADB_SERVER_PORT")
-        .ok()
-        .and_then(|p| p.parse::<u16>().ok())
-        .unwrap_or(5037);
-    let mut serial = std::env::var("ANDROID_SERIAL")
-        .ok()
-        .filter(|s| !s.is_empty());
-    if let Some(i) = args.iter().position(|a| a == "-s") {
-        serial = args.get(i + 1).cloned();
-    }
-    Settings {
-        server: SocketAddr::from(([127, 0, 0, 1], port)),
-        serial,
-    }
+    /// The device the global options chose (`-s`, `-t`, `-d`, `-e`, `ANDROID_SERIAL`): the default
+    /// for a request that names none.
+    selector: Selector,
+    /// `--timeout`: the default per-request deadline (a request's `timeout_ms` overrides it).
+    timeout_ms: Option<u64>,
 }
 
 /// `devices` JSON from `serial\tstate\n` lines.
@@ -120,7 +106,8 @@ impl AgentBook {
 
 struct Live {
     server: Server,
-    default_serial: Option<String>,
+    default_selector: Selector,
+    default_timeout_ms: Option<u64>,
     sessions: HashMap<String, AgentSession>,
     book: AgentBook,
     devices: Arc<Mutex<DevState>>,
@@ -224,7 +211,8 @@ impl Live {
         });
         Live {
             server,
-            default_serial: s.serial.clone(),
+            default_selector: s.selector.clone(),
+            default_timeout_ms: s.timeout_ms,
             sessions: HashMap::new(),
             book: AgentBook::default(),
             devices,
@@ -232,10 +220,18 @@ impl Live {
     }
 
     fn selector(&self, serial: Option<&str>) -> (String, Selector) {
-        match serial.or(self.default_serial.as_deref()) {
-            Some(s) => (s.to_string(), Selector::Serial(s.to_string())),
-            None => (String::new(), Selector::Any),
+        if let Some(s) = serial {
+            return (s.to_string(), Selector::Serial(s.to_string()));
         }
+        // the key names the session: serials are their own key, the others cannot collide with one
+        let key = match &self.default_selector {
+            Selector::Serial(s) => s.clone(),
+            Selector::TransportId(id) => format!("-t {id}"),
+            Selector::Usb => "-d".into(),
+            Selector::Local => "-e".into(),
+            Selector::Any => String::new(),
+        };
+        (key, self.default_selector.clone())
     }
 
     /// Run `f` on the device's agent session, opening it if needed. `idempotent` says whether a
@@ -290,6 +286,10 @@ impl Live {
 }
 
 impl Ops for Live {
+    fn default_timeout_ms(&self) -> Option<u64> {
+        self.default_timeout_ms
+    }
+
     fn devices_json(&mut self, dl: Deadline) -> Result<Arc<str>, OpErr> {
         let why = match &*self.devices.lock().unwrap() {
             DevState::Fresh(j) => return Ok(j.clone()),
@@ -469,26 +469,69 @@ fn agent_getprop(s: &Settings, names: &[String]) -> ExitCode {
 }
 
 /// `Some` when `args` is one of our own commands (not stock's).
-pub fn try_run(args: &[OsString]) -> Option<ExitCode> {
-    let a: Vec<String> = args
+/// Why an adb2-only command could not start: a usage error (exit 2), never a hand-over to stock.
+pub struct Usage(pub String);
+
+/// Which adb2-only subcommand the command line names, if any, with its arguments after the word.
+/// The decision is made on the argv after the global options are split off, so `adb2 -s X serve
+/// --stdio` and `adb2 --json -P 5146 serve --stdio` reach here the same as `adb2 serve --stdio`.
+pub fn is_adb2_only(word: &str) -> bool {
+    matches!(word, "serve" | "agent")
+}
+
+/// Run `serve` or `agent` for a split command line. `None` when the word is not one of ours.
+pub fn try_run(sp: &crate::opts::Split) -> Option<Result<ExitCode, Usage>> {
+    let i = sp.command?;
+    let word = sp.args[i].to_str()?;
+    if !is_adb2_only(word) {
+        return None;
+    }
+    Some(run_adb2_only(sp, word))
+}
+
+fn run_adb2_only(sp: &crate::opts::Split, word: &str) -> Result<ExitCode, Usage> {
+    let strs: Vec<&str> = sp
+        .args
         .iter()
-        .map(|x| x.to_string_lossy().into_owned())
-        .collect();
-    match a.first().map(String::as_str) {
-        Some("serve") if a.iter().any(|x| x == "--stdio") => Some(serve_stdio(&settings(&a))),
-        Some("agent") if a.get(1).map(String::as_str) == Some("getprop") && a.len() > 2 => {
+        .map(|a| a.to_str())
+        .collect::<Option<_>>()
+        .ok_or_else(|| Usage(format!("{word}: arguments must be valid UTF-8")))?;
+    let g = crate::opts::parse_globals(&strs, &|k| std::env::var_os(k))
+        .map_err(|why| Usage(format!("{word}: cannot use these global options here ({why})")))?;
+    let settings = Settings {
+        server: g.server,
+        selector: g.selector,
+        timeout_ms: sp.timeout_ms,
+    };
+    match (word, g.rest) {
+        ("serve", rest) if rest.contains(&"--stdio") => Ok(serve_stdio(&settings)),
+        ("serve", _) => Err(Usage(
+            "serve: only `serve --stdio` exists (JSON-RPC over stdin/stdout); see docs/agents/USING-ADB2.md"
+                .into(),
+        )),
+        ("agent", ["getprop", args @ ..]) if !args.is_empty() => {
             let mut names = Vec::new();
-            let mut it = a[2..].iter();
+            let mut selector = settings.selector.clone();
+            let mut it = args.iter();
             while let Some(x) = it.next() {
-                if x == "-s" {
-                    it.next();
+                if *x == "-s" {
+                    // the older spelling, after the subcommand
+                    if let Some(v) = it.next() {
+                        selector = Selector::Serial((*v).to_string());
+                    }
                 } else if !x.starts_with('-') {
-                    names.push(x.clone());
+                    names.push((*x).to_string());
                 }
             }
-            Some(agent_getprop(&settings(&a), &names))
+            let settings = Settings {
+                selector,
+                ..settings
+            };
+            Ok(agent_getprop(&settings, &names))
         }
-        _ => None,
+        _ => Err(Usage(
+            "agent: usage `agent getprop <name>...`; see docs/agents/USING-ADB2.md".into(),
+        )),
     }
 }
 

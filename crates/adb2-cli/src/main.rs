@@ -17,12 +17,18 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
     let started = std::time::Instant::now();
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
-    if let Some(code) = serve::try_run(&args) {
-        return code;
-    }
     let argv0 = std::env::args_os().next();
     let mut split = opts::split_json(&args, &|k| std::env::var_os(k), argv0.as_deref());
     apply_env_exemption(&mut split, std::io::stdin().is_terminal());
+    if let (Some(e), true) = (&split.timeout_error, split.is_adb2_only()) {
+        return usage_exit(&split, e);
+    }
+    if let Some(r) = serve::try_run(&split) {
+        return match r {
+            Ok(code) => code,
+            Err(serve::Usage(msg)) => usage_exit(&split, &msg),
+        };
+    }
     let budget = split.timeout_ms.map(|ms| budget::Budget::new(ms, started));
     if split.json {
         return json_run::run(&split, budget);
@@ -42,6 +48,16 @@ fn main() -> ExitCode {
         Some(b) => passthrough::run_bounded(&split.args, b, plan_raws_tty(&split)),
         _ => fallback(&split.args),
     }
+}
+
+/// A usage error of adb2's own (an adb2-only subcommand or option): exit 2 in both modes, an
+/// envelope under `--json`, one `adb2: <msg>` line otherwise. Never handed to stock.
+fn usage_exit(split: &opts::Split, msg: &str) -> ExitCode {
+    if split.json {
+        return json_run::usage(split, msg);
+    }
+    let _ = writeln!(std::io::stderr(), "adb2: {msg}");
+    ExitCode::from(2)
 }
 
 /// Everything adb2 does not implement natively runs through stock adb (ADR-0002 §2, ADR-0003).
