@@ -65,6 +65,7 @@ Stock adb medians are [M] (measured, saved runs). Targets are [E] (estimates fro
 - Excluded: `bench/results/stock-adb-usb/20261220-200425` (A stray adb server on 5037 (auto-started with USB by the audit's emulator launch, later killed by the coordinator at an unrecorded time) may have run concurrently with this USB run; no precheck was recorded.).
 - Excluded: `bench/results/stock-adb-usb/20261220-204430` (A stray adb server on 5037 (auto-started with USB by the audit's emulator launch, later killed by the coordinator at an unrecorded time) may have run concurrently with this USB run; no precheck was recorded.).
 - Excluded: `bench/results/stock-adb-usb/20261220-205508` (A stray adb server on 5037 (auto-started with USB by the audit's emulator launch, later killed by the coordinator at an unrecorded time) may have run concurrently with this USB run; no precheck was recorded.).
+- Differential suite `bench/results/diff-adb2-json-mode/20261220-223856-14037`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-adb2-mutant/20261220-204358-87425`: 25 PASS, 11 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-adb2-native-b/20261220-193332-63359`: 16 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-adb2-native-execout/20261220-200040-26319`: 30 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
@@ -74,6 +75,8 @@ Stock adb medians are [M] (measured, saved runs). Targets are [E] (estimates fro
 - Differential suite `bench/results/diff-stock-t5/20261220-195856-19089`: 30 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-stock-t5b/20261220-203950-79619`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-stock-t7b/20261220-193330-62931`: 16 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
+- Differential suite `bench/results/diff-stock-t8a/20261220-223840-10679`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
+- Differential suite `bench/results/diff-stock-t8b/20261220-223848-11804`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 
 [1] adb2 `bench/results/adb2/20261220-205936` vs stock `bench/results/stock-adb/20261220-210014` (`adb version` (host only), emulator, Δ 39 s)
 [2] adb2 `bench/results/adb2-usb/20261220-210416` vs stock `bench/results/stock-adb-usb/20261220-210619` (`adb version` (host only), usb, Δ 123 s)
