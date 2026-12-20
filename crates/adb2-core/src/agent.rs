@@ -232,10 +232,23 @@ impl AgentSession {
         let abi = device_abi(server, sel, deadline)?;
         let triple = rust_triple_for_abi(&abi).ok_or_else(|| AgentError::NoBinary(abi.clone()))?;
         let bin = bin_for(triple).ok_or_else(|| AgentError::NoBinary(abi.clone()))?;
-        let (path, pushed) = deploy(server, sel, &bin, deadline)?;
-        let mut s = Self::start(server, sel, &path, Some(sha256(&bin)), deadline)?;
-        s.pushed = pushed;
-        Ok(s)
+        let want = sha256(&bin);
+        let path = remote_path(&bin);
+        // Fast path: run the content-addressed file and let HELLO prove it is the right binary (the
+        // agent reports the hash of its own running inode). That saves the sha256sum+stat+id round
+        // trip (120-140 ms on USB 2.0) on every start after the first.
+        match Self::start(server, sel, &path, Some(want), deadline) {
+            Ok(s) => Ok(s),
+            // Absent, not executable, truncated, wrong content, or a bad HELLO: push once, verify
+            // the file, and start again. Timeouts and server errors are not retried.
+            Err(AgentError::Protocol(_) | AgentError::Io(_)) => {
+                let (path, pushed) = deploy(server, sel, &bin, deadline)?;
+                let mut s = Self::start(server, sel, &path, Some(want), deadline)?;
+                s.pushed = pushed;
+                Ok(s)
+            }
+            Err(e) => Err(e),
+        }
     }
 
     /// Start an already deployed agent and check its HELLO: protocol version and, when

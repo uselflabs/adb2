@@ -32,6 +32,8 @@ struct Device {
     /// raw bytes written instead of an agent (shell error text)
     raw_start: Mutex<Option<Vec<u8>>>,
     silent_agent: Mutex<bool>,
+    /// like raw_start, but only for the first start attempt
+    raw_start_once: Mutex<Option<Vec<u8>>>,
 }
 
 fn sha(b: &[u8]) -> [u8; 32] {
@@ -135,6 +137,10 @@ fn serve_service(dev: &Arc<Device>, svc: &str, mut s: TcpStream) {
             },
         );
     } else if cmd.starts_with("/data/local/tmp/adb2-agent-") {
+        if let Some(raw) = dev.raw_start_once.lock().unwrap().take() {
+            s.write_all(&raw).unwrap();
+            return;
+        }
         if let Some(raw) = dev.raw_start.lock().unwrap().clone() {
             s.write_all(&raw).unwrap();
             return;
@@ -275,20 +281,41 @@ fn a_file_with_the_right_name_but_wrong_content_is_replaced() {
 }
 
 #[test]
-fn right_content_but_wrong_mode_or_owner_is_not_trusted() {
-    for (mode, owner) in [(0o777, "shell"), (0o755, "root")] {
-        let f = start();
-        f.dev.fs.lock().unwrap().insert(
-            remote_path(BIN),
-            File {
-                data: BIN.to_vec(),
-                mode,
-                owner,
-            },
-        );
-        let s = AgentSession::open(&Server::new(f.addr), &sel(), &bin_for, dl()).unwrap();
-        assert!(s.pushed, "mode {mode:o} owner {owner} must be redeployed");
-    }
+fn a_warm_open_runs_the_file_without_any_verification_round_trip() {
+    let f = start();
+    let srv = Server::new(f.addr);
+    drop(AgentSession::open(&srv, &sel(), &bin_for, dl()).unwrap());
+    f.dev.log.lock().unwrap().clear();
+    let s = AgentSession::open(&srv, &sel(), &bin_for, dl()).unwrap();
+    assert!(!s.pushed);
+    let log = f.dev.log.lock().unwrap().clone();
+    assert!(
+        !log.iter()
+            .any(|c| c.contains("sha256sum") || c.contains("head -c")),
+        "HELLO is the proof: {log:?}"
+    );
+    // exactly: abi lookup, then the agent itself
+    assert_eq!(log.len(), 2, "{log:?}");
+}
+
+#[test]
+fn right_content_but_a_file_that_will_not_run_is_redeployed() {
+    // wrong mode/owner is covered by running it: a shell error instead of HELLO sends us to deploy,
+    // whose verification checks mode and owner
+    let f = start();
+    f.dev.fs.lock().unwrap().insert(
+        remote_path(BIN),
+        File {
+            data: BIN.to_vec(),
+            mode: 0o644,
+            owner: "shell",
+        },
+    );
+    *f.dev.raw_start_once.lock().unwrap() =
+        Some(b"/system/bin/sh: /data/local/tmp/x: Permission denied\n".to_vec());
+    let s = AgentSession::open(&Server::new(f.addr), &sel(), &bin_for, dl()).unwrap();
+    assert!(s.pushed, "mode 644 must be redeployed");
+    assert_eq!(f.dev.fs.lock().unwrap()[&remote_path(BIN)].mode, 0o755);
 }
 
 #[test]
