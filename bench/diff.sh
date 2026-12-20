@@ -24,6 +24,8 @@
 #   DIFF_ALLOW_SKIP=1  without it any SKIP makes the run exit 3 (a skipped case hides regressions).
 #   DIFF_CONSOLE_PORT  emulator console port (default: from DIFF_SERIAL emulator-N). The multi-device
 #                    case forces a 2nd transport with `adb connect 127.0.0.1:<console+1>`, disconnected at exit.
+# For a non-stock binary the native-eligible cases (shell*, sockenv/lflag/pflag/tflag) must also log
+# `native` via ADB2_VIA_LOG, so serving them by falling back to stock is a FAIL, not a PASS.
 # Every case has a STOCK ORACLE (expected rc/output of stock itself); if stock does not behave as
 # expected (device vanished, wrong server) the case is INVALID and counts as a failure, so two binaries
 # failing identically can never be a PASS.
@@ -134,9 +136,9 @@ XENV=
 capture() {
   local d=$1 port=$2 in=$3 bin=$4; shift 4
   if [ "$in" = pipe-hi ]; then
-    printf 'hi\n' | ( [ -z "$XENV" ] || export "$XENV"; ANDROID_ADB_SERVER_PORT=$port tmo 60 "$bin" "$@" > "$d/out" 2> "$d/err" )
+    printf 'hi\n' | ( [ -z "$XENV" ] || export "$XENV"; export ADB2_VIA_LOG="$d/via"; ANDROID_ADB_SERVER_PORT=$port tmo 60 "$bin" "$@" > "$d/out" 2> "$d/err" )
   else
-    ( [ -z "$XENV" ] || export "$XENV"; ANDROID_ADB_SERVER_PORT=$port tmo 60 "$bin" "$@" < /dev/null > "$d/out" 2> "$d/err" )
+    ( [ -z "$XENV" ] || export "$XENV"; export ADB2_VIA_LOG="$d/via"; ANDROID_ADB_SERVER_PORT=$port tmo 60 "$bin" "$@" < /dev/null > "$d/out" 2> "$d/err" )
   fi
   echo $? > "$d/rc"
 }
@@ -173,6 +175,13 @@ run_case() {
   local bad="" why status
   for f in out err rc; do cmp -s "$d/a/$f" "$d/s/$f" || bad="$bad $f"; done
   if [ "$(cat "$d/a/rc")" = 142 ] || [ "$(cat "$d/s/rc")" = 142 ]; then bad="$bad TIMEOUT(rc142)"; fi
+  # Native-eligible cases must be served by adb2 itself: a wrong server or device choice would
+  # otherwise fall back to stock and still produce identical bytes. Stock ignores ADB2_VIA_LOG.
+  if [ "$BIN" != "$STOCK" ]; then
+    case $name in shell-true|shell-exit7|shell-stderr|shell-stdin-pipe|shell-multiarg|shell-3mb|sockenv-shell|lflag-shell|pflag-shell|tflag-shell)
+      [ "$(cat "$d/a/via" 2>/dev/null)" = native ] || bad="$bad NOT-NATIVE(via=$(tr '\n' ',' < "$d/a/via" 2>/dev/null))";;
+    esac
+  fi
   if ! why=$(oracle "$name" "$d/s"); then status=INVALID; bad="$bad ORACLE($why)"
   elif [ -n "$bad" ]; then status=FAIL; else status=PASS; fi
   if [ "$status" = PASS ]; then

@@ -1,0 +1,13 @@
+m-no-serial "$A" shell true
+m-no-serial-exit "$A" shell 'exit 7'
+m-no-serial-stdin echo x | "$A" shell cat
+m-s-emu "$A" -s emulator-5578 shell echo ok
+m-s-tcp "$A" -s 127.0.0.1:5579 shell echo ok
+m-s-tcp-attached "$A" -s127.0.0.1:5579 shell echo ok
+m-e "$A" -e shell echo ok
+m-d "$A" -d shell echo ok
+m-env-serial ANDROID_SERIAL=127.0.0.1:5579 "$A" shell echo ok
+m-t-id "$A" -t $TID shell echo ok
+m-t-id2 "$A" -t 2 shell echo ok
+m-t-id3 "$A" -t 3 shell echo ok
+m-devices "$A" devices -l
