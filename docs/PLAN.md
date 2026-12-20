@@ -127,7 +127,13 @@ Each phase ends **green**: tests pass, `bench/run.sh` verification passes, and i
   - `adb2-proto` smart-socket codec and `adb2-core` `Transport::Server`, with the `Op` registry skeleton.
   - `adb2 devices|shell|exec-out --json`, plus passthrough to stock adb for everything else.
   - Exit criterion: `adb2 shell true` ≤8 ms median on the emulator (stock 20.6 [M]), and output byte-identical to stock adb (`BENCH_VERIFY_ONLY=1` passes 14/14 via native or passthrough).
-- **Phase 2, warm path (M2 + M1 spike)**:
+- **Phase 1.5, showcase (decided by the user 2026-12-20: the benefit over stock adb must be dramatic and visible early)**:
+  - M1 + M2 spike pulled forward, starting right after the native-shell tracer (#7): a resident `adb2-agent` plus `adb2 serve --stdio`,
+    with M1's kill test run on the emulator **and** the USB phone (stock: 50 sequential getprop = 2989 ms on USB [M], provisional run
+    `bench/results/stock-adb-usb/20261220-174529`).
+  - An agent-loop demo: one scripted, realistic agent flow (device info, screenshot, UI dump, tap, wait) timed end to end, stock vs adb2, same session.
+  - A showcase: a README headline table and a dashboard page generated only from saved `bench/results` runs ([M] only, misses shown with their cause).
+- **Phase 2, warm path (M2 + M1 productised)**:
   - `adb2 serve --stdio` (JSON-RPC/MCP) and a daemon with the `track-devices` cache, plus `adb2 batch`.
   - An `adb2-agent` RPC spike that measures M1's kill test.
   - This phase unlocks the only x100 classes (A', C). Helpers #1, #8, #9.
@@ -162,4 +168,4 @@ Every moonshot starts as a spike (`prototype` skill) with **one falsifiable meas
 | M9 | **Own USB transport.** nusb + delayed_ack burst + 1 MiB payloads, with no Google server in the path | goes past the stock client on bulk | reach the [C] 341 MB/s burst figure (or ≥1.5× stock) on a USB 3 phone |
 | M10 | **Semantic actions.** `tap "Login"` / `type @email "x"` resolve through the live UI model, with OCR as a fallback | removes coordinate math from agents | ≥95% success on a fixture app's 50-step scripted flow, with ≤1 round trip per action |
 
-Order of attack follows §6: M2 + M1 spike in phase 2, M6 in phase 3, M4/M5/M10 in phase 4, M9 in phase 5. M3, M7 and M8 slot in by user priority.
+Order of attack follows §6: M2 + M1 spike in phase 1.5 (pulled forward 2026-12-20), productised in phase 2, M6 in phase 3, M4/M5/M10 in phase 4, M9 in phase 5. M3, M7 and M8 slot in by user priority.
