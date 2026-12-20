@@ -29,22 +29,23 @@ if busy || awk "BEGIN{exit !($(load1) >= $LOAD_MAX)}"; then echo "host busy (rus
 
 OUT=bench/results/spike-m1m2/$LABEL-$(date +%Y%m%d-%H%M%S); mkdir -p "$OUT/m"
 # Privacy: property VALUES of a physical device (carrier, country, serial numbers, ...) must never
-# land in the committed result dir. Emulator values are fine to keep. For anything else the value
-# files live in a scratch dir that is removed at exit; only sha256 / line counts / diff counts stay.
-case "$SERIAL" in
-  emulator-*) VALDIR=$OUT; PHYSICAL=0 ;;
-  *) VALDIR=$(mktemp -d); PHYSICAL=1; trap 'rm -rf "$VALDIR"' EXIT ;;
-esac
+# land in the committed result dir. Only a device that says it is an emulator keeps its values
+# (fail closed: anything else, or a failed query, is physical). Physical runs keep value files in a
+# scratch dir that is removed at exit; only sha256 / line counts / diff counts stay.
+qemu=$(adb shell 'getprop ro.kernel.qemu; getprop ro.boot.qemu' </dev/null 2>/dev/null | tr -d '\r' | grep -c '^1$' || true)
+if [ "${qemu:-0}" -ge 1 ]; then VALDIR=$OUT; PHYSICAL=0
+else VALDIR=$(mktemp -d); PHYSICAL=1; trap 'rm -rf "$VALDIR"' EXIT; fi
 export VALUES_DIR=$VALDIR
-[ "$PHYSICAL" = 1 ] && export ADB2_E2E_NO_SAMPLES=1
+if [ "$PHYSICAL" = 1 ]; then export ADB2_E2E_NO_SAMPLES=1; fi
 {
   echo "date: $(date -u +%FT%TZ)"
   echo "session: ${CLAUDE_SESSION:-01Fmt95Bv4SPvXtVJ9DCuSef}"
   echo "transport: $TRANSPORT"
-  echo "serial: $SERIAL  server_port: $PORT"
+  if [ "$PHYSICAL" = 1 ]; then echo "serial: <redacted>  server_port: $PORT"; else echo "serial: $SERIAL  server_port: $PORT"; fi
   echo "boot_id(host): $(sysctl -n kern.bootsessionuuid 2>/dev/null || cat /proc/sys/kernel/random/boot_id)"
   echo "loadavg(host, at start): $(sysctl -n vm.loadavg 2>/dev/null)"
-  echo "device: $(adb shell getprop ro.product.model) / android $(adb shell getprop ro.build.version.release) / $(adb shell getprop ro.product.cpu.abi)"
+  if [ "$PHYSICAL" = 1 ]; then echo "device: physical / $(adb shell getprop ro.product.cpu.abi)"
+  else echo "device: $(adb shell getprop ro.product.model) / android $(adb shell getprop ro.build.version.release) / $(adb shell getprop ro.product.cpu.abi)"; fi
   echo "device uptime: $(adb shell cat /proc/uptime)"
   echo "git branch: $(git rev-parse --abbrev-ref HEAD)"
   echo "git HEAD: $(git rev-parse HEAD)  (tracked files modified: $dirty)"

@@ -15,10 +15,14 @@ def rd(path):
 
 
 def med(v):
-    return sorted(v)[len(v) // 2]
+    """True median: the mean of the two middle samples when n is even."""
+    s = sorted(v)
+    return (s[(len(s) - 1) // 2] + s[len(s) // 2]) / 2
 
 
 def pct(v, q):
+    if q == 0.5:
+        return med(v)
     s = sorted(v)
     return s[int((len(s) - 1) * q)]
 

@@ -68,6 +68,9 @@ struct Live {
     sessions: HashMap<String, AgentSession>,
     /// Devices whose agent failed, and when: retried after [`AGENT_RETRY`].
     broken: HashMap<String, Instant>,
+    /// Devices where the fast start failed and the checked deploy did too: skip the fast start
+    /// until a checked deploy succeeds for them.
+    no_fast: std::collections::HashSet<String>,
     devices: Arc<Mutex<DevState>>,
 }
 
@@ -172,6 +175,7 @@ impl Live {
             default_serial: s.serial.clone(),
             sessions: HashMap::new(),
             broken: HashMap::new(),
+            no_fast: Default::default(),
             devices,
         }
     }
@@ -205,11 +209,16 @@ impl Live {
             self.broken.remove(&key);
         }
         if !self.sessions.contains_key(&key) {
-            match AgentSession::open(&self.server, &sel, &bin_for, dl) {
+            let fast = !self.no_fast.contains(&key);
+            match AgentSession::open_with(&self.server, &sel, &bin_for, dl, fast) {
                 Ok(s) => {
+                    self.no_fast.remove(&key);
                     self.sessions.insert(key.clone(), s);
                 }
                 Err(e) => {
+                    if fast && !matches!(e, AgentError::Timeout) {
+                        self.no_fast.insert(key.clone());
+                    }
                     if !matches!(e, AgentError::Timeout) {
                         self.broken.insert(key, Instant::now());
                     }

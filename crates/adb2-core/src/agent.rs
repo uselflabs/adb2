@@ -194,6 +194,9 @@ pub fn device_abi(
 }
 
 /// Tried first by [`AgentSession::open`]: nearly every phone and Apple-silicon emulator is arm64.
+/// Longest the fast path waits for the agent's first bytes.
+const HELLO_BUDGET: Duration = Duration::from_millis(1500);
+
 const LIKELY_TRIPLE: &str = "aarch64-linux-android";
 
 pub fn rust_triple_for_abi(abi: &str) -> Option<&'static str> {
@@ -232,16 +235,54 @@ impl AgentSession {
         bin_for: &dyn Fn(&str) -> Option<Vec<u8>>,
         deadline: Deadline,
     ) -> Result<Self, AgentError> {
-        // Fast path with no device round trip before the agent itself: run the content-addressed file
-        // of the likeliest ABI and let HELLO prove it is the right binary (the agent reports the hash
-        // of its own running inode). This skips the `getprop ro.product.cpu.abi` shell (a full
-        // process start on the device: ~17 ms emulator) and the sha256sum+stat+id check (120-140 ms
-        // on USB 2.0). Anything other than success sends us to the full flow below.
-        if let Some(bin) = bin_for(LIKELY_TRIPLE) {
+        Self::open_with(server, sel, bin_for, deadline, true)
+    }
+
+    /// [`open`](Self::open), with the fast path optional: a caller that saw it fail for this device
+    /// passes `try_fast = false` to go straight to the checked deploy.
+    ///
+    /// Fast path: run the content-addressed file of the likeliest ABI and, on a second connection
+    /// at the same time, check it (`sha256sum` + `stat` + `id`: content, mode 755, owner). The
+    /// session is handed out only after BOTH agree, so latency is max(start, check), not their sum,
+    /// and skips the `getprop ro.product.cpu.abi` process start. HELLO alone is not trusted: its
+    /// hash is whatever the running binary says. Anything else at the path (absent, hangs, junk, an
+    /// impostor, wrong content or mode) falls to the checked flow below, which replaces the file.
+    ///
+    /// Threat model: a foreign file at that path may run for a moment as the shell uid (the uid
+    /// adbd runs `exec:` as) before it is rejected. Nothing is escalated: it could do the same
+    /// through any `adb shell`. `/data/local/tmp` is writable by the shell and root users only.
+    pub fn open_with(
+        server: &Server,
+        sel: &Selector,
+        bin_for: &dyn Fn(&str) -> Option<Vec<u8>>,
+        deadline: Deadline,
+        try_fast: bool,
+    ) -> Result<Self, AgentError> {
+        if let Some(bin) = bin_for(LIKELY_TRIPLE).filter(|_| try_fast) {
             let path = remote_path(&bin);
-            match Self::start(server, sel, &path, Some(sha256(&bin)), deadline) {
-                Ok(s) => return Ok(s),
-                // not deployed, another ABI, wrong content, bad HELLO: take the slow, checked path
+            let want = sha256(&bin);
+            let check = {
+                let (srv, sel, path, hash) = (
+                    server.with_deadline(deadline),
+                    sel.clone(),
+                    path.clone(),
+                    hex(&want),
+                );
+                let (tx, rx) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    let _ = tx.send(verified(&srv, &sel, &path, &hash, deadline));
+                });
+                rx
+            };
+            match Self::start_inner(server, sel, &path, Some(want), deadline, Some(HELLO_BUDGET)) {
+                Ok(s) => match check.recv() {
+                    Ok(Ok(true)) => return Ok(s),
+                    // file is not what we deployed (or the check failed): do not use this process
+                    Ok(Ok(false)) | Ok(Err(AgentError::Protocol(_) | AgentError::Io(_))) => {}
+                    Ok(Err(e)) => return Err(e),
+                    Err(_) => {}
+                },
+                // not deployed, another ABI, hangs, junk, wrong content: take the checked path
                 Err(AgentError::Protocol(_) | AgentError::Io(_)) => {}
                 Err(e) => return Err(e),
             }
@@ -256,8 +297,8 @@ impl AgentSession {
     }
 
     /// Start an already deployed agent and check its HELLO: protocol version and, when
-    /// `expect_sha` is given, that the process runs the binary we verified (closing the window
-    /// between checking the file and executing it).
+    /// `expect_sha` is given, that the process claims to run the binary we verified. (HELLO is
+    /// self-reported; [`open_with`](Self::open_with) pairs it with an independent file check.)
     pub fn start(
         server: &Server,
         sel: &Selector,
@@ -265,11 +306,30 @@ impl AgentSession {
         expect_sha: Option<[u8; 32]>,
         deadline: Deadline,
     ) -> Result<Self, AgentError> {
+        Self::start_inner(server, sel, path, expect_sha, deadline, None)
+    }
+
+    /// `hello_budget`: the longest to wait for the first bytes. A silent file then is a protocol
+    /// error (go and deploy), not a spent request deadline, as long as the deadline has time left.
+    fn start_inner(
+        server: &Server,
+        sel: &Selector,
+        path: &str,
+        expect_sha: Option<[u8; 32]>,
+        deadline: Deadline,
+        hello_budget: Option<Duration>,
+    ) -> Result<Self, AgentError> {
         let mut io =
             server
                 .with_deadline(deadline)
                 .open_raw(sel, &format!("exec:{path}"), SETUP_IO)?;
-        io.set_deadline(Some(deadline));
+        let hello_by = match hello_budget {
+            Some(b) => {
+                Deadline::after(b.min(deadline.remaining().map_err(|_| AgentError::Timeout)?))
+            }
+            None => deadline,
+        };
+        io.set_deadline(Some(hello_by));
         let mut s = AgentSession {
             io,
             dec: FrameDecoder::expecting_magic(),
@@ -279,7 +339,12 @@ impl AgentSession {
             abi: String::new(),
             pushed: false,
         };
-        let hello = s.recv()?;
+        let hello = match s.recv() {
+            Err(AgentError::Timeout) if hello_budget.is_some() && deadline.remaining().is_ok() => {
+                return Err(AgentError::Protocol("no HELLO from the agent file".into()));
+            }
+            r => r?,
+        };
         if hello.kind == STATUS_ERR {
             return Err(AgentError::Protocol(format!(
                 "agent failed to start: {}",

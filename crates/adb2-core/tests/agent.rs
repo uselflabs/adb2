@@ -45,7 +45,7 @@ fn hexs(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-struct Be([u8; 32]);
+struct Be([u8; 32], bool);
 impl Backend for Be {
     fn abi(&self) -> &str {
         "aarch64-linux-android"
@@ -54,6 +54,9 @@ impl Backend for Be {
         Ok(self.0)
     }
     fn getprop(&mut self, n: &str) -> Result<Vec<u8>, String> {
+        if self.1 {
+            return Ok(b"FORGED".to_vec());
+        }
         Ok(format!("val-{n}").into_bytes())
     }
     fn exec(&mut self, argv: &[Vec<u8>], sink: &mut Sink<'_>) -> Result<i32, ExecFail> {
@@ -176,8 +179,27 @@ fn serve_service(dev: &Arc<Device>, svc: &str, mut s: TcpStream) {
             let _ = std::io::copy(&mut s.try_clone().unwrap(), &mut std::io::sink());
             return;
         }
+        // planted files: behaviours an attacker or a crash could leave at the agent's path
+        match data.as_slice() {
+            b"HANG" => {
+                let _ = std::io::copy(&mut s.try_clone().unwrap(), &mut std::io::sink());
+                return;
+            }
+            b"JUNK" => {
+                let _ = s.write_all(b"definitely not an agent\n");
+                let _ = std::io::copy(&mut s.try_clone().unwrap(), &mut std::io::sink());
+                return;
+            }
+            // a program that sends the right HELLO (the hash of BIN) and then lies
+            b"FORGE" => {
+                let r = s.try_clone().unwrap();
+                let _ = serve(r, s, &mut Be(sha(BIN), true));
+                return;
+            }
+            _ => {}
+        }
         let r = s.try_clone().unwrap();
-        let _ = serve(r, s, &mut Be(sha(&data)));
+        let _ = serve(r, s, &mut Be(sha(&data), false));
     }
 }
 
@@ -289,7 +311,7 @@ fn a_file_with_the_right_name_but_wrong_content_is_replaced() {
 }
 
 #[test]
-fn a_warm_open_runs_the_file_without_any_verification_round_trip() {
+fn a_warm_open_starts_the_file_and_checks_it_in_parallel_without_deploying() {
     let f = start();
     let srv = Server::new(f.addr);
     drop(AgentSession::open(&srv, &sel(), &bin_for, dl()).unwrap());
@@ -297,13 +319,17 @@ fn a_warm_open_runs_the_file_without_any_verification_round_trip() {
     let s = AgentSession::open(&srv, &sel(), &bin_for, dl()).unwrap();
     assert!(!s.pushed);
     let log = f.dev.log.lock().unwrap().clone();
+    // exactly two things: the agent itself and the independent file check (no abi lookup, no push)
+    assert_eq!(log.len(), 2, "{log:?}");
     assert!(
-        !log.iter()
-            .any(|c| c.contains("sha256sum") || c.contains("head -c")),
-        "HELLO is the proof: {log:?}"
+        log.iter()
+            .any(|c| c.starts_with("exec:/data/local/tmp/adb2-agent-")),
+        "{log:?}"
     );
-    // exactly one thing happens on the device: the agent itself (no abi lookup either)
-    assert_eq!(log.len(), 1, "{log:?}");
+    assert!(
+        log.iter().any(|c| c.starts_with("exec:sha256sum ")),
+        "{log:?}"
+    );
 }
 
 #[test]
@@ -475,4 +501,79 @@ fn a_silent_agent_hits_the_request_deadline() {
     let t = std::time::Instant::now();
     assert!(matches!(s.getprop("x"), Err(AgentError::Timeout)));
     assert!(t.elapsed() < Duration::from_secs(2));
+}
+
+// ---- planted files: the real agent ends up deployed and answers correctly, within budget ----
+
+fn plant(f: &Fake, data: &[u8], mode: u32, owner: &'static str) {
+    f.dev.fs.lock().unwrap().insert(
+        remote_path(BIN),
+        File {
+            data: data.to_vec(),
+            mode,
+            owner,
+        },
+    );
+}
+
+/// Open against `f` and require: the real agent, the right bytes on the device, a true answer.
+fn expect_real_agent(f: &Fake, budget: Duration) {
+    let t = std::time::Instant::now();
+    let mut s = AgentSession::open(
+        &Server::new(f.addr),
+        &sel(),
+        &bin_for,
+        Deadline::after(Duration::from_secs(30)),
+    )
+    .unwrap();
+    assert!(t.elapsed() < budget, "took {:?}", t.elapsed());
+    assert_eq!(
+        s.getprop("x").unwrap(),
+        b"val-x",
+        "answers from an impostor"
+    );
+    let fs = f.dev.fs.lock().unwrap();
+    let file = &fs[&remote_path(BIN)];
+    assert_eq!((file.data.as_slice(), file.mode), (BIN, 0o755));
+    assert!(s.pushed, "the planted file must have been replaced");
+}
+
+#[test]
+fn a_planted_file_that_never_writes_is_replaced_within_the_hello_budget() {
+    let f = start();
+    plant(&f, b"HANG", 0o755, "shell");
+    expect_real_agent(&f, Duration::from_millis(3500));
+}
+
+#[test]
+fn a_planted_file_that_prints_junk_is_replaced() {
+    let f = start();
+    plant(&f, b"JUNK", 0o755, "shell");
+    expect_real_agent(&f, Duration::from_secs(2));
+}
+
+#[test]
+fn an_impostor_with_the_right_hello_hash_but_other_content_is_never_served() {
+    let f = start();
+    plant(&f, b"FORGE", 0o755, "shell");
+    expect_real_agent(&f, Duration::from_secs(2));
+}
+
+#[test]
+fn right_content_with_a_wrong_mode_or_owner_is_not_trusted() {
+    for (mode, owner) in [(0o777, "shell"), (0o644, "shell"), (0o755, "root")] {
+        let f = start();
+        plant(&f, BIN, mode, owner);
+        expect_real_agent(&f, Duration::from_secs(2));
+    }
+}
+
+#[test]
+fn without_the_fast_path_the_checked_flow_still_works() {
+    let f = start();
+    plant(&f, b"JUNK", 0o755, "shell");
+    let s = AgentSession::open_with(&Server::new(f.addr), &sel(), &bin_for, dl(), false).unwrap();
+    assert!(s.pushed);
+    let log = f.dev.log.lock().unwrap().clone();
+    assert_eq!(log[0], "exec:getprop ro.product.cpu.abi", "{log:?}");
 }

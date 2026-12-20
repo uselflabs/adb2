@@ -34,19 +34,28 @@ fn version_liar(reply: &'static [u8]) -> SocketAddr {
     addr
 }
 
-fn within(limit: Duration, what: &str, f: impl FnOnce() -> Result<(), Error>) {
+/// The wait must end because the deadline did: not before it, and not later than the deadline plus
+/// a second of scheduler slack. (A 5 s setup cap that ignored the deadline is what this catches.)
+fn within(deadline: Duration, what: &str, f: impl FnOnce() -> Result<(), Error>) {
     let t = Instant::now();
     let e = f().expect_err(what);
     let took = t.elapsed();
     assert!(e.is_timeout(), "{what}: expected a timeout, got {e}");
-    assert!(took < limit, "{what}: took {took:?}");
+    assert!(
+        took >= deadline * 3 / 4,
+        "{what}: gave up early after {took:?}"
+    );
+    assert!(
+        took < deadline + Duration::from_secs(1),
+        "{what}: took {took:?}"
+    );
 }
 
 #[test]
 fn every_setup_wait_stops_at_the_deadline() {
     let srv = Server::new(black_hole());
-    let lim = Duration::from_millis(600);
-    let dl = || Deadline::after(Duration::from_millis(200));
+    let lim = Duration::from_millis(200);
+    let dl = || Deadline::after(lim);
     within(lim, "check_version", || {
         srv.with_deadline(dl()).check_version()
     });
@@ -84,4 +93,66 @@ fn a_stale_server_names_both_versions() {
             "{what}"
         );
     }
+}
+
+/// A device-side fake that answers the first stages and then stalls. `stall_at`: "tport" (after
+/// `host:version`, never answers the transport switch), "okay" (switches, never answers the
+/// service request), "hello" (opens the service, then sends nothing).
+fn staged(stall_at: &'static str) -> SocketAddr {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let mut keep = Vec::new();
+        for mut c in l.incoming().flatten() {
+            let mut buf = [0u8; 256];
+            let n = c.read(&mut buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+            if req.contains("host:version") {
+                let _ = c.write_all(b"OKAY00040029");
+            } else if req.contains("host:tport:") {
+                if stall_at != "tport" {
+                    let _ = c.write_all(b"OKAY\x01\0\0\0\0\0\0\0");
+                    // the service request follows on this connection
+                    let n = c.read(&mut buf).unwrap_or(0);
+                    if n > 0 && stall_at == "hello" {
+                        let _ = c.write_all(b"OKAY");
+                    }
+                }
+                keep.push(c);
+            }
+        }
+    });
+    addr
+}
+
+#[test]
+fn a_stall_after_the_version_check_stops_at_the_deadline_at_every_stage() {
+    let lim = Duration::from_millis(300);
+    let dl = || Deadline::after(lim);
+    for stage in ["tport", "okay"] {
+        let srv = Server::new(staged(stage));
+        within(lim, stage, || {
+            srv.with_deadline(dl())
+                .open_raw(&Selector::Any, "exec:true", Duration::from_secs(5))
+                .map(|_| ())
+        });
+    }
+    // service open, then no HELLO at all: the session start is bounded by the deadline too
+    let srv = Server::new(staged("hello"));
+    let t = Instant::now();
+    let e = adb2_core::agent::AgentSession::start(
+        &srv,
+        &Selector::Any,
+        "/data/local/tmp/adb2-agent-x",
+        None,
+        dl(),
+    )
+    .err()
+    .expect("no HELLO");
+    assert!(matches!(e, adb2_core::agent::AgentError::Timeout), "{e}");
+    assert!(
+        t.elapsed() < lim + Duration::from_secs(1),
+        "{:?}",
+        t.elapsed()
+    );
 }

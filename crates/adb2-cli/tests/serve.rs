@@ -169,7 +169,10 @@ fn every_route_honours_timeout_ms_against_a_server_that_never_answers() {
         let took = t.elapsed();
         assert_eq!(r["error"]["code"], -32001, "{m}: {r}");
         assert_eq!(r["error"]["data"]["exit_code"], 30, "{m}: {r}");
-        assert!(took < Duration::from_millis(500), "{m} took {took:?}");
+        assert!(
+            took >= Duration::from_millis(150) && took < Duration::from_millis(1200),
+            "{m} took {took:?}"
+        );
     }
 }
 

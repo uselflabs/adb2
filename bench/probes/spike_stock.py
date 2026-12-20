@@ -15,7 +15,9 @@ import time
 
 names_file, out, tag = sys.argv[1:4]
 # value files (property values) may go elsewhere than the result dir: see spike_m1m2.sh (privacy)
-vals = os.environ.get("VALUES_DIR", out)
+vals = os.environ.get("VALUES_DIR")
+if not vals:
+    sys.exit("refusing to run: VALUES_DIR is unset (property values must not default into the result dir)")
 names = open(names_file).read().split()
 
 
@@ -45,6 +47,7 @@ for i in range(3):
 save("B", b)
 c = [run(["getprop"])[0] for _ in range(20)]
 save("C", c)
-med = lambda v: sorted(v)[len(v) // 2]
+# true median (mean of the two middle samples when n is even), as spike_summary.py and spike_e2e
+med = lambda v: (sorted(v)[(len(v) - 1) // 2] + sorted(v)[len(v) // 2]) / 2
 print(f"stock[{tag}] A 50 sequential: total {sum(a):.0f} ms, median {med(a):.2f} ms/call | "
       f"B one shell loop of {len(names[:1000])} getprop: median {med(b):.0f} ms | C one `getprop` dump: median {med(c):.1f} ms")

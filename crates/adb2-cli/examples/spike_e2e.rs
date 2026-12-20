@@ -74,7 +74,14 @@ fn names(path: &str) -> Vec<String> {
 fn stats(v: &[u128]) -> String {
     let mut v = v.to_vec();
     v.sort_unstable();
-    let p = |q: f64| v[((v.len() - 1) as f64 * q) as usize] as f64 / 1e6;
+    // true median for p50 (mean of the two middle samples when n is even)
+    let p = |q: f64| {
+        if q == 0.5 {
+            (v[(v.len() - 1) / 2] + v[v.len() / 2]) as f64 / 2.0 / 1e6
+        } else {
+            v[((v.len() - 1) as f64 * q) as usize] as f64 / 1e6
+        }
+    };
     format!(
         "n={} min={:.4}ms p50={:.4}ms p90={:.4}ms p99={:.4}ms max={:.4}ms",
         v.len(),

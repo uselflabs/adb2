@@ -36,9 +36,14 @@ executable the agent runs from, then the ABI string. The client must check the v
 hash is the one it deployed (this closes the gap between "file checked" and "file executed"). The
 hash is of the running inode (`/proc/self/exe`), so it stays right when a later deploy replaces the file
 under the same name. If the agent cannot hash itself it sends magic and one ERR frame (id 0, a message)
-instead of HELLO and exits; a client reports that message, never a made-up hash. The client's fast path
-runs the content-addressed file directly and treats HELLO as the proof; only a failure takes the
-push-and-verify path.
+instead of HELLO and exits; a client reports that message, never a made-up hash. HELLO's hash is
+self-reported: any program can print a HELLO with the expected hash, so it is not proof of what runs.
+The client's fast path therefore starts the content-addressed file and, on a second connection at the
+same time, checks the file independently (`sha256sum`, mode 755, owner = the exec user). The session is
+used only after both agree; otherwise the client takes the push-and-verify path, which replaces the
+file. The wait for the first bytes is capped at 1.5 s so a silent file never spends a request's deadline.
+Threat model: a foreign file at that path may run for a moment as the shell uid (the uid adbd runs `exec:`
+as) before it is rejected; nothing is escalated, since any `adb shell` can do the same.
 
 ## Requests (`kind`)
 
