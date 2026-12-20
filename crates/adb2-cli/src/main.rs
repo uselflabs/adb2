@@ -1,6 +1,6 @@
 mod native;
 mod opts;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod passthrough;
 mod via;
 
@@ -16,15 +16,15 @@ fn main() -> ExitCode {
     fallback(&args)
 }
 
-/// Everything adb2 does not implement natively runs through stock adb (ADR-0002 §2).
-#[cfg(unix)]
+/// Everything adb2 does not implement natively runs through stock adb (ADR-0002 §2, ADR-0003).
+#[cfg(any(unix, windows))]
 fn fallback(args: &[OsString]) -> ExitCode {
     passthrough::exec_stock(args)
 }
 
-/// Windows passthrough is ticket #16.
-#[cfg(not(unix))]
+/// Other hosts have no passthrough.
+#[cfg(not(any(unix, windows)))]
 fn fallback(_args: &[OsString]) -> ExitCode {
-    eprintln!("adb2: passthrough is not implemented on this platform yet");
+    eprintln!("adb2: passthrough is not supported on this platform");
     ExitCode::from(1)
 }
