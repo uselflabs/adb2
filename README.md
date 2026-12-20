@@ -48,9 +48,14 @@ Stock adb medians are [M] (measured, saved runs). Targets are [E] (estimates fro
 - **USB 2.0** stock baseline: `bench/results/stock-adb-usb/20261220-174529` (caveats: provisional, USB 2.0 link, host loaded (loadavg 9.54)). † = provisional.
 - Caveat, `shell getprop` (usb): noisy (stddev > 25% of mean)
 - Excluded: `bench/results/stock-adb/20261220-165545` (INVALID as a baseline (cause not isolated)).
+- Differential suite `bench/results/diff-adb2-mutant/20261220-204358-87425`: 25 PASS, 11 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-adb2-native-b/20261220-193332-63359`: 16 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
+- Differential suite `bench/results/diff-adb2-native-execout/20261220-200040-26319`: 30 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
+- Differential suite `bench/results/diff-adb2-native-execout-b/20261220-204149-81837`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-adb2-passthrough/20261220-182452-24896`: 10 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-stock/20261220-182309-15561`: 10 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
+- Differential suite `bench/results/diff-stock-t5/20261220-195856-19089`: 30 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
+- Differential suite `bench/results/diff-stock-t5b/20261220-203950-79619`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-stock-t7b/20261220-193330-62931`: 16 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 <!-- showcase:end -->
 

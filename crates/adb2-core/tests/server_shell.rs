@@ -53,7 +53,7 @@ fn run(f: &Fake, stdin: &[u8]) -> Result<(i32, Vec<u8>, Vec<u8>), Error> {
 
 #[test]
 fn okay_path_streams_stdout_stderr_and_exit_code() {
-    let f = Fake::start(vec![
+    let f = Fake::start_v(vec![
         feature_conn(),
         shell_conn(vec![send(
             b"\x01\x04\0\0\0out\n\x02\x04\0\0\0err\n\x03\x01\0\0\0\x07",
@@ -67,12 +67,12 @@ fn okay_path_streams_stdout_stderr_and_exit_code() {
 #[test]
 fn fail_with_message_on_device_selection() {
     // capture b/conn5.s2c
-    let f = Fake::start(vec![
+    let f = Fake::start_v(vec![
         feature_conn(),
         vec![expect(TPORT_REQ), send(b"FAIL0017device 'nope' not found")],
     ]);
     match run(&f, b"") {
-        Err(Error::Fail(m)) => assert_eq!(m, "device 'nope' not found"),
+        Err(Error::Fail(m)) => assert_eq!(m, b"device 'nope' not found"),
         other => panic!("{other:?}"),
     }
     f.finish();
@@ -80,12 +80,12 @@ fn fail_with_message_on_device_selection() {
 
 #[test]
 fn fail_when_features_query_fails_means_no_session() {
-    let f = Fake::start(vec![vec![
+    let f = Fake::start_v(vec![vec![
         expect(FEATURES_REQ),
         send(b"FAIL0017device 'nope' not found"),
     ]]);
     match run(&f, b"") {
-        Err(Error::Fail(m)) => assert_eq!(m, "device 'nope' not found"),
+        Err(Error::Fail(m)) => assert_eq!(m, b"device 'nope' not found"),
         other => panic!("{other:?}"),
     }
     f.finish();
@@ -93,7 +93,7 @@ fn fail_when_features_query_fails_means_no_session() {
 
 #[test]
 fn device_without_shell_v2_is_refused_before_any_shell_request() {
-    let f = Fake::start(vec![vec![expect(FEATURES_REQ), send(b"OKAY0003cmd")]]);
+    let f = Fake::start_v(vec![vec![expect(FEATURES_REQ), send(b"OKAY0003cmd")]]);
     match run(&f, b"") {
         Err(Error::Unsupported(feat)) => assert_eq!(feat, "shell_v2"),
         other => panic!("{other:?}"),
@@ -103,7 +103,7 @@ fn device_without_shell_v2_is_refused_before_any_shell_request() {
 
 #[test]
 fn fail_when_the_service_cannot_be_opened() {
-    let f = Fake::start(vec![
+    let f = Fake::start_v(vec![
         feature_conn(),
         vec![
             expect(TPORT_REQ),
@@ -114,7 +114,7 @@ fn fail_when_the_service_cannot_be_opened() {
     ]);
     match run(&f, b"") {
         Err(Error::ServiceRequested(inner)) => match *inner {
-            Error::Fail(m) => assert_eq!(m, "unknown svc"),
+            Error::Fail(m) => assert_eq!(m, b"unknown svc"),
             other => panic!("{other:?}"),
         },
         other => panic!("{other:?}"),
@@ -124,7 +124,7 @@ fn fail_when_the_service_cannot_be_opened() {
 
 #[test]
 fn abrupt_close_without_exit_packet_gives_255_and_keeps_data() {
-    let f = Fake::start(vec![
+    let f = Fake::start_v(vec![
         feature_conn(),
         shell_conn(vec![send(b"\x01\x04\0\0\0out\n")]), // then the socket is dropped
     ]);
@@ -135,7 +135,7 @@ fn abrupt_close_without_exit_packet_gives_255_and_keeps_data() {
 
 #[test]
 fn close_in_the_middle_of_a_packet_gives_255() {
-    let f = Fake::start(vec![
+    let f = Fake::start_v(vec![
         feature_conn(),
         shell_conn(vec![send(b"\x01\x09\0\0\0ab")]),
     ]);
@@ -146,7 +146,7 @@ fn close_in_the_middle_of_a_packet_gives_255() {
 
 #[test]
 fn partial_reads_everywhere() {
-    let f = Fake::start(vec![
+    let f = Fake::start_v(vec![
         feature_conn(),
         vec![
             expect(TPORT_REQ),
@@ -167,7 +167,7 @@ fn partial_reads_everywhere() {
 
 #[test]
 fn stdin_is_forwarded_then_closed() {
-    let f = Fake::start(vec![
+    let f = Fake::start_v(vec![
         feature_conn(),
         vec![
             expect(TPORT_REQ),
@@ -186,7 +186,7 @@ fn stdin_is_forwarded_then_closed() {
 
 #[test]
 fn transport_id_selector_uses_the_legacy_service_and_reads_no_id() {
-    let f = Fake::start(vec![
+    let f = Fake::start_v(vec![
         // capture b/conn8: host-transport-id features query, then host:transport-id:1
         vec![
             expect(b"001chost-transport-id:1:features"),
@@ -215,7 +215,7 @@ fn transport_id_selector_uses_the_legacy_service_and_reads_no_id() {
 #[test]
 fn term_goes_into_the_service_string() {
     // capture b/conn3.c2s
-    let f = Fake::start(vec![
+    let f = Fake::start_v(vec![
         feature_conn(),
         vec![
             expect(TPORT_REQ),
@@ -257,7 +257,7 @@ fn broken_stdout_script() -> Vec<Vec<Step>> {
 #[test]
 fn write_errors_are_ignored_like_stock_by_default() {
     // client/commandline.h:62 SendTo: `returnErrors ? okay : true`
-    let f = Fake::start(broken_stdout_script());
+    let f = Fake::start_v(broken_stdout_script());
     let sess = Server::new(f.addr)
         .open_shell(&sel(), None, "true")
         .unwrap();
@@ -271,7 +271,7 @@ fn write_errors_are_ignored_like_stock_by_default() {
 #[test]
 fn write_errors_stop_with_141_when_asked() {
     // client/commandline.cpp:308,313: SIGPIPE + 128
-    let f = Fake::start(broken_stdout_script());
+    let f = Fake::start_v(broken_stdout_script());
     let sess = Server::new(f.addr)
         .open_shell(&sel(), None, "true")
         .unwrap();
@@ -297,7 +297,7 @@ fn nothing_listening_is_a_connect_error() {
 fn service_ok_slower_than_the_setup_timeout_is_still_waited_for() {
     // adbd forks the command before it sends READY, so once the service request is written the
     // client must wait as long as stock's blocking adb_status does (adb.cpp:529-543).
-    let f = Fake::start(vec![
+    let f = Fake::start_v(vec![
         feature_conn(),
         vec![
             expect(TPORT_REQ),
@@ -316,7 +316,7 @@ fn service_ok_slower_than_the_setup_timeout_is_still_waited_for() {
 
 #[test]
 fn output_gap_longer_than_the_setup_timeout_is_not_a_timeout() {
-    let f = Fake::start(vec![
+    let f = Fake::start_v(vec![
         feature_conn(),
         shell_conn(vec![
             send(b"\x01\x02\0\0\0a\n"),
@@ -332,7 +332,7 @@ fn output_gap_longer_than_the_setup_timeout_is_not_a_timeout() {
 #[test]
 fn only_failures_before_the_service_request_may_fall_back_to_stock() {
     // FAIL for the service itself: the request was written, so the command may have started
-    let f = Fake::start(vec![
+    let f = Fake::start_v(vec![
         feature_conn(),
         vec![
             expect(TPORT_REQ),
@@ -344,14 +344,14 @@ fn only_failures_before_the_service_request_may_fall_back_to_stock() {
     let e = run(&f, b"").unwrap_err();
     assert!(e.command_may_have_started(), "{e:?}");
     // EOF where the service status should be
-    let f = Fake::start(vec![
+    let f = Fake::start_v(vec![
         feature_conn(),
         vec![expect(TPORT_REQ), send(TPORT_OK), expect(SHELL_REQ)],
     ]);
     let e = run(&f, b"").unwrap_err();
     assert!(e.command_may_have_started(), "{e:?}");
     // garbage status
-    let f = Fake::start(vec![
+    let f = Fake::start_v(vec![
         feature_conn(),
         vec![
             expect(TPORT_REQ),
@@ -362,14 +362,14 @@ fn only_failures_before_the_service_request_may_fall_back_to_stock() {
     ]);
     assert!(run(&f, b"").unwrap_err().command_may_have_started());
     // before the request: features FAIL, tport FAIL, missing shell_v2, nothing listening
-    let f = Fake::start(vec![vec![expect(FEATURES_REQ), send(b"FAIL0003bad")]]);
+    let f = Fake::start_v(vec![vec![expect(FEATURES_REQ), send(b"FAIL0003bad")]]);
     assert!(!run(&f, b"").unwrap_err().command_may_have_started());
-    let f = Fake::start(vec![
+    let f = Fake::start_v(vec![
         feature_conn(),
         vec![expect(TPORT_REQ), send(b"FAIL0003bad")],
     ]);
     assert!(!run(&f, b"").unwrap_err().command_may_have_started());
-    let f = Fake::start(vec![vec![expect(FEATURES_REQ), send(b"OKAY0003cmd")]]);
+    let f = Fake::start_v(vec![vec![expect(FEATURES_REQ), send(b"OKAY0003cmd")]]);
     assert!(!run(&f, b"").unwrap_err().command_may_have_started());
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = l.local_addr().unwrap();

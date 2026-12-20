@@ -16,6 +16,12 @@ const FEATURES_OK: &[u8] = b"OKAY0015shell_v2,cmd,stat_v2,abb";
 const TPORT_REQ: &[u8] = b"001fhost:tport:serial:emulator-5572";
 const TPORT_OK: &[u8] = b"OKAY\x01\0\0\0\0\0\0\0";
 const CLOSE: &[u8] = b"\x04\0\0\0\0";
+#[cfg(target_os = "macos")]
+const STRERROR_0: &str = "Undefined error: 0";
+#[cfg(all(unix, not(target_os = "macos")))]
+const STRERROR_0: &str = "Success";
+#[cfg(windows)]
+const STRERROR_0: &str = "No error";
 
 struct Tmp(PathBuf);
 impl Drop for Tmp {
@@ -102,7 +108,7 @@ fn runs_natively_and_returns_device_exit_code_with_split_streams() {
     let t = tempdir("a");
     #[cfg(unix)]
     fake_stock(&t);
-    let f = Fake::start(vec![
+    let f = Fake::start_v(vec![
         features(),
         shell(
             SVC_ECHO,
@@ -130,7 +136,7 @@ fn stdin_is_forwarded() {
     let t = tempdir("b");
     #[cfg(unix)]
     fake_stock(&t);
-    let f = Fake::start(vec![
+    let f = Fake::start_v(vec![
         features(),
         vec![
             expect(TPORT_REQ),
@@ -182,7 +188,7 @@ fn fail_from_server_goes_to_stock() {
     let t = tempdir("d");
     #[cfg(unix)]
     fake_stock(&t);
-    let f = Fake::start(vec![vec![
+    let f = Fake::start_v(vec![vec![
         expect(FEATURES_REQ),
         send(b"FAIL0017device 'nope' not found"),
     ]]);
@@ -198,7 +204,7 @@ fn device_without_shell_v2_goes_to_stock() {
     let t = tempdir("e");
     #[cfg(unix)]
     fake_stock(&t);
-    let f = Fake::start(vec![vec![expect(FEATURES_REQ), send(b"OKAY0003cmd")]]);
+    let f = Fake::start_v(vec![vec![expect(FEATURES_REQ), send(b"OKAY0003cmd")]]);
     let port = f.addr.port().to_string();
     let argv = ["-P", port.as_str(), "-s", "emulator-5572", "shell", "true"];
     assert_ran_stock(&adb2(&argv, &[], b"", &t), &argv);
@@ -242,7 +248,7 @@ fn server_selection_env_and_flags_reach_the_fake() {
         let t = tempdir(name);
         #[cfg(unix)]
         fake_stock(&t);
-        let f = Fake::start(vec![
+        let f = Fake::start_v(vec![
             features(),
             shell(SVC_ECHO, vec![send(b"\x01\x04\0\0\0a b\n\x03\x01\0\0\0\0")]),
         ]);
@@ -270,7 +276,7 @@ fn stream_cut_without_exit_packet_exits_255() {
     let t = tempdir("g");
     #[cfg(unix)]
     fake_stock(&t);
-    let f = Fake::start(vec![
+    let f = Fake::start_v(vec![
         features(),
         shell(SVC_ECHO, vec![send(b"\x01\x04\0\0\0a b\n")]),
     ]);
@@ -291,7 +297,7 @@ fn via_log_says_native_when_adb2_served_the_command() {
     #[cfg(unix)]
     fake_stock(&t);
     let log = t.join("via.log");
-    let f = Fake::start(vec![
+    let f = Fake::start_v(vec![
         features(),
         shell(SVC_ECHO, vec![send(b"\x01\x04\0\0\0a b\n\x03\x01\0\0\0\0")]),
     ]);
@@ -346,7 +352,7 @@ fn slow_service_ok_is_waited_for_not_handed_to_stock() {
     // adbd runs the command before READY (adb.cpp:529-543); handing a timed-out request to stock
     // would run it twice.
     let t = tempdir("slow");
-    let f = Fake::start(vec![
+    let f = Fake::start_v(vec![
         features(),
         vec![
             expect(TPORT_REQ),
@@ -384,7 +390,7 @@ fn failure_after_the_service_request_is_reported_not_retried() {
         ("eof", vec![]),
     ] {
         let t = tempdir(name);
-        let f = Fake::start(vec![
+        let f = Fake::start_v(vec![
             features(),
             vec![expect(TPORT_REQ), send(TPORT_OK), expect(SVC_ECHO)]
                 .into_iter()
@@ -401,10 +407,13 @@ fn failure_after_the_service_request_is_reported_not_retried() {
         );
         let err = String::from_utf8_lossy(&o.stderr).into_owned();
         assert_eq!((name, o.status.code(), o.stdout.len()), (name, Some(1), 0));
-        assert!(err.starts_with("error: "), "{name}: {err}");
-        if name == "fail" {
-            assert_eq!(err, "error: unknown svc\n");
-        }
+        let want = if name == "fail" {
+            "error: unknown svc\n".to_owned()
+        } else {
+            // adb_status after a clean EOF: perror_str with errno 0 (adb_client.cpp:136-139)
+            format!("error: protocol fault (couldn't read status): {STRERROR_0}\n")
+        };
+        assert_eq!(err, want, "{name}");
         assert_eq!(std::fs::read_to_string(&log).unwrap(), "native\n", "{name}");
         f.finish();
     }
