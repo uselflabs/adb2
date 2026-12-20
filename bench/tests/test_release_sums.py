@@ -59,6 +59,18 @@ class Sums(unittest.TestCase):
         pathlib.Path("S").write_bytes(sums.write_lines(["a.zip"]))
         self.assertTrue(sums.check("S", ["*.zip"], 5))
 
+    def test_check_rejects_duplicate_names(self):
+        self.mk("a.zip", b"1")
+        line = sums.write_lines(["a.zip"])
+        pathlib.Path("S").write_bytes(line + line)
+        self.assertTrue(any("duplicate" in p for p in sums.check("S", ["*.zip"], 2)))
+
+    def test_check_reports_non_utf8_names_instead_of_crashing(self):
+        pathlib.Path("S").write_bytes(b"0" * 64 + b"  \xff.zip\n")
+        self.assertTrue(sums.check("S", ["*.zip"], 1))
+        pathlib.Path("S").write_bytes(b"\xff\xfe\n")
+        self.assertTrue(sums.check("S", ["*.zip"], 1))
+
 
 if __name__ == "__main__":
     unittest.main()

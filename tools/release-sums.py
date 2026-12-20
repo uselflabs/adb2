@@ -38,18 +38,22 @@ def check(sums_path, globs, count):
         if not m:
             problems.append(f"{sums_path}:{n}: not a `<sha256>  <name>` line with LF ending: {raw!r}")
             continue
-        listed[m.group(2).decode()] = m.group(1).decode()
+        name = os.fsdecode(m.group(2))
+        if name in listed:
+            problems.append(f"{sums_path}:{n}: duplicate entry for {name!r}")
+            continue
+        listed[name] = m.group(1).decode()
     for name, want in listed.items():
         if not os.path.isfile(name):
-            problems.append(f"{name}: listed but missing")
+            problems.append(f"{name!r}: listed but missing")
         elif sha(name) != want:
-            problems.append(f"{name}: sha256 mismatch")
+            problems.append(f"{name!r}: sha256 mismatch")
     if len(listed) != count:
         problems.append(f"{len(listed)} entries listed, expected {count}")
     if globs:
         present = {f for f in os.listdir(".") if any(fnmatch.fnmatch(f, g) for g in globs)}
         for f in sorted(present - set(listed)):
-            problems.append(f"{f}: archive not covered by {sums_path}")
+            problems.append(f"{f!r}: archive not covered by {sums_path}")
         if len(present) != count:
             problems.append(f"{len(present)} archives present, expected {count}")
     return problems

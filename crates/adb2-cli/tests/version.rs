@@ -106,3 +106,18 @@ fn under_the_name_adb_it_is_stock_identical_and_not_intercepted() {
     );
     assert_ne!(o.status.code(), Some(0));
 }
+
+#[test]
+fn a_bad_timeout_is_a_usage_error_not_a_version() {
+    for args in [
+        &["--json", "--timeout", "abc", "--adb2-version"][..],
+        &["--timeout", "0", "--adb2-version"],
+    ] {
+        let o = run(args);
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {o:?}");
+        assert!(
+            !String::from_utf8_lossy(&o.stdout).contains("0.1.0"),
+            "{args:?}"
+        );
+    }
+}

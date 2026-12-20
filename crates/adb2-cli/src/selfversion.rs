@@ -25,6 +25,9 @@ pub fn try_run(
         return None;
     }
     let split = opts::split_json(args, env, argv0);
+    if split.timeout_error.is_some() {
+        return None; // the usual usage error (exit 2) reports it
+    }
     let at = split.command?;
     let rest: Vec<&str> = split.args[at..]
         .iter()

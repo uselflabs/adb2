@@ -34,7 +34,9 @@ fn watch_git() {
     if let Some(r) = git(&["symbolic-ref", "-q", "HEAD"]) {
         files.push(common.join(r));
     }
-    for f in files {
+    // A path that does not exist is always stale to cargo (it would rebuild every time), so only
+    // existing files are watched: a packed branch has no loose ref, and packed-refs covers it.
+    for f in files.into_iter().filter(|f| f.exists()) {
         println!("cargo:rerun-if-changed={}", f.display());
     }
 }
@@ -46,6 +48,9 @@ fn main() {
         .ok()
         .filter(|s| !s.is_empty())
         .or_else(|| {
+            // only describe when this crate is tracked by the enclosing repo (not a vendored or
+            // packaged copy inside some other checkout)
+            git(&["ls-files", "--error-unmatch", "build.rs"])?;
             watch_git();
             git(&["describe", "--tags", "--always", "--dirty"])
         })
