@@ -68,11 +68,63 @@ pub fn host_query(sel: &Selector, query: &str) -> String {
     }
 }
 
+/// Incremental decoder for `{len:04x}{bytes}` (`ReadProtocolString`, `adb_io.cpp:48-64`).
+#[derive(Debug)]
+pub struct LenDecoder {
+    buf: [u8; 4],
+    have: usize,
+    msg: Vec<u8>,
+    left: Option<usize>,
+}
+
+impl Default for LenDecoder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl LenDecoder {
+    pub fn new() -> Self {
+        Self {
+            buf: [0; 4],
+            have: 0,
+            msg: Vec::new(),
+            left: None,
+        }
+    }
+
+    /// Returns how many bytes were consumed and the string once complete.
+    pub fn feed(&mut self, input: &[u8]) -> Result<(usize, Option<Vec<u8>>), ReplyError> {
+        let mut used = 0;
+        if self.left.is_none() {
+            used += fill(&mut self.buf, &mut self.have, input);
+            if self.have < 4 {
+                return Ok((used, None));
+            }
+            let len = std::str::from_utf8(&self.buf[..])
+                .ok()
+                .and_then(|s| usize::from_str_radix(s, 16).ok())
+                .ok_or(ReplyError::BadLength(self.buf))?;
+            self.msg = Vec::with_capacity(len);
+            self.left = Some(len);
+        }
+        let left = self.left.as_mut().expect("set above");
+        let rest = &input[used..];
+        let n = (*left).min(rest.len());
+        self.msg.extend_from_slice(&rest[..n]);
+        *left -= n;
+        used += n;
+        if *left > 0 {
+            return Ok((used, None));
+        }
+        Ok((used, Some(std::mem::take(&mut self.msg))))
+    }
+}
+
 #[derive(Debug)]
 enum ReplyState {
     Status { buf: [u8; 4], have: usize },
-    FailLen { buf: [u8; 4], have: usize },
-    FailMsg { msg: Vec<u8>, left: usize },
+    Fail(LenDecoder),
     Done,
 }
 
@@ -122,44 +174,20 @@ impl ReplyDecoder {
                             self.state = ReplyState::Done;
                             return Ok((used, Some(Reply::Okay)));
                         }
-                        b"FAIL" => {
-                            self.state = ReplyState::FailLen {
-                                buf: [0; 4],
-                                have: 0,
-                            }
-                        }
+                        b"FAIL" => self.state = ReplyState::Fail(LenDecoder::new()),
                         _ => return Err(ReplyError::BadStatus(*buf)),
                     }
                 }
-                ReplyState::FailLen { buf, have } => {
-                    used += fill(buf, have, rest);
-                    if *have < 4 {
-                        return Ok((used, None));
-                    }
-                    let len = std::str::from_utf8(&buf[..])
-                        .ok()
-                        .and_then(|s| usize::from_str_radix(s, 16).ok())
-                        .ok_or(ReplyError::BadLength(*buf))?;
-                    if len == 0 {
-                        self.state = ReplyState::Done;
-                        return Ok((used, Some(Reply::Fail(Vec::new()))));
-                    }
-                    self.state = ReplyState::FailMsg {
-                        msg: Vec::with_capacity(len),
-                        left: len,
-                    };
-                }
-                ReplyState::FailMsg { msg, left } => {
-                    let n = (*left).min(rest.len());
-                    msg.extend_from_slice(&rest[..n]);
-                    *left -= n;
+                ReplyState::Fail(len) => {
+                    let (n, msg) = len.feed(rest)?;
                     used += n;
-                    if *left > 0 {
-                        return Ok((used, None));
-                    }
-                    let msg = std::mem::take(msg);
-                    self.state = ReplyState::Done;
-                    return Ok((used, Some(Reply::Fail(msg))));
+                    return match msg {
+                        None => Ok((used, None)),
+                        Some(m) => {
+                            self.state = ReplyState::Done;
+                            Ok((used, Some(Reply::Fail(m))))
+                        }
+                    };
                 }
                 ReplyState::Done => return Ok((used, None)),
             }
@@ -369,6 +397,25 @@ mod tests {
             d.feed(b"FAIL0010no devices found"),
             Ok((24, Some(TportReply::Fail(b"no devices found".to_vec()))))
         );
+    }
+
+    #[test]
+    fn length_prefixed_string_after_okay() {
+        // capture a/conn2.s2c: OKAY then `012b` + 299 bytes of feature list (head and tail checked)
+        let mut d = LenDecoder::new();
+        assert_eq!(d.feed(b"0003cmdXYZ"), Ok((7, Some(b"cmd".to_vec()))));
+        // ReadProtocolString, adb_io.cpp:48-64: strtoul(hex) bytes follow; split at every byte
+        let wire = b"000bshell_v2,ab";
+        let mut d = LenDecoder::new();
+        let mut got = None;
+        for b in wire.iter() {
+            if let (_, Some(m)) = d.feed(std::slice::from_ref(b)).unwrap() {
+                got = Some(m);
+            }
+        }
+        assert_eq!(got, Some(b"shell_v2,ab".to_vec()));
+        let mut d = LenDecoder::new();
+        assert_eq!(d.feed(b"0000"), Ok((4, Some(Vec::new()))));
     }
 
     #[test]
