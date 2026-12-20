@@ -109,10 +109,8 @@ fn main() {
     assert!(all.len() >= 100, "need a real property list");
     // exactly 1000 names: all distinct when the device has that many, else cycled (and printed)
     let thousand: Vec<String> = (0..1000).map(|i| all[i % all.len()].clone()).collect();
-    println!(
-        "names: {} distinct available, 1000 used",
-        all.len().min(1000)
-    );
+    let distinct: std::collections::HashSet<&String> = thousand.iter().collect();
+    println!("names: 1000 used, {} distinct", distinct.len());
     let mut s = Serve::start(&a[1]);
     let save = |name: &str, v: &[u128]| {
         let body: String = v.iter().map(|x| format!("{x}\n")).collect();
