@@ -81,7 +81,8 @@ impl From<FrameError> for AgentError {
     }
 }
 
-/// Run `cmd` through `exec:` (adbd: `sh -c`, no PTY), optionally feeding `stdin`, and return all
+/// Run `cmd` through `exec:` (adbd: `sh -c` on a raw-mode PTY, `daemon/services.cpp:398-400`: slow
+/// for bulk bytes, see [`PushRoute`]), optionally feeding `stdin`, and return all
 /// stdout until the command ends or `deadline` passes.
 pub fn exec_capture(
     server: &Server,
@@ -98,6 +99,83 @@ pub fn exec_capture(
         s.write_all(b)?;
     }
     Ok(s.read_to_end_vec()?)
+}
+
+/// Which service carries adb2's own bytes. adbd runs `exec:` on a raw-mode PTY (26 MB/s measured
+/// on the emulator, `docs/research/bulk-and-framework.md`); `shell,v2,raw:` has no PTY (175 MB/s)
+/// and gives an exit code, stderr and CLOSE_STDIN. Only for adb2's internal streams: the
+/// user-visible `exec-out` keeps stock's `exec:` bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PushRoute {
+    Exec,
+    ShellV2,
+}
+
+impl PushRoute {
+    /// `ShellV2` when the device advertises `shell_v2`, else `Exec`. One `host:features` query.
+    pub fn pick(
+        server: &Server,
+        sel: &Selector,
+        deadline: Deadline,
+    ) -> Result<PushRoute, AgentError> {
+        Ok(if server.with_deadline(deadline).supports_shell_v2(sel)? {
+            PushRoute::ShellV2
+        } else {
+            PushRoute::Exec
+        })
+    }
+}
+
+/// What [`capture`] collected.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Captured {
+    pub stdout: Vec<u8>,
+    /// Capped; empty over `PushRoute::Exec` (a PTY merges stderr into stdout).
+    pub stderr: Vec<u8>,
+    /// The command's exit code. Always `None` over `PushRoute::Exec`.
+    pub exit: Option<u8>,
+}
+
+/// Run `cmd`, write `stdin` (if any, then close stdin), and collect stdout until the command
+/// ends or `deadline` passes. Stdin is written whole before output is read: for large stdin keep
+/// the command's output small.
+pub fn capture(
+    server: &Server,
+    sel: &Selector,
+    cmd: &str,
+    stdin: Option<&[u8]>,
+    deadline: Deadline,
+    via: PushRoute,
+) -> Result<Captured, AgentError> {
+    if via == PushRoute::Exec {
+        let stdout = exec_capture(server, sel, cmd, stdin, deadline)?;
+        return Ok(Captured {
+            stdout,
+            stderr: Vec::new(),
+            exit: None,
+        });
+    }
+    let mut s = server
+        .with_deadline(deadline)
+        .open_shell_v2_raw(sel, cmd, SETUP_IO)?;
+    s.set_deadline(Some(deadline));
+    let wrote = (|| {
+        if let Some(b) = stdin {
+            s.write_all(b)?;
+        }
+        s.close_stdin()
+    })();
+    let stdout = match (wrote, s.read_stdout_to_end()) {
+        (Ok(()), Ok(o)) => o,
+        // the device ended early: its exit status and stderr explain it better than a broken pipe
+        (Err(e), Ok(_)) if !is_timeout(&e) => Vec::new(),
+        (Err(e), _) | (Ok(()), Err(e)) => return Err(e.into()),
+    };
+    Ok(Captured {
+        stdout,
+        stderr: s.stderr().to_vec(),
+        exit: s.exit_code(),
+    })
 }
 
 fn sha256(b: &[u8]) -> [u8; 32] {
@@ -197,6 +275,18 @@ pub fn deploy(
     bin: &[u8],
     deadline: Deadline,
 ) -> Result<(String, bool), AgentError> {
+    deploy_via(server, sel, bin, deadline, None)
+}
+
+/// [`deploy`] with the push service forced (`Some`), for measuring one against the other.
+/// `None` picks by the device's features.
+pub fn deploy_via(
+    server: &Server,
+    sel: &Selector,
+    bin: &[u8],
+    deadline: Deadline,
+    force: Option<PushRoute>,
+) -> Result<(String, bool), AgentError> {
     let hash = hex(&sha256(bin));
     let path = remote_path(bin);
     if verified(server, sel, &path, &hash, deadline)? {
@@ -214,11 +304,23 @@ pub fn deploy(
         deadline,
     )?;
     let part = format!("{path}.part.{}", unique_suffix());
+    // `exit 1` after the cleanup: the shell v2 exit code then says whether the push worked.
     let cmd = format!(
-        "head -c {} > {part} && chmod 755 {part} && mv {part} {path} || rm -f {part}",
+        "head -c {} > {part} && chmod 755 {part} && mv {part} {path} || {{ rm -f {part}; exit 1; }}",
         bin.len()
     );
-    exec_capture(server, sel, &cmd, Some(bin), deadline)?;
+    let via = match force {
+        Some(v) => v,
+        None => PushRoute::pick(server, sel, deadline)?,
+    };
+    let r = capture(server, sel, &cmd, Some(bin), deadline, via)?;
+    if via == PushRoute::ShellV2 && r.exit != Some(0) {
+        let code = r.exit.map_or("none".to_string(), |c| c.to_string());
+        return Err(AgentError::Protocol(format!(
+            "pushing the agent failed (exit {code}): {}",
+            String::from_utf8_lossy(&r.stderr).trim()
+        )));
+    }
     if !verified(server, sel, &path, &hash, deadline)? {
         return Err(AgentError::Protocol(
             "pushed agent failed its hash/mode check".into(),

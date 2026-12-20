@@ -40,6 +40,14 @@ struct Device {
     uid0: Mutex<bool>,
     /// the device lacks sha256sum / stat
     no_tools: Mutex<bool>,
+    /// the device does not advertise `shell_v2` in its features
+    no_v2: Mutex<bool>,
+    /// a `shell,v2` push ends with this exit code and stderr instead of succeeding
+    v2_push_fails: Mutex<Option<(u8, Vec<u8>)>>,
+    /// a `shell,v2` push reads its stdin but never answers
+    v2_stall: Mutex<bool>,
+    /// odd endings of a `shell,v2` push: "no_exit", "mid_packet", "never_reads", "early_exit"
+    v2_mode: Mutex<&'static str>,
 }
 
 fn sha(b: &[u8]) -> [u8; 32] {
@@ -92,8 +100,92 @@ fn read_request(s: &mut TcpStream) -> Option<String> {
     String::from_utf8(b).ok()
 }
 
+/// A `shell,v2,raw:head -c N > PART && ... mv PART PATH ...` push: STDIN packets until
+/// CLOSE_STDIN, then an exit packet (stock adbd's shell service).
+fn serve_v2_push(dev: &Arc<Device>, cmd: &str, mut s: TcpStream) {
+    use adb2_proto::shell::{Decoder, ID_CLOSE_STDIN, ID_STDIN};
+    s.write_all(b"OKAY").unwrap();
+    let mode = *dev.v2_mode.lock().unwrap();
+    match mode {
+        // accept the connection and never read it: the client's write side fills up
+        "never_reads" => {
+            std::thread::sleep(Duration::from_secs(5));
+            return;
+        }
+        // read one chunk, answer with stderr and exit 3, half-close, drain the rest
+        "early_exit" => {
+            let mut b = [0u8; 4096];
+            let _ = s.read(&mut b).unwrap();
+            let mut w = Vec::new();
+            adb2_proto::shell::encode_packet(2, b"disk full", &mut w);
+            adb2_proto::shell::encode_packet(3, &[3], &mut w);
+            s.write_all(&w).unwrap();
+            // FIN only, then keep draining: closing with unread data would RST, and a RST makes the
+            // client lose the reply (observed on macOS loopback: "Broken pipe" on read too)
+            let _ = s.shutdown(std::net::Shutdown::Write);
+            let _ = std::io::copy(&mut s, &mut std::io::sink());
+            return;
+        }
+        _ => {}
+    }
+    let n: usize = cmd.split_whitespace().nth(2).unwrap().parse().unwrap();
+    let (mut data, mut closed, mut dec, mut buf) = (Vec::new(), false, Decoder::new(), [0u8; 8192]);
+    while !closed {
+        let k = s.read(&mut buf).unwrap();
+        if k == 0 {
+            return;
+        }
+        dec.feed(&buf[..k], |id, d| match id {
+            ID_STDIN => data.extend_from_slice(d),
+            ID_CLOSE_STDIN => closed = true,
+            _ => {}
+        });
+    }
+    dev.log.lock().unwrap().push("v2:close_stdin".into());
+    match mode {
+        "no_exit" => return, // EOF after CLOSE_STDIN, no exit packet
+        "mid_packet" => {
+            s.write_all(b"\x01\x10\0\0\0abc").unwrap(); // promises 16 bytes, sends 3, closes
+            return;
+        }
+        _ => {}
+    }
+    if *dev.v2_stall.lock().unwrap() {
+        std::thread::sleep(Duration::from_secs(5));
+        return;
+    }
+    if let Some((code, err)) = dev.v2_push_fails.lock().unwrap().clone() {
+        let mut w = Vec::new();
+        adb2_proto::shell::encode_packet(2, &err, &mut w);
+        adb2_proto::shell::encode_packet(3, &[code], &mut w);
+        s.write_all(&w).unwrap();
+        return;
+    }
+    assert_eq!(data.len(), n, "head -c N stops at N bytes");
+    let dest = cmd
+        .split(" mv ")
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .nth(1)
+        .unwrap();
+    dev.fs.lock().unwrap().insert(
+        dest.to_string(),
+        File {
+            data,
+            mode: 0o755,
+            owner: "shell",
+        },
+    );
+    s.write_all(b"\x03\x01\0\0\0\0").unwrap();
+}
+
 fn serve_service(dev: &Arc<Device>, svc: &str, mut s: TcpStream) {
     dev.log.lock().unwrap().push(svc.to_string());
+    if let Some(cmd) = svc.strip_prefix("shell,v2,raw:") {
+        assert!(cmd.starts_with("head -c "), "unexpected v2 service {svc}");
+        return serve_v2_push(dev, cmd, s);
+    }
     let cmd = svc.strip_prefix("exec:").unwrap();
     s.write_all(b"OKAY").unwrap();
     if cmd == "getprop ro.product.cpu.abi" {
@@ -252,6 +344,14 @@ fn start() -> Fake {
                         return;
                     } else if req.starts_with("host:tport:") {
                         s.write_all(b"OKAY\x01\0\0\0\0\0\0\0").unwrap();
+                    } else if req.ends_with(":features") {
+                        let f: &[u8] = if *dev.no_v2.lock().unwrap() {
+                            b"OKAY0003cmd"
+                        } else {
+                            b"OKAY000cshell_v2,cmd"
+                        };
+                        s.write_all(f).unwrap();
+                        return;
                     } else {
                         serve_service(&dev, &req, s);
                         return;
@@ -663,4 +763,128 @@ fn a_device_without_sha256sum_or_stat_is_unsupported_not_pushed_to_forever() {
         !log.iter().any(|c| c.contains("head -c")),
         "no push without a way to verify: {log:?}"
     );
+}
+
+fn only_head(f: &Fake) -> Vec<String> {
+    let log = f.dev.log.lock().unwrap();
+    log.iter()
+        .filter(|c| c.contains("head -c"))
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn deploy_pushes_over_shell_v2_raw_and_closes_stdin_when_advertised() {
+    let f = start();
+    let srv = Server::new(f.addr);
+    let (path, pushed) = deploy(&srv, &sel(), BIN, dl()).unwrap();
+    assert!(pushed);
+    let heads = only_head(&f);
+    assert_eq!(heads.len(), 1, "{heads:?}");
+    assert!(
+        heads[0].starts_with("shell,v2,raw:head -c 22 "),
+        "{heads:?}"
+    );
+    assert!(
+        f.dev
+            .log
+            .lock()
+            .unwrap()
+            .contains(&"v2:close_stdin".to_string())
+    );
+    assert_eq!(f.dev.fs.lock().unwrap()[&path].data, BIN);
+}
+
+#[test]
+fn deploy_falls_back_to_exec_when_shell_v2_is_not_advertised() {
+    let f = start();
+    *f.dev.no_v2.lock().unwrap() = true;
+    let srv = Server::new(f.addr);
+    let (path, pushed) = deploy(&srv, &sel(), BIN, dl()).unwrap();
+    assert!(pushed);
+    let heads = only_head(&f);
+    assert!(heads[0].starts_with("exec:head -c 22 "), "{heads:?}");
+    assert_eq!(f.dev.fs.lock().unwrap()[&path].data, BIN);
+}
+
+#[test]
+fn a_large_binary_crosses_packet_boundaries_intact() {
+    let f = start();
+    let big: Vec<u8> = (0..300_000u32).map(|i| (i * 31 % 251) as u8).collect();
+    let (path, _) = deploy(&Server::new(f.addr), &sel(), &big, dl()).unwrap();
+    assert!(f.dev.fs.lock().unwrap()[&path].data == big);
+}
+
+#[test]
+fn a_failed_shell_v2_push_reports_exit_status_and_stderr() {
+    let f = start();
+    *f.dev.v2_push_fails.lock().unwrap() = Some((1, b"No space left on device".to_vec()));
+    let e = deploy(&Server::new(f.addr), &sel(), BIN, dl()).unwrap_err();
+    let msg = e.to_string();
+    assert!(
+        msg.contains("exit 1") && msg.contains("No space left"),
+        "{msg}"
+    );
+}
+
+#[test]
+fn a_shell_v2_push_stops_at_the_deadline() {
+    let f = start();
+    *f.dev.v2_stall.lock().unwrap() = true;
+    let t = std::time::Instant::now();
+    let e = deploy(
+        &Server::new(f.addr),
+        &sel(),
+        BIN,
+        Deadline::after(Duration::from_millis(400)),
+    )
+    .unwrap_err();
+    assert!(matches!(e, AgentError::Timeout), "{e}");
+    assert!(t.elapsed() < Duration::from_secs(3));
+}
+
+fn deploy_with_mode(
+    mode: &'static str,
+    bin: &[u8],
+    dl: Deadline,
+) -> (Fake, Result<(String, bool), AgentError>) {
+    let f = start();
+    *f.dev.v2_mode.lock().unwrap() = mode;
+    let r = deploy(&Server::new(f.addr), &sel(), bin, dl);
+    (f, r)
+}
+
+#[test]
+fn eof_after_close_stdin_without_an_exit_packet_is_an_error() {
+    let (_f, r) = deploy_with_mode("no_exit", BIN, dl());
+    let e = r.unwrap_err().to_string();
+    assert!(e.contains("exit none"), "{e}");
+}
+
+#[test]
+fn eof_in_the_middle_of_a_packet_is_an_error() {
+    let (_f, r) = deploy_with_mode("mid_packet", BIN, dl());
+    assert!(r.is_err(), "{r:?}");
+}
+
+#[test]
+fn a_write_side_stall_times_out_at_the_deadline() {
+    let big = vec![0xA5u8; 8 << 20];
+    let t = std::time::Instant::now();
+    let (_f, r) = deploy_with_mode(
+        "never_reads",
+        &big,
+        Deadline::after(Duration::from_millis(400)),
+    );
+    assert!(matches!(r, Err(AgentError::Timeout)), "{r:?}");
+    assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
+}
+
+#[test]
+fn a_device_that_exits_early_is_reported_with_its_exit_code_and_stderr() {
+    // the device answers before it has read everything: exit 3 and stderr must surface
+    let big = vec![0x5Au8; 8 << 20];
+    let (_f, r) = deploy_with_mode("early_exit", &big, dl());
+    let e = r.unwrap_err().to_string();
+    assert!(e.contains("exit 3") && e.contains("disk full"), "{e}");
 }

@@ -24,6 +24,72 @@ pub fn encode_packet(id: u8, data: &[u8], out: &mut Vec<u8>) {
     out.extend_from_slice(data);
 }
 
+/// STDIN payload per packet we send. Not a protocol limit: `kBufferSize = MAX_PAYLOAD`
+/// (`shell_protocol.h:99-101`) and a larger packet is split by the reader
+/// (`shell_service_protocol.cpp:45`); stock reads stdin into `data_capacity()`, about 1 MiB
+/// (`client/commandline.cpp:518-524`). 64 KiB keeps each write small enough to bound a stalled
+/// write by the deadline.
+pub const MAX_STDIN_PACKET: usize = 64 * 1024;
+
+/// Append `data` as STDIN packets of at most [`MAX_STDIN_PACKET`] bytes each.
+pub fn encode_stdin(data: &[u8], out: &mut Vec<u8>) {
+    for c in data.chunks(MAX_STDIN_PACKET) {
+        encode_packet(ID_STDIN, c, out);
+    }
+}
+
+/// Capture-style consumer of a shell v2 stream: stdout bytes go to the caller's buffer, stderr is
+/// kept up to a cap, and the exit packet's code is remembered.
+#[derive(Debug)]
+pub struct Demux {
+    dec: Decoder,
+    stderr: Vec<u8>,
+    stderr_cap: usize,
+    exit: Option<u8>,
+}
+
+impl Demux {
+    pub fn new(stderr_cap: usize) -> Self {
+        Self {
+            dec: Decoder::new(),
+            stderr: Vec::new(),
+            stderr_cap,
+            exit: None,
+        }
+    }
+
+    /// Feed bytes from the device; STDOUT payloads are appended to `stdout`.
+    pub fn feed(&mut self, input: &[u8], stdout: &mut Vec<u8>) {
+        let (stderr, cap, exit) = (&mut self.stderr, self.stderr_cap, &mut self.exit);
+        self.dec.feed(input, |id, data| match id {
+            ID_STDOUT => stdout.extend_from_slice(data),
+            ID_STDERR => {
+                let room = cap.saturating_sub(stderr.len());
+                stderr.extend_from_slice(&data[..data.len().min(room)]);
+            }
+            ID_EXIT => {
+                if let Some(&b) = data.first() {
+                    *exit = Some(b);
+                }
+            }
+            _ => {}
+        });
+    }
+
+    pub fn stderr(&self) -> &[u8] {
+        &self.stderr
+    }
+
+    /// The device command's exit code, once its exit packet has arrived.
+    pub fn exit(&self) -> Option<u8> {
+        self.exit
+    }
+
+    pub fn is_mid_packet(&self) -> bool {
+        self.dec.is_mid_packet()
+    }
+}
+
 #[derive(Debug)]
 enum State {
     Header { buf: [u8; 5], have: usize },
@@ -221,5 +287,78 @@ mod tests {
             shell_service(None, "echo out; echo err >&2; exit 7"),
             "shell,v2,raw:echo out; echo err >&2; exit 7"
         );
+    }
+
+    // ---- Demux: the capture-style consumer used for adb2's internal byte streams ----
+
+    #[test]
+    fn demux_separates_stdout_stderr_and_exit_from_capture() {
+        let mut d = Demux::new(1024);
+        let mut out = Vec::new();
+        d.feed(WIRE, &mut out);
+        assert_eq!(
+            out,
+            b"out
+"
+        );
+        assert_eq!(
+            d.stderr(),
+            b"err
+"
+        );
+        assert_eq!(d.exit(), Some(7));
+        assert!(!d.is_mid_packet());
+    }
+
+    #[test]
+    fn demux_is_split_invariant_and_caps_stderr() {
+        let mut d = Demux::new(2);
+        let mut out = Vec::new();
+        for b in WIRE.chunks(1) {
+            d.feed(b, &mut out);
+        }
+        assert_eq!(
+            out,
+            b"out
+"
+        );
+        assert_eq!(d.stderr(), b"er"); // capped: the rest is read and dropped
+        assert_eq!(d.exit(), Some(7));
+    }
+
+    #[test]
+    fn demux_has_no_exit_until_the_exit_packet() {
+        let mut d = Demux::new(16);
+        let mut out = Vec::new();
+        d.feed(b"\x01\x01\0\0\0a", &mut out);
+        assert_eq!((out.as_slice(), d.exit()), (&b"a"[..], None));
+    }
+
+    #[test]
+    fn stdin_chunks_frames_large_writes_and_ends_with_close_stdin() {
+        // shell_protocol.h: kIdStdin=0 / kIdCloseStdin=4, 4-byte LE length; max packet 64 KiB
+        let data = vec![7u8; 70_000];
+        let mut wire = Vec::new();
+        encode_stdin(&data, &mut wire);
+        assert_eq!(&wire[..5], b"\0\0\0\x01\0"); // 65536 = 0x00010000
+        assert_eq!(wire.len(), 70_000 + 2 * 5);
+        let mut tail = Vec::new();
+        encode_packet(ID_CLOSE_STDIN, &[], &mut tail);
+        assert_eq!(tail, b"\x04\0\0\0\0");
+    }
+
+    #[test]
+    fn demux_edge_cases() {
+        let mut d = Demux::new(16);
+        let mut out = Vec::new();
+        // zero-length stdout, unknown id, zero-length exit: nothing recorded
+        d.feed(b"\x01\0\0\0\0\x09\x01\0\0\0z\x03\0\0\0\0", &mut out);
+        assert!(out.is_empty() && d.exit().is_none() && d.stderr().is_empty());
+        // a header split across reads, then a real exit
+        d.feed(b"\x03\x01", &mut out);
+        assert!(d.is_mid_packet());
+        d.feed(b"\0\0\0\x05", &mut out);
+        assert_eq!(d.exit(), Some(5));
+        assert!(!d.is_mid_packet());
     }
 }
