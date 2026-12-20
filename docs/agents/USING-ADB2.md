@@ -150,6 +150,8 @@ Error codes: `-32700` parse, `-32600` bad request, `-32601` unknown method, `-32
 
 ## Recipes: exists today vs planned
 
+The full per-workflow matrix (status, route, ticket, app types) is [../COVERAGE.md](../COVERAGE.md).
+
 | Task | Today | Planned helper |
 |---|---|---|
 | One property | `adb2 --json shell getprop ro.build.version.sdk`; in a session `agent.getprop` | `adb2 info --json` (many facts in one call) |
