@@ -31,6 +31,7 @@ struct Settings {
     budget: Option<crate::budget::Budget>,
     /// The first device list's own cap (never longer than what is left of the budget).
     first_list: Duration,
+    resident: crate::resident::Resident,
 }
 
 /// `devices` JSON from `serial\tstate\n` lines.
@@ -115,12 +116,16 @@ struct Live {
     sessions: HashMap<String, AgentSession>,
     book: AgentBook,
     devices: Arc<Mutex<DevState>>,
+    resident: crate::resident::Resident,
+    /// A one-shot that already missed the resident agent: why. Its agent calls fail at once with
+    /// this reason, so the request goes straight to shell v2 (the native route).
+    preset_miss: Option<String>,
 }
 
 /// Where the agent files are: `$ADB2_AGENT_DIR`, else the folder of the real adb2 binary. The path
 /// is resolved through symlinks (macOS `current_exe()` returns the link, so a `~/.local/bin/adb2`
 /// symlink would otherwise look beside the link and never find the agents).
-fn agent_dir() -> Option<std::path::PathBuf> {
+pub(crate) fn agent_dir() -> Option<std::path::PathBuf> {
     if let Some(d) = std::env::var_os("ADB2_AGENT_DIR") {
         return Some(d.into());
     }
@@ -242,6 +247,8 @@ impl Live {
             sessions: HashMap::new(),
             book: AgentBook::default(),
             devices,
+            resident: s.resident,
+            preset_miss: None,
         }
     }
 
@@ -260,6 +267,58 @@ impl Live {
         (key, self.default_selector.clone())
     }
 
+    /// A session (`serve`) first looks for the resident daemon recorded for the device: one
+    /// `localabstract:` open instead of an `exec:` start. A miss is not an error: the exec agent
+    /// is opened as before (and the daemon started first when `ADB2_RESIDENT=auto`).
+    fn resident_session(
+        &mut self,
+        sel: &Selector,
+        dl: Deadline,
+    ) -> Result<Option<AgentSession>, OpErr> {
+        use adb2_core::agent::resident::{ConnectError, start};
+        let crate::resident::Resident::Session { start_inline } = self.resident else {
+            return Ok(None);
+        };
+        let (Selector::Serial(serial), Some(state)) = (sel, crate::resident::state_dir()) else {
+            return Ok(None);
+        };
+        let connect = |me: &Self| {
+            AgentSession::connect_resident(
+                &me.server,
+                sel,
+                serial,
+                &state,
+                &crate::resident::bin_stat,
+                dl,
+            )
+        };
+        match connect(self) {
+            Ok(s) => return Ok(Some(s)),
+            Err(ConnectError::Fatal(e)) => return Err(op_err(&e, false)),
+            Err(ConnectError::Miss(_)) => {}
+        }
+        if !start_inline {
+            return Ok(None);
+        }
+        let ttl = std::env::var("ADB2_AGENT_TTL_SECS")
+            .ok()
+            .and_then(|t| t.parse().ok());
+        match start(
+            &self.server,
+            sel,
+            serial,
+            &state,
+            &bin_for,
+            &crate::resident::bin_stat,
+            dl,
+            ttl,
+        ) {
+            Ok(_) => Ok(connect(self).ok()),
+            Err(AgentError::Timeout) => Err(op_err(&AgentError::Timeout, false)),
+            Err(_) => Ok(None),
+        }
+    }
+
     /// Run `f` on the device's agent session, opening it if needed. `idempotent` says whether a
     /// failure after the request was sent is safe to hand to shell v2.
     fn with_agent<T>(
@@ -270,6 +329,19 @@ impl Live {
         f: impl FnOnce(&mut AgentSession) -> Result<T, AgentError>,
     ) -> Result<T, OpErr> {
         let (key, sel) = self.selector(serial);
+        if let Some(why) = &self.preset_miss {
+            return Err(OpErr {
+                msg: why.clone(),
+                may_have_run: false,
+                timeout: false,
+                stale: false,
+            });
+        }
+        if !self.sessions.contains_key(&key)
+            && let Some(s) = self.resident_session(&sel, dl)?
+        {
+            self.sessions.insert(key.clone(), s);
+        }
         let fast = self.book.gate(&key).map_err(|msg| OpErr {
             msg,
             may_have_run: false,
@@ -484,6 +556,65 @@ pub struct GetpropErr {
     pub message: String,
 }
 
+enum Direct {
+    Miss(String),
+    Timeout,
+}
+
+fn getprop_ok(names: &[String], r: &serde_json::Value) -> GetpropOk {
+    let txt = |v: &serde_json::Value| v.as_str().map(str::to_owned);
+    let list = |k: &str| -> Vec<Option<String>> {
+        r[k].as_array()
+            .map(|a| a.iter().map(txt).collect())
+            .unwrap_or_default()
+    };
+    GetpropOk {
+        names: names.to_vec(),
+        values: list("values"),
+        b64: list("values_b64"),
+        via: r["via"].as_str().unwrap_or("?").to_owned(),
+        fallback_reason: r["fallback_reason"].as_str().map(str::to_owned),
+    }
+}
+
+/// The resident daemon for the one-shot's device: connect, one pipelined request. Any failure is
+/// a `Miss` with its reason (nothing that changes the device was sent: getprop only reads).
+fn direct_resident(s: &Settings, names: &[String]) -> Result<Vec<Vec<u8>>, Direct> {
+    use adb2_core::agent::resident::ConnectError;
+    let Selector::Serial(serial) = &s.selector else {
+        return Err(Direct::Miss(
+            "resident agent needs a device chosen with -s SERIAL".into(),
+        ));
+    };
+    let Some(state) = crate::resident::state_dir() else {
+        return Err(Direct::Miss(
+            "no adb2 state directory (set ADB2_STATE_DIR)".into(),
+        ));
+    };
+    let dl = match s.budget {
+        Some(b) => Deadline::at(b.end()),
+        None => Deadline::after(Duration::from_secs(10)),
+    };
+    let mut sess = AgentSession::connect_resident(
+        &Server::new(s.server),
+        &s.selector,
+        serial,
+        &state,
+        &crate::resident::bin_stat,
+        dl,
+    )
+    .map_err(|e| match e {
+        ConnectError::Miss(m) => Direct::Miss(m.to_string()),
+        ConnectError::Fatal(_) => Direct::Timeout,
+    })?;
+    sess.set_deadline(Some(dl));
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    sess.getprop_pipelined(&refs).map_err(|e| match e {
+        AgentError::Timeout => Direct::Timeout,
+        e => Direct::Miss(format!("resident agent: {e}")),
+    })
+}
+
 /// One `agent.getprop` batch through the same code as a `serve` request. `budget` bounds all of
 /// it: the first device list, the agent open and the request itself.
 fn agent_getprop_call(s: &Settings, names: &[String]) -> Result<GetpropOk, GetpropErr> {
@@ -492,8 +623,24 @@ fn agent_getprop_call(s: &Settings, names: &[String]) -> Result<GetpropOk, Getpr
         kind: Kind::Timeout,
         message: s.budget.map_or_else(|| "timeout".into(), |b| b.message()),
     };
+    // A one-shot with a device named goes straight to the resident daemon, before any setup of
+    // its own (device tracker, first list): a hit is one `localabstract:` open and one frame.
+    let mut preset = None;
+    if let crate::resident::Resident::OneShot { start_bg } = s.resident {
+        match direct_resident(s, names) {
+            Ok(vals) => return Ok(getprop_ok(names, &rpc::values_json(&vals, "agent"))),
+            Err(Direct::Timeout) => return Err(timed_out(s)),
+            Err(Direct::Miss(why)) => {
+                if start_bg && matches!(s.selector, Selector::Serial(_)) {
+                    crate::resident::want_start();
+                }
+                preset = Some(why);
+            }
+        }
+    }
     // setup first: it spends part of the budget, and the request gets what is left
     let mut live = Live::new(s);
+    live.preset_miss = preset;
     let mut params = serde_json::json!({ "names": names });
     if let Some(b) = s.budget {
         let left = b.end().saturating_duration_since(Instant::now());
@@ -507,19 +654,7 @@ fn agent_getprop_call(s: &Settings, names: &[String]) -> Result<GetpropOk, Getpr
         .and_then(|r| serde_json::from_str(&r).ok())
         .unwrap_or_default();
     if let Some(r) = resp.get("result") {
-        let txt = |v: &serde_json::Value| v.as_str().map(str::to_owned);
-        let list = |k: &str| -> Vec<Option<String>> {
-            r[k].as_array()
-                .map(|a| a.iter().map(txt).collect())
-                .unwrap_or_default()
-        };
-        return Ok(GetpropOk {
-            names: names.to_vec(),
-            values: list("values"),
-            b64: list("values_b64"),
-            via: r["via"].as_str().unwrap_or("?").to_owned(),
-            fallback_reason: r["fallback_reason"].as_str().map(str::to_owned),
-        });
+        return Ok(getprop_ok(names, r));
     }
     let msg = resp["error"]["message"].as_str().unwrap_or("failed");
     Err(match resp["error"]["code"].as_i64() {
@@ -785,6 +920,11 @@ fn run_adb2_only(sp: &crate::opts::Split, word: &str, started: Instant) -> Resul
             .timeout_ms
             .map(|ms| crate::budget::Budget::new(ms, started)),
         first_list: FIRST_LIST_TIMEOUT,
+        resident: if word == "serve" {
+            crate::resident::Resident::for_session()
+        } else {
+            crate::resident::Resident::for_oneshot()
+        },
     };
     match word {
         "serve" => {
@@ -797,17 +937,179 @@ fn run_adb2_only(sp: &crate::opts::Split, word: &str, started: Instant) -> Resul
             Ok(serve_stdio(&settings))
         }
         _ => {
+            if let Some(sub @ ("up" | "down" | "status")) = p.positional.first().map(String::as_str)
+            {
+                return agent_ctl(&settings, sub, &p, sp.json, started);
+            }
             let names = getprop_names(&p.positional)?;
             let mut settings = settings;
             if let Some(b) = settings.budget {
                 let left = b.end().saturating_duration_since(Instant::now());
                 settings.first_list = settings.first_list.min(left);
             }
-            if sp.json {
+            let code = if sp.json {
                 let r = agent_getprop_call(&settings, &names);
-                return Ok(crate::json_run::agent_getprop(&p.selector, started, r));
+                crate::json_run::agent_getprop(&p.selector, started, r)
+            } else {
+                agent_getprop(&settings, &names)
+            };
+            // output is out: a one-shot that found no daemon starts one for the next call
+            if crate::resident::start_wanted()
+                && let (Selector::Serial(serial), Some(state), Some(at)) =
+                    (&p.selector, crate::resident::state_dir(), sp.command)
+                && state.lock_start(serial, crate::resident::LOCK_WINDOW)
+            {
+                crate::resident::spawn_background_start(
+                    &sp.args[..at],
+                    &selector_tokens(&p.selector),
+                );
             }
-            Ok(agent_getprop(&settings, &names))
+            Ok(code)
+        }
+    }
+}
+
+/// `agent up|down|status`: the resident daemon's lifecycle.
+fn agent_ctl(
+    s: &Settings,
+    sub: &str,
+    p: &Parsed<'_>,
+    json: bool,
+    started: Instant,
+) -> Result<ExitCode, Usage> {
+    use crate::json::Kind;
+    let op = format!("agent {sub}");
+    let extra = &p.positional[1..];
+    let background = sub == "up" && extra == ["--background"];
+    if !extra.is_empty() && !background {
+        return Err(Usage(format!("{op}: unexpected argument '{}'", extra[0])));
+    }
+    let Selector::Serial(serial) = &p.selector else {
+        return Err(Usage(format!(
+            "{op}: choose the device with -s SERIAL (the daemon is recorded per serial)"
+        )));
+    };
+    let r = ctl_run(s, sub, serial, background);
+    if json {
+        return Ok(crate::json_run::agent_ctl(&op, &p.selector, started, r));
+    }
+    Ok(match r {
+        Ok(f) => {
+            let get = |k: &str| f.iter().find(|(n, _)| *n == k).map(|(_, v)| v.as_str());
+            let line = match (sub, get("running"), get("started"), get("stopped")) {
+                ("status", Some("false"), ..) => {
+                    format!(
+                        "not running: {}",
+                        get("reason").unwrap_or("").trim_matches('"')
+                    )
+                }
+                ("status", ..) => "running".into(),
+                ("up", _, Some("true"), _) => "started".into(),
+                ("up", ..) => "running".into(),
+                (_, _, _, Some("true")) => "stopped".into(),
+                _ => "not running".into(),
+            };
+            let _ = writeln!(std::io::stdout(), "{line}");
+            ExitCode::SUCCESS
+        }
+        Err((Kind::Timeout, m)) if s.budget.is_some() => {
+            let _ = writeln!(std::io::stderr(), "adb2: {m}");
+            ExitCode::from(crate::budget::EXIT_TIMEOUT)
+        }
+        Err((_, m)) => {
+            let _ = writeln!(std::io::stderr(), "error: {m}");
+            ExitCode::from(1)
+        }
+    })
+}
+
+type CtlResult = Result<Vec<(&'static str, String)>, (crate::json::Kind, String)>;
+
+fn ctl_run(s: &Settings, sub: &str, serial: &str, background: bool) -> CtlResult {
+    use crate::json::{self, Kind};
+    use adb2_core::agent::resident::{ConnectError, StartOutcome, start, stop};
+    let state = crate::resident::state_dir().ok_or((
+        Kind::Protocol,
+        "no adb2 state directory (set ADB2_STATE_DIR)".to_string(),
+    ))?;
+    let dl = match s.budget {
+        Some(b) => Deadline::at(b.end()),
+        None => Deadline::after(Duration::from_secs(30)),
+    };
+    let server = Server::new(s.server);
+    let sel = &s.selector;
+    let agent_err = |e: AgentError| match e {
+        AgentError::Timeout => (
+            Kind::Timeout,
+            s.budget.map_or_else(|| "timeout".into(), |b| b.message()),
+        ),
+        e => (Kind::Protocol, e.to_string()),
+    };
+    let connect = || {
+        AgentSession::connect_resident(&server, sel, serial, &state, &crate::resident::bin_stat, dl)
+    };
+    match sub {
+        "status" => Ok(match connect() {
+            Ok(sess) => vec![("running", "true".into()), ("abi", json::string(&sess.abi))],
+            Err(ConnectError::Miss(m)) => {
+                vec![
+                    ("running", "false".into()),
+                    ("reason", json::string(&m.to_string())),
+                ]
+            }
+            Err(ConnectError::Fatal(e)) => return Err(agent_err(e)),
+        }),
+        "down" => stop(&server, sel, serial, &state, dl)
+            .map(|was| vec![("stopped", was.to_string())])
+            .map_err(agent_err),
+        _ => {
+            match connect() {
+                Ok(_) => {
+                    if background {
+                        state.finish_start(serial, StartOutcome::Started);
+                    }
+                    return Ok(vec![
+                        ("running", "true".into()),
+                        ("started", "false".into()),
+                    ]);
+                }
+                Err(ConnectError::Fatal(e)) => return Err(agent_err(e)),
+                Err(ConnectError::Miss(_)) => {}
+            }
+            let ttl = std::env::var("ADB2_AGENT_TTL_SECS")
+                .ok()
+                .and_then(|t| t.parse().ok());
+            match start(
+                &server,
+                sel,
+                serial,
+                &state,
+                &bin_for,
+                &crate::resident::bin_stat,
+                dl,
+                ttl,
+            ) {
+                Ok(rec) => {
+                    state.finish_start(serial, StartOutcome::Started);
+                    Ok(vec![
+                        ("running", "true".into()),
+                        ("started", "true".into()),
+                        ("boot_id", json::string(&rec.boot_id)),
+                    ])
+                }
+                Err(e) => {
+                    let unsupported = matches!(e, AgentError::Unsupported(_));
+                    state.finish_start(
+                        serial,
+                        if unsupported {
+                            StartOutcome::Unsupported
+                        } else {
+                            StartOutcome::Failed
+                        },
+                    );
+                    Err(agent_err(e))
+                }
+            }
         }
     }
 }

@@ -723,6 +723,27 @@ fn parse_recipe_output(
     (vals.len() == names && acc.is_empty()).then_some((vals, raw))
 }
 
+/// `--json agent up|down|status`: `via` is `agent`; failures are typed like the other commands.
+pub fn agent_ctl(
+    op: &str,
+    selector: &Selector,
+    started: Instant,
+    r: Result<Fields, (Kind, String)>,
+) -> ExitCode {
+    let out = Out {
+        op: op.into(),
+        via: Some("agent"),
+        fallback_reason: None,
+        serial: serial_of(selector),
+        transport_id: id_of(selector),
+        started,
+    };
+    match r {
+        Ok(f) => out.emit(true, f, 0),
+        Err((kind, message)) => out.error(kind, &message),
+    }
+}
+
 /// `--json agent getprop`: the values as an object keyed by name (`values_b64` for any that is not
 /// UTF-8), the route in `via` (`agent`, or `native` when shell v2 answered, with the reason in
 /// `fallback_reason`), and failures as the typed statuses of the contract table.

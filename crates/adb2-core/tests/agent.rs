@@ -1240,3 +1240,22 @@ fn the_host_secret_is_created_once_0600_and_concurrent_creators_agree() {
     );
     assert_eq!(mode & 0o777, 0o600);
 }
+
+#[test]
+fn the_background_start_lock_admits_one_starter_and_remembers_an_unsupported_device() {
+    use adb2_core::agent::resident::StartOutcome;
+    let st = StateDir::at(sock_dir("lock"));
+    let w = Duration::from_secs(30);
+    assert!(st.lock_start("d", w), "first caller starts");
+    assert!(!st.lock_start("d", w), "second one sees the lock");
+    assert!(st.lock_start("other", w), "per device");
+    st.finish_start("d", StartOutcome::Started);
+    assert!(st.lock_start("d", w), "a finished start releases it");
+    st.finish_start("d", StartOutcome::Unsupported);
+    assert!(
+        !st.lock_start("d", w),
+        "an unsupported device is not retried"
+    );
+    // an old lock (a start that died) expires
+    assert!(st.lock_start("e", Duration::ZERO) && st.lock_start("e", Duration::ZERO));
+}

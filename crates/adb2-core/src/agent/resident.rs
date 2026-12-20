@@ -82,6 +82,19 @@ pub struct Record {
     pub dev_stat: String,
 }
 
+/// How a background start ended (see [`StateDir::finish_start`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartOutcome {
+    Started,
+    /// Left the lock in place: the next one-shot does not retry before it expires.
+    Failed,
+    /// Root adbd or missing tools: not retried for [`UNSUPPORTED_BACKOFF`].
+    Unsupported,
+}
+
+/// How long a device that cannot run the agent is left alone.
+pub const UNSUPPORTED_BACKOFF: Duration = Duration::from_secs(600);
+
 /// The adb2 state directory: the host secret and one record per device.
 #[derive(Debug, Clone)]
 pub struct StateDir(PathBuf);
@@ -241,6 +254,62 @@ impl StateDir {
             .join(format!("rec.tmp.{}.{:x}", std::process::id(), unique()));
         std::fs::write(&tmp, text)?;
         std::fs::rename(&tmp, self.record_path(&r.serial))
+    }
+
+    fn lock_path(&self, serial: &str) -> PathBuf {
+        self.0.join(format!(
+            "dev-{}.lock",
+            &hex(&sha256(serial.as_bytes()))[..16]
+        ))
+    }
+
+    /// Claim the right to start a daemon for `serial` in the background: `true` for exactly one
+    /// caller per `window` (a start that died leaves a lock that expires; an unsupported device's
+    /// lock lasts [`UNSUPPORTED_BACKOFF`]). Cheap: one `create_new`, or one stat when taken.
+    pub fn lock_start(&self, serial: &str, window: Duration) -> bool {
+        if self.create_dir().is_err() {
+            return false;
+        }
+        let p = self.lock_path(serial);
+        for _ in 0..2 {
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&p)
+            {
+                Ok(_) => return true,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let age = std::fs::metadata(&p)
+                        .and_then(|m| m.modified())
+                        .ok()
+                        .and_then(|t| t.elapsed().ok())
+                        .unwrap_or(Duration::MAX);
+                    let limit = if std::fs::read(&p).is_ok_and(|b| b == b"unsupported") {
+                        UNSUPPORTED_BACKOFF
+                    } else {
+                        window
+                    };
+                    if age < limit {
+                        return false;
+                    }
+                    let _ = std::fs::remove_file(&p);
+                }
+                Err(_) => return false,
+            }
+        }
+        false
+    }
+
+    pub fn finish_start(&self, serial: &str, outcome: StartOutcome) {
+        match outcome {
+            StartOutcome::Started => {
+                let _ = std::fs::remove_file(self.lock_path(serial));
+            }
+            StartOutcome::Failed => {}
+            StartOutcome::Unsupported => {
+                let _ = std::fs::write(self.lock_path(serial), b"unsupported");
+            }
+        }
     }
 
     pub fn remove(&self, serial: &str) {
