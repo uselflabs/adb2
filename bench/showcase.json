@@ -1,0 +1,910 @@
+{
+  "schema_version": 1,
+  "source": "bench/results",
+  "window_s": 7200,
+  "targets_source": "docs/PLAN.md §2 [E]",
+  "transports": [
+    {
+      "id": "emulator",
+      "label": "emulator TCP",
+      "stock_baseline_dir": "bench/results/stock-adb/20261220-170157",
+      "caveats": []
+    },
+    {
+      "id": "usb",
+      "label": "USB 2.0",
+      "stock_baseline_dir": "bench/results/stock-adb-usb/20261220-174529",
+      "caveats": [
+        "provisional",
+        "USB 2.0 link",
+        "host loaded (loadavg 9.54)"
+      ]
+    }
+  ],
+  "classes": [
+    {
+      "id": "A",
+      "title": "Host query via CLI (`adb2 devices`)",
+      "plan_baseline_ms": "14.9",
+      "target": {
+        "text": "~2.5",
+        "tag": "E"
+      },
+      "ratio_e": "~6×",
+      "x100": "No",
+      "ceiling": "Process spawn floor 2.0 ms [M]",
+      "rows": [
+        {
+          "workload": "h_version",
+          "title": "`adb version` (host only)",
+          "transport": "emulator",
+          "stock": {
+            "median_ms": 13.382,
+            "mean_ms": 13.423,
+            "stddev_ms": 0.451,
+            "n": 30,
+            "label": "M",
+            "dir": "bench/results/stock-adb/20261220-170157",
+            "run_label": "stock-adb",
+            "transport": "emulator TCP"
+          },
+          "adb2": null,
+          "ratio": null,
+          "ratio_text": "not measured",
+          "pair": null,
+          "caveats": [],
+          "missed": null,
+          "unpaired_adb2_dirs": []
+        },
+        {
+          "workload": "h_version",
+          "title": "`adb version` (host only)",
+          "transport": "usb",
+          "stock": {
+            "median_ms": 13.641,
+            "mean_ms": 13.725,
+            "stddev_ms": 0.572,
+            "n": 30,
+            "label": "M",
+            "dir": "bench/results/stock-adb-usb/20261220-174529",
+            "run_label": "stock-adb-usb",
+            "transport": "USB 2.0"
+          },
+          "adb2": null,
+          "ratio": null,
+          "ratio_text": "not measured",
+          "pair": null,
+          "caveats": [
+            "provisional",
+            "USB 2.0 link",
+            "host loaded (loadavg 9.54)"
+          ],
+          "missed": null,
+          "unpaired_adb2_dirs": []
+        },
+        {
+          "workload": "h_devices",
+          "title": "`adb devices`",
+          "transport": "emulator",
+          "stock": {
+            "median_ms": 14.863,
+            "mean_ms": 14.852,
+            "stddev_ms": 0.516,
+            "n": 30,
+            "label": "M",
+            "dir": "bench/results/stock-adb/20261220-170157",
+            "run_label": "stock-adb",
+            "transport": "emulator TCP"
+          },
+          "adb2": null,
+          "ratio": null,
+          "ratio_text": "not measured",
+          "pair": null,
+          "caveats": [],
+          "missed": null,
+          "unpaired_adb2_dirs": []
+        },
+        {
+          "workload": "h_devices",
+          "title": "`adb devices`",
+          "transport": "usb",
+          "stock": {
+            "median_ms": 14.687,
+            "mean_ms": 14.776,
+            "stddev_ms": 0.43,
+            "n": 30,
+            "label": "M",
+            "dir": "bench/results/stock-adb-usb/20261220-174529",
+            "run_label": "stock-adb-usb",
+            "transport": "USB 2.0"
+          },
+          "adb2": null,
+          "ratio": null,
+          "ratio_text": "not measured",
+          "pair": null,
+          "caveats": [
+            "provisional",
+            "USB 2.0 link",
+            "host loaded (loadavg 9.54)"
+          ],
+          "missed": null,
+          "unpaired_adb2_dirs": []
+        }
+      ]
+    },
+    {
+      "id": "A'",
+      "title": "Host query via daemon/lib/MCP, warm cache",
+      "plan_baseline_ms": "14.9",
+      "target": {
+        "text": "≤0.1 (memory lookup fed by `track-devices`)",
+        "tag": "E"
+      },
+      "ratio_e": "≥100×",
+      "x100": "Yes, warm path only",
+      "ceiling": "Raw socket round trip is 0.38 [M]; beyond that, cache",
+      "rows": []
+    },
+    {
+      "id": "B",
+      "title": "Single device cmd, cold CLI",
+      "plan_baseline_ms": "20.6",
+      "target": {
+        "text": "~7",
+        "tag": "E"
+      },
+      "ratio_e": "~3×",
+      "x100": "No",
+      "ceiling": "spawn 2.0 + raw shell 5.4 [M]",
+      "rows": [
+        {
+          "workload": "d_shell_true",
+          "title": "`shell true`",
+          "transport": "emulator",
+          "stock": {
+            "median_ms": 20.568,
+            "mean_ms": 20.683,
+            "stddev_ms": 0.794,
+            "n": 30,
+            "label": "M",
+            "dir": "bench/results/stock-adb/20261220-170157",
+            "run_label": "stock-adb",
+            "transport": "emulator TCP"
+          },
+          "adb2": null,
+          "ratio": null,
+          "ratio_text": "not measured",
+          "pair": null,
+          "caveats": [],
+          "missed": null,
+          "unpaired_adb2_dirs": []
+        },
+        {
+          "workload": "d_shell_true",
+          "title": "`shell true`",
+          "transport": "usb",
+          "stock": {
+            "median_ms": 47.682,
+            "mean_ms": 47.122,
+            "stddev_ms": 2.938,
+            "n": 30,
+            "label": "M",
+            "dir": "bench/results/stock-adb-usb/20261220-174529",
+            "run_label": "stock-adb-usb",
+            "transport": "USB 2.0"
+          },
+          "adb2": null,
+          "ratio": null,
+          "ratio_text": "not measured",
+          "pair": null,
+          "caveats": [
+            "provisional",
+            "USB 2.0 link",
+            "host loaded (loadavg 9.54)"
+          ],
+          "missed": null,
+          "unpaired_adb2_dirs": []
+        },
+        {
+          "workload": "d_getprop",
+          "title": "`shell getprop`",
+          "transport": "emulator",
+          "stock": {
+            "median_ms": 22.971,
+            "mean_ms": 23.422,
+            "stddev_ms": 2.5,
+            "n": 30,
+            "label": "M",
+            "dir": "bench/results/stock-adb/20261220-170157",
+            "run_label": "stock-adb",
+            "transport": "emulator TCP"
+          },
+          "adb2": null,
+          "ratio": null,
+          "ratio_text": "not measured",
+          "pair": null,
+          "caveats": [],
+          "missed": null,
+          "unpaired_adb2_dirs": []
+        },
+        {
+          "workload": "d_getprop",
+          "title": "`shell getprop`",
+          "transport": "usb",
+          "stock": {
+            "median_ms": 52.745,
+            "mean_ms": 54.403,
+            "stddev_ms": 15.825,
+            "n": 30,
+            "label": "M",
+            "dir": "bench/results/stock-adb-usb/20261220-174529",
+            "run_label": "stock-adb-usb",
+            "transport": "USB 2.0"
+          },
+          "adb2": null,
+          "ratio": null,
+          "ratio_text": "not measured",
+          "pair": null,
+          "caveats": [
+            "provisional",
+            "USB 2.0 link",
+            "host loaded (loadavg 9.54)",
+            "noisy (stddev > 25% of mean)"
+          ],
+          "missed": null,
+          "unpaired_adb2_dirs": []
+        },
+        {
+          "workload": "d_exec_out_true",
+          "title": "`exec-out true`",
+          "transport": "emulator",
+          "stock": {
+            "median_ms": 19.227,
+            "mean_ms": 19.301,
+            "stddev_ms": 0.963,
+            "n": 30,
+            "label": "M",
+            "dir": "bench/results/stock-adb/20261220-170157",
+            "run_label": "stock-adb",
+            "transport": "emulator TCP"
+          },
+          "adb2": null,
+          "ratio": null,
+          "ratio_text": "not measured",
+          "pair": null,
+          "caveats": [],
+          "missed": null,
+          "unpaired_adb2_dirs": []
+        },
+        {
+          "workload": "d_exec_out_true",
+          "title": "`exec-out true`",
+          "transport": "usb",
+          "stock": {
+            "median_ms": 39.837,
+            "mean_ms": 40.898,
+            "stddev_ms": 5.261,
+            "n": 30,
+            "label": "M",
+            "dir": "bench/results/stock-adb-usb/20261220-174529",
+            "run_label": "stock-adb-usb",
+            "transport": "USB 2.0"
+          },
+          "adb2": null,
+          "ratio": null,
+          "ratio_text": "not measured",
+          "pair": null,
+          "caveats": [
+            "provisional",
+            "USB 2.0 link",
+            "host loaded (loadavg 9.54)"
+          ],
+          "missed": null,
+          "unpaired_adb2_dirs": []
+        }
+      ]
+    },
+    {
+      "id": "B'",
+      "title": "Single device cmd, warm daemon + `adb2-agent` (no fork)",
+      "plan_baseline_ms": "20.6",
+      "target": {
+        "text": "~1–2",
+        "tag": "E"
+      },
+      "ratio_e": "10–20×",
+      "x100": "No",
+      "ceiling": "Transport round trip (to be measured with the agent echo)",
+      "rows": []
+    },
+    {
+      "id": "C",
+      "title": "Agent loop, 50 small ops",
+      "plan_baseline_ms": "1140.7",
+      "target": {
+        "text": "≤11 (one round trip, ops in-process in `adb2-agent`)",
+        "tag": "E"
+      },
+      "ratio_e": "~100×",
+      "x100": "Target",
+      "ceiling": "Batched shell is still 120.8 [M] because of forks; needs a fork-free agent",
+      "rows": [
+        {
+          "workload": "d_shell_x50",
+          "title": "50× `shell getprop`, sequential",
+          "transport": "emulator",
+          "stock": {
+            "median_ms": 1140.685,
+            "mean_ms": 1136.319,
+            "stddev_ms": 20.081,
+            "n": 5,
+            "label": "M",
+            "dir": "bench/results/stock-adb/20261220-170157",
+            "run_label": "stock-adb",
+            "transport": "emulator TCP"
+          },
+          "adb2": null,
+          "ratio": null,
+          "ratio_text": "not measured",
+          "pair": null,
+          "caveats": [],
+          "missed": null,
+          "unpaired_adb2_dirs": []
+        },
+        {
+          "workload": "d_shell_x50",
+          "title": "50× `shell getprop`, sequential",
+          "transport": "usb",
+          "stock": {
+            "median_ms": 2988.67,
+            "mean_ms": 2891.572,
+            "stddev_ms": 254.606,
+            "n": 5,
+            "label": "M",
+            "dir": "bench/results/stock-adb-usb/20261220-174529",
+            "run_label": "stock-adb-usb",
+            "transport": "USB 2.0"
+          },
+          "adb2": null,
+          "ratio": null,
+          "ratio_text": "not measured",
+          "pair": null,
+          "caveats": [
+            "provisional",
+            "USB 2.0 link",
+            "host loaded (loadavg 9.54)"
+          ],
+          "missed": null,
+          "unpaired_adb2_dirs": []
+        },
+        {
+          "workload": "d_shell_batch50",
+          "title": "50× getprop in one shell",
+          "transport": "emulator",
+          "stock": {
+            "median_ms": 142.346,
+            "mean_ms": 150.499,
+            "stddev_ms": 23.628,
+            "n": 10,
+            "label": "M",
+            "dir": "bench/results/stock-adb/20261220-170157",
+            "run_label": "stock-adb",
+            "transport": "emulator TCP"
+          },
+          "adb2": null,
+          "ratio": null,
+          "ratio_text": "not measured",
+          "pair": null,
+          "caveats": [],
+          "missed": null,
+          "unpaired_adb2_dirs": []
+        },
+        {
+          "workload": "d_shell_batch50",
+          "title": "50× getprop in one shell",
+          "transport": "usb",
+          "stock": {
+            "median_ms": 1191.3,
+            "mean_ms": 1184.698,
+            "stddev_ms": 81.894,
+            "n": 10,
+            "label": "M",
+            "dir": "bench/results/stock-adb-usb/20261220-174529",
+            "run_label": "stock-adb-usb",
+            "transport": "USB 2.0"
+          },
+          "adb2": null,
+          "ratio": null,
+          "ratio_text": "not measured",
+          "pair": null,
+          "caveats": [
+            "provisional",
+            "USB 2.0 link",
+            "host loaded (loadavg 9.54)"
+          ],
+          "missed": null,
+          "unpaired_adb2_dirs": []
+        }
+      ]
+    },
+    {
+      "id": "D",
+      "title": "`pm`/`cmd`/`settings`/`am`",
+      "plan_baseline_ms": "30.1",
+      "target": {
+        "text": "~3.5",
+        "tag": "E"
+      },
+      "ratio_e": "~9×",
+      "x100": "No",
+      "ceiling": "abb_exec 3.4 [M]",
+      "rows": [
+        {
+          "workload": "d_pm_list",
+          "title": "`shell pm list packages`",
+          "transport": "emulator",
+          "stock": {
+            "median_ms": 30.15,
+            "mean_ms": 31.306,
+            "stddev_ms": 3.94,
+            "n": 10,
+            "label": "M",
+            "dir": "bench/results/stock-adb/20261220-170157",
+            "run_label": "stock-adb",
+            "transport": "emulator TCP"
+          },
+          "adb2": null,
+          "ratio": null,
+          "ratio_text": "not measured",
+          "pair": null,
+          "caveats": [],
+          "missed": null,
+          "unpaired_adb2_dirs": []
+        },
+        {
+          "workload": "d_pm_list",
+          "title": "`shell pm list packages`",
+          "transport": "usb",
+          "stock": {
+            "median_ms": 98.111,
+            "mean_ms": 97.486,
+            "stddev_ms": 5.337,
+            "n": 10,
+            "label": "M",
+            "dir": "bench/results/stock-adb-usb/20261220-174529",
+            "run_label": "stock-adb-usb",
+            "transport": "USB 2.0"
+          },
+          "adb2": null,
+          "ratio": null,
+          "ratio_text": "not measured",
+          "pair": null,
+          "caveats": [
+            "provisional",
+            "USB 2.0 link",
+            "host loaded (loadavg 9.54)"
+          ],
+          "missed": null,
+          "unpaired_adb2_dirs": []
+        }
+      ]
+    },
+    {
+      "id": "E",
+      "title": "Bulk push/pull, new data",
+      "plan_baseline_ms": "200 / 428 per 100 MiB",
+      "target": {
+        "text": "~same",
+        "tag": "E"
+      },
+      "ratio_e": "1–2×",
+      "x100": "No",
+      "ceiling": "Link/flash bound [M]+[C]",
+      "rows": [
+        {
+          "workload": "d_push_100m",
+          "title": "push 100 MiB",
+          "transport": "emulator",
+          "stock": {
+            "median_ms": 199.737,
+            "mean_ms": 203.073,
+            "stddev_ms": 13.183,
+            "n": 5,
+            "label": "M",
+            "dir": "bench/results/stock-adb/20261220-170157",
+            "run_label": "stock-adb",
+            "transport": "emulator TCP"
+          },
+          "adb2": null,
+          "ratio": null,
+          "ratio_text": "not measured",
+          "pair": null,
+          "caveats": [],
+          "missed": null,
+          "unpaired_adb2_dirs": []
+        },
+        {
+          "workload": "d_push_100m",
+          "title": "push 100 MiB",
+          "transport": "usb",
+          "stock": {
+            "median_ms": 2814.788,
+            "mean_ms": 2813.206,
+            "stddev_ms": 33.606,
+            "n": 5,
+            "label": "M",
+            "dir": "bench/results/stock-adb-usb/20261220-174529",
+            "run_label": "stock-adb-usb",
+            "transport": "USB 2.0"
+          },
+          "adb2": null,
+          "ratio": null,
+          "ratio_text": "not measured",
+          "pair": null,
+          "caveats": [
+            "provisional",
+            "USB 2.0 link",
+            "host loaded (loadavg 9.54)"
+          ],
+          "missed": null,
+          "unpaired_adb2_dirs": []
+        },
+        {
+          "workload": "d_pull_100m",
+          "title": "pull 100 MiB",
+          "transport": "emulator",
+          "stock": {
+            "median_ms": 428.396,
+            "mean_ms": 429.569,
+            "stddev_ms": 21.806,
+            "n": 5,
+            "label": "M",
+            "dir": "bench/results/stock-adb/20261220-170157",
+            "run_label": "stock-adb",
+            "transport": "emulator TCP"
+          },
+          "adb2": null,
+          "ratio": null,
+          "ratio_text": "not measured",
+          "pair": null,
+          "caveats": [],
+          "missed": null,
+          "unpaired_adb2_dirs": []
+        },
+        {
+          "workload": "d_pull_100m",
+          "title": "pull 100 MiB",
+          "transport": "usb",
+          "stock": {
+            "median_ms": 2547.311,
+            "mean_ms": 2543.156,
+            "stddev_ms": 80.887,
+            "n": 5,
+            "label": "M",
+            "dir": "bench/results/stock-adb-usb/20261220-174529",
+            "run_label": "stock-adb-usb",
+            "transport": "USB 2.0"
+          },
+          "adb2": null,
+          "ratio": null,
+          "ratio_text": "not measured",
+          "pair": null,
+          "caveats": [
+            "provisional",
+            "USB 2.0 link",
+            "host loaded (loadavg 9.54)"
+          ],
+          "missed": null,
+          "unpaired_adb2_dirs": []
+        }
+      ]
+    },
+    {
+      "id": "E'",
+      "title": "Re-sync, unchanged tree",
+      "plan_baseline_ms": "full copy",
+      "target": {
+        "text": "hash-diff",
+        "tag": "E"
+      },
+      "ratio_e": "work avoided",
+      "x100": "Yes, reported as \"skipped\"",
+      "ceiling": "Device-side hashing via `adb2-agent`",
+      "rows": []
+    },
+    {
+      "id": "F",
+      "title": "1000 × 4 KiB files",
+      "plan_baseline_ms": "215.3",
+      "target": {
+        "text": "≤40",
+        "tag": "E"
+      },
+      "ratio_e": "~5×",
+      "x100": "No",
+      "ceiling": "single tar/zstd stream into the agent",
+      "rows": [
+        {
+          "workload": "d_push_1000x4k",
+          "title": "push 1000 × 4 KiB",
+          "transport": "emulator",
+          "stock": {
+            "median_ms": 215.295,
+            "mean_ms": 214.27,
+            "stddev_ms": 5.095,
+            "n": 5,
+            "label": "M",
+            "dir": "bench/results/stock-adb/20261220-170157",
+            "run_label": "stock-adb",
+            "transport": "emulator TCP"
+          },
+          "adb2": null,
+          "ratio": null,
+          "ratio_text": "not measured",
+          "pair": null,
+          "caveats": [],
+          "missed": null,
+          "unpaired_adb2_dirs": []
+        },
+        {
+          "workload": "d_push_1000x4k",
+          "title": "push 1000 × 4 KiB",
+          "transport": "usb",
+          "stock": {
+            "median_ms": 382.776,
+            "mean_ms": 382.277,
+            "stddev_ms": 5.822,
+            "n": 5,
+            "label": "M",
+            "dir": "bench/results/stock-adb-usb/20261220-174529",
+            "run_label": "stock-adb-usb",
+            "transport": "USB 2.0"
+          },
+          "adb2": null,
+          "ratio": null,
+          "ratio_text": "not measured",
+          "pair": null,
+          "caveats": [
+            "provisional",
+            "USB 2.0 link",
+            "host loaded (loadavg 9.54)"
+          ],
+          "missed": null,
+          "unpaired_adb2_dirs": []
+        }
+      ]
+    },
+    {
+      "id": "G",
+      "title": "Screenshot",
+      "plan_baseline_ms": "595.1",
+      "target": {
+        "text": "~100–150 single; ≤33 per frame streamed",
+        "tag": "E"
+      },
+      "ratio_e": "~4–6× single, ~18× per frame",
+      "x100": "No",
+      "ceiling": "63–69 ms raw capture on device [M]",
+      "rows": [
+        {
+          "workload": "d_screencap",
+          "title": "`exec-out screencap -p`",
+          "transport": "emulator",
+          "stock": {
+            "median_ms": 595.111,
+            "mean_ms": 593.861,
+            "stddev_ms": 12.98,
+            "n": 10,
+            "label": "M",
+            "dir": "bench/results/stock-adb/20261220-170157",
+            "run_label": "stock-adb",
+            "transport": "emulator TCP"
+          },
+          "adb2": null,
+          "ratio": null,
+          "ratio_text": "not measured",
+          "pair": null,
+          "caveats": [],
+          "missed": null,
+          "unpaired_adb2_dirs": []
+        },
+        {
+          "workload": "d_screencap",
+          "title": "`exec-out screencap -p`",
+          "transport": "usb",
+          "stock": {
+            "median_ms": 1652.085,
+            "mean_ms": 1466.0,
+            "stddev_ms": 339.2,
+            "n": 10,
+            "label": "M",
+            "dir": "bench/results/stock-adb-usb/20261220-174529",
+            "run_label": "stock-adb-usb",
+            "transport": "USB 2.0"
+          },
+          "adb2": null,
+          "ratio": null,
+          "ratio_text": "not measured",
+          "pair": null,
+          "caveats": [
+            "provisional",
+            "USB 2.0 link",
+            "host loaded (loadavg 9.54)"
+          ],
+          "missed": null,
+          "unpaired_adb2_dirs": []
+        }
+      ]
+    },
+    {
+      "id": "H",
+      "title": "UI tree dump",
+      "plan_baseline_ms": "2104–2723",
+      "target": {
+        "text": "~50–150 (persistent UiAutomation, needs a prototype)",
+        "tag": "E"
+      },
+      "ratio_e": "~18–50×",
+      "x100": "No (likely)",
+      "ceiling": "Dump cost without JVM start is unknown: measure it in phase 4",
+      "rows": [
+        {
+          "workload": "d_uidump",
+          "title": "`exec-out uiautomator dump`",
+          "transport": "emulator",
+          "stock": {
+            "median_ms": 2723.025,
+            "mean_ms": 2562.819,
+            "stddev_ms": 310.85,
+            "n": 5,
+            "label": "M",
+            "dir": "bench/results/stock-adb/20261220-170157",
+            "run_label": "stock-adb",
+            "transport": "emulator TCP"
+          },
+          "adb2": null,
+          "ratio": null,
+          "ratio_text": "not measured",
+          "pair": null,
+          "caveats": [],
+          "missed": null,
+          "unpaired_adb2_dirs": []
+        },
+        {
+          "workload": "d_uidump",
+          "title": "`exec-out uiautomator dump`",
+          "transport": "usb",
+          "stock": {
+            "median_ms": 2550.698,
+            "mean_ms": 2627.189,
+            "stddev_ms": 268.553,
+            "n": 5,
+            "label": "M",
+            "dir": "bench/results/stock-adb-usb/20261220-174529",
+            "run_label": "stock-adb-usb",
+            "transport": "USB 2.0"
+          },
+          "adb2": null,
+          "ratio": null,
+          "ratio_text": "not measured",
+          "pair": null,
+          "caveats": [
+            "provisional",
+            "USB 2.0 link",
+            "host loaded (loadavg 9.54)"
+          ],
+          "missed": null,
+          "unpaired_adb2_dirs": []
+        }
+      ]
+    }
+  ],
+  "runs": [
+    {
+      "dir": "bench/results/adb2-passthrough/20261220-175656",
+      "label": "adb2-passthrough",
+      "role": "adb2",
+      "serial": "emulator-5584",
+      "transport": "emulator TCP",
+      "passthrough": true,
+      "workloads": []
+    },
+    {
+      "dir": "bench/results/stock-adb/20261220-170157",
+      "label": "stock-adb",
+      "role": "stock",
+      "serial": "emulator-5580",
+      "transport": "emulator TCP",
+      "passthrough": false,
+      "workloads": [
+        "d_dumpsys_window",
+        "d_exec_out_true",
+        "d_getprop",
+        "d_pm_list",
+        "d_pull_100m",
+        "d_push_1000x4k",
+        "d_push_100m",
+        "d_screencap",
+        "d_shell_batch50",
+        "d_shell_true",
+        "d_shell_x50",
+        "d_uidump",
+        "h_devices",
+        "h_version",
+        "x_rust_spawn_floor"
+      ]
+    },
+    {
+      "dir": "bench/results/stock-adb/20261220-170357",
+      "label": "stock-adb",
+      "role": "stock",
+      "serial": "emulator-5580",
+      "transport": "emulator TCP",
+      "passthrough": false,
+      "workloads": [
+        "d_dumpsys_window",
+        "d_exec_out_true",
+        "d_getprop",
+        "d_pm_list",
+        "d_pull_100m",
+        "d_push_1000x4k",
+        "d_push_100m",
+        "d_screencap",
+        "d_shell_batch50",
+        "d_shell_true",
+        "d_shell_x50",
+        "d_uidump",
+        "h_devices",
+        "h_version"
+      ]
+    },
+    {
+      "dir": "bench/results/stock-adb-usb/20261220-174529",
+      "label": "stock-adb-usb",
+      "role": "stock",
+      "serial": "R5CX90W6V6W",
+      "transport": "USB 2.0",
+      "passthrough": false,
+      "workloads": [
+        "d_dumpsys_window",
+        "d_exec_out_true",
+        "d_getprop",
+        "d_pm_list",
+        "d_pull_100m",
+        "d_push_1000x4k",
+        "d_push_100m",
+        "d_screencap",
+        "d_shell_batch50",
+        "d_shell_true",
+        "d_shell_x50",
+        "d_uidump",
+        "h_devices",
+        "h_version"
+      ]
+    }
+  ],
+  "excluded": [
+    {
+      "dir": "bench/results/stock-adb/20261220-165545",
+      "reason": "# INVALID as a baseline (cause not isolated)"
+    }
+  ],
+  "compat": [
+    {
+      "dir": "bench/results/diff-adb2-passthrough/20261220-182452-24896",
+      "label": "diff-adb2-passthrough",
+      "PASS": 10,
+      "FAIL": 0,
+      "INVALID": 0,
+      "SKIP": 0
+    },
+    {
+      "dir": "bench/results/diff-stock/20261220-182309-15561",
+      "label": "diff-stock",
+      "PASS": 10,
+      "FAIL": 0,
+      "INVALID": 0,
+      "SKIP": 0
+    }
+  ]
+}
