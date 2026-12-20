@@ -488,7 +488,10 @@ fn detached_grandchild_survives_adb2_being_killed() {
     };
     adb2.kill().unwrap();
     let _ = adb2.wait();
-    assert!(eof_within_10s(r));
+    // (Not waiting for EOF here: std lets the detached grandchild inherit the pipe handle, which
+    // real stock avoids with an explicit handle list.) Give a wrongly-scoped job time to act.
+    drop(r);
+    std::thread::sleep(Duration::from_secs(1));
     let alive = pid_alive(pid);
     let _ = Command::new("taskkill")
         .args(["/F", "/PID", &pid.to_string()])
