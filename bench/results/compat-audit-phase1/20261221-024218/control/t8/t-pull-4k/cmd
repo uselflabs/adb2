@@ -1,0 +1,1 @@
+"$A" $SS pull $DEVDIR/r4k $T/p4k.out; shasum -a 256 < $T/p4k.out; "$A" $SS shell sha256sum $DEVDIR/r4k

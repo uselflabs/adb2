@@ -1,0 +1,2 @@
+"$ADBLN" -s $S shell "echo a; echo b >&2; exit 5"
+adb -s $S shell "echo a; echo b >&2; exit 5"

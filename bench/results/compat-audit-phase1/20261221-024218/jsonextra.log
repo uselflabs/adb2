@@ -1,0 +1,40 @@
+OK	shell-bin-crlf-nul-ff	stdout=True(8B) stderr=True exit_code=0/0 status=0 b64=True
+OK	exec-bin-crlf-nul-ff	stdout=True(8B) stderr=True exit_code=None/0 status=0 b64=True
+OK	shell-invalid-utf8-lone	stdout=True(1B) stderr=True exit_code=0/0 status=0 b64=True
+OK	exec-invalid-utf8-lone	stdout=True(1B) stderr=True exit_code=None/0 status=0 b64=True
+OK	shell-utf8-multibyte	stdout=True(9B) stderr=True exit_code=0/0 status=0 b64=False
+OK	exec-utf8-multibyte	stdout=True(9B) stderr=True exit_code=None/0 status=0 b64=False
+OK	shell-utf8-truncated-seq	stdout=True(2B) stderr=True exit_code=0/0 status=0 b64=True
+OK	exec-utf8-truncated-seq	stdout=True(2B) stderr=True exit_code=None/0 status=0 b64=True
+OK	shell-controls	stdout=True(12B) stderr=True exit_code=0/0 status=0 b64=False
+OK	exec-controls	stdout=True(12B) stderr=True exit_code=None/0 status=0 b64=False
+OK	shell-empty	stdout=True(0B) stderr=True exit_code=0/0 status=0 b64=False
+OK	exec-empty	stdout=True(0B) stderr=True exit_code=None/0 status=0 b64=False
+OK	shell-exit7-both	stdout=True(2B) stderr=True exit_code=7/7 status=20 b64=False
+OK	exec-exit7-both	stdout=True(4B) stderr=True exit_code=None/0 status=0 b64=False
+OK	shell-exit255	stdout=True(0B) stderr=True exit_code=255/255 status=20 b64=False
+OK	exec-exit255	stdout=True(0B) stderr=True exit_code=None/0 status=0 b64=False
+OK	shell-exit130	stdout=True(0B) stderr=True exit_code=130/130 status=20 b64=False
+OK	exec-exit130	stdout=True(0B) stderr=True exit_code=None/0 status=0 b64=False
+OK	shell-crlf-heavy	stdout=True(4000B) stderr=True exit_code=0/0 status=0 b64=False
+OK	exec-crlf-heavy	stdout=True(4000B) stderr=True exit_code=None/0 status=0 b64=False
+OK	shell-1MiB+1	stdout=True(1048577B) stderr=True exit_code=0/0 status=0 b64=False
+OK	exec-1MiB+1	stdout=True(1048577B) stderr=True exit_code=None/0 status=0 b64=False
+OK	shell-3MiB-bin	stdout=True(3145728B) stderr=True exit_code=0/0 status=0 b64=True
+OK	exec-3MiB-bin	stdout=True(3145728B) stderr=True exit_code=None/0 status=0 b64=True
+OK	cap-shell	status=14 kind=output_limit truncated=True outlen=0
+OK	cap-exec	status=14 kind=output_limit truncated=True outlen=0
+OK	cap-ctl-bytes	status=14 kind=output_limit truncated=True outlen=0
+OK	cap-under	status=0 kind=None truncated=None outlen=3
+OK	pt-get-state	stdout=True stderr=True exit_code=0/0 status=0
+OK	pt-version	stdout=True stderr=True exit_code=0/0 status=0
+OK	pt-get-serialno	stdout=True stderr=True exit_code=0/0 status=0
+OK	pt-forward-list	stdout=True stderr=True exit_code=0/0 status=0
+OK	pt-bad-cmd	stdout=True stderr=True exit_code=1/1 status=20
+OK	pt-install-missing	stdout=True stderr=True exit_code=1/1 status=20
+OK	devices-l-raw	n=2 via=native
+OK	devices-raw	n=2
+OK	err-nodevice	status=10/10 msg='no devices/emulators found' stock_rc=1
+OK	err-badserial	status=10/10 msg="device 'nosuch' not found" stock_rc=1
+OK	err-multi	status=11/11 msg='more than one device/emulator' stock_rc=1
+TOTAL 39 bad 0

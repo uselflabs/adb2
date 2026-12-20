@@ -1,0 +1,65 @@
+case	verdict	rc	expect_rc	secs	cmd
+tm-ok-shell	SAME	rc=0/0	via= 1 native 	"$A2" --timeout 60000 -s $S shell echo ok
+tm-ok-shell-exit7	SAME	rc=7/7	via= 1 native 	"$A2" --timeout 60000 -s $S shell "exit 7"
+tm-ok-shell-stderr	SAME	rc=3/3	via= 1 native 	"$A2" --timeout 60000 -s $S shell "echo o; echo e >&2; exit 3"
+tm-ok-exec-bin	SAME	rc=0/0	via= 1 native 	"$A2" --timeout 60000 -s $S exec-out "head -c 3000 /dev/zero; printf \"\\r\\n\\0\\377\""
+tm-ok-eq-form	SAME	rc=0/0	via= 1 native 	"$A2" --timeout=60000 -s $S shell echo ok
+tm-ok-devices	SAME	rc=0/0	via= 1 native 	"$A2" --timeout 60000 devices
+tm-ok-passthru-getstate	SAME	rc=0/0	via= 1 stock-adb 	"$A2" --timeout 60000 -s $S get-state
+tm-ok-passthru-bad	SAME	rc=1/1	via= 1 stock-adb 	"$A2" --timeout 60000 -s nosuch get-state
+tm-ok-passthru-nodev	SAME	rc=1/1	via= 1 stock-adb 	"$A2" --timeout 60000 get-state
+tm-ok-3mb	SAME	rc=0/0	via= 1 native 	"$A2" --timeout 60000 -s $S exec-out "head -c 3145728 /dev/zero" | shasum -a 256
+tm-ok-multi-nosel	SAME	rc=1/1	via= 1 stock-adb 	"$A2" --timeout 60000 shell true
+tm-ok-after-subcmd	SAME	rc=0/0	via= 1 native 	"$A2" -s $S shell echo --timeout 5
+tm-ok-pipe-stdin	SAME	rc=0/0	via= 1 native 	echo piped | "$A2" --timeout 60000 -s $S shell cat
+tm-hit-shell	OK	124	124	0.73	"$A2" --timeout 700 -s $S shell "echo partial; sleep 20"
+tm-hit-exec	OK	124	124	0.73	"$A2" --timeout 700 -s $S exec-out "echo partial; sleep 20"
+tm-hit-passthru-wait	OK	124	124	0.73	"$A2" --timeout 700 -P $EMPTY wait-for-device
+tm-hit-passthru-env	OK	124	124	0.74	ADB2_TIMEOUT_MS=700 "$A2" -P $EMPTY wait-for-device
+tm-hit-env-shell	OK	124	124	0.73	ADB2_TIMEOUT_MS=700 "$A2" -s $S shell "sleep 20"
+tm-flag-beats-env	OK	124	124	0.73	ADB2_TIMEOUT_MS=60000 "$A2" --timeout 700 -s $S shell "sleep 20"
+tm-env-ok-same	OK	0	0	0.03	ADB2_TIMEOUT_MS=60000 "$A2" -s $S shell echo ok
+tm-leak-adb2	OK	124	124	0.74	"$A2" --timeout 700 -s $S shell "sleep 23"
+tm-leak-compare	SAME	adb2_left=0	stock_killed_left=0
+tm-stock-child-gone	OK	left=0
+tm-bad-zero	OK	2	2	0.02	"$A2" --timeout 0 -s $S shell true
+tm-bad-abc	OK	2	2	0.02	"$A2" --timeout abc -s $S shell true
+tm-bad-missing	OK	2	2	0.02	"$A2" --timeout
+tm-bad-big	OK	2	2	0.02	"$A2" --timeout 4294967296 -s $S shell true
+tm-bad-neg	OK	2	2	0.02	"$A2" --timeout -5 -s $S shell true
+tm-max	OK	0	0	0.02	"$A2" --timeout 4294967295 -s $S shell echo ok
+tm-bad-env	OK	2	2	0.01	ADB2_TIMEOUT_MS=abc "$A2" -s $S shell true
+tm-stock-unknown	OK	1	1	0.03	adb --timeout 5 shell true
+an-env-ignored	OK	0	0	0.02	ADB2_TIMEOUT_MS=1 "$ADBLN" -s $S shell echo ok
+an-json-env-ignored	OK	0	0	0.02	ADB2_JSON=1 "$ADBLN" -s $S shell echo ok
+an-json-flag	OK	0	0	0.02	"$ADBLN" --json -s $S shell echo ok
+an-devices	SAME	rc=0/0	via= 1 native 	"$ADBLN" devices
+an-shell	SAME	rc=5/5	via= 1 native 	"$ADBLN" -s $S shell "echo a; echo b >&2; exit 5"
+an-version	SAME	rc=0/0	via= 1 stock-adb 	"$ADBLN" version
+an-help	SAME	rc=0/0	via= 1 stock-adb 	"$ADBLN" help
+an-unknown	SAME	rc=1/1	via= 1 stock-adb 	"$ADBLN" frobnicate
+an-noargs	SAME	rc=1/1	via= 1 stock-adb 	"$ADBLN"
+an-flag-timeout-named-adb	OK	124	124	0.72	"$ADBLN" --timeout 700 -s $S shell "sleep 20"
+pid-noflag-exec	OK	0	0	0.04	ADB2_STOCK_ADB=<worktree>/bench/results/compat-audit-phase1/20261221-024218/special/bin/stub-stock <worktree>/bench/results/compat-audit-phase1/20261221-024218/special/bin/cmp.sh <worktree>/bench/results/compat-audit-phase1/20261221-024218/special/bin/launcher.sh version
+pid-flag-child	OK	0	0	0.03	ADB2_STOCK_ADB=<worktree>/bench/results/compat-audit-phase1/20261221-024218/special/bin/stub-stock <worktree>/bench/results/compat-audit-phase1/20261221-024218/special/bin/cmp.sh <worktree>/bench/results/compat-audit-phase1/20261221-024218/special/bin/launcher.sh --timeout 60000 version
+pid-noflag-args	OK	0	0	0.02	ADB2_STOCK_ADB=<worktree>/bench/results/compat-audit-phase1/20261221-024218/special/bin/stub-stock "$A2" version
+pid-flag-args	OK	0	0	0.02	ADB2_STOCK_ADB=<worktree>/bench/results/compat-audit-phase1/20261221-024218/special/bin/stub-stock "$A2" --timeout 5000 -s x version
+sv-ping	OK	0	0	0.02	printf "%s\n" "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}" | "$A2" serve --stdio
+sv-devices	OK	0	0	0.02	printf "%s\n" "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"devices\"}" | "$A2" serve --stdio
+sv-shell	OK	0	0	0.02	printf "%s\n" "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"shell\",\"params\":{\"serial\":\"emulator-5572\",\"command\":\"echo ok; exit 3\"}}" | "$A2" serve --stdio
+sv-badjson	OK	0	0	0.02	printf "%s\n" "{nope" | "$A2" serve --stdio
+sv-badmethod	OK	0	0	0.02	printf "%s\n" "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"zzz\"}" | "$A2" serve --stdio
+sv-eof	OK	0	0	0.02	"$A2" serve --stdio
+pid-declined-exec	OK	0	0	0.03	ANDROID_ADB_SERVER_PORT=5164 ADB2_STOCK_ADB=<worktree>/bench/results/compat-audit-phase1/20261221-024218/special/bin/stub-stock <worktree>/bench/results/compat-audit-phase1/20261221-024218/special/bin/cmp.sh <worktree>/bench/results/compat-audit-phase1/20261221-024218/special/bin/launcher.sh -s x shell true
+pid-declined-flag-child	OK	0	0	0.03	ANDROID_ADB_SERVER_PORT=5164 ADB2_STOCK_ADB=<worktree>/bench/results/compat-audit-phase1/20261221-024218/special/bin/stub-stock <worktree>/bench/results/compat-audit-phase1/20261221-024218/special/bin/cmp.sh <worktree>/bench/results/compat-audit-phase1/20261221-024218/special/bin/launcher.sh --timeout 60000 -s x shell true
+path-shape-getstate	OK	0	0	0.03	PATH="$OUT/bin:$PATH" adb -s $S get-state
+path-shape-shell	OK	0	0	0.03	PATH="$OUT/bin:$PATH" adb -s $S shell echo ok
+path-shape-version	OK	0	0	0.03	PATH="$OUT/bin:$PATH" adb version
+js-tm-native-shell	OK	30	30	0.73	"$A2" --json --timeout 700 -s $S shell "echo partial; sleep 20"
+js-tm-native-exec	OK	30	30	0.73	"$A2" --json --timeout 700 -s $S exec-out "echo partial; sleep 20"
+js-tm-passthru	OK	30	30	0.74	ADB2_STOCK_ADB=<worktree>/bench/results/compat-audit-phase1/20261221-024218/special/bin/stub-sleep "$A2" --json --timeout 700 get-state
+js-tm-passthru-kind	OK	30	30	0.74	ADB2_STOCK_ADB=<worktree>/bench/results/compat-audit-phase1/20261221-024218/special/bin/stub-sleep "$A2" --json --timeout 700 get-state
+pl-tm-passthru-stub	OK	124	124	0.74	ADB2_STOCK_ADB=<worktree>/bench/results/compat-audit-phase1/20261221-024218/special/bin/stub-sleep "$A2" --timeout 700 get-state
+js-tm-ok	OK	0	0	0.02	"$A2" --json --timeout 60000 -s $S shell echo ok
+js-tm-refused-wait	OK	2	2	0.02	"$A2" --json --timeout 700 -P $EMPTY wait-for-device
+js-tm-bad	OK	2	2	0.02	"$A2" --json --timeout 0 -s $S shell true

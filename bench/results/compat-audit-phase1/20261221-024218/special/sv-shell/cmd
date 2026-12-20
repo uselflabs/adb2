@@ -1,0 +1,1 @@
+printf "%s\n" "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"shell\",\"params\":{\"serial\":\"emulator-5572\",\"command\":\"echo ok; exit 3\"}}" | "$A2" serve --stdio
