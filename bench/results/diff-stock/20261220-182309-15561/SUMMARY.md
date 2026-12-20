@@ -1,4 +1,4 @@
-# diff-stock: 10 PASS, 0 FAIL, 0 SKIP
+# diff-stock: 10 PASS, 0 FAIL, 0 INVALID, 0 SKIP
 
 | result | case | detail |
 |---|---|---|
