@@ -209,12 +209,16 @@ impl Conn {
         })
     }
 
+    /// Arm the read timeout. An expired deadline is an error; a refused `setsockopt` is not
+    /// (macOS answers EINVAL once the peer's RST has arrived, and the read then fails on its own).
     fn arm_read(&self) -> std::io::Result<()> {
-        self.stream.set_read_timeout(self.wait_limit()?)
+        let _ = self.stream.set_read_timeout(self.wait_limit()?);
+        Ok(())
     }
 
     fn arm_write(&self) -> std::io::Result<()> {
-        self.stream.set_write_timeout(self.wait_limit()?)
+        let _ = self.stream.set_write_timeout(self.wait_limit()?);
+        Ok(())
     }
 
     fn send_request(&mut self, payload: &str) -> Result<(), Error> {
@@ -747,11 +751,13 @@ impl RawSession {
             Some(d) => d.remaining()?,
             None => return Ok(()),
         };
-        if read {
+        // best effort, see `Conn::arm_read`
+        let _ = if read {
             self.stream.set_read_timeout(Some(t))
         } else {
             self.stream.set_write_timeout(Some(t))
-        }
+        };
+        Ok(())
     }
 
     /// Read until the service ends (or the deadline passes: `TimedOut`).

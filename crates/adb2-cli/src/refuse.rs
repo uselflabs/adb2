@@ -36,7 +36,14 @@ pub fn refusal(word: &str, rest: &[String]) -> Option<&'static str> {
 /// adbd an empty command, which it answers with a login shell, shell_service.cpp:387-389).
 /// An option getopt rejects makes stock print its usage and exit, which is not unbounded.
 fn shell_is_interactive(rest: &[String]) -> bool {
+    matches!(shell_scan(rest), Some((_, true)))
+}
+
+/// `Some((forces_tty, command_is_empty))` for a `shell` argument list, `None` when getopt
+/// rejects an option. `forces_tty` is `-t` / `-tt` among the options.
+fn shell_scan(rest: &[String]) -> Option<(bool, bool)> {
     let mut i = 0;
+    let mut tty = false;
     while let Some(a) = rest.get(i) {
         if a == "--" {
             i += 1;
@@ -47,7 +54,8 @@ fn shell_is_interactive(rest: &[String]) -> bool {
         };
         for (k, ch) in cluster.char_indices() {
             match ch {
-                'n' | 't' | 'T' | 'x' => {}
+                't' => tty = true,
+                'n' | 'T' | 'x' => {}
                 'e' => {
                     // the value is the rest of this token, or the next token
                     if k + ch.len_utf8() == cluster.len() {
@@ -55,12 +63,28 @@ fn shell_is_interactive(rest: &[String]) -> bool {
                     }
                     break;
                 }
-                _ => return false,
+                _ => return None,
             }
         }
         i += 1;
     }
-    rest.get(i..).unwrap_or(&[]).join(" ").is_empty()
+    Some((tty, rest.get(i..).unwrap_or(&[]).join(" ").is_empty()))
+}
+
+/// Plans `ADB2_TIMEOUT_MS` must not cut (only the explicit `--timeout` does): a person is in
+/// front of them, or they follow something with no end. `stdin_tty` is whether stdin is a terminal.
+/// - `shell` is interactive only on a terminal: with no command, or with `-t` / `-tt` (a pty is
+///   allocated). Piped (`echo cmds | adb2 shell`) it ends with its input, so the variable bounds it.
+/// - `wait-for-*` is NOT exempt: it ends on its own once the device arrives, and it is the wait an
+///   agent most needs bounded.
+/// - Everything else `--json` refuses as unbounded (following `logcat`, `track-*`, `pair` prompt,
+///   `backup`, `raw`, `exec-out ''`) is exempt.
+pub fn env_timeout_exempt(word: &str, rest: &[String], stdin_tty: bool) -> bool {
+    match word {
+        "shell" => stdin_tty && matches!(shell_scan(rest), Some((tty, empty)) if tty || empty),
+        w if w.starts_with("wait-for-") => false,
+        _ => refusal(word, rest).is_some(),
+    }
 }
 
 /// A `logcat` run ends by itself when it only reads or sets something (`logcat.cpp` option table,
@@ -132,4 +156,41 @@ fn logcat_is_bounded(rest: &[String]) -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn r(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn env_timeout_exemptions() {
+        // shell: interactive only on a terminal
+        assert!(env_timeout_exempt("shell", &r(&[]), true));
+        assert!(
+            !env_timeout_exempt("shell", &r(&[]), false),
+            "piped shell ends with its input"
+        );
+        assert!(env_timeout_exempt("shell", &r(&["-t", "top"]), true));
+        assert!(env_timeout_exempt("shell", &r(&["-tt", "top"]), true));
+        assert!(env_timeout_exempt("shell", &r(&["-nt", "top"]), true));
+        assert!(!env_timeout_exempt("shell", &r(&["-t", "top"]), false));
+        assert!(!env_timeout_exempt("shell", &r(&["ls"]), true));
+        assert!(!env_timeout_exempt("shell", &r(&["-T", "ls"]), true));
+        assert!(
+            !env_timeout_exempt("shell", &r(&["ls", "-t"]), true),
+            "-t after the command is the command's"
+        );
+        // waits are bounded by the variable
+        assert!(!env_timeout_exempt("wait-for-device", &r(&[]), true));
+        assert!(!env_timeout_exempt("wait-for-usb-device", &r(&[]), false));
+        // streams are not
+        assert!(env_timeout_exempt("logcat", &r(&[]), false));
+        assert!(!env_timeout_exempt("logcat", &r(&["-d"]), false));
+        assert!(env_timeout_exempt("track-devices", &r(&[]), false));
+        assert!(!env_timeout_exempt("get-state", &r(&[]), true));
+    }
 }

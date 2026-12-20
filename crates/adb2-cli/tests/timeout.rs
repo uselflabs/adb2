@@ -570,41 +570,118 @@ fn the_flag_is_not_ours_after_the_subcommand() {
 // ---- review of PR #51 -------------------------------------------------------------------------
 
 #[test]
-fn adb2_timeout_ms_does_not_cut_an_interactive_or_unbounded_plan_but_the_flag_does() {
+fn adb2_timeout_ms_does_not_cut_a_stream_but_does_bound_piped_shell_and_waits() {
     let t = tempdir("envint");
     stock(&t, "sleep 1\necho done");
-    for args in [&["logcat"][..], &["shell"][..], &["track-devices"][..]] {
+    // streams: exempt (stdin is /dev/null here, not a terminal)
+    for args in [&["logcat"][..], &["track-devices"][..]] {
         let (o, took) = run_to_files(args, &[("ADB2_TIMEOUT_MS", "300")], &t);
         assert_eq!(o.status.code(), Some(0), "{args:?}: {}", stderr(&o));
         assert_eq!(o.stdout, b"done\n", "{args:?}");
         assert!(took >= Duration::from_millis(900), "{args:?} {took:?}");
     }
-    // a bounded form is still bounded by the environment, and the flag cuts any plan
-    let (o, _) = run_to_files(&["get-state"], &[("ADB2_TIMEOUT_MS", "300")], &t);
-    assert_eq!(o.status.code(), Some(124));
+    // not a terminal: `shell` ends with its input, waits end when the device comes: bounded
+    for args in [&["shell"][..], &["wait-for-device"][..], &["get-state"][..]] {
+        let (o, took) = run_to_files(args, &[("ADB2_TIMEOUT_MS", "300")], &t);
+        assert_eq!(o.status.code(), Some(124), "{args:?}");
+        assert!(took < Duration::from_millis(900), "{args:?} {took:?}");
+    }
+    // the flag cuts any plan
     let (o, _) = run_to_files(&["--timeout", "300", "logcat"], &[], &t);
     assert_eq!(o.status.code(), Some(124));
 }
 
 #[test]
-fn every_default_terminating_signal_is_forwarded_to_stock() {
-    for (name, sig) in [
+fn a_bad_env_value_is_ignored_where_the_env_is_ignored_and_an_error_where_it_applies() {
+    let t = tempdir("envbad");
+    stock(&t, "echo done");
+    let (o, _) = run(&["logcat"], &[("ADB2_TIMEOUT_MS", "abc")], &t);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert_eq!(o.stdout, b"done\n");
+    let (o, _) = run(&["get-state"], &[("ADB2_TIMEOUT_MS", "abc")], &t);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(
+        stderr(&o).starts_with("adb2: ADB2_TIMEOUT_MS takes"),
+        "{}",
+        stderr(&o)
+    );
+    // the flag's own bad value is always an error
+    let (o, _) = run(&["--timeout", "abc", "logcat"], &[], &t);
+    assert_eq!(o.status.code(), Some(2));
+}
+
+#[test]
+fn a_broken_stderr_does_not_turn_the_usage_error_into_a_panic() {
+    let t = tempdir("brokenerr2");
+    stock(&t, "true");
+    let mut c = command(&["--timeout", "abc", "install", "x"], &[], &t);
+    c.stderr(broken_pipe()).stdout(Stdio::null());
+    let st = c.spawn().unwrap().wait().unwrap();
+    assert_eq!(st.code(), Some(2), "{st:?}");
+}
+
+fn broken_pipe() -> Stdio {
+    let mut fds = [0i32; 2];
+    // SAFETY: pipe(2) fills two fds; the read end is closed at once so writes get EPIPE, and the
+    // write end is handed to Stdio, which owns it.
+    unsafe {
+        assert_eq!(libc::pipe(fds.as_mut_ptr()), 0);
+        libc::close(fds[0]);
+        <Stdio as std::os::fd::FromRawFd>::from_raw_fd(fds[1])
+    }
+}
+
+/// Every signal whose default action ends a process (SIGPIPE is ignored by the Rust runtime,
+/// SIGKILL and SIGSTOP cannot be caught; macOS discards SIGIO by default).
+fn terminating_signals() -> Vec<(&'static str, i32)> {
+    let mut v = vec![
+        ("INT", libc::SIGINT),
+        ("TERM", libc::SIGTERM),
+        ("HUP", libc::SIGHUP),
+        ("QUIT", libc::SIGQUIT),
         ("USR1", libc::SIGUSR1),
         ("USR2", libc::SIGUSR2),
-        ("QUIT", libc::SIGQUIT),
         ("ALRM", libc::SIGALRM),
-    ] {
+        ("VTALRM", libc::SIGVTALRM),
+        ("PROF", libc::SIGPROF),
+        ("XCPU", libc::SIGXCPU),
+        ("XFSZ", libc::SIGXFSZ),
+    ];
+    #[cfg(target_os = "macos")]
+    v.push(("EMT", libc::SIGEMT));
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    v.extend([
+        ("IO", libc::SIGIO),
+        ("PWR", libc::SIGPWR),
+        ("STKFLT", libc::SIGSTKFLT),
+    ]);
+    v
+}
+
+#[test]
+fn every_default_terminating_signal_is_forwarded_to_stock() {
+    let mut runs = Vec::new();
+    for (name, sig) in terminating_signals() {
         let t = tempdir(&format!("fwd{name}"));
         let marker = t.join("done");
-        stock(&t, &format!("sleep 2\ntouch {}", marker.display()));
+        // `wait` ends at once on a signal; a shell waiting for a foreground child would defer INT
+        stock(
+            &t,
+            &format!("sleep 2 &\nwait $!\ntouch {}", marker.display()),
+        );
         let child = command(&["--timeout", "20000", "install", "x"], &[], &t)
             .spawn()
             .unwrap();
-        std::thread::sleep(Duration::from_millis(400));
-        // SAFETY: plain kill(2) on the pid of the child this test spawned.
-        unsafe { libc::kill(child.id() as i32, sig) };
+        runs.push((name, sig, marker, child, t));
+    }
+    std::thread::sleep(Duration::from_millis(600));
+    for (_, sig, _, child, _) in &runs {
+        // SAFETY: plain kill(2) on the pid of a child this test spawned.
+        unsafe { libc::kill(child.id() as i32, *sig) };
+    }
+    std::thread::sleep(Duration::from_millis(2600));
+    for (name, _, marker, child, _) in runs {
         let _ = child.wait_with_output().unwrap();
-        std::thread::sleep(Duration::from_millis(2200));
         assert!(!marker.exists(), "SIG{name} left stock running");
     }
 }
@@ -644,6 +721,8 @@ fn a_stock_that_dies_of_a_core_dumping_signal_is_not_re_raised_as_adb2() {
         ("SEGV", 128 + libc::SIGSEGV),
         ("ABRT", 128 + libc::SIGABRT),
         ("BUS", 128 + libc::SIGBUS),
+        ("XCPU", 128 + libc::SIGXCPU),
+        ("XFSZ", 128 + libc::SIGXFSZ),
     ] {
         let t = tempdir(&format!("core{name}"));
         stock(&t, &format!("kill -{name} $$"));
@@ -653,12 +732,21 @@ fn a_stock_that_dies_of_a_core_dumping_signal_is_not_re_raised_as_adb2() {
     }
 }
 
-/// An interactive stock that put the tty in raw mode and is stopped by the timeout leaves nothing
-/// to restore it: adb2 does, from what it saved before the spawn.
-#[test]
-fn a_timeout_restores_the_terminal_stock_left_raw() {
-    let t = tempdir("tty");
-    stock(&t, "stty raw -echo\nsleep 5");
+/// Make the pty slave on fd 0 the child's controlling terminal and its process group the
+/// foreground one (what a shell does for a job it runs in the foreground).
+fn with_ctty(c: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: only async-signal-safe calls (setsid, ioctl) between fork and exec.
+    unsafe {
+        c.pre_exec(|| {
+            libc::setsid();
+            libc::ioctl(0, libc::TIOCSCTTY as _, 0);
+            Ok(())
+        });
+    }
+}
+
+fn openpty() -> (i32, i32) {
     let (mut master, mut slave) = (0, 0);
     // SAFETY: openpty fills two fds we own from here on.
     unsafe {
@@ -673,30 +761,126 @@ fn a_timeout_restores_the_terminal_stock_left_raw() {
             0
         );
     }
-    let lflag = |fd: i32| {
-        // SAFETY: tcgetattr on an open tty fd into zeroed storage.
-        unsafe {
-            let mut t: libc::termios = std::mem::zeroed();
-            assert_eq!(libc::tcgetattr(fd, &mut t), 0);
-            t.c_lflag
-        }
-    };
+    (master, slave)
+}
+
+fn lflag(fd: i32) -> libc::tcflag_t {
+    // SAFETY: tcgetattr on an open tty fd into zeroed storage.
+    unsafe {
+        let mut t: libc::termios = std::mem::zeroed();
+        assert_eq!(libc::tcgetattr(fd, &mut t), 0);
+        t.c_lflag
+    }
+}
+
+fn set_raw(fd: i32) {
+    // SAFETY: tcgetattr / cfmakeraw / tcsetattr on an open tty fd.
+    unsafe {
+        let mut t: libc::termios = std::mem::zeroed();
+        assert_eq!(libc::tcgetattr(fd, &mut t), 0);
+        libc::cfmakeraw(&mut t);
+        assert_eq!(libc::tcsetattr(fd, libc::TCSANOW, &t), 0);
+    }
+}
+
+fn stdio_of(fd: i32) -> Stdio {
+    // SAFETY: the Stdio owns a dup of `fd`; the caller keeps `fd` open.
+    unsafe { <Stdio as std::os::fd::FromRawFd>::from_raw_fd(libc::dup(fd)) }
+}
+
+/// Run `script` in a `sh` that is a session leader on the pty slave. A command it runs shares its
+/// process group, the terminal's foreground one; with `set -m` a job gets a group of its own, which
+/// is a background group (this non-interactive shell never hands the terminal over). The shell outlives the
+/// job (the script ends with a `sleep`), because the terminal hangs up when its session leader exits.
+fn tty_session(script: &str, t: &Path, slave: i32) -> std::process::Child {
+    let mut sh = Command::new("/bin/sh");
+    sh.arg("-c")
+        .arg(script)
+        .env("PATH", format!("{}:/bin:/usr/bin", t.display()))
+        .stdin(stdio_of(slave))
+        .stdout(Stdio::null())
+        .stderr(std::fs::File::create(t.join("holder.err")).unwrap());
+    with_ctty(&mut sh);
+    sh.spawn().unwrap()
+}
+
+fn wait_for(f: &Path) {
+    let end = Instant::now() + Duration::from_secs(10);
+    while !f.exists() {
+        let err = std::fs::read_to_string(f.with_file_name("holder.err")).unwrap_or_default();
+        assert!(
+            Instant::now() < end,
+            "{} never appeared; shell said: {err}",
+            f.display()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn close_pty(master: i32, slave: i32, mut holder: std::process::Child) {
+    let _ = holder.kill();
+    let _ = holder.wait();
+    // SAFETY: closing the two fds opened by `openpty`.
+    unsafe {
+        libc::close(master);
+        libc::close(slave);
+    }
+}
+
+/// An interactive stock that put the tty in raw mode and is stopped by the timeout leaves nothing
+/// to restore it: adb2 does, from what it saved before the spawn (adb2 is the foreground job).
+#[test]
+fn a_timeout_restores_the_terminal_stock_left_raw() {
+    let t = tempdir("tty");
+    stock(&t, "stty raw -echo\nsleep 5");
+    let (master, slave) = openpty();
     let before = lflag(slave);
     assert!(before & libc::ICANON != 0 && before & libc::ECHO != 0);
-    let mut c = command(&["--timeout", "800", "shell"], &[], &t);
-    // SAFETY: the stdio takes ownership of a dup of the slave; the test keeps `slave` open.
-    c.stdin(unsafe { <Stdio as std::os::fd::FromRawFd>::from_raw_fd(libc::dup(slave)) });
-    let st = c.spawn().unwrap().wait().unwrap();
-    assert_eq!(st.code(), Some(124));
+    let adb2 = env!("CARGO_BIN_EXE_adb2");
+    let done = t.join("done");
+    let holder = tty_session(
+        &format!(
+            "'{adb2}' --timeout 800 shell\necho $? > '{}'\nsleep 10\n",
+            done.display()
+        ),
+        &t,
+        slave,
+    );
+    wait_for(&done);
+    assert_eq!(std::fs::read_to_string(&done).unwrap().trim(), "124");
     let after = lflag(slave);
     assert_eq!(
         (after & libc::ICANON != 0, after & libc::ECHO != 0),
         (true, true),
         "terminal left raw"
     );
-    // SAFETY: closing the two fds opened above.
-    unsafe {
-        libc::close(master);
-        libc::close(slave);
-    }
+    close_pty(master, slave, holder);
+}
+
+/// A background `adb2 --timeout` job must leave the terminal to the foreground program: here the
+/// test plays the editor that put it in raw mode while adb2's timeout fires.
+#[test]
+fn a_background_job_timing_out_does_not_touch_the_terminal() {
+    let t = tempdir("ttybg");
+    stock(&t, "sleep 5");
+    let (master, slave) = openpty();
+    let adb2 = env!("CARGO_BIN_EXE_adb2");
+    let done = t.join("done");
+    let holder = tty_session(
+        &format!(
+            "set -m\n'{adb2}' --timeout 1000 install x &\nwait\necho ok > '{}'\nsleep 10\n",
+            done.display()
+        ),
+        &t,
+        slave,
+    );
+    std::thread::sleep(Duration::from_millis(400));
+    set_raw(slave); // the "foreground editor"
+    wait_for(&done);
+    assert_eq!(
+        lflag(slave) & libc::ICANON,
+        0,
+        "adb2 in the background put the terminal back under the foreground program"
+    );
+    close_pty(master, slave, holder);
 }

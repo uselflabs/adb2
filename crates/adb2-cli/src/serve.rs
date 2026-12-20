@@ -451,12 +451,17 @@ fn agent_getprop(s: &Settings, names: &[String]) -> ExitCode {
         .unwrap_or_default();
     if let Some(r) = resp.get("result") {
         for v in r["values"].as_array().into_iter().flatten() {
-            println!("{}", v.as_str().unwrap_or_default());
+            let _ = writeln!(std::io::stdout(), "{}", v.as_str().unwrap_or_default());
         }
-        eprintln!("via: {}", r["via"].as_str().unwrap_or("?"));
+        let _ = writeln!(
+            std::io::stderr(),
+            "via: {}",
+            r["via"].as_str().unwrap_or("?")
+        );
         return ExitCode::SUCCESS;
     }
-    eprintln!(
+    let _ = writeln!(
+        std::io::stderr(),
         "error: {}",
         resp["error"]["message"].as_str().unwrap_or("failed")
     );

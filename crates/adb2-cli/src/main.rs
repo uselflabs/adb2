@@ -11,6 +11,7 @@ mod serve;
 mod via;
 
 use std::ffi::OsString;
+use std::io::Write;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
@@ -20,18 +21,20 @@ fn main() -> ExitCode {
         return code;
     }
     let argv0 = std::env::args_os().next();
-    let split = opts::split_json(&args, &|k| std::env::var_os(k), argv0.as_deref());
-    let mut budget = split.timeout_ms.map(|ms| budget::Budget::new(ms, started));
-    if split.timeout_from_env && !split.json && unbounded_plan(&split) {
-        // ADB2_TIMEOUT_MS must not cut `shell` on a tty, `logcat`, `server nodaemon`...: only the
-        // explicit flag does
-        budget = None;
+    let mut split = opts::split_json(&args, &|k| std::env::var_os(k), argv0.as_deref());
+    if split.timeout_from_env && env_timeout_exempt(&split) {
+        // ADB2_TIMEOUT_MS must not cut `shell` on a tty, a following `logcat`, `server nodaemon`...
+        // (only the explicit flag does), and a bad value there is as irrelevant as a good one
+        split.timeout_ms = None;
+        split.timeout_error = None;
     }
+    let budget = split.timeout_ms.map(|ms| budget::Budget::new(ms, started));
     if split.json {
         return json_run::run(&split, budget);
     }
     if let Some(e) = &split.timeout_error {
-        eprintln!("adb2: {e}");
+        // a closed or broken stderr must not turn the usage error into a panic (`eprintln!` would)
+        let _ = writeln!(std::io::stderr(), "adb2: {e}");
         return ExitCode::from(2);
     }
     if let Some(code) = native::try_run(&split.args, budget) {
@@ -55,12 +58,16 @@ fn fallback(args: &[OsString]) -> ExitCode {
 /// Other hosts have no passthrough.
 #[cfg(not(any(unix, windows)))]
 fn fallback(_args: &[OsString]) -> ExitCode {
-    eprintln!("adb2: passthrough is not supported on this platform");
+    let _ = writeln!(
+        std::io::stderr(),
+        "adb2: passthrough is not supported on this platform"
+    );
     ExitCode::from(1)
 }
 
-/// True for what `--json` refuses as unbounded or interactive (and the server modes).
-fn unbounded_plan(split: &opts::Split) -> bool {
+/// Whether `ADB2_TIMEOUT_MS` must leave this plan alone (see `refuse::env_timeout_exempt`).
+fn env_timeout_exempt(split: &opts::Split) -> bool {
+    use std::io::IsTerminal;
     if split.server_mode {
         return true;
     }
@@ -70,5 +77,5 @@ fn unbounded_plan(split: &opts::Split) -> bool {
         .iter()
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
-    refuse::refusal(&word, &rest).is_some()
+    refuse::env_timeout_exempt(&word, &rest, std::io::stdin().is_terminal())
 }

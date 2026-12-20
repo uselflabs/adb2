@@ -38,7 +38,7 @@ const MAX_DEPTH: u32 = 5;
 const KILL_GRACE: std::time::Duration = std::time::Duration::from_millis(500);
 
 fn fail(msg: String) -> ExitCode {
-    eprintln!("adb2: {msg}");
+    let _ = writeln!(std::io::stderr(), "adb2: {msg}");
     ExitCode::from(1)
 }
 

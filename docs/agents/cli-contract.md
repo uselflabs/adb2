@@ -120,14 +120,26 @@ rest; in JSON mode it is final (`timeout`, status 30, message from the socket, n
 | JSON, native | `ok` / typed errors | the usual envelope | `error.kind` `timeout`, `status` 30, `message` `timed out after <ms> ms`, partial `stdout` / `stderr` (`exec-out`: `stdout`), `truncated: true` |
 | JSON, passthrough | captured | the usual envelope | same envelope, `via: "stock-adb"`, `message` ends `; stock adb was stopped`, whatever stock had written is kept |
 
-`ADB2_TIMEOUT_MS` applies only to plans that end on their own: it is ignored for what `--json` refuses
-(`shell` with no command, following `logcat`, `track-*`, `wait-for-*`, `server`/`nodaemon`), so an
-inherited variable never cuts an interactive session. The explicit flag cuts any plan.
+`ADB2_TIMEOUT_MS` is ignored for plans a person sits in front of or that follow something with no end; the
+explicit flag cuts any plan. Exactly:
+- ignored for: `shell` on a terminal (stdin is a tty) with no command, or with `-t` / `-tt` (`shell -t top`);
+  a following `logcat` (one `--json` refuses); `track-devices`, `track-app`, `track-jdwp`, `jdwp`,
+  `mdns track-services`; `pair HOST` without a code; `backup`, `restore`, `raw`; `exec-out ''`;
+  `server` / `nodaemon` / `fork-server`;
+- applies to everything else, including `shell` with piped or redirected stdin (`echo cmds | adb2 shell`,
+  it ends with its input), `shell <command>`, and `wait-for-*` (it ends when the device arrives; the wait
+  an agent most needs bounded).
+A malformed `ADB2_TIMEOUT_MS` is a usage error (exit 2, JSON `usage`) only where it would apply; for an
+ignored plan it is ignored too. A malformed `--timeout` is always an error.
 
-Plain mode with the flag forwards INT, TERM, HUP, QUIT, USR1, USR2, ALRM, VTALRM, PROF, XCPU and XFSZ to
-stock (Unix). If stock dies of a signal, adb2 dies of the same one, except for the core-dumping ones
-(QUIT, ILL, TRAP, ABRT, FPE, BUS, SEGV, SYS): those are not re-raised (that would give a second crash
-report under adb2's name) and adb2 exits 128 + n, a known deviation from `exec`.
+Plain mode with the flag (or the variable) forwards INT, TERM, HUP, QUIT, USR1, USR2, ALRM, VTALRM, PROF,
+XCPU and XFSZ, plus SIGEMT (macOS) and SIGIO, SIGPWR, SIGSTKFLT (Linux), to stock (Unix; SIGIO is left alone on
+macOS, where it is discarded by default). If stock dies of a signal, adb2 dies of the same one, except for the
+signals whose default action dumps core or raises a crash report (QUIT, ILL, TRAP, ABRT, FPE, BUS, SEGV,
+SYS, XCPU, XFSZ, EMT): those are not re-raised (that would give a second crash report under adb2's name)
+and adb2 exits 128 + n, a known deviation from `exec`. When a timeout stops a stock that had the terminal in
+raw mode, adb2 restores the terminal settings it saw before the spawn, only if adb2 is in the terminal's
+foreground process group (a background job leaves the terminal alone) and the settings differ.
 
 Stock autostarting a server: the server survives only if the timeout lands after stock's ACK; a very short
 timeout during startup makes the half-started server exit on its own (stock's behaviour; adb2 does not

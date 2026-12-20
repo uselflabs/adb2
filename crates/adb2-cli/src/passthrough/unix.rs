@@ -53,34 +53,51 @@ pub fn launch(stock: &Path, args: &[OsString], depth: u32) -> ExitCode {
 use std::sync::atomic::{AtomicI32, Ordering};
 
 /// Every signal whose default action ends the process, except SIGPIPE (the Rust runtime ignores
-/// it): each is forwarded to stock, so none of them orphans it. SIGKILL and SIGSTOP cannot be
-/// caught.
-const FORWARDED: [libc::c_int; 11] = [
-    libc::SIGINT,
-    libc::SIGTERM,
-    libc::SIGHUP,
-    libc::SIGQUIT,
-    libc::SIGUSR1,
-    libc::SIGUSR2,
-    libc::SIGALRM,
-    libc::SIGVTALRM,
-    libc::SIGPROF,
-    libc::SIGXCPU,
-    libc::SIGXFSZ,
-];
+/// it) and SIGIO on macOS (discarded there): each is forwarded to stock, so none of them orphans
+/// it. SIGKILL and SIGSTOP cannot be caught.
+fn forwarded() -> Vec<libc::c_int> {
+    #[allow(unused_mut)]
+    let mut v = vec![
+        libc::SIGINT,
+        libc::SIGTERM,
+        libc::SIGHUP,
+        libc::SIGQUIT,
+        libc::SIGUSR1,
+        libc::SIGUSR2,
+        libc::SIGALRM,
+        libc::SIGVTALRM,
+        libc::SIGPROF,
+        libc::SIGXCPU,
+        libc::SIGXFSZ,
+    ];
+    #[cfg(target_os = "macos")]
+    v.push(libc::SIGEMT);
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    v.extend([libc::SIGIO, libc::SIGPWR, libc::SIGSTKFLT]);
+    v
+}
 
 /// Signals whose default action dumps core or raises a crash report: a stock that dies of one is
 /// not re-raised on adb2 (a second report under adb2's name); adb2 exits 128 + n instead.
-const CORE_SIGNALS: [libc::c_int; 8] = [
-    libc::SIGQUIT,
-    libc::SIGILL,
-    libc::SIGTRAP,
-    libc::SIGABRT,
-    libc::SIGFPE,
-    libc::SIGBUS,
-    libc::SIGSEGV,
-    libc::SIGSYS,
-];
+fn is_core_signal(n: libc::c_int) -> bool {
+    #[cfg(target_os = "macos")]
+    if n == libc::SIGEMT {
+        return true;
+    }
+    [
+        libc::SIGQUIT,
+        libc::SIGILL,
+        libc::SIGTRAP,
+        libc::SIGABRT,
+        libc::SIGFPE,
+        libc::SIGBUS,
+        libc::SIGSEGV,
+        libc::SIGSYS,
+        libc::SIGXCPU,
+        libc::SIGXFSZ,
+    ]
+    .contains(&n)
+}
 
 static CHILD: AtomicI32 = AtomicI32::new(0);
 static SIGNAL: AtomicI32 = AtomicI32::new(0);
@@ -99,7 +116,7 @@ extern "C" fn on_signal(n: libc::c_int) {
 /// entry stays ignored, as for stock and for plain mode: `nohup adb2 --json ...` must survive
 /// SIGHUP (the child inherits the ignore too).
 pub fn prepare() {
-    for sig in FORWARDED {
+    for sig in forwarded() {
         // SAFETY: querying the current disposition (null new action) and installing `on_signal`,
         // an `extern "C"` function that only does async-signal-safe work.
         unsafe {
@@ -163,7 +180,7 @@ pub fn release() {
         let mut set: libc::sigset_t = std::mem::zeroed();
         let mut old: libc::sigset_t = std::mem::zeroed();
         libc::sigemptyset(&mut set);
-        for sig in FORWARDED {
+        for sig in forwarded() {
             libc::sigaddset(&mut set, sig);
         }
         libc::pthread_sigmask(libc::SIG_BLOCK, &set, &mut old);
@@ -196,7 +213,7 @@ pub fn terminate(h: KillHandle) {
 pub fn exit_like(s: &std::process::ExitStatus) -> ExitCode {
     use std::os::unix::process::ExitStatusExt;
     if let Some(n) = s.signal() {
-        if !s.core_dumped() && !CORE_SIGNALS.contains(&n) {
+        if !s.core_dumped() && !is_core_signal(n) {
             // SAFETY: restore the default action for `n`, unblock it, and raise it on ourselves;
             // plain libc calls on integers and a zeroed sigset_t.
             unsafe {
@@ -225,17 +242,33 @@ pub fn save_tty() -> Tty {
 }
 
 impl Tty {
-    /// Put the saved settings back. A stock that is stopped mid-session cannot do it itself
-    /// (it restores only on a normal exit). SIGTTOU is ignored meanwhile, so a background job
-    /// is not stopped by it.
+    /// Put the saved settings back, if it is ours to do: only while adb2 is in the terminal's
+    /// foreground process group (a background job must leave the terminal to whatever program
+    /// is in the foreground), and only if the settings differ. A stock that is stopped
+    /// mid-session cannot restore them itself (it does so only on a normal exit). SIGTTOU is not
+    /// ignored: in the foreground it cannot arise, and if the group changed meanwhile the call
+    /// must not clobber the new owner.
     pub fn restore(&self) {
-        let Some(t) = &self.0 else { return };
-        // SAFETY: SIGTTOU ignored for the call and put back; tcsetattr on fd 0 with a termios we
-        // read earlier.
+        let Some(saved) = &self.0 else { return };
+        // SAFETY: tcgetpgrp / getpgrp take no pointers; tcgetattr fills zeroed storage and
+        // tcsetattr reads a termios we own, both on fd 0.
         unsafe {
-            let old = libc::signal(libc::SIGTTOU, libc::SIG_IGN);
-            libc::tcsetattr(0, libc::TCSANOW, t);
-            libc::signal(libc::SIGTTOU, old);
+            if libc::tcgetpgrp(0) != libc::getpgrp() {
+                return;
+            }
+            let mut now: libc::termios = std::mem::zeroed();
+            if libc::tcgetattr(0, &mut now) != 0 || termios_eq(&now, saved) {
+                return;
+            }
+            libc::tcsetattr(0, libc::TCSANOW, saved);
         }
     }
+}
+
+fn termios_eq(a: &libc::termios, b: &libc::termios) -> bool {
+    a.c_iflag == b.c_iflag
+        && a.c_oflag == b.c_oflag
+        && a.c_cflag == b.c_cflag
+        && a.c_lflag == b.c_lflag
+        && a.c_cc == b.c_cc
 }

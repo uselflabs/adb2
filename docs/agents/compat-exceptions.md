@@ -34,5 +34,6 @@ instead of as a regression. Nothing else may differ.
   timeout reached, output and exit status equal stock's: the same 36 cases through a wrapper that runs
   `adb2 --timeout 60000 "$@"`, 36/36 PASS (`bench/results/diff-adb2-t31-with-timeout/20261221-001400-14359`).
 - **Evidence:** `crates/adb2-cli/tests/timeout.rs`, `crates/adb2-core/tests/stream_deadline.rs`.
-- **Also differs, only with the flag:** a stock that dies of a core-dumping signal makes adb2 exit 128 + n
-  instead of dying of that signal; `ADB2_TIMEOUT_MS` is ignored for interactive and unbounded plans.
+- **Also differs, with the flag or with `ADB2_TIMEOUT_MS` set** (both make a stock run a child instead of an `exec`):
+  a stock that dies of a core-dumping signal makes adb2 exit 128 + n instead of dying of that signal.
+  `ADB2_TIMEOUT_MS` itself is ignored for interactive and unbounded plans (exact list in `cli-contract.md`).

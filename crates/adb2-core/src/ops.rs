@@ -114,12 +114,9 @@ impl Op for ExecOut {
     fn run(server: &Server, req: &ExecOutRequest, io: Io<'_>) -> Result<ExecOutResponse, Error> {
         let session = server.open_exec(&req.selector, &req.service)?;
         let end = match session.copy(&mut { io.out }, req.stop_on_write_error) {
-            // a deadline ran out: a timeout, not a clean end (`Error::is_timeout`)
-            Err(e) if is_timeout(&e) => {
-                return Err(Error::ServiceRequested(Box::new(Error::Io(e))));
-            }
             Ok(end) => end,
-            // anything else is a failure of the copy, never a clean end (silent truncation)
+            // a deadline that ran out (`Error::is_timeout`) or any other failure of the copy:
+            // never a clean end (silent truncation)
             Err(e) => return Err(Error::ServiceRequested(Box::new(Error::Io(e)))),
         };
         Ok(ExecOutResponse {
