@@ -10,7 +10,7 @@ timing (`verify/`). Repeats: 12 (settings) and 8 (trial); 0 invalid runs.
 Environment: see `env.txt` (Pixel_10_b AVD, Android 17, arm64, emulator TCP, stock adb 1.0.41, binary sha256,
 git HEAD, session). Host: Apple M2 Pro, shared with other sessions' emulators. The load gate
 (rustc absent, load1 < 4 at the start of every run) held for every recorded run (max 3.98); the host was at
-load 16-80 for the first 90 minutes, so the run waited, and load1 sat at 3.7-4.0 during the timed part. That is
+load 16-80 for the first 90 minutes, so the run waited, and load1 at the start of the recorded runs was 2.76-3.98 (median 3.85). That is
 close to the gate, and the spread below includes that background noise.
 
 Variants: `stock` = stock adb CLI. `cli` = adb2 binary as a drop-in, same commands (native
