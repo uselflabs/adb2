@@ -76,6 +76,7 @@ Stock adb medians are [M] (measured, saved runs). Targets are [E] (estimates fro
 - Excluded: `bench/results/stock-adb-usb-a04/20261220-231700` (Excluded: host load1 rose from 3.21 at start to 12.8-13.7 (23:18:30 to the end), and a stray adb server from another session (no ADB_USB=0) started listening on 5037 at 23:17:28, inside this run. The phone stayed on 5146. compare.py --max-drift 15 against 20261220-231209 still passes (max +12.6%, h_devices), but the run breaks the load1 < 6 in-run rule and the nothing-on-5037 rule. Logs: bench/results/perf-audit-a04/20261221-000134/host-logs/triple1*.).
 - Excluded: `bench/results/stock-adb-usb-a04/20261220-233232` (Excluded (load-flagged): in-run host load1 max 6.17 (rustc burst at 23:33:30), above the load1 < 6 rule. Drift reference only. See bench/results/perf-audit-a04/AUDIT-A04.md.).
 - Excluded: `bench/results/stock-adb-usb-a04/20261220-235754` (Excluded (load-flagged): in-run host load1 max 6.27. h_devices drifts +34.7% against 20261220-234703. Not used. See bench/results/perf-audit-a04/AUDIT-A04.md.).
+- Differential suite `bench/results/diff-adb2-h0-via-native/20261221-024002-70676`: 27 PASS, 9 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-adb2-json-mode/20261220-223856-14037`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-adb2-json-mode/20261220-225202-46715`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-adb2-json-mode/20261220-232032-35502`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
@@ -90,6 +91,7 @@ Stock adb medians are [M] (measured, saved runs). Targets are [E] (estimates fro
 - Differential suite `bench/results/diff-adb2-t31-rv/20261221-010801-78280`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-adb2-t31-rv-with-timeout/20261221-010845-79463`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-adb2-t31-with-timeout/20261221-001400-14359`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
+- Differential suite `bench/results/diff-diff-adb2-h0-route/20261221-023950-69378`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-stock/20261220-182309-15561`: 10 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-stock-t5/20261220-195856-19089`: 30 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-stock-t5b/20261220-203950-79619`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
@@ -152,6 +154,10 @@ What adb2 aims for, in [docs/PLAN.md](docs/PLAN.md):
 - **One-call helpers** for multi-step chores: install-and-launch, UI find/tap, logcat with crash detection, wait-for.
 - **An interface built for AI agents**: `--json` everywhere, stable exit codes, no prompts, and an MCP/stdio server.
 - **Drop-in compatibility**: commands adb2 doesn't implement pass through to stock adb. Google's binary is the behavioural oracle ([ADR-0002](docs/adr/0002-upstream-compatibility.md)).
+
+## Install
+
+Prebuilt archives (Linux and WSL2 static x86_64 and aarch64, macOS arm64 and x86_64, Windows x86_64) with `SHA256SUMS` are on the [releases page](https://github.com/USelfLabs/adb2/releases) once a tag is published. Download, verify the sha256, unpack, `chmod +x`, and run it as `adb2` next to your stock `adb` (do not replace `adb` on `PATH`; to roll back, delete the folder). Step by step, including WSL2: [Install in USING-ADB2.md](docs/agents/USING-ADB2.md#install-prebuilt-release). `adb2 --adb2-version` prints the version for bug reports.
 
 ## Resident agent spike (`adb2 serve --stdio`, `adb2 agent getprop`)
 

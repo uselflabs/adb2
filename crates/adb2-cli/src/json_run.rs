@@ -22,9 +22,23 @@ const EXIT_COMMAND_FAILED: u8 = 20;
 
 type Fields = Vec<(&'static str, String)>;
 
+/// What `--via` and the route table decided for this run.
+#[derive(Clone, Default)]
+pub struct Mode {
+    /// `agent getprop` run as its stock recipe: the envelope is still `agent getprop`'s.
+    pub getprop: Option<crate::serve::Recipe>,
+    /// Run the stock recipe, not the native path.
+    pub force_stock: bool,
+    /// `fallback_reason` of the envelope when stock served a command whose default is not stock.
+    pub reason: Option<&'static str>,
+    /// `--via native`: no hand-over to stock, a failed native attempt is an error.
+    pub strict_native: bool,
+}
+
 struct Out {
     op: String,
     via: Option<&'static str>,
+    fallback_reason: Option<&'static str>,
     serial: Option<String>,
     /// From `-t`, or the id the server reported.
     transport_id: Option<u64>,
@@ -40,6 +54,9 @@ impl Out {
         );
         if let Some(via) = self.via {
             s.push_str(&format!(",\"via\":{}", json::string(via)));
+        }
+        if let Some(why) = self.fallback_reason {
+            s.push_str(&format!(",\"fallback_reason\":{}", json::string(why)));
         }
         if let Some(serial) = &self.serial {
             s.push_str(&format!(",\"serial\":{}", json::string(serial)));
@@ -159,7 +176,7 @@ fn text(name: &'static str, bytes: &[u8]) -> (&'static str, String) {
     }
 }
 
-pub fn run(sp: &Split, budget: Option<Budget>) -> ExitCode {
+pub fn run(sp: &Split, budget: Option<Budget>, mode: Mode) -> ExitCode {
     let started = Instant::now();
     let word = sp
         .command
@@ -175,6 +192,7 @@ pub fn run(sp: &Split, budget: Option<Budget>) -> ExitCode {
         let out = Out {
             op: word.clone().unwrap_or_default(),
             via: None,
+            fallback_reason: None,
             serial: None,
             transport_id: None,
             started,
@@ -190,6 +208,7 @@ pub fn run(sp: &Split, budget: Option<Budget>) -> ExitCode {
         let out = Out {
             op: word.clone().unwrap_or_default(),
             via: None,
+            fallback_reason: None,
             serial: None,
             transport_id: None,
             started,
@@ -198,11 +217,24 @@ pub fn run(sp: &Split, budget: Option<Budget>) -> ExitCode {
         return out.error(Kind::Usage, &refusal_text(w, what));
     }
     let env = |k: &str| std::env::var_os(k);
-    let native = match opts::plan(&sp.args, &env) {
-        Plan::Shell(n) => shell(n, started, budget),
-        Plan::ExecOut(n) => exec_out(n, started, budget),
-        Plan::Devices(n) => devices(n, started, budget),
-        Plan::Decline(_) => None,
+    let strict = mode.strict_native;
+    let native = if mode.force_stock {
+        None
+    } else {
+        match opts::plan(&sp.args, &env) {
+            Plan::Shell(n) => shell(n, started, budget, strict),
+            Plan::ExecOut(n) => exec_out(n, started, budget, strict),
+            Plan::Devices(n) => devices(n, started, budget, strict),
+            Plan::Decline(why) if strict => {
+                return usage(
+                    sp,
+                    &format!(
+                        "--via native: these arguments have no native path ({why}); `adb2 help --json` lists the routes"
+                    ),
+                );
+            }
+            Plan::Decline(_) => None,
+        }
     };
     if native.is_some() {
         via::note("native");
@@ -216,8 +248,26 @@ pub fn run(sp: &Split, budget: Option<Budget>) -> ExitCode {
             sp.transport_id,
             started,
             budget,
+            mode,
         )
     })
+}
+
+/// A usage error of adb2's own as an envelope (status 2): nothing ran, no `via`.
+pub fn usage(sp: &Split, msg: &str) -> ExitCode {
+    let op = sp
+        .command
+        .and_then(|i| sp.args.get(i))
+        .map_or_else(String::new, |w| w.to_string_lossy().into_owned());
+    Out {
+        op,
+        via: None,
+        fallback_reason: None,
+        serial: None,
+        transport_id: None,
+        started: Instant::now(),
+    }
+    .error(Kind::Usage, msg)
 }
 
 fn refusal_text(word: &str, what: &str) -> String {
@@ -243,8 +293,19 @@ fn serial_of(sel: &Selector) -> Option<String> {
 
 /// A native failure as an envelope; `None` means stock may serve the command instead (nothing has
 /// run on the device and stock can do something about it, like starting a server).
-fn native_error(out: &Out, e: &Error, budget: Option<Budget>) -> Option<ExitCode> {
-    native_error_with(out, e, budget, Vec::new())
+fn native_error(out: &Out, e: &Error, budget: Option<Budget>, strict: bool) -> Option<ExitCode> {
+    native_error_with(out, e, budget, Vec::new()).or_else(|| {
+        // `--via native`: the failure is ours to report, stock does not get the command
+        strict.then(|| {
+            out.error(
+                Kind::Server,
+                &format!(
+                    "--via native: the native path failed before anything ran: {}; not handed to stock",
+                    String::from_utf8_lossy(&e.message_bytes())
+                ),
+            )
+        })
+    })
 }
 
 /// [`native_error`], with `partial` (what a stream produced before it failed) in the envelope of
@@ -279,10 +340,16 @@ fn native_error_with(
     })
 }
 
-fn shell(n: NativeShell, started: Instant, budget: Option<Budget>) -> Option<ExitCode> {
+fn shell(
+    n: NativeShell,
+    started: Instant,
+    budget: Option<Budget>,
+    strict: bool,
+) -> Option<ExitCode> {
     let mut out = Out {
         op: Shell::NAME.into(),
         via: Some("native"),
+        fallback_reason: None,
         serial: serial_of(&n.selector),
         transport_id: id_of(&n.selector),
         started,
@@ -335,14 +402,20 @@ fn shell(n: NativeShell, started: Instant, budget: Option<Budget>) -> Option<Exi
             ];
             native_error_with(&out, &e, budget, f)
         }
-        Err(e) => native_error(&out, &e, budget),
+        Err(e) => native_error(&out, &e, budget, strict),
     }
 }
 
-fn exec_out(n: NativeExec, started: Instant, budget: Option<Budget>) -> Option<ExitCode> {
+fn exec_out(
+    n: NativeExec,
+    started: Instant,
+    budget: Option<Budget>,
+    strict: bool,
+) -> Option<ExitCode> {
     let out = Out {
         op: ExecOut::NAME.into(),
         via: Some("native"),
+        fallback_reason: None,
         serial: serial_of(&n.selector),
         transport_id: id_of(&n.selector),
         started,
@@ -382,14 +455,20 @@ fn exec_out(n: NativeExec, started: Instant, budget: Option<Budget>) -> Option<E
             let f = vec![text("stdout", &stdout.buf), ("truncated", "true".into())];
             native_error_with(&out, &e, budget, f)
         }
-        Err(e) => native_error(&out, &e, budget),
+        Err(e) => native_error(&out, &e, budget, strict),
     }
 }
 
-fn devices(n: NativeDevices, started: Instant, budget: Option<Budget>) -> Option<ExitCode> {
+fn devices(
+    n: NativeDevices,
+    started: Instant,
+    budget: Option<Budget>,
+    strict: bool,
+) -> Option<ExitCode> {
     let out = Out {
         op: Devices::NAME.into(),
         via: Some("native"),
+        fallback_reason: None,
         serial: None,
         transport_id: None,
         started,
@@ -412,7 +491,7 @@ fn devices(n: NativeDevices, started: Instant, budget: Option<Budget>) -> Option
             };
             Some(out.emit(true, vec![("devices", device_list(&r.raw)), raw], 0))
         }
-        Err(e) => native_error(&out, &e, budget),
+        Err(e) => native_error(&out, &e, budget, strict),
     }
 }
 
@@ -456,10 +535,20 @@ fn passthrough(
     transport_id: Option<u64>,
     started: Instant,
     budget: Option<Budget>,
+    mode: Mode,
 ) -> ExitCode {
+    let (op, serial, transport_id) = match &mode.getprop {
+        Some(rc) => (
+            "agent getprop".to_string(),
+            serial_of(&rc.selector),
+            id_of(&rc.selector),
+        ),
+        None => (op, serial, transport_id),
+    };
     let out = Out {
         op,
         via: Some("stock-adb"),
+        fallback_reason: mode.reason,
         serial,
         transport_id,
         started,
@@ -504,6 +593,24 @@ fn passthrough(
                 f.insert(0, ("exit_code", c.code.to_string()));
                 return out.error_with(kind, &msg, kind.exit(), f);
             }
+            if let (Some(rc), 0) = (&mode.getprop, c.code) {
+                let sentinel = rc.sentinel.as_deref().unwrap_or_default();
+                return match parse_recipe_output(&c.stdout, rc.names.len(), sentinel) {
+                    Some((vals, raw)) => {
+                        let mut f = getprop_fields(&rc.names, &vals, &raw);
+                        if let Some(why) = mode.reason {
+                            f.push(("fallback_reason", json::string(why)));
+                        }
+                        out.emit(true, f, 0)
+                    }
+                    None => out.error_with(
+                        Kind::Protocol,
+                        "the stock recipe's output did not have one value per property name",
+                        Kind::Protocol.exit(),
+                        fields,
+                    ),
+                };
+            }
             out.ran(c.code, fields)
         }
         Err(msg) => out.error(Kind::StockAdb, &msg),
@@ -518,10 +625,12 @@ fn passthrough(
     transport_id: Option<u64>,
     started: Instant,
     _budget: Option<Budget>,
+    mode: Mode,
 ) -> ExitCode {
     let out = Out {
         op,
         via: Some("stock-adb"),
+        fallback_reason: mode.reason,
         serial,
         transport_id,
         started,
@@ -530,4 +639,115 @@ fn passthrough(
         Kind::StockAdb,
         "passthrough is not supported on this platform",
     )
+}
+
+/// `adb2 help --json`: the route table as an envelope (`help_schema` versions the `commands`
+/// layout), built from the same rows dispatch uses.
+pub fn help() -> ExitCode {
+    Out {
+        op: "help".into(),
+        via: Some("native"),
+        fallback_reason: None,
+        serial: None,
+        transport_id: None,
+        started: Instant::now(),
+    }
+    .emit(
+        true,
+        crate::route::help_fields()
+            .into_iter()
+            .map(|(k, v)| (k, v.to_string()))
+            .collect(),
+        0,
+    )
+}
+
+/// The `values` (and `values_b64`) fields of an `agent getprop` envelope, one shape for the agent
+/// and for the stock recipe. A name given twice appears once.
+fn getprop_fields(names: &[String], values: &[Option<String>], b64: &[Option<String>]) -> Fields {
+    let mut vals: Vec<String> = Vec::new();
+    let mut raw: Vec<String> = Vec::new();
+    let mut seen: Vec<&str> = Vec::new();
+    for (i, n) in names.iter().enumerate() {
+        if seen.contains(&n.as_str()) {
+            continue;
+        }
+        seen.push(n);
+        match values.get(i).and_then(|v| v.as_deref()) {
+            Some(v) => vals.push(format!("{}:{}", json::string(n), json::string(v))),
+            None => {
+                vals.push(format!("{}:null", json::string(n)));
+                if let Some(Some(b)) = b64.get(i) {
+                    raw.push(format!("{}:{}", json::string(n), json::string(b)));
+                }
+            }
+        }
+    }
+    let mut f: Fields = vec![("values", format!("{{{}}}", vals.join(",")))];
+    if !raw.is_empty() {
+        f.push(("values_b64", format!("{{{}}}", raw.join(","))));
+    }
+    f
+}
+
+/// The recipe's output, one value then one sentinel line per name, as values (`None` where the
+/// bytes are not UTF-8, with the base64 alongside). `None` when the output does not have the
+/// expected shape.
+#[allow(clippy::type_complexity)]
+fn parse_recipe_output(
+    out: &[u8],
+    names: usize,
+    sentinel: &str,
+) -> Option<(Vec<Option<String>>, Vec<Option<String>>)> {
+    let end = format!("{sentinel}\n").into_bytes();
+    let (mut vals, mut raw) = (Vec::new(), Vec::new());
+    let mut acc: Vec<u8> = Vec::new();
+    for line in out.split_inclusive(|b| *b == b'\n') {
+        if line == end.as_slice() {
+            let v = acc.strip_suffix(b"\n").unwrap_or(&acc);
+            match std::str::from_utf8(v) {
+                Ok(t) => {
+                    vals.push(Some(t.to_owned()));
+                    raw.push(None);
+                }
+                Err(_) => {
+                    vals.push(None);
+                    raw.push(Some(json::b64(v)));
+                }
+            }
+            acc.clear();
+        } else {
+            acc.extend_from_slice(line);
+        }
+    }
+    (vals.len() == names && acc.is_empty()).then_some((vals, raw))
+}
+
+/// `--json agent getprop`: the values as an object keyed by name (`values_b64` for any that is not
+/// UTF-8), the route in `via` (`agent`, or `native` when shell v2 answered, with the reason in
+/// `fallback_reason`), and failures as the typed statuses of the contract table.
+pub fn agent_getprop(
+    selector: &Selector,
+    started: Instant,
+    r: Result<crate::serve::GetpropOk, crate::serve::GetpropErr>,
+) -> ExitCode {
+    let mut out = Out {
+        op: "agent getprop".into(),
+        via: None,
+        fallback_reason: None,
+        serial: serial_of(selector),
+        transport_id: id_of(selector),
+        started,
+    };
+    match r {
+        Err(e) => out.error(e.kind, &e.message),
+        Ok(r) => {
+            out.via = Some(if r.via == "agent" { "agent" } else { "native" });
+            let mut f = getprop_fields(&r.names, &r.values, &r.b64);
+            if let Some(why) = &r.fallback_reason {
+                f.push(("fallback_reason", json::string(why)));
+            }
+            out.emit(true, f, 0)
+        }
+    }
 }

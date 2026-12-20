@@ -49,6 +49,10 @@ pub struct ExecResult {
 }
 
 pub trait Ops {
+    /// The per-request deadline when a request has no `timeout_ms` (the global `--timeout`).
+    fn default_timeout_ms(&self) -> Option<u64> {
+        None
+    }
     /// JSON array text of `{"serial":..,"state":..}`: the track-devices cache while the tracker
     /// is healthy, otherwise a direct query, otherwise an error (never a stale answer).
     fn devices_json(&mut self, dl: Deadline) -> Result<Arc<str>, OpErr>;
@@ -345,6 +349,8 @@ fn dispatch_inner(
     let serial = params.get("serial").and_then(Value::as_str);
     match method {
         "ping" => Ok(Value::from("pong")),
+        // the route table, as `adb2 help --json` prints it
+        "rpc.discover" => Ok(crate::route::help_value()),
         "devices" => {
             let devices = ops.devices_json(dl).map_err(dev_err)?;
             serde_json::from_str(&devices).map_err(|e| rerr(ERR_DEVICE, e.to_string()))
@@ -483,6 +489,7 @@ pub fn handle_line(line: &str, ops: &mut dyn Ops) -> Option<String> {
     let timeout_ms = params
         .get("timeout_ms")
         .and_then(Value::as_u64)
+        .or_else(|| ops.default_timeout_ms())
         .unwrap_or(DEFAULT_TIMEOUT_MS);
     let dl = Deadline::after(Duration::from_millis(timeout_ms));
     let reply = match dispatch(method, &params, ops, dl) {

@@ -106,8 +106,19 @@ pub struct Split {
     /// `timeout_ms` came from `ADB2_TIMEOUT_MS`, not the flag: it must not cut an interactive or
     /// unbounded plan (`shell` on a tty, `logcat`, `server nodaemon`); only the flag does.
     pub timeout_from_env: bool,
+    /// `--via <v>` / `--via=<v>` among the global options (adb2-only, never reaches stock).
+    pub via: crate::route::Via,
+    /// The `--via` value was missing or not one of the four: a usage error.
+    pub via_error: Option<String>,
     /// The timeout value was missing, not a number, zero or too large: a usage error.
     pub timeout_error: Option<String>,
+}
+
+impl Split {
+    /// The subcommand word, when it is valid UTF-8.
+    pub fn word(&self) -> Option<&str> {
+        self.args.get(self.command?)?.to_str()
+    }
 }
 
 /// The bytes of an argument; on Windows (UTF-16 internally) the lossy UTF-8 form, which keeps every
@@ -125,7 +136,7 @@ fn arg_bytes(a: &OsString) -> std::borrow::Cow<'_, [u8]> {
 
 /// True when adb2 was started under the name `adb` / `adb.exe`: it then stands in for stock adb
 /// (Gradle, Flutter, IDEs) and must not let an inherited `ADB2_JSON` change its output.
-fn invoked_as_adb(argv0: Option<&std::ffi::OsStr>) -> bool {
+pub(crate) fn invoked_as_adb(argv0: Option<&std::ffi::OsStr>) -> bool {
     let Some(a) = argv0 else { return false };
     let name = a.to_string_lossy();
     let base = name.rsplit(['/', '\\']).next().unwrap_or("");
@@ -181,6 +192,8 @@ pub fn split_json(
     let mut usb_local = false;
     let mut transport_id: Option<u64> = None;
     let mut timeout: Option<Result<u64, String>> = None;
+    let mut via: Result<crate::route::Via, String> = Ok(crate::route::Via::Auto);
+    let mut via_seen = false;
     let mut out: Vec<OsString> = Vec::with_capacity(args.len());
     let mut i = 0;
     while i < args.len() {
@@ -189,6 +202,16 @@ pub fn split_json(
         let takes_next = match b {
             b"--json" => {
                 json = true;
+                i += 1;
+                continue;
+            }
+            b"--timeout" if timeout.is_some() => {
+                timeout = Some(Err("--timeout given twice".into()));
+                i = (i + 2).min(args.len());
+                continue;
+            }
+            _ if b.starts_with(b"--timeout=") && timeout.is_some() => {
+                timeout = Some(Err("--timeout given twice".into()));
                 i += 1;
                 continue;
             }
@@ -201,6 +224,25 @@ pub fn split_json(
             _ if b.starts_with(b"--timeout=") => {
                 let v = String::from_utf8_lossy(&b[b"--timeout=".len()..]).into_owned();
                 timeout = Some(parse_timeout(&v, "--timeout"));
+                i += 1;
+                continue;
+            }
+            _ if (b == b"--via" || b.starts_with(b"--via=")) && via_seen => {
+                via = Err("--via given twice".into());
+                i = (i + if b == b"--via" { 2 } else { 1 }).min(args.len());
+                continue;
+            }
+            b"--via" => {
+                via_seen = true;
+                let v = args.get(i + 1).map(|v| v.to_string_lossy().into_owned());
+                via = crate::route::Via::parse(v.as_deref().unwrap_or(""));
+                i = (i + 2).min(args.len());
+                continue;
+            }
+            _ if b.starts_with(b"--via=") => {
+                via_seen = true;
+                let v = String::from_utf8_lossy(&b[b"--via=".len()..]).into_owned();
+                via = crate::route::Via::parse(&v);
                 i += 1;
                 continue;
             }
@@ -269,6 +311,10 @@ pub fn split_json(
         Some(Err(e)) => (None, Some(e)),
         None => (None, None),
     };
+    let (via, via_error) = match via {
+        Ok(v) => (v, None),
+        Err(e) => (crate::route::Via::Auto, Some(e)),
+    };
     let command = (i < args.len()).then_some(out.len());
     out.extend(args[i..].iter().cloned());
     Split {
@@ -281,29 +327,50 @@ pub fn split_json(
         timeout_ms,
         timeout_error,
         timeout_from_env,
+        via,
+        via_error,
     }
 }
 
-pub fn plan(args: &[OsString], env: &dyn Fn(&str) -> Option<OsString>) -> Plan {
+/// What the global options in front of the subcommand resolve to: the one reading shared by the
+/// native plans, the adb2-only subcommands (`serve`, `agent`) and anything else that needs the
+/// server or the device stock would use (#46). Every refusal is a `&'static str` reason; the
+/// native plan turns it into a decline (stock decides), adb2-only commands into a usage error.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Globals<'a> {
+    /// Where the adb server is, or why adb2 cannot say (`parse_tcp_spec` and the like).
+    pub server: Result<SocketAddr, &'static str>,
+    pub selector: Selector,
+    /// `--exit-on-write-error` (`commandline.cpp:1644-1645`).
+    pub stop_on_write_error: bool,
+    /// `-a`: stock would make the server listen on all interfaces; meaningless to a client of ours.
+    pub listen_all: bool,
+    /// `-s5555` / `-t3`: attached forms, which the native plans leave to stock.
+    pub attached_device: bool,
+    /// The subcommand word, if any, and the arguments after it.
+    pub command: Option<&'a str>,
+    pub rest: &'a [&'a str],
+}
+
+/// Parse the global options of `args` (already UTF-8) as `adb_commandline` does for the forms
+/// adb2 serves itself (`client/commandline.cpp:1569-1705`).
+pub fn parse_globals<'a>(
+    args: &'a [&'a str],
+    env: &dyn Fn(&str) -> Option<OsString>,
+) -> Result<Globals<'a>, &'static str> {
     let env_str = |k: &str| -> Result<Option<String>, ()> {
         match env(k) {
             None => Ok(None),
             Some(v) => v.into_string().map(Some).map_err(|_| ()),
         }
     };
-    let Some(args) = args
-        .iter()
-        .map(|a| a.to_str())
-        .collect::<Option<Vec<&str>>>()
-    else {
-        return decline("non-UTF-8 argument");
-    };
-
     let (mut serial, mut transport_id, mut usb_local): (Option<&str>, u64, Selector) =
         (None, 0, Selector::Any);
     let (mut host, mut port, mut socket): (Option<&str>, Option<&str>, Option<&str>) =
         (None, None, None);
     let mut stop_on_write_error = false;
+    let mut listen_all = false;
+    let mut attached_device = false;
 
     let mut i = 0;
     while i < args.len() {
@@ -312,105 +379,110 @@ pub fn plan(args: &[OsString], env: &dyn Fn(&str) -> Option<OsString>) -> Plan {
             "-d" => usb_local = Selector::Usb,
             "-e" => usb_local = Selector::Local,
             "--exit-on-write-error" => stop_on_write_error = true,
+            "-a" => listen_all = true,
             "-L" => {
                 i += 1;
                 match args.get(i) {
                     Some(v) => socket = Some(v),
-                    None => return decline("-L without argument"),
+                    None => return Err("-L without argument"),
                 }
             }
-            _ if a.starts_with("-s") => {
-                // `-s5555` (attached digit) is stock's own special form: leave it to stock.
-                if a != "-s" {
-                    return decline("attached -s value");
-                }
-                i += 1;
-                match args.get(i) {
-                    Some(v) => serial = Some(v),
-                    None => return decline("-s without argument"),
-                }
-            }
-            _ if a.starts_with("-t") => {
-                if a != "-t" {
-                    return decline("attached -t value");
-                }
-                i += 1;
-                let Some(v) = args.get(i) else {
-                    return decline("-t without argument");
+            _ if a.starts_with("-s") || a.starts_with("-t") => {
+                let is_s = a.starts_with("-s");
+                let v = if a.len() > 2 {
+                    // `-s5555` / `-t3`: stock accepts an attached value only when it starts with
+                    // a digit (commandline.cpp:1592-1612); other native plans leave it to stock
+                    if !a.as_bytes()[2].is_ascii_digit() {
+                        return Err("malformed -s/-t");
+                    }
+                    attached_device = true;
+                    &a[2..]
+                } else {
+                    i += 1;
+                    match args.get(i) {
+                        Some(v) => v,
+                        None => return Err("-s/-t without argument"),
+                    }
                 };
-                if v.is_empty() || !v.bytes().all(|b| b.is_ascii_digit()) {
-                    return decline("bad transport id");
+                if is_s {
+                    serial = Some(v);
+                } else {
+                    if v.is_empty() || !v.bytes().all(|b| b.is_ascii_digit()) {
+                        return Err("bad transport id");
+                    }
+                    let Ok(id) = v.parse::<u64>() else {
+                        return Err("bad transport id");
+                    };
+                    transport_id = id;
                 }
-                let Ok(id) = v.parse::<u64>() else {
-                    return decline("bad transport id");
-                };
-                transport_id = id;
             }
-            _ if a.starts_with("-H") => match flag_value(&args, &mut i, true) {
+            _ if a.starts_with("-H") => match flag_value(args, &mut i, true) {
                 Some(v) => host = Some(v),
-                None => return decline("-H without argument"),
+                None => return Err("-H without argument"),
             },
-            _ if a.starts_with("-P") => match flag_value(&args, &mut i, true) {
+            _ if a.starts_with("-P") => match flag_value(args, &mut i, true) {
                 Some(v) => port = Some(v),
-                None => return decline("-P without argument"),
+                None => return Err("-P without argument"),
             },
             _ => break,
         }
         i += 1;
     }
 
-    // Server: commandline.cpp:1654-1691.
-    if (host.is_some() || port.is_some()) && socket.is_some() {
-        return decline("-L with -H/-P");
-    }
-    let mut socket_env: Option<String> = None;
-    if host.is_none() && port.is_none() && socket.is_none() {
-        match env_str("ADB_SERVER_SOCKET") {
-            Ok(v) => socket_env = v,
-            Err(()) => return decline("non-UTF-8 ADB_SERVER_SOCKET"),
+    // Server: commandline.cpp:1654-1691. A server adb2 cannot reach natively is an error of the
+    // *server* only: the device and the command are still read for consumers (the stock recipe)
+    // that do not connect themselves.
+    let server = (|| -> Result<SocketAddr, &'static str> {
+        if (host.is_some() || port.is_some()) && socket.is_some() {
+            return Err("-L with -H/-P");
         }
-    }
-    let spec: String = match socket.map(str::to_owned).or(socket_env) {
-        Some(s) => s,
-        None => {
-            let host_env;
-            let host = match host {
-                Some(h) => Some(h),
-                None => match env_str("ANDROID_ADB_SERVER_ADDRESS") {
-                    Ok(v) => {
-                        host_env = v;
-                        host_env.as_deref()
-                    }
-                    Err(()) => return decline("non-UTF-8 ANDROID_ADB_SERVER_ADDRESS"),
-                },
-            };
-            let port_env;
-            let port_str = match port {
-                Some(p) => Some(p),
-                None => match env_str("ANDROID_ADB_SERVER_PORT") {
-                    Ok(v) => {
-                        port_env = v;
-                        port_env.as_deref()
-                    }
-                    Err(()) => return decline("non-UTF-8 ANDROID_ADB_SERVER_PORT"),
-                },
-            };
-            let port = match port_str.filter(|p| !p.is_empty()) {
-                None => DEFAULT_SERVER_PORT,
-                Some(p) => match p.parse::<u16>() {
-                    Ok(n) if n != 0 && p.bytes().all(|b| b.is_ascii_digit()) => n,
-                    _ => return decline("bad server port"),
-                },
-            };
-            match host {
-                Some(h) => format!("tcp:{h}:{port}"),
-                None => format!("tcp:{port}"),
+        let mut socket_env: Option<String> = None;
+        if host.is_none() && port.is_none() && socket.is_none() {
+            match env_str("ADB_SERVER_SOCKET") {
+                Ok(v) => socket_env = v,
+                Err(()) => return Err("non-UTF-8 ADB_SERVER_SOCKET"),
             }
         }
-    };
-    let Some(server) = parse_tcp_spec(&spec) else {
-        return decline("server socket spec not handled natively");
-    };
+        let spec: String = match socket.map(str::to_owned).or(socket_env) {
+            Some(s) => s,
+            None => {
+                let host_env;
+                let host = match host {
+                    Some(h) => Some(h),
+                    None => match env_str("ANDROID_ADB_SERVER_ADDRESS") {
+                        Ok(v) => {
+                            host_env = v;
+                            host_env.as_deref()
+                        }
+                        Err(()) => return Err("non-UTF-8 ANDROID_ADB_SERVER_ADDRESS"),
+                    },
+                };
+                let port_env;
+                let port_str = match port {
+                    Some(p) => Some(p),
+                    None => match env_str("ANDROID_ADB_SERVER_PORT") {
+                        Ok(v) => {
+                            port_env = v;
+                            port_env.as_deref()
+                        }
+                        Err(()) => return Err("non-UTF-8 ANDROID_ADB_SERVER_PORT"),
+                    },
+                };
+                let port = match port_str.filter(|p| !p.is_empty()) {
+                    None => DEFAULT_SERVER_PORT,
+                    Some(p) => match p.parse::<u16>() {
+                        Ok(n) if n != 0 && p.bytes().all(|b| b.is_ascii_digit()) => n,
+                        _ => return Err("bad server port"),
+                    },
+                };
+                match host {
+                    Some(h) => format!("tcp:{h}:{port}"),
+                    None => format!("tcp:{port}"),
+                }
+            }
+        };
+        parse_tcp_spec(&spec).ok_or("server socket spec not handled natively")
+    })();
 
     // Device: commandline.cpp:1702-1705, adb_client.cpp:83-98.
     let env_serial;
@@ -420,23 +492,68 @@ pub fn plan(args: &[OsString], env: &dyn Fn(&str) -> Option<OsString>) -> Plan {
                 env_serial = v;
                 serial = env_serial.as_deref();
             }
-            Err(()) => return decline("non-UTF-8 ANDROID_SERIAL"),
+            Err(()) => return Err("non-UTF-8 ANDROID_SERIAL"),
         }
     }
     let selector = if transport_id != 0 {
         Selector::TransportId(transport_id)
     } else if let Some(s) = serial {
         if s.is_empty() {
-            return decline("empty serial");
+            return Err("empty serial");
         }
         Selector::Serial(s.to_owned())
     } else {
         usb_local
     };
 
-    // Command.
     let rest = args.get(i + 1..).unwrap_or(&[]);
-    match args.get(i).copied() {
+    Ok(Globals {
+        server,
+        selector,
+        stop_on_write_error,
+        listen_all,
+        attached_device,
+        command: args.get(i).copied(),
+        rest,
+    })
+}
+
+pub fn plan(args: &[OsString], env: &dyn Fn(&str) -> Option<OsString>) -> Plan {
+    let Some(args) = args
+        .iter()
+        .map(|a| a.to_str())
+        .collect::<Option<Vec<&str>>>()
+    else {
+        return decline("non-UTF-8 argument");
+    };
+    let g = match parse_globals(&args, env) {
+        Ok(g) => g,
+        Err(why) => return decline(why),
+    };
+    let server = match g.server {
+        Ok(s) => s,
+        Err(why) => return decline(why),
+    };
+    if g.listen_all {
+        return decline("-a");
+    }
+    if g.attached_device {
+        return decline("attached -s/-t value");
+    }
+    let Globals {
+        selector,
+        stop_on_write_error,
+        rest,
+        ..
+    } = g;
+    let env_str = |k: &str| -> Result<Option<String>, ()> {
+        match env(k) {
+            None => Ok(None),
+            Some(v) => v.into_string().map(Some).map_err(|_| ()),
+        }
+    };
+    // Command.
+    match g.command {
         Some("shell") => plan_shell(server, selector, stop_on_write_error, rest, env_str("TERM")),
         Some("exec-out") => plan_exec_out(server, selector, rest),
         // `devices` talks to the server only: the device selectors are parsed (and may still
@@ -522,6 +639,70 @@ mod tests {
             .collect();
         let a: Vec<OsString> = args.iter().map(OsString::from).collect();
         split_json(&a, &|k| m.get(k).cloned(), None)
+    }
+
+    #[test]
+    fn via_is_a_global_option_stripped_like_json_and_a_serial_may_be_called_via() {
+        use crate::route::Via;
+        let s = split(
+            &[
+                "--via", "stock", "-s", "X", "--json", "shell", "--via", "native",
+            ],
+            &[],
+        );
+        assert_eq!(
+            (s.via, s.via_error.as_deref(), s.json),
+            (Via::Stock, None, true)
+        );
+        assert_eq!(strs(&s), ["-s", "X", "shell", "--via", "native"]);
+        let s = split(&["--via=agent", "serve", "--stdio"], &[]);
+        assert_eq!((s.via, strs(&s)), (Via::Agent, vec!["serve", "--stdio"]));
+        let s = split(&["-s", "--via", "shell", "true"], &[]);
+        assert_eq!((s.via, s.serial.as_deref()), (Via::Auto, Some("--via")));
+        for bad in [
+            &["--via", "x", "devices"][..],
+            &["--via"],
+            &["--via=", "devices"],
+        ] {
+            assert!(
+                split(bad, &[]).via_error.unwrap().contains("--via takes"),
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_globals_resolves_server_device_and_command_for_every_consumer() {
+        let env = |_: &str| None;
+        let g = parse_globals(
+            &[
+                "-H",
+                "127.0.0.1",
+                "-P",
+                "5146",
+                "-s",
+                "X",
+                "serve",
+                "--stdio",
+            ],
+            &env,
+        )
+        .unwrap();
+        assert_eq!(g.server, Ok(SocketAddr::from(([127, 0, 0, 1], 5146))));
+        assert_eq!(g.selector, Selector::Serial("X".into()));
+        assert_eq!((g.command, g.rest), (Some("serve"), &["--stdio"][..]));
+        let g = parse_globals(&["-L", "tcp:5147", "-d", "agent", "getprop", "a"], &env).unwrap();
+        assert_eq!(
+            (g.server.unwrap().port(), g.selector),
+            (5147, Selector::Usb)
+        );
+        assert!(
+            parse_globals(&["-L", "tcp:1", "-P", "2", "serve"], &env)
+                .unwrap()
+                .server
+                .is_err()
+        );
+        assert!(parse_globals(&["-a", "serve"], &env).unwrap().listen_all);
     }
 
     fn strs(s: &Split) -> Vec<&str> {
@@ -1132,5 +1313,238 @@ mod tests {
             !split(&["--timeout", "9", "shell"], &[("ADB2_TIMEOUT_MS", "250")]).timeout_from_env
         );
         assert!(!split(&["shell"], &[]).timeout_from_env);
+    }
+}
+
+#[cfg(test)]
+mod review_walkers_agree {
+    use super::*;
+    /// Reference model of stock's global-option loop, client/commandline.cpp:1569-1650
+    /// (android-17.0.0_r2). Returns (index of the command word, serial, transport id, -P value), or
+    /// None when stock error_exit()s.
+    type Model = (usize, Option<String>, u64, Option<String>, Option<String>);
+    fn stock(argv: &[&str]) -> Option<Model> {
+        let (mut serial, mut tid, mut port) = (None, 0u64, None);
+        let mut ud: Option<&str> = None;
+        let mut i = 0;
+        while i < argv.len() {
+            let a = argv[i];
+            let rem = argv.len() - i;
+            match a {
+                "-d" | "-e" => ud = Some(a),
+                "server" | "nodaemon" | "fork-server" | "-a" | "--exit-on-write-error" => {}
+                "--reply-fd" | "--one-device" | "-L" => {
+                    if rem < 2 {
+                        return None;
+                    }
+                    i += 1;
+                }
+                _ if a.starts_with("-s") => {
+                    if a.as_bytes().get(2).is_some_and(u8::is_ascii_digit) {
+                        serial = Some(a[2..].to_string());
+                    } else {
+                        if rem < 2 || a.len() != 2 {
+                            return None;
+                        }
+                        serial = Some(argv[i + 1].to_string());
+                        i += 1;
+                    }
+                }
+                _ if a.starts_with("-t") => {
+                    let id = if a.as_bytes().get(2).is_some_and(u8::is_ascii_digit) {
+                        &a[2..]
+                    } else {
+                        if rem < 2 || a.len() != 2 {
+                            return None;
+                        }
+                        i += 1;
+                        argv[i]
+                    };
+                    tid = id.parse().ok()?;
+                }
+                _ if a.starts_with("-H") => {
+                    if a.len() == 2 {
+                        if rem < 2 {
+                            return None;
+                        }
+                        i += 1;
+                    }
+                }
+                _ if a.starts_with("-P") => {
+                    if a.len() == 2 {
+                        if rem < 2 {
+                            return None;
+                        }
+                        i += 1;
+                        port = Some(argv[i].to_string());
+                    } else {
+                        port = Some(a[2..].to_string());
+                    }
+                }
+                _ => break,
+            }
+            i += 1;
+        }
+        Some((i, serial, tid, port, ud.map(String::from)))
+    }
+
+    /// Exhaustive over a vocabulary: every prefix of <= 3 tokens before `serve --stdio`, after
+    /// split_json strips --json/--via/--timeout. Bucket A (the bug class): parse_globals says Ok
+    /// but names another command word, or picks another device/server than stock would.
+    /// Bucket B: parse_globals refuses (usage 2) what stock accepts; counted per reason.
+    #[test]
+    fn parse_globals_matches_stock_where_it_accepts() {
+        let vocab = [
+            "-s",
+            "SER",
+            "-t",
+            "3",
+            "-t3",
+            "-s5555",
+            "-d",
+            "-e",
+            "-a",
+            "-P",
+            "5180",
+            "-P5180",
+            "-L",
+            "tcp:5180",
+            "--one-device",
+            "--reply-fd",
+            "server",
+            "nodaemon",
+            "fork-server",
+            "--exit-on-write-error",
+            "--json",
+            "--via",
+            "stock",
+        ];
+        let n = vocab.len();
+        let (mut a_bucket, mut b_bucket) = (Vec::new(), std::collections::BTreeMap::new());
+        for tail in [&["serve", "--stdio"][..], &["agent", "getprop", "a"][..]] {
+            for len in 0..=3usize {
+                for k in 0..n.pow(len as u32) {
+                    let mut x = k;
+                    let mut argv: Vec<&str> = (0..len)
+                        .map(|_| {
+                            let t = vocab[x % n];
+                            x /= n;
+                            t
+                        })
+                        .collect();
+                    argv.extend(tail);
+                    let os: Vec<OsString> = argv.iter().map(OsString::from).collect();
+                    let sp = split_json(&os, &|_| None, None);
+                    let Some(word) = sp.word() else { continue };
+                    if word != tail[0] {
+                        continue;
+                    }
+                    let strs: Vec<&str> = sp.args.iter().map(|a| a.to_str().unwrap()).collect();
+                    let Some((ci, s_serial, s_tid, s_port, s_ud)) = stock(&strs) else {
+                        continue;
+                    };
+                    if s_port
+                        .as_deref()
+                        .is_some_and(|p| p.parse::<u16>().map_or(true, |p| p == 0))
+                    {
+                        continue;
+                    } // stock error_exit
+                    let lpos: Vec<usize> = (0..ci).filter(|&j| strs[j] == "-L").collect();
+                    if lpos.iter().any(|&j| strs.get(j + 1) != Some(&"tcp:5180")) {
+                        continue;
+                    }
+                    if !lpos.is_empty()
+                        && (s_port.is_some() || strs[..ci].iter().any(|t| t.starts_with("-H")))
+                    {
+                        continue;
+                    } // stock: -L with -P/-H errors
+                    if strs.get(ci) != Some(&word) {
+                        continue;
+                    } // stock itself would not run `word`
+                    match parse_globals(&strs, &|_| None) {
+                        Ok(g) if g.command != Some(word) => {
+                            // serve/agent refuse this (usage 2): never a silent other command
+                            assert!(
+                                strs[..ci].iter().any(|t| [
+                                    "server",
+                                    "nodaemon",
+                                    "fork-server",
+                                    "--one-device",
+                                    "--reply-fd"
+                                ]
+                                .contains(t)),
+                                "{argv:?}"
+                            );
+                        }
+                        Ok(g) => {
+                            let want_sel = if s_tid != 0 {
+                                Selector::TransportId(s_tid)
+                            } else if let Some(s) = &s_serial {
+                                Selector::Serial(s.clone())
+                            } else if s_ud.as_deref() == Some("-d") {
+                                Selector::Usb
+                            } else if s_ud.as_deref() == Some("-e") {
+                                Selector::Local
+                            } else {
+                                Selector::Any
+                            };
+                            let want_port: u16 =
+                                s_port.as_deref().map_or(5037, |p| p.parse().unwrap());
+                            let want_port = if strs[..ci].contains(&"-L") {
+                                5180
+                            } else {
+                                want_port
+                            };
+                            if g.command != Some(word)
+                                || g.selector != want_sel
+                                || g.server.as_ref().map(|s| s.port()) != Ok(want_port)
+                            {
+                                a_bucket.push(format!("{argv:?}: adb2 cmd={:?} sel={:?} port={} | stock sel={want_sel:?} port={want_port}", g.command, g.selector, g.server.as_ref().map_or(0, |s| s.port())));
+                            }
+                        }
+                        Err(e) => *b_bucket.entry(e).or_insert(0usize) += 1,
+                    }
+                }
+            }
+        }
+        let modal = |s: &String| {
+            [
+                "server",
+                "nodaemon",
+                "fork-server",
+                "--one-device",
+                "--reply-fd",
+            ]
+            .iter()
+            .any(|t| {
+                s.split(": adb2")
+                    .next()
+                    .unwrap()
+                    .contains(&format!("\"{t}\""))
+            })
+        };
+        eprintln!(
+            "bucket A with a server-mode token or --one-device/--reply-fd: {}; without: {}",
+            a_bucket.iter().filter(|s| modal(s)).count(),
+            a_bucket.iter().filter(|s| !modal(s)).count()
+        );
+        for s in a_bucket.iter().filter(|s| !modal(s)).take(5) {
+            eprintln!("  NON-MODAL: {s}");
+        }
+        eprintln!("bucket B (usage refusals of argv stock accepts): {b_bucket:?}");
+        let mut by_shape = a_bucket.clone();
+        by_shape.sort_by_key(|s| s.len());
+        // refusals of what stock accepts (bucket B) are safe, only silent disagreement fails
+        assert!(
+            a_bucket.is_empty(),
+            "{} argv where adb2 runs another command/device/server than stock, shortest:\n{}",
+            a_bucket.len(),
+            by_shape
+                .iter()
+                .take(8)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
     }
 }

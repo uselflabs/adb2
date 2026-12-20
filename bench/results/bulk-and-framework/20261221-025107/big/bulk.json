@@ -1,0 +1,198 @@
+{
+ "big_verify": {
+  "rand100.bin push -Z": true,
+  "rand100.bin push default": true,
+  "rand100.bin push lz4": true,
+  "rand100.bin push zstd": true,
+  "rand100.bin pull -Z": true,
+  "rand100.bin pull default": true,
+  "rand100.bin pull lz4": true,
+  "rand100.bin pull zstd": true,
+  "apk100.bin push -Z": true,
+  "apk100.bin push default": true,
+  "apk100.bin push lz4": true,
+  "apk100.bin push zstd": true,
+  "apk100.bin pull -Z": true,
+  "apk100.bin pull default": true,
+  "apk100.bin pull lz4": true,
+  "apk100.bin pull zstd": true,
+  "text.bin push -Z": true,
+  "text.bin push default": true,
+  "text.bin push lz4": true,
+  "text.bin push zstd": true,
+  "text.bin pull -Z": true,
+  "text.bin pull default": true,
+  "text.bin pull lz4": true,
+  "text.bin pull zstd": true
+ },
+ "big": {
+  "rand100.bin push -Z": {
+   "median_ms": 200.5,
+   "min_ms": 193.8,
+   "mean_ms": 198.4,
+   "stdev_ms": 4.0,
+   "n": 3
+  },
+  "rand100.bin push default": {
+   "median_ms": 210.0,
+   "min_ms": 209.4,
+   "mean_ms": 210.2,
+   "stdev_ms": 0.8,
+   "n": 3
+  },
+  "rand100.bin push lz4": {
+   "median_ms": 203.7,
+   "min_ms": 198.3,
+   "mean_ms": 205.0,
+   "stdev_ms": 7.5,
+   "n": 3
+  },
+  "rand100.bin push zstd": {
+   "median_ms": 223.6,
+   "min_ms": 203.7,
+   "mean_ms": 227.2,
+   "stdev_ms": 25.6,
+   "n": 3
+  },
+  "rand100.bin pull -Z": {
+   "median_ms": 494.5,
+   "min_ms": 491.5,
+   "mean_ms": 494.1,
+   "stdev_ms": 2.5,
+   "n": 3
+  },
+  "rand100.bin pull default": {
+   "median_ms": 505.9,
+   "min_ms": 484.4,
+   "mean_ms": 511.6,
+   "stdev_ms": 30.4,
+   "n": 3
+  },
+  "rand100.bin pull lz4": {
+   "median_ms": 485.4,
+   "min_ms": 477.6,
+   "mean_ms": 501.0,
+   "stdev_ms": 34.1,
+   "n": 3
+  },
+  "rand100.bin pull zstd": {
+   "median_ms": 506.1,
+   "min_ms": 481.4,
+   "mean_ms": 498.9,
+   "stdev_ms": 15.3,
+   "n": 3
+  },
+  "apk100.bin push -Z": {
+   "median_ms": 200.8,
+   "min_ms": 188.6,
+   "mean_ms": 197.8,
+   "stdev_ms": 8.2,
+   "n": 3
+  },
+  "apk100.bin push default": {
+   "median_ms": 300.3,
+   "min_ms": 299.4,
+   "mean_ms": 300.8,
+   "stdev_ms": 1.7,
+   "n": 3
+  },
+  "apk100.bin push lz4": {
+   "median_ms": 241.8,
+   "min_ms": 235.5,
+   "mean_ms": 240.2,
+   "stdev_ms": 4.1,
+   "n": 3
+  },
+  "apk100.bin push zstd": {
+   "median_ms": 302.4,
+   "min_ms": 299.6,
+   "mean_ms": 301.6,
+   "stdev_ms": 1.8,
+   "n": 3
+  },
+  "apk100.bin pull -Z": {
+   "median_ms": 485.6,
+   "min_ms": 481.8,
+   "mean_ms": 486.9,
+   "stdev_ms": 5.9,
+   "n": 3
+  },
+  "apk100.bin pull default": {
+   "median_ms": 481.8,
+   "min_ms": 473.9,
+   "mean_ms": 480.1,
+   "stdev_ms": 5.5,
+   "n": 3
+  },
+  "apk100.bin pull lz4": {
+   "median_ms": 410.6,
+   "min_ms": 354.4,
+   "mean_ms": 396.6,
+   "stdev_ms": 37.2,
+   "n": 3
+  },
+  "apk100.bin pull zstd": {
+   "median_ms": 339.7,
+   "min_ms": 327.7,
+   "mean_ms": 337.5,
+   "stdev_ms": 8.9,
+   "n": 3
+  },
+  "text.bin push -Z": {
+   "median_ms": 24.6,
+   "min_ms": 23.0,
+   "mean_ms": 24.7,
+   "stdev_ms": 1.7,
+   "n": 3
+  },
+  "text.bin push default": {
+   "median_ms": 23.1,
+   "min_ms": 22.0,
+   "mean_ms": 22.9,
+   "stdev_ms": 0.8,
+   "n": 3
+  },
+  "text.bin push lz4": {
+   "median_ms": 22.6,
+   "min_ms": 22.1,
+   "mean_ms": 22.6,
+   "stdev_ms": 0.5,
+   "n": 3
+  },
+  "text.bin push zstd": {
+   "median_ms": 22.7,
+   "min_ms": 22.5,
+   "mean_ms": 22.6,
+   "stdev_ms": 0.1,
+   "n": 3
+  },
+  "text.bin pull -Z": {
+   "median_ms": 30.2,
+   "min_ms": 29.8,
+   "mean_ms": 30.4,
+   "stdev_ms": 0.8,
+   "n": 3
+  },
+  "text.bin pull default": {
+   "median_ms": 30.3,
+   "min_ms": 29.3,
+   "mean_ms": 30.3,
+   "stdev_ms": 0.9,
+   "n": 3
+  },
+  "text.bin pull lz4": {
+   "median_ms": 24.3,
+   "min_ms": 23.5,
+   "mean_ms": 24.1,
+   "stdev_ms": 0.6,
+   "n": 3
+  },
+  "text.bin pull zstd": {
+   "median_ms": 23.4,
+   "min_ms": 22.5,
+   "mean_ms": 23.8,
+   "stdev_ms": 1.5,
+   "n": 3
+  }
+ }
+}

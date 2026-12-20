@@ -6,7 +6,9 @@ mod opts;
 #[cfg(any(unix, windows))]
 mod passthrough;
 mod refuse;
+mod route;
 mod rpc;
+mod selfversion;
 mod serve;
 mod via;
 
@@ -17,22 +19,71 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
     let started = std::time::Instant::now();
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
-    if let Some(code) = serve::try_run(&args) {
+    let argv0 = std::env::args_os().next();
+    if let Some(code) =
+        selfversion::try_run(&args, &|k| std::env::var_os(k), argv0.as_deref(), started)
+    {
         return code;
     }
-    let argv0 = std::env::args_os().next();
     let mut split = opts::split_json(&args, &|k| std::env::var_os(k), argv0.as_deref());
     apply_env_exemption(&mut split, std::io::stdin().is_terminal());
+    if split.timeout_from_env && split.word() == Some("serve") {
+        // a session is not a bounded plan: a bad ADB2_TIMEOUT_MS is as irrelevant to it as a good one
+        split.timeout_ms = None;
+        split.timeout_error = None;
+    }
+    if let Some(e) = split.via_error.as_ref().or(split.timeout_error.as_ref()) {
+        return usage_exit(&split, e);
+    }
+    let word = split.word().map(str::to_owned);
+    let rest: Vec<String> = split.command.map_or(Vec::new(), |i| {
+        split.args[i + 1..]
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
+    });
+    let entry = route::entry_for(word.as_deref(), &rest, split.json);
+    let mut mode = json_run::Mode {
+        strict_native: split.via == route::Via::Native,
+        ..Default::default()
+    };
+    match route::decide(split.via, entry, word.as_deref().unwrap_or("")) {
+        route::Decision::Reject(msg) => return usage_exit(&split, &msg),
+        route::Decision::Stock { reason } => {
+            mode.force_stock = true;
+            mode.reason = reason;
+            if entry.name == "agent getprop" {
+                match serve::stock_recipe(&mut split) {
+                    Ok(rc) => mode.getprop = Some(rc),
+                    Err(serve::Usage(msg)) => return usage_exit(&split, &msg),
+                }
+            }
+        }
+        route::Decision::Proceed => {}
+    }
+    if route::is_help_json(word.as_deref(), &rest, split.json) {
+        return json_run::help();
+    }
+    if !mode.force_stock
+        && let Some(r) = serve::try_run(&split, started)
+    {
+        return match r {
+            Ok(code) => code,
+            Err(serve::Usage(msg)) => usage_exit(&split, &msg),
+        };
+    }
     let budget = split.timeout_ms.map(|ms| budget::Budget::new(ms, started));
     if split.json {
-        return json_run::run(&split, budget);
+        return json_run::run(&split, budget, mode);
     }
     if let Some(e) = &split.timeout_error {
         // a closed or broken stderr must not turn the usage error into a panic (`eprintln!` would)
         let _ = writeln!(std::io::stderr(), "adb2: {e}");
         return ExitCode::from(2);
     }
-    if let Some(code) = native::try_run(&split.args, budget) {
+    if !mode.force_stock
+        && let Some(code) = native::try_run(&split.args, budget, mode.strict_native)
+    {
         return code;
     }
     via::note("stock-adb");
@@ -42,6 +93,16 @@ fn main() -> ExitCode {
         Some(b) => passthrough::run_bounded(&split.args, b, plan_raws_tty(&split)),
         _ => fallback(&split.args),
     }
+}
+
+/// A usage error of adb2's own (an adb2-only subcommand or option): exit 2 in both modes, an
+/// envelope under `--json`, one `adb2: <msg>` line otherwise. Never handed to stock.
+fn usage_exit(split: &opts::Split, msg: &str) -> ExitCode {
+    if split.json {
+        return json_run::usage(split, msg);
+    }
+    let _ = writeln!(std::io::stderr(), "adb2: {msg}");
+    ExitCode::from(2)
 }
 
 /// Everything adb2 does not implement natively runs through stock adb (ADR-0002 §2, ADR-0003).

@@ -26,7 +26,7 @@ emulator, 55.7 → 38.2 ms USB [M, PLAN §1 / ADR-0004]; passthrough 0.84–0.91
 | USB device | `adb devices`; unplug/replug folklore | native + `doctor` | #65 | planned | cause in 1 call [E] | ≤ 0.2k | all |
 | Wi‑Fi pair / connect | `adb pair host:port code`, `adb connect` (2) | stock | — | stock-only (server-side; nothing to accelerate) | 1.0× | — | all |
 | WSL2 ↔ Windows-side server, flaky list | `ADB_SERVER_SOCKET`, restarts, guesswork | native honours all inputs; `doctor` | #65, #54 | planned | [E] | ≤ 0.2k | all |
-| Several devices, pick one | `-s SERIAL` on every call | native; status 11 + `next` | #33 | done (typed 11); hints planned | — | — | all |
+| Several devices, pick one | `-s SERIAL` on every call | native; status 11 + `next`; `serve` honours `-s/-t/-d/-e` before it (#46) | #33, #46 | done (typed 11); `next` hints planned | — | — | all |
 | Same command on all devices | shell loop (N processes) | helper fan-out `-s all` | #42 | planned | wall ≈ slowest device [E, M7] | merged JSON | all |
 | Share a device between sessions/hosts | per-project lock script | helper `lease` | #64 | planned | — | 1 line | all |
 | Unauthorized / offline diagnosis | read the message, guess | `doctor` + typed status 12/13 | #65 | status done; doctor planned | — | ≤ 0.2k | all |
@@ -146,7 +146,7 @@ emulator, 55.7 → 38.2 ms USB [M, PLAN §1 / ADR-0004]; passthrough 0.84–0.91
 |---|---|---|---|---|---|---|---|
 | Typed results and exit codes | parse text | `--json` envelope (ADR-0003) | — | done | — | envelope | all |
 | Warm session, many calls | a process per call | `serve --stdio` | — | done | 1000 getprops 3.4 ms emu / 7 ms USB [M] | — | all |
-| Self-description | read docs | `help --json` | #33 | planned | — | — | all |
+| Self-description | read docs | `help --json`, `rpc.discover` | #33 | done | — | — | all |
 | MCP tools | none | `adb2 mcp` | #61 | planned | 0 spawns per step [E] | `tools/list` ≤ 2k | all |
 | Fast one-shot calls | stock client ~15 ms overhead | resident agent, `adb2d` | #56, #59, #60 | planned | 3.8 ms vs 19 ms stock getprop [M, stand-in] | — | all |
 | Global timeout, wedged device | home-made `timeout` wrappers | `--timeout`, latch | #31, #47 | planned | — | — | all |
