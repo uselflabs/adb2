@@ -69,10 +69,11 @@ rd = lambda f: open(f"{d}/{f}", "rb").read().split(b"\n")
 a, b, c = rd("values_adb2.out"), rd("B_before.out"), rd("B_verify.out")
 assert len(a) == len(b) == len(c), (len(a), len(b), len(c))
 names = open(f"{d}/names1000.txt").read().split()
-bad = [i for i in range(len(a)) if a[i] != b[i] and a[i] != c[i]]
 moved = [i for i in range(len(a)) if b[i] != c[i]]
+# a line that moved between stock's own two reads is volatile: it cannot be compared, but is listed
+bad = [i for i in range(len(a)) if a[i] != b[i] and a[i] != c[i] and b[i] == c[i]]
 print(f"verify: {len(names)} property values, adb2 (via agent) vs stock loop before and after: "
-      f"{len(a) - len(bad)} lines equal, {len(bad)} unexplained differences; {len(moved)} lines moved in stock itself between its own two reads")
+      f"{len(a) - len(bad) - len(moved)} lines compared equal or matched one of the two stock reads, {len(bad)} unexplained differences, {len(moved)} volatile lines (stock itself changed between its two reads; see verify_moved.txt)")
 open(f"{d}/verify_moved.txt", "w").write("".join(f"line {i + 1}\n" for i in moved))
 if bad:
     print("VERIFY FAILED at lines", [i + 1 for i in bad][:20])
