@@ -270,6 +270,18 @@ pub fn deploy(
     bin: &[u8],
     deadline: Deadline,
 ) -> Result<(String, bool), AgentError> {
+    deploy_via(server, sel, bin, deadline, None)
+}
+
+/// [`deploy`] with the push service forced (`Some`), for measuring one against the other.
+/// `None` picks by the device's features.
+pub fn deploy_via(
+    server: &Server,
+    sel: &Selector,
+    bin: &[u8],
+    deadline: Deadline,
+    force: Option<Via>,
+) -> Result<(String, bool), AgentError> {
     let hash = hex(&sha256(bin));
     let path = remote_path(bin);
     if verified(server, sel, &path, &hash, deadline)? {
@@ -292,7 +304,10 @@ pub fn deploy(
         "head -c {} > {part} && chmod 755 {part} && mv {part} {path} || {{ rm -f {part}; exit 1; }}",
         bin.len()
     );
-    let via = Via::pick(server, sel, deadline)?;
+    let via = match force {
+        Some(v) => v,
+        None => Via::pick(server, sel, deadline)?,
+    };
     let r = capture(server, sel, &cmd, Some(bin), deadline, via)?;
     if via == Via::ShellV2 && r.exit != Some(0) {
         let code = r.exit.map_or("none".to_string(), |c| c.to_string());
