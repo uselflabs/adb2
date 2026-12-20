@@ -40,6 +40,12 @@ struct Device {
     uid0: Mutex<bool>,
     /// the device lacks sha256sum / stat
     no_tools: Mutex<bool>,
+    /// the device does not advertise `shell_v2` in its features
+    no_v2: Mutex<bool>,
+    /// a `shell,v2` push ends with this exit code and stderr instead of succeeding
+    v2_push_fails: Mutex<Option<(u8, Vec<u8>)>>,
+    /// a `shell,v2` push reads its stdin but never answers
+    v2_stall: Mutex<bool>,
 }
 
 fn sha(b: &[u8]) -> [u8; 32] {
@@ -92,8 +98,61 @@ fn read_request(s: &mut TcpStream) -> Option<String> {
     String::from_utf8(b).ok()
 }
 
+/// A `shell,v2,raw:head -c N > PART && ... mv PART PATH ...` push: STDIN packets until
+/// CLOSE_STDIN, then an exit packet (stock adbd's shell service).
+fn serve_v2_push(dev: &Arc<Device>, cmd: &str, mut s: TcpStream) {
+    use adb2_proto::shell::{Decoder, ID_CLOSE_STDIN, ID_STDIN};
+    s.write_all(b"OKAY").unwrap();
+    let n: usize = cmd.split_whitespace().nth(2).unwrap().parse().unwrap();
+    let (mut data, mut closed, mut dec, mut buf) = (Vec::new(), false, Decoder::new(), [0u8; 8192]);
+    while !closed {
+        let k = s.read(&mut buf).unwrap();
+        if k == 0 {
+            return;
+        }
+        dec.feed(&buf[..k], |id, d| match id {
+            ID_STDIN => data.extend_from_slice(d),
+            ID_CLOSE_STDIN => closed = true,
+            _ => {}
+        });
+    }
+    dev.log.lock().unwrap().push("v2:close_stdin".into());
+    if *dev.v2_stall.lock().unwrap() {
+        std::thread::sleep(Duration::from_secs(5));
+        return;
+    }
+    if let Some((code, err)) = dev.v2_push_fails.lock().unwrap().clone() {
+        let mut w = Vec::new();
+        adb2_proto::shell::encode_packet(2, &err, &mut w);
+        adb2_proto::shell::encode_packet(3, &[code], &mut w);
+        s.write_all(&w).unwrap();
+        return;
+    }
+    assert_eq!(data.len(), n, "head -c N stops at N bytes");
+    let dest = cmd
+        .split(" mv ")
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .nth(1)
+        .unwrap();
+    dev.fs.lock().unwrap().insert(
+        dest.to_string(),
+        File {
+            data,
+            mode: 0o755,
+            owner: "shell",
+        },
+    );
+    s.write_all(b"\x03\x01\0\0\0\0").unwrap();
+}
+
 fn serve_service(dev: &Arc<Device>, svc: &str, mut s: TcpStream) {
     dev.log.lock().unwrap().push(svc.to_string());
+    if let Some(cmd) = svc.strip_prefix("shell,v2,raw:") {
+        assert!(cmd.starts_with("head -c "), "unexpected v2 service {svc}");
+        return serve_v2_push(dev, cmd, s);
+    }
     let cmd = svc.strip_prefix("exec:").unwrap();
     s.write_all(b"OKAY").unwrap();
     if cmd == "getprop ro.product.cpu.abi" {
@@ -252,6 +311,14 @@ fn start() -> Fake {
                         return;
                     } else if req.starts_with("host:tport:") {
                         s.write_all(b"OKAY\x01\0\0\0\0\0\0\0").unwrap();
+                    } else if req.ends_with(":features") {
+                        let f: &[u8] = if *dev.no_v2.lock().unwrap() {
+                            b"OKAY0003cmd"
+                        } else {
+                            b"OKAY000cshell_v2,cmd"
+                        };
+                        s.write_all(f).unwrap();
+                        return;
                     } else {
                         serve_service(&dev, &req, s);
                         return;
@@ -663,4 +730,82 @@ fn a_device_without_sha256sum_or_stat_is_unsupported_not_pushed_to_forever() {
         !log.iter().any(|c| c.contains("head -c")),
         "no push without a way to verify: {log:?}"
     );
+}
+
+fn only_head(f: &Fake) -> Vec<String> {
+    let log = f.dev.log.lock().unwrap();
+    log.iter()
+        .filter(|c| c.contains("head -c"))
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn deploy_pushes_over_shell_v2_raw_and_closes_stdin_when_advertised() {
+    let f = start();
+    let srv = Server::new(f.addr);
+    let (path, pushed) = deploy(&srv, &sel(), BIN, dl()).unwrap();
+    assert!(pushed);
+    let heads = only_head(&f);
+    assert_eq!(heads.len(), 1, "{heads:?}");
+    assert!(
+        heads[0].starts_with("shell,v2,raw:head -c 22 "),
+        "{heads:?}"
+    );
+    assert!(
+        f.dev
+            .log
+            .lock()
+            .unwrap()
+            .contains(&"v2:close_stdin".to_string())
+    );
+    assert_eq!(f.dev.fs.lock().unwrap()[&path].data, BIN);
+}
+
+#[test]
+fn deploy_falls_back_to_exec_when_shell_v2_is_not_advertised() {
+    let f = start();
+    *f.dev.no_v2.lock().unwrap() = true;
+    let srv = Server::new(f.addr);
+    let (path, pushed) = deploy(&srv, &sel(), BIN, dl()).unwrap();
+    assert!(pushed);
+    let heads = only_head(&f);
+    assert!(heads[0].starts_with("exec:head -c 22 "), "{heads:?}");
+    assert_eq!(f.dev.fs.lock().unwrap()[&path].data, BIN);
+}
+
+#[test]
+fn a_large_binary_crosses_packet_boundaries_intact() {
+    let f = start();
+    let big: Vec<u8> = (0..300_000u32).map(|i| (i * 31 % 251) as u8).collect();
+    let (path, _) = deploy(&Server::new(f.addr), &sel(), &big, dl()).unwrap();
+    assert!(f.dev.fs.lock().unwrap()[&path].data == big);
+}
+
+#[test]
+fn a_failed_shell_v2_push_reports_exit_status_and_stderr() {
+    let f = start();
+    *f.dev.v2_push_fails.lock().unwrap() = Some((1, b"No space left on device".to_vec()));
+    let e = deploy(&Server::new(f.addr), &sel(), BIN, dl()).unwrap_err();
+    let msg = e.to_string();
+    assert!(
+        msg.contains("exit 1") && msg.contains("No space left"),
+        "{msg}"
+    );
+}
+
+#[test]
+fn a_shell_v2_push_stops_at_the_deadline() {
+    let f = start();
+    *f.dev.v2_stall.lock().unwrap() = true;
+    let t = std::time::Instant::now();
+    let e = deploy(
+        &Server::new(f.addr),
+        &sel(),
+        BIN,
+        Deadline::after(Duration::from_millis(400)),
+    )
+    .unwrap_err();
+    assert!(matches!(e, AgentError::Timeout), "{e}");
+    assert!(t.elapsed() < Duration::from_secs(3));
 }

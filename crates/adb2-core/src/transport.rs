@@ -419,6 +419,32 @@ impl Server {
         })
     }
 
+    /// Does the device advertise `shell_v2`? One `host:features` round trip.
+    pub fn supports_shell_v2(&self, sel: &Selector) -> Result<bool, Error> {
+        Ok(smart::has_feature(&self.features(sel)?, FEATURE_SHELL_V2))
+    }
+
+    /// Open `shell,v2,raw:<command>` as a byte stream for adb2's own bulk traffic: no PTY on the
+    /// device (adbd runs `exec:` on a raw-mode PTY, `daemon/services.cpp:398-400`, which costs
+    /// ~7x throughput), separate stdout/stderr, an exit code, and a real CLOSE_STDIN. The caller
+    /// must have checked [`Server::supports_shell_v2`]; this does not query features.
+    pub fn open_shell_v2_raw(
+        &self,
+        sel: &Selector,
+        command: &str,
+        io_timeout: Duration,
+    ) -> Result<ShellV2Raw, Error> {
+        let io = self.open_raw(sel, &shell::shell_service(None, command), io_timeout)?;
+        Ok(ShellV2Raw {
+            io,
+            demux: shell::Demux::new(STDERR_KEEP),
+            out: Vec::new(),
+            pos: 0,
+            wbuf: Vec::new(),
+            eof: false,
+        })
+    }
+
     /// Open `exec:` (the raw service behind `adb exec-out`): `host:tport:` then `service`, which
     /// is the whole `exec:<cmd>` string. Stock sends no feature query for it: a non-`host`
     /// service gets the `tport` switch from `_adb_connect` (`client/adb_client.cpp:171-181`), then
@@ -792,6 +818,105 @@ impl Write for RawSession {
     }
     fn flush(&mut self) -> std::io::Result<()> {
         self.stream.flush()
+    }
+}
+
+/// Stderr kept for error messages from a [`ShellV2Raw`] stream.
+const STDERR_KEEP: usize = 4096;
+
+/// A `shell,v2,raw:` service as plain `Read`/`Write`: reads yield the command's stdout, writes
+/// become STDIN packets. Stderr (capped) and the exit code are kept aside.
+pub struct ShellV2Raw {
+    io: RawSession,
+    demux: shell::Demux,
+    out: Vec<u8>,
+    pos: usize,
+    wbuf: Vec<u8>,
+    eof: bool,
+}
+
+impl ShellV2Raw {
+    /// Bound every following read and write by `d`.
+    pub fn set_deadline(&mut self, d: Option<Deadline>) {
+        self.io.set_deadline(d);
+    }
+
+    /// Send CLOSE_STDIN (`shell_protocol.h` kIdCloseStdin): the device command sees EOF.
+    pub fn close_stdin(&mut self) -> std::io::Result<()> {
+        self.wbuf.clear();
+        shell::encode_packet(shell::ID_CLOSE_STDIN, &[], &mut self.wbuf);
+        self.io.write_all(&self.wbuf)
+    }
+
+    /// The command's exit code, once its exit packet has been read.
+    pub fn exit_code(&self) -> Option<u8> {
+        self.demux.exit()
+    }
+
+    /// The first bytes the command wrote to stderr.
+    pub fn stderr(&self) -> &[u8] {
+        self.demux.stderr()
+    }
+
+    /// Read stdout to the end of the stream, straight into one buffer.
+    pub fn read_stdout_to_end(&mut self) -> std::io::Result<Vec<u8>> {
+        let mut v = self.out.split_off(self.pos);
+        self.out.clear();
+        self.pos = 0;
+        let mut buf = vec![0u8; 64 * 1024];
+        while !self.eof {
+            let n = self.io.read(&mut buf)?;
+            self.note(n, &buf[..n], &mut v)?;
+        }
+        Ok(v)
+    }
+
+    fn note(&mut self, n: usize, chunk: &[u8], out: &mut Vec<u8>) -> std::io::Result<()> {
+        if n == 0 {
+            self.eof = true;
+            if self.demux.is_mid_packet() {
+                return Err(std::io::ErrorKind::UnexpectedEof.into());
+            }
+        } else {
+            self.demux.feed(chunk, out);
+        }
+        Ok(())
+    }
+}
+
+impl Read for ShellV2Raw {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        loop {
+            if self.pos < self.out.len() {
+                let n = buf.len().min(self.out.len() - self.pos);
+                buf[..n].copy_from_slice(&self.out[self.pos..self.pos + n]);
+                self.pos += n;
+                return Ok(n);
+            }
+            if self.eof {
+                return Ok(0);
+            }
+            self.out.clear();
+            self.pos = 0;
+            let mut raw = [0u8; 16 * 1024];
+            let n = self.io.read(&mut raw)?;
+            let mut out = std::mem::take(&mut self.out);
+            let r = self.note(n, &raw[..n], &mut out);
+            self.out = out;
+            r?;
+        }
+    }
+}
+
+impl Write for ShellV2Raw {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.wbuf.clear();
+        shell::encode_stdin(buf, &mut self.wbuf);
+        self.io.write_all(&self.wbuf)?;
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.io.flush()
     }
 }
 
