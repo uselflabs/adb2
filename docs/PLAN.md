@@ -124,6 +124,9 @@ Decisions and why:
 | 20 | `adb2 emu snapshot load/save`, `emu kill`, `emu gsm` with console auth handled (incl. Windows-side emulators from WSL2) | `adb emu …` + token plumbing |
 | 21 | `adb2 dialog dismiss` (permission/ANR/system dialogs) and `screenshot --guard-dialogs` | `dumpsys window` grep + hard-coded tap coordinates + sleep |
 | 22 | `adb2 app grant --keep` (re-grant after a tool reinstalls the app) | `pm grant` every 2 s for a whole test suite (300–2500 processes per run) |
+| 23 | `adb2 shot --wait-frame --max-width W --out f.jpg --json`: waits for a fresh presented frame, flags all-black or unchanged frames, returns {path, width, height, black, ms} | screencap that sometimes returns black frames or lands after the next test started (~25 shots per run) |
+| 24 | `adb2 ready --min-free-mb N --timeout S --json`: boot completed + free /data + unlocked screen | getprop poll loops + df parse + keyguard dismissal |
+| 25 | `adb2 fresh-start <apk> --pkg P --until RE --json`: uninstall, streamed install, launch, time to first frame and to a log marker, installed size, screenshot | a manual 5-step fresh-install timing; 250–290 MB APK installs take tens of seconds |
 | 18 | adb2 installed as `adb` under build tools (Flutter, Gradle) that spawn adb many times per run | every tool-spawned adb call pays stock client overhead; measure with a recorded call trace |
 
 ## 6. Phases (single source of truth for ordering; §8 moonshots map onto these)
