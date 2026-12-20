@@ -4,7 +4,7 @@
 # before and after, and a drift gate. Generates every file in the result dir.
 #   PORT=<private adb server port> SERIAL=<serial> LABEL=<name> TRANSPORT="emulator TCP|USB 2" \
 #   AGENT_DIR=<dir with adb2-agent-<triple>> bench/probes/spike_m1m2.sh
-# Needs: cargo build --release -p adb2-cli --examples, and the agent built for the device ABI.
+# Needs: cargo build --release -p adb2-cli --bins --examples, and the agent built for the device ABI.
 # Refuses to time while rustc or hyperfine runs or while host load1 >= LOAD_MAX (default 4, waits
 # up to 20 min), and refuses a dirty git tree (ALLOW_DIRTY=1 to override; recorded in env.txt).
 # Output: bench/results/spike-m1m2/<LABEL>-<ts>/ ; exit 4 when a stock drift gate fails.
