@@ -2,6 +2,8 @@ mod native;
 mod opts;
 #[cfg(any(unix, windows))]
 mod passthrough;
+mod rpc;
+mod serve;
 mod via;
 
 use std::ffi::OsString;
@@ -9,6 +11,9 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    if let Some(code) = serve::try_run(&args) {
+        return code;
+    }
     if let Some(code) = native::try_run(&args) {
         return code;
     }

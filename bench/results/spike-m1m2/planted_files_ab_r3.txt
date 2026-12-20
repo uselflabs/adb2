@@ -1,0 +1,10 @@
+# Planted-file A/B on emulator-5568 (server 5155): file placed at the agent's content-addressed path, then one serve request agent.getprop timeout_ms=8000, new process each
+# OLD = a1d301c (HELLO trusted, no wait cap), NEW = this branch (parallel file check, 1.5 s HELLO cap). The forged case sends a genuine HELLO then stays silent.
+== OLD a1d301c
+hang                             8009 ms  via=None value_ok=False  error=timeout
+junk                               97 ms  via=agent value_ok=True  error=None
+forged_hello_then_silence        8004 ms  via=None value_ok=False  error=timeout
+== NEW
+hang                             1597 ms  via=agent value_ok=True  error=None
+junk                               94 ms  via=agent value_ok=True  error=None
+forged_hello_then_silence         107 ms  via=agent value_ok=True  error=None

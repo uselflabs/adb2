@@ -6,7 +6,7 @@ use adb2_proto::smart::{
 };
 use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Bound on connecting and on each setup reply. Streaming a command's output has no bound.
 const SETUP_TIMEOUT: Duration = Duration::from_secs(5);
@@ -19,6 +19,8 @@ const FEATURE_SHELL_V2: &str = "shell_v2";
 /// The only `host:version` answer adb2 accepts: `OKAY`, length `0004`, version `0029` (41 =
 /// `ADB_SERVER_VERSION`, adb.h:72; capture bench/probes/captures/c/conn1.s2c).
 pub const SERVER_VERSION_REPLY: &[u8] = b"OKAY00040029";
+/// The protocol version [`SERVER_VERSION_REPLY`] encodes (`adb.h` `ADB_SERVER_VERSION`).
+pub const SERVER_VERSION: u32 = 0x29;
 
 /// `strerror(0)`: what stock's `perror_str` appends after a clean EOF (errno is 0,
 /// `adb_io.cpp:91-93`). Platform text: "Undefined error: 0" on macOS, "Success" on glibc.
@@ -34,6 +36,34 @@ fn strerror_0() -> String {
     {
         "No error".to_owned() // MSVC strerror(0)
     }
+}
+
+/// An absolute point in time by which a whole request must be finished.
+#[derive(Debug, Clone, Copy)]
+pub struct Deadline(Instant);
+
+impl Deadline {
+    pub fn after(d: Duration) -> Self {
+        Deadline(Instant::now() + d)
+    }
+
+    /// Time left, or a `TimedOut` error once it has passed. Never zero (a zero socket timeout
+    /// means "block forever").
+    pub fn remaining(&self) -> std::io::Result<Duration> {
+        let left = self.0.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        Ok(left.max(Duration::from_millis(1)))
+    }
+}
+
+/// True for the errors a socket read or write returns when its timeout fires.
+pub fn is_timeout(e: &std::io::Error) -> bool {
+    matches!(
+        e.kind(),
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+    )
 }
 
 #[derive(Debug)]
@@ -86,6 +116,15 @@ impl Error {
         matches!(self, Error::ServiceRequested(_))
     }
 
+    /// True when a socket wait ran out (the request's deadline, or a setup cap).
+    pub fn is_timeout(&self) -> bool {
+        match self {
+            Error::Io(e) | Error::Connect(e) => is_timeout(e),
+            Error::ServiceRequested(e) => e.is_timeout(),
+            _ => false,
+        }
+    }
+
     /// The message as bytes, for printing after `error: `: a server FAIL message is written raw,
     /// as stock does, whatever its encoding.
     pub fn message_bytes(&self) -> Vec<u8> {
@@ -121,6 +160,9 @@ impl From<ReplyError> for Error {
 #[derive(Debug, Clone)]
 pub struct Server {
     addr: SocketAddr,
+    /// When set, every wait (connect, each reply, the service OKAY) is bounded by what is left of
+    /// it, in addition to the usual setup cap. See [`Server::with_deadline`].
+    deadline: Option<Deadline>,
 }
 
 /// One connection plus bytes already read past the last decoded reply.
@@ -128,25 +170,53 @@ pub struct Server {
 struct Conn {
     stream: TcpStream,
     pending: Vec<u8>,
+    /// Cap on each wait (`None`: no cap of its own, only the deadline).
+    cap: Option<Duration>,
+    deadline: Option<Deadline>,
 }
 
 impl Conn {
-    fn connect(addr: SocketAddr) -> Result<Conn, Error> {
-        let stream = TcpStream::connect_timeout(&addr, SETUP_TIMEOUT).map_err(Error::Connect)?;
+    fn connect(addr: SocketAddr, deadline: Option<Deadline>) -> Result<Conn, Error> {
+        let t = match deadline {
+            Some(d) => SETUP_TIMEOUT.min(d.remaining().map_err(Error::Connect)?),
+            None => SETUP_TIMEOUT,
+        };
+        let stream = TcpStream::connect_timeout(&addr, t).map_err(Error::Connect)?;
         // The server and stock adb both do this (`socket_spec_connect`, socket_spec.cpp:262-267).
         stream.set_nodelay(true)?;
-        stream.set_read_timeout(Some(SETUP_TIMEOUT))?;
-        stream.set_write_timeout(Some(SETUP_TIMEOUT))?;
-        Ok(Conn {
+        let c = Conn {
             stream,
             pending: Vec::new(),
+            cap: Some(SETUP_TIMEOUT),
+            deadline,
+        };
+        c.arm_write()?;
+        Ok(c)
+    }
+
+    /// The timeout for the next wait: the cap and what is left of the deadline, whichever is less.
+    fn wait_limit(&self) -> std::io::Result<Option<Duration>> {
+        Ok(match (self.cap, self.deadline) {
+            (Some(c), Some(d)) => Some(c.min(d.remaining()?)),
+            (Some(c), None) => Some(c),
+            (None, Some(d)) => Some(d.remaining()?),
+            (None, None) => None,
         })
+    }
+
+    fn arm_read(&self) -> std::io::Result<()> {
+        self.stream.set_read_timeout(self.wait_limit()?)
+    }
+
+    fn arm_write(&self) -> std::io::Result<()> {
+        self.stream.set_write_timeout(self.wait_limit()?)
     }
 
     fn send_request(&mut self, payload: &str) -> Result<(), Error> {
         let mut buf = Vec::new();
         smart::encode_request(payload.as_bytes(), &mut buf)
             .map_err(|e| Error::Protocol(format!("request too long ({} bytes)", e.0)))?;
+        self.arm_write()?;
         self.stream.write_all(&buf)?;
         Ok(())
     }
@@ -161,6 +231,7 @@ impl Conn {
         let mut buf = [0u8; 4096];
         loop {
             let chunk = if self.pending.is_empty() {
+                self.arm_read()?;
                 let n = self.stream.read(&mut buf)?;
                 if n == 0 {
                     return Err(Error::Eof);
@@ -197,8 +268,59 @@ impl Conn {
 }
 
 impl Server {
+    /// Connect and switch the connection to the selected device (`host:tport:..`).
+    fn switch(&self, sel: &Selector) -> Result<(Conn, Option<u64>), Error> {
+        let mut c = Conn::connect(self.addr, self.deadline)?;
+        let (service, reads_id) = smart::switch_service(sel);
+        c.send_request(&service)?;
+        let mut d = TportDecoder::new(reads_id);
+        let transport_id = match c.wait(|b| d.feed(b))? {
+            TportReply::Okay(id) => id,
+            TportReply::Fail(m) => {
+                return Err(Error::Fail(m));
+            }
+        };
+        Ok((c, transport_id))
+    }
+
+    /// Open any device service (`exec:..`, `shell:..`) and hand back its raw byte stream. Reads
+    /// and writes time out after `io_timeout`; an error before the service request is written
+    /// means nothing ran.
+    pub fn open_raw(
+        &self,
+        sel: &Selector,
+        service: &str,
+        io_timeout: Duration,
+    ) -> Result<RawSession, Error> {
+        self.check_version()?;
+        let (mut c, _) = self.switch(sel)?;
+        c.cap = Some(io_timeout);
+        let started = |e: Error| Error::ServiceRequested(Box::new(e));
+        c.send_request(service).map_err(started)?;
+        c.expect_okay().map_err(started)?;
+        Ok(RawSession {
+            stream: c.stream,
+            pending: c.pending,
+            pos: 0,
+            io_timeout,
+            deadline: None,
+        })
+    }
+
     pub fn new(addr: SocketAddr) -> Self {
-        Self { addr }
+        Self {
+            addr,
+            deadline: None,
+        }
+    }
+
+    /// The same server, with every wait bounded by `d` (connect, each reply, the service OKAY).
+    /// Running out is a timeout error ([`Error::is_timeout`]), never a stale-server verdict.
+    pub fn with_deadline(&self, d: Deadline) -> Server {
+        Server {
+            addr: self.addr,
+            deadline: Some(d),
+        }
     }
 
     /// `host:version` on its own connection, as stock does before any other request
@@ -208,14 +330,17 @@ impl Server {
     /// (it kills and restarts the server, or starts one).
     pub fn check_version(&self) -> Result<(), Error> {
         let stale = |e: &dyn std::fmt::Display| Error::StaleServer(format!("host:version: {e}"));
-        let mut c = Conn::connect(self.addr)?;
+        let mut c = Conn::connect(self.addr, self.deadline)?;
         c.send_request("host:version")?;
         let mut got = Vec::with_capacity(SERVER_VERSION_REPLY.len());
         let mut buf = [0u8; 64];
         while got.len() < SERVER_VERSION_REPLY.len() {
+            c.arm_read()?;
             match c.stream.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => got.extend_from_slice(&buf[..n]),
+                // out of time is not "stale": the caller must see a timeout
+                Err(e) if is_timeout(&e) && self.deadline.is_some() => return Err(Error::Io(e)),
                 Err(e) => return Err(stale(&e)),
             }
             if !SERVER_VERSION_REPLY.starts_with(&got[..got.len().min(SERVER_VERSION_REPLY.len())])
@@ -226,14 +351,25 @@ impl Server {
         if got == SERVER_VERSION_REPLY {
             Ok(())
         } else {
-            Err(stale(&String::from_utf8_lossy(&got)))
+            // OKAY, a 4-hex length of 4, then the version as 4 hex digits: say which version it is.
+            let version = got
+                .strip_prefix(b"OKAY0004")
+                .and_then(|h| std::str::from_utf8(h).ok())
+                .and_then(|h| u32::from_str_radix(h, 16).ok());
+            match version {
+                Some(v) => Err(Error::StaleServer(format!(
+                    "adb server version {v} doesn't match this client ({})",
+                    SERVER_VERSION
+                ))),
+                None => Err(stale(&String::from_utf8_lossy(&got))),
+            }
         }
     }
 
     /// `host[-serial:..]:features` on its own connection (it cannot share the shell connection:
     /// a host service ends with the reply).
     pub fn features(&self, sel: &Selector) -> Result<Vec<u8>, Error> {
-        let mut c = Conn::connect(self.addr)?;
+        let mut c = Conn::connect(self.addr, self.deadline)?;
         c.send_request(&smart::host_query(sel, "features"))?;
         c.expect_okay()?;
         let mut d = LenDecoder::new();
@@ -268,6 +404,7 @@ impl Server {
         Ok(ShellSession {
             conn: c,
             transport_id,
+            deadline: None,
         })
     }
 
@@ -287,7 +424,7 @@ impl Server {
     /// The query is read-only, so any failure is safe to retry elsewhere.
     pub fn devices(&self, long: bool) -> Result<Vec<u8>, Error> {
         self.check_version()?;
-        let mut c = Conn::connect(self.addr)?;
+        let mut c = Conn::connect(self.addr, self.deadline)?;
         c.send_request(smart::devices_service(long))?;
         c.expect_okay()?;
         let mut d = LenDecoder::new();
@@ -298,20 +435,11 @@ impl Server {
     /// request is a failure that ran nothing; from the request on adbd may already have forked
     /// the command (see [`Error::ServiceRequested`]).
     fn open_service(&self, sel: &Selector, service: &str) -> Result<(Conn, Option<u64>), Error> {
-        let mut c = Conn::connect(self.addr)?;
-        let (switch, reads_id) = smart::switch_service(sel);
-        c.send_request(&switch)?;
-        let mut d = TportDecoder::new(reads_id);
-        let transport_id = match c.wait(|b| d.feed(b))? {
-            TportReply::Okay(id) => id,
-            TportReply::Fail(m) => {
-                return Err(Error::Fail(m));
-            }
-        };
+        let (mut c, transport_id) = self.switch(sel)?;
         // Boundary: up to here a failure (including the 5 s setup timeout) means nothing ran, so the
         // caller may fall back to stock. From the request on, wait without a timeout, like stock's
         // blocking `adb_status` (adb_client.cpp:134-153), and report failures as ServiceRequested.
-        c.stream.set_read_timeout(None)?;
+        c.cap = None;
         let started = |e: Error| Error::ServiceRequested(Box::new(e));
         c.send_request(service).map_err(started)?;
         c.expect_okay().map_err(started)?;
@@ -333,6 +461,7 @@ impl ExecSession {
         let Conn {
             mut stream,
             pending,
+            ..
         } = self.conn;
         stream.set_read_timeout(None)?;
         if !pending.is_empty() {
@@ -357,9 +486,17 @@ impl ExecSession {
 pub struct ShellSession {
     conn: Conn,
     transport_id: Option<u64>,
+    deadline: Option<Deadline>,
 }
 
 impl ShellSession {
+    /// Give up when `d` passes (default: wait forever, like stock). `run` then fails with
+    /// `TimedOut`, so a caller can tell it from a command that ended.
+    pub fn with_deadline(mut self, d: Deadline) -> Self {
+        self.deadline = Some(d);
+        self
+    }
+
     /// Transport id the server reported (absent when the device was selected with `-t`).
     pub fn transport_id(&self) -> Option<u64> {
         self.transport_id
@@ -379,10 +516,11 @@ impl ShellSession {
         err: &mut impl Write,
         stop_on_write_error: bool,
     ) -> std::io::Result<i32> {
-        let ShellSession { conn, .. } = self;
+        let ShellSession { conn, deadline, .. } = self;
         let Conn {
             mut stream,
             pending,
+            ..
         } = conn;
         stream.set_read_timeout(None)?;
         stream.set_write_timeout(None)?;
@@ -443,10 +581,23 @@ impl ShellSession {
         }
         let mut buf = vec![0u8; 64 * 1024];
         loop {
+            if let Some(d) = deadline {
+                match d.remaining() {
+                    Ok(t) => stream.set_read_timeout(Some(t))?,
+                    Err(e) => {
+                        let _ = stream.shutdown(Shutdown::Both);
+                        return Err(e);
+                    }
+                }
+            }
             let n = match stream.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => n,
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) if deadline.is_some() && is_timeout(&e) => {
+                    let _ = stream.shutdown(Shutdown::Both);
+                    return Err(std::io::ErrorKind::TimedOut.into());
+                }
                 // stock: `Read()` false on error ends the loop (shell_service_protocol.cpp:33-36)
                 Err(_) => break,
             };
@@ -457,5 +608,118 @@ impl ShellSession {
         }
         let _ = stream.shutdown(Shutdown::Both);
         Ok(code)
+    }
+}
+
+/// The byte stream of an open service. Bytes the server sent right behind OKAY are served first.
+pub struct RawSession {
+    stream: TcpStream,
+    pending: Vec<u8>,
+    pos: usize,
+    io_timeout: Duration,
+    deadline: Option<Deadline>,
+}
+
+impl RawSession {
+    /// Bound every following read and write by `d` (replaces the per-call timeout).
+    /// With `None` the per-call timeout given to `open_raw` applies again.
+    pub fn set_deadline(&mut self, d: Option<Deadline>) {
+        self.deadline = d;
+        if d.is_none() {
+            let _ = self.stream.set_read_timeout(Some(self.io_timeout));
+            let _ = self.stream.set_write_timeout(Some(self.io_timeout));
+        }
+    }
+
+    fn arm(&self, read: bool) -> std::io::Result<()> {
+        let t = match self.deadline {
+            Some(d) => d.remaining()?,
+            None => return Ok(()),
+        };
+        if read {
+            self.stream.set_read_timeout(Some(t))
+        } else {
+            self.stream.set_write_timeout(Some(t))
+        }
+    }
+
+    /// Read until the service ends (or the deadline passes: `TimedOut`).
+    pub fn read_to_end_vec(&mut self) -> std::io::Result<Vec<u8>> {
+        let mut v = Vec::new();
+        self.read_to_end(&mut v)?;
+        Ok(v)
+    }
+
+    pub fn io_timeout(&self) -> Duration {
+        self.io_timeout
+    }
+}
+
+impl Read for RawSession {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.pos < self.pending.len() {
+            let n = buf.len().min(self.pending.len() - self.pos);
+            buf[..n].copy_from_slice(&self.pending[self.pos..self.pos + n]);
+            self.pos += n;
+            return Ok(n);
+        }
+        self.arm(true)?;
+        self.stream.read(buf)
+    }
+}
+
+impl Write for RawSession {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.arm(false)?;
+        self.stream.write(buf)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.stream.flush()
+    }
+}
+
+/// `host:track-devices`: the server pushes the full device list (`serial\tstate\n` lines) once on
+/// connect and again on every change.
+pub struct DeviceTracker {
+    conn: Conn,
+}
+
+impl Server {
+    pub fn track_devices(&self) -> Result<DeviceTracker, Error> {
+        self.check_version()?;
+        let mut c = Conn::connect(self.addr, self.deadline)?;
+        c.send_request("host:track-devices")?;
+        c.expect_okay()?;
+        // Setup is over: the deadline bounded getting here, not the endless stream of changes.
+        c.cap = None;
+        c.deadline = None;
+        Ok(DeviceTracker { conn: c })
+    }
+}
+
+impl DeviceTracker {
+    /// Bound each wait for the next list (None: wait forever, the steady state).
+    pub fn set_timeout(&mut self, t: Option<Duration>) -> Result<(), Error> {
+        self.conn.cap = t;
+        Ok(())
+    }
+
+    /// Block until the next list arrives.
+    pub fn next_list(&mut self) -> Result<Vec<u8>, Error> {
+        let mut d = LenDecoder::new();
+        self.conn.wait(|b| d.feed(b))
+    }
+}
+
+impl Server {
+    /// `host:devices` once: `serial\tstate\n` lines (the track-devices cache's fallback).
+    pub fn devices_timeout(&self, timeout: Duration) -> Result<Vec<u8>, Error> {
+        self.check_version()?;
+        let mut c = Conn::connect(self.addr, self.deadline)?;
+        c.cap = Some(timeout);
+        c.send_request("host:devices")?;
+        c.expect_okay()?;
+        let mut d = LenDecoder::new();
+        c.wait(|b| d.feed(b))
     }
 }
