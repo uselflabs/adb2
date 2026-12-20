@@ -1,0 +1,7 @@
+Phone run usb-phone-20261220-215136 aborted at verify: line 943, ril.sim.ef_rat_mode1 (telephony) read '...;0,...' by adb2 between two stock reads of '...;-1,...'; the property then read empty (three states in minutes), i.e. it flaps. Run discarded and repeated.
+adb2 line:
+255;255;0,255;255;3
+stock before:
+255;255;-1,255;255;3
+stock after:
+255;255;-1,255;255;3
