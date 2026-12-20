@@ -136,8 +136,14 @@ fn main() {
     };
     save0("cold_new_process_1000_names_spawn_to_response", &cold1000);
     save0("cold_new_process_one_getprop_spawn_to_response", &cold_one);
-    println!("COLD new process, 1000 names, spawn to response: {}", stats(&cold1000));
-    println!("COLD new process, one getprop, spawn to response: {}", stats(&cold_one));
+    println!(
+        "COLD new process, 1000 names, spawn to response: {}",
+        stats(&cold1000)
+    );
+    println!(
+        "COLD new process, one getprop, spawn to response: {}",
+        stats(&cold_one)
+    );
     let mut s = Serve::start(&a[1]);
     let save = |name: &str, v: &[u128]| {
         let body: String = v.iter().map(|x| format!("{x}\n")).collect();
@@ -146,10 +152,19 @@ fn main() {
 
     // cold: the first agent request opens (and, if needed, deploys) the agent
     let (ns, r) = s.call("agent.getprop", &json!({"name": all[0]}));
+    // ADB2_E2E_NO_SAMPLES: print no response bodies (they carry property values; physical devices)
+    let quiet = std::env::var_os("ADB2_E2E_NO_SAMPLES").is_some();
+    let shown = |r: &str| {
+        if quiet {
+            "<response not shown>".to_string()
+        } else {
+            r.trim().chars().take(120).collect()
+        }
+    };
     println!(
         "cold first agent request: {:.1} ms -> {}",
         ns as f64 / 1e6,
-        r.trim()
+        shown(r)
     );
     for i in 0..300 {
         s.call("agent.getprop", &json!({"name": all[i % all.len()]}));
@@ -218,7 +233,7 @@ fn main() {
         for _ in 0..n {
             let (ns, r) = s.call(method, &params);
             if sample.is_empty() {
-                sample = r.trim().chars().take(120).collect();
+                sample = shown(r);
             }
             v.push(ns);
         }

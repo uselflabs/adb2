@@ -28,6 +28,15 @@ done
 if busy || awk "BEGIN{exit !($(load1) >= $LOAD_MAX)}"; then echo "host busy (rustc/hyperfine/load1 $(load1)): refusing to time" >&2; exit 3; fi
 
 OUT=bench/results/spike-m1m2/$LABEL-$(date +%Y%m%d-%H%M%S); mkdir -p "$OUT/m"
+# Privacy: property VALUES of a physical device (carrier, country, serial numbers, ...) must never
+# land in the committed result dir. Emulator values are fine to keep. For anything else the value
+# files live in a scratch dir that is removed at exit; only sha256 / line counts / diff counts stay.
+case "$SERIAL" in
+  emulator-*) VALDIR=$OUT; PHYSICAL=0 ;;
+  *) VALDIR=$(mktemp -d); PHYSICAL=1; trap 'rm -rf "$VALDIR"' EXIT ;;
+esac
+export VALUES_DIR=$VALDIR
+[ "$PHYSICAL" = 1 ] && export ADB2_E2E_NO_SAMPLES=1
 {
   echo "date: $(date -u +%FT%TZ)"
   echo "session: ${CLAUDE_SESSION:-01Fmt95Bv4SPvXtVJ9DCuSef}"
@@ -57,15 +66,15 @@ print('\n'.join((n * (1000 // len(n) + 1))[:1000]))" "$OUT/names.txt" > "$OUT/na
 python3 -I bench/probes/spike_stock.py "$OUT/names1000.txt" "$OUT" before | tee -a "$OUT/log.txt"
 
 # correctness: the 1000 values the agent returns through serve, concatenated, equal stock's shell loop output
-"$E2E" "$ADB2" dump "$OUT/names1000.txt" "$OUT/values_adb2.out"
+"$E2E" "$ADB2" dump "$OUT/names1000.txt" "$VALDIR/values_adb2.out"
 python3 -I bench/probes/spike_stock.py "$OUT/names1000.txt" "$OUT" verify
 # A value may legitimately change between reads (cache_key.* counters, telephony state): adb2's
 # line must equal stock's line from before or from right after; lines where stock itself moved
 # are counted and listed.
-python3 -I - "$OUT" <<'PY' | tee -a "$OUT/log.txt"
+python3 -I - "$OUT" "$VALDIR" <<'PY' | tee -a "$OUT/log.txt"
 import sys
-d = sys.argv[1]
-rd = lambda f: open(f"{d}/{f}", "rb").read().split(b"\n")
+d, v = sys.argv[1], sys.argv[2]
+rd = lambda f: open(f"{v}/{f}", "rb").read().split(b"\n")
 a, b, c = rd("values_adb2.out"), rd("B_before.out"), rd("B_verify.out")
 assert len(a) == len(b) == len(c), (len(a), len(b), len(c))
 names = open(f"{d}/names1000.txt").read().split()
@@ -73,8 +82,8 @@ moved = [i for i in range(len(a)) if b[i] != c[i]]
 # a line that moved between stock's own two reads is volatile: it cannot be compared, but is listed
 bad = [i for i in range(len(a)) if a[i] != b[i] and a[i] != c[i] and b[i] == c[i]]
 print(f"verify: {len(names)} property values, adb2 (via agent) vs stock loop before and after: "
-      f"{len(a) - len(bad) - len(moved)} lines compared equal or matched one of the two stock reads, {len(bad)} unexplained differences, {len(moved)} volatile lines (stock itself changed between its two reads; see verify_moved.txt)")
-open(f"{d}/verify_moved.txt", "w").write("".join(f"line {i + 1}\n" for i in moved))
+      f"{len(a) - len(bad) - len(moved)} lines compared equal or matched one of the two stock reads, {len(bad)} unexplained differences, {len(moved)} volatile lines (stock itself changed between its two reads)")
+open(f"{v}/verify_moved.txt", "w").write("".join(f"line {i + 1}\n" for i in moved))
 if bad:
     print("VERIFY FAILED at lines", [i + 1 for i in bad][:20])
     sys.exit(1)
@@ -82,7 +91,15 @@ PY
 
 "$E2E" "$ADB2" "$OUT/m" "$OUT/names1000.txt" | tee -a "$OUT/log.txt"
 python3 -I bench/probes/spike_stock.py "$OUT/names1000.txt" "$OUT" after | tee -a "$OUT/log.txt"
+if [ "$PHYSICAL" = 1 ]; then
+  { echo "Property values of this physical device are not published (privacy). Hashes and line counts of what the run produced:";
+    for f in "$VALDIR"/*.out "$VALDIR"/verify_moved.txt; do echo "$(basename "$f") sha256=$(shasum -a 256 "$f" | cut -d' ' -f1) lines=$(wc -l < "$f" | tr -d ' ')"; done; } > "$OUT/VALUES-REDACTED.txt"
+fi
 rc=0; python3 -I bench/probes/spike_summary.py "$OUT" > "$OUT/SUMMARY.md" || rc=$?
+# the serial is as private as the values on a physical device
+if [ "$PHYSICAL" = 1 ]; then
+  for f in "$OUT"/env.txt "$OUT"/log.txt "$OUT"/SUMMARY.md; do sed -i.bak "s/$SERIAL/<serial redacted>/g" "$f"; rm -f "$f.bak"; done
+fi
 cat "$OUT/SUMMARY.md"
 echo "$OUT"
 exit $rc

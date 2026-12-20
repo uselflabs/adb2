@@ -10,10 +10,12 @@ B and C are the fairest stock comparators for "read 1000 properties": one proces
 client overhead. A is what an agent loop does today.
 """
 import subprocess
-import sys
+import os, sys
 import time
 
 names_file, out, tag = sys.argv[1:4]
+# value files (property values) may go elsewhere than the result dir: see spike_m1m2.sh (privacy)
+vals = os.environ.get("VALUES_DIR", out)
 names = open(names_file).read().split()
 
 
@@ -28,7 +30,7 @@ def save(name, ms):
 
 
 if tag == "verify":  # one more stock loop, right after adb2's read, to tell volatile props from wrong ones
-    open(f"{out}/B_verify.out", "wb").write(run(["for n in " + " ".join(names[:1000]) + "; do getprop $n; done"])[1])
+    open(f"{vals}/B_verify.out", "wb").write(run(["for n in " + " ".join(names[:1000]) + "; do getprop $n; done"])[1])
     sys.exit(0)
 
 a = [run(["getprop", "ro.product.model"])[0] for _ in range(50)]
@@ -39,7 +41,7 @@ for i in range(3):
     ms, o = run([loop])
     b.append(ms)
     if i == 0:
-        open(f"{out}/B_{tag}.out", "wb").write(o)
+        open(f"{vals}/B_{tag}.out", "wb").write(o)
 save("B", b)
 c = [run(["getprop"])[0] for _ in range(20)]
 save("C", c)
