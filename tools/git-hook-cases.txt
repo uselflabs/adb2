@@ -1,0 +1,29 @@
+# <expected exit code> <bash command>    (2 = blocked, 0 = allowed; evaluated as if on branch main)
+# --- blocked ---
+2 git push origin main
+2 git push --force origin feat/x
+2 git push -f
+2 git push origin +feat/x
+2 git push origin HEAD:main
+2 git reset --hard HEAD~1
+2 git clean -fd
+2 git branch -D old
+2 git checkout .
+2 git restore .
+2 git push
+2 git push origin
+2 git push -u origin
+2 git status && git push
+2 cd x; git -C repo reset --hard
+# --- allowed ---
+0 git push origin feat/x
+0 git push -u origin feat/sync-v2
+0 git status
+0 git checkout -b feat/x
+0 git commit -m 'fix -f flag parsing'
+0 cargo build
+0 git branch -d merged
+0 gh pr create --body 'blocks reset --hard and git-guardrails push --force'
+0 git push -u origin chore/x && gh pr create --body 'no reset --hard here'
+# --- known false positive (accepted): the hook matches text, so a quoted git command still trips it ---
+2 echo 'the hook blocks git reset --hard' > notes.txt
