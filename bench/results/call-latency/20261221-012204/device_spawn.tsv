@@ -1,0 +1,6 @@
+route	n	median_us	p10_us	p90_us
+fork+exec sh -c true	100	2421	1895	3193
+posix_spawn sh -c true	100	2338	1895	3707
+pooled sh: eval true	100	297	242	405
+fork+_exit (no exec)	100	211	166	315
+posix_spawn /system/bin/true (no sh)	100	2645	2274	3657

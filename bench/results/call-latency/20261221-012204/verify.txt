@@ -1,0 +1,24 @@
+stock adb shell: stdout=6f75740a status=7
+stock adb shell (stdout+stderr): 6f75740a6572720a
+s1	status=7	out=6f75740a6572720a
+x1	status=0	out=6f75740a6572720a
+v1	status=0	out=6f75740a6572720a
+ls	status=7	out=6f75740a6572720a
+lf	status=7	out=6f75740a6572720a
+lp	status=7	out=6f75740a6572720a
+pm list packages via shell vs abb_exec (sha256 of bytes):
+7be2a3c65ce1f4d7d3043cd0cb043c82c131466f054bac6ee1c04f9fc0234483  -
+pmsh status=0 7be2a3c65ce1f4d7d3043cd0cb043c82c131466f054bac6ee1c04f9fc0234483  -
+abb status=0 7be2a3c65ce1f4d7d3043cd0cb043c82c131466f054bac6ee1c04f9fc0234483  -
+abb2 status=1 7be2a3c65ce1f4d7d3043cd0cb043c82c131466f054bac6ee1c04f9fc0234483  -
+abb: exit status vs shell (code, stdout bytes, stderr):
+abb: b'package\x00list\x00packages' (1, 11608, b'')
+abb: b'package\x00path\x00android' (1, 44, b'')
+abb: b'package\x00bogus-sub' (1, 27, b'')
+abb: b'settings\x00get\x00global\x00adb_enabled' (1, 2, b'')
+abb: b'activity\x00get-current-user' (1, 2, b'')
+sh : b'pm list packages' (0, 11608, b'')
+sh : b'pm path android' (0, 44, b'')
+sh : b'pm bogus-sub' (255, 27, b'')
+sh : b'settings get global adb_enabled' (0, 2, b'')
+sh : b'am get-current-user' (0, 2, b'')

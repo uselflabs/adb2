@@ -1,0 +1,218 @@
+Benchmark 1: stock_shell_true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     27.1 ms  ±     2.3 ms      23.2 ms  …    30.1 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: adb2_shell_true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     13.1 ms  ±     1.8 ms      11.4 ms  …    16.3 ms           -51.7%  (2.1x faster)
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -80.2%  (5.0x less)
+ 
+Benchmark 3: c_s3 (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     10.9 ms  ±     2.3 ms       8.1 ms  …    14.5 ms           -59.9%  (2.5x faster)
+  Memory         1.7 MiB ±     0.0 MiB      1.7 MiB …     1.7 MiB          -83.5%  (6.1x less)
+ 
+Benchmark 4: c_s1 (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      9.8 ms  ±     3.3 ms       6.5 ms  …    17.0 ms           -63.7%  (2.8x faster)
+  Memory         1.7 MiB ±     0.0 MiB      1.7 MiB …     1.7 MiB          -83.6%  (6.1x less)
+ 
+Benchmark 5: c_lp (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      6.7 ms  ±     1.7 ms       4.8 ms  …    10.1 ms           -75.3%  (4.1x faster)
+  Memory         1.6 MiB ±     0.0 MiB      1.6 MiB …     1.6 MiB          -83.7%  (6.2x less)
+ 
+Benchmark 6: c_l0 (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      6.5 ms  ±     1.7 ms       4.4 ms  …     9.6 ms           -76.0%  (4.2x faster)
+  Memory         1.6 MiB ±     0.0 MiB      1.6 MiB …     1.7 MiB          -83.7%  (6.1x less)
+ 
+Benchmark 7: stock_pm_list (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     82.6 ms  ±    23.5 ms      52.5 ms  …   121.1 ms          +205.1%  (3.1x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Error: Command '/var/folders/wt/mx82dgzx6v91c65shpjg5g1h0000gn/T/tmp.M7pa9QoWcy/host_probe -p 5131 -s emulator-5560 -m abb2 -n 1' terminated with non-zero exit code 1 in the first warmup run. Use the '-i'/'--ignore-failure' option if you want to ignore this. Alternatively, use the '--show-output' option to debug what went wrong.
+Benchmark 1: stock_shell_true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     26.3 ms  ±     3.8 ms      19.1 ms  …    32.4 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: adb2_shell_true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     10.9 ms  ±     2.0 ms       8.2 ms  …    14.1 ms           -58.7%  (2.4x faster)
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -80.1%  (5.0x less)
+ 
+Benchmark 3: c_s3 (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     10.9 ms  ±     1.2 ms       9.4 ms  …    12.6 ms           -58.5%  (2.4x faster)
+  Memory         1.7 MiB ±     0.0 MiB      1.7 MiB …     1.7 MiB          -83.5%  (6.1x less)
+ 
+Benchmark 4: c_s1 (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     18.8 ms  ±     6.6 ms      10.7 ms  …    33.7 ms           -28.4%
+  Memory         1.7 MiB ±     0.0 MiB      1.7 MiB …     1.7 MiB          -83.6%  (6.1x less)
+ 
+Benchmark 5: c_lp (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     20.8 ms  ±    13.2 ms       8.9 ms  …    52.8 ms           -20.8%
+  Memory         1.6 MiB ±     0.0 MiB      1.6 MiB …     1.7 MiB          -83.7%  (6.1x less)
+ 
+Benchmark 6: c_l0 (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      8.6 ms  ±     1.4 ms       6.8 ms  …    10.6 ms           -67.1%  (3.0x faster)
+  Memory         1.6 MiB ±     0.0 MiB      1.6 MiB …     1.7 MiB          -83.7%  (6.1x less)
+ 
+Benchmark 7: stock_pm_list (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     58.1 ms  ±    20.3 ms      27.6 ms  …    89.4 ms          +120.9%  (2.2x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Error: Command '/var/folders/wt/mx82dgzx6v91c65shpjg5g1h0000gn/T/tmp.M7pa9QoWcy/host_probe -p 5131 -s emulator-5560 -m abb2 -n 1' terminated with non-zero exit code 1 in the first warmup run. Use the '-i'/'--ignore-failure' option if you want to ignore this. Alternatively, use the '--show-output' option to debug what went wrong.
+Benchmark 1: stock_shell_true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     43.7 ms  ±    21.2 ms      27.1 ms  …    96.4 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: adb2_shell_true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     15.5 ms  ±     4.0 ms       9.9 ms  …    23.0 ms           -64.6%  (2.8x faster)
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -80.1%  (5.0x less)
+ 
+Benchmark 3: c_s3 (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     22.0 ms  ±     9.3 ms      12.4 ms  …    44.1 ms           -49.8%  (2.0x faster)
+  Memory         1.7 MiB ±     0.0 MiB      1.7 MiB …     1.7 MiB          -83.5%  (6.1x less)
+ 
+Benchmark 4: c_s1 (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      8.6 ms  ±     2.0 ms       6.2 ms  …    12.2 ms           -80.4%  (5.1x faster)
+  Memory         1.7 MiB ±     0.0 MiB      1.7 MiB …     1.7 MiB          -83.6%  (6.1x less)
+ 
+Benchmark 5: c_lp (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     10.8 ms  ±     4.2 ms       4.4 ms  …    18.4 ms           -75.4%  (4.1x faster)
+  Memory         1.6 MiB ±     0.0 MiB      1.6 MiB …     1.6 MiB          -83.7%  (6.2x less)
+ 
+Benchmark 6: c_l0 (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     11.7 ms  ±     5.0 ms       7.7 ms  …    23.0 ms           -73.3%  (3.7x faster)
+  Memory         1.6 MiB ±     0.0 MiB      1.6 MiB …     1.6 MiB          -83.7%  (6.2x less)
+ 
+Benchmark 7: stock_pm_list (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     57.0 ms  ±    23.4 ms      30.1 ms  …   107.8 ms           +30.4%  (1.3x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Error: Command '/var/folders/wt/mx82dgzx6v91c65shpjg5g1h0000gn/T/tmp.M7pa9QoWcy/host_probe -p 5131 -s emulator-5560 -m abb2 -n 1' terminated with non-zero exit code 1 in the first warmup run. Use the '-i'/'--ignore-failure' option if you want to ignore this. Alternatively, use the '--show-output' option to debug what went wrong.
+Benchmark 1: stock_shell_true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     42.5 ms  ±    17.3 ms      20.5 ms  …    71.2 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: adb2_shell_true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     17.9 ms  ±    16.0 ms      10.1 ms  …    63.0 ms           -57.9%  (2.4x faster)
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -80.1%  (5.0x less)
+ 
+  Warning: The first benchmarking run for this command was significantly slower than the rest (63.0 ms). This could be caused by (filesystem) caches that were not filled until after the first run. You are already using the '--warmup' option which helps to fill these caches before the actual benchmark. You can either try to increase the warmup count further or re-run this benchmark on a quiet system in case it was a random outlier. Alternatively, consider using the '--prepare' option to clear the caches before each timing run.
+ 
+Benchmark 3: c_s3 (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     24.8 ms  ±    10.1 ms      11.0 ms  …    38.9 ms           -41.6%  (1.7x faster)
+  Memory         1.7 MiB ±     0.0 MiB      1.7 MiB …     1.7 MiB          -83.5%  (6.1x less)
+ 
+Benchmark 4: c_s1 (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     41.2 ms  ±    33.3 ms      12.0 ms  …   104.6 ms            -3.2%
+  Memory         1.7 MiB ±     0.0 MiB      1.7 MiB …     1.7 MiB          -83.5%  (6.1x less)
+ 
+Benchmark 5: c_lp (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     17.8 ms  ±    12.3 ms       9.0 ms  …    51.0 ms           -58.2%  (2.4x faster)
+  Memory         1.6 MiB ±     0.0 MiB      1.6 MiB …     1.7 MiB          -83.7%  (6.1x less)
+ 
+Benchmark 6: c_l0 (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     10.4 ms  ±     6.2 ms       3.8 ms  …    23.2 ms           -75.5%  (4.1x faster)
+  Memory         1.6 MiB ±     0.0 MiB      1.6 MiB …     1.7 MiB          -83.7%  (6.1x less)
+ 
+Benchmark 7: stock_pm_list (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     76.9 ms  ±    22.5 ms      43.1 ms  …   102.5 ms           +80.7%  (1.8x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Error: Command '/var/folders/wt/mx82dgzx6v91c65shpjg5g1h0000gn/T/tmp.M7pa9QoWcy/host_probe -p 5131 -s emulator-5560 -m abb2 -n 1' terminated with non-zero exit code 1 in the first warmup run. Use the '-i'/'--ignore-failure' option if you want to ignore this. Alternatively, use the '--show-output' option to debug what went wrong.
+Benchmark 1: stock_shell_true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     39.3 ms  ±    10.0 ms      26.5 ms  …    55.8 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: adb2_shell_true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     29.3 ms  ±    16.0 ms      14.4 ms  …    60.0 ms           -25.5%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -80.1%  (5.0x less)
+ 
+Benchmark 3: c_s3 (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     23.3 ms  ±    15.3 ms       9.8 ms  …    63.3 ms           -40.8%  (1.7x faster)
+  Memory         1.7 MiB ±     0.0 MiB      1.7 MiB …     1.7 MiB          -83.5%  (6.1x less)
+ 
+Benchmark 4: c_s1 (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     14.5 ms  ±     5.1 ms       9.1 ms  …    23.5 ms           -63.0%  (2.7x faster)
+  Memory         1.7 MiB ±     0.0 MiB      1.7 MiB …     1.7 MiB          -83.6%  (6.1x less)
+ 
+Benchmark 5: c_lp (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     10.8 ms  ±     4.6 ms       5.6 ms  …    17.0 ms           -72.6%  (3.7x faster)
+  Memory         1.6 MiB ±     0.0 MiB      1.6 MiB …     1.7 MiB          -83.7%  (6.1x less)
+ 
+Benchmark 6: c_l0 (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     13.3 ms  ±     7.7 ms       5.8 ms  …    23.9 ms           -66.3%  (3.0x faster)
+  Memory         1.6 MiB ±     0.0 MiB      1.6 MiB …     1.7 MiB          -83.7%  (6.1x less)
+ 
+Benchmark 7: stock_pm_list (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    150.1 ms  ±    63.1 ms      78.3 ms  …   244.2 ms          +281.7%  (3.8x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Error: Command '/var/folders/wt/mx82dgzx6v91c65shpjg5g1h0000gn/T/tmp.M7pa9QoWcy/host_probe -p 5131 -s emulator-5560 -m abb2 -n 1' terminated with non-zero exit code 1 in the first warmup run. Use the '-i'/'--ignore-failure' option if you want to ignore this. Alternatively, use the '--show-output' option to debug what went wrong.
+Benchmark 1: stock_shell_true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     32.3 ms  ±     6.8 ms      24.0 ms  …    43.1 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: adb2_shell_true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     13.3 ms  ±     6.5 ms       8.8 ms  …    28.0 ms           -58.8%  (2.4x faster)
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -80.1%  (5.0x less)
+ 
+Benchmark 3: c_s3 (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     23.4 ms  ±    12.0 ms      13.1 ms  …    46.4 ms           -27.7%
+  Memory         1.7 MiB ±     0.0 MiB      1.7 MiB …     1.7 MiB          -83.5%  (6.1x less)
+ 
+Benchmark 4: c_s1 (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     12.4 ms  ±     3.5 ms       8.2 ms  …    18.2 ms           -61.5%  (2.6x faster)
+  Memory         1.7 MiB ±     0.0 MiB      1.7 MiB …     1.7 MiB          -83.6%  (6.1x less)
+ 
+Benchmark 5: c_lp (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      6.4 ms  ±     2.0 ms       4.8 ms  …    10.8 ms           -80.2%  (5.0x faster)
+  Memory         1.6 MiB ±     0.0 MiB      1.6 MiB …     1.7 MiB          -83.7%  (6.1x less)
+ 
+Benchmark 6: c_l0 (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      8.5 ms  ±     1.5 ms       6.4 ms  …    10.7 ms           -73.8%  (3.8x faster)
+  Memory         1.6 MiB ±     0.0 MiB      1.6 MiB …     1.7 MiB          -83.7%  (6.1x less)
+ 
+Benchmark 7: stock_pm_list (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     41.3 ms  ±    12.4 ms      29.7 ms  …    69.8 ms           +27.7%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Error: Command '/var/folders/wt/mx82dgzx6v91c65shpjg5g1h0000gn/T/tmp.M7pa9QoWcy/host_probe -p 5131 -s emulator-5560 -m abb2 -n 1' terminated with non-zero exit code 1 in the first warmup run. Use the '-i'/'--ignore-failure' option if you want to ignore this. Alternatively, use the '--show-output' option to debug what went wrong.
