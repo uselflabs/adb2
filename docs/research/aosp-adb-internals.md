@@ -195,7 +195,7 @@ shell v2 frames / sync frames / raw bytes    │ 1 outstanding A_WRTE per stream
 - `delayed_ack`:
   - `A_OPEN.arg1` carries the opener's receive window, `INITIAL_DELAYED_ACK_BYTES` = **32 MiB** — `adb.h:37-39` and `sockets.cpp:600-603`.
   - The receiver answers `A_OKAY` with the same window — `adb.cpp:538-543`.
-  - Each later `A_OKAY` carries an int32 count of acked bytes, which may be negative — `adb.cpp:553-579`.
+  - Each later `A_OKAY` carries an int32 credit: the bytes the receiver has flushed to its local fd. It may be negative — `adb.cpp:553-579` and `sockets.cpp:142-164`.
   - Reading stops only when `available_send_bytes <= 0` — `sockets.cpp:241-247,447-456`.
   - If `arg1 != 0` does not match whether the transport supports delayed ack, the receiver **closes** the stream — `adb.cpp:504-511`.
 - **The host advertises `delayed_ack` only when `ADB_BURST_MODE=1` is set when the server starts. adbd always advertises it** — `transport.cpp:1251-1255,1299-1305`. `server-status` reports `burst_mode` — `adb.cpp:1389`.
@@ -450,7 +450,53 @@ Each item below changes only what adb2 does as a client, or how it starts the st
 - The "Why one `adb shell X` costs tens of ms" section is updated: `features` is answered from server memory with no device round trip, the client waits for EOF after the version reply, and the device-side fork blocks adbd's looper.
 
 ### 7.2 AOSP `docs/dev/*.md` vs source
-See the table in §7.3. The prose docs are partly stale, and the source wins.
 
-### 7.3 Table
-<!-- filled from the docs/dev audit -->
+The prose docs are partly stale, so the source wins. Each row was checked against the source at the tag. Doc paths are `docs/dev/<file>:<line>`.
+
+| Doc:line | The doc says | The source does | Cite |
+|---|---|---|---|
+| `docs/dev/protocol.md:40-43` | Corrupt payload or unknown command MUST close the connection | Unknown commands are logged and dropped. The payload check is never verified on receive. | `adb.cpp:627-629`, `transport.cpp:1779-1793` |
+| `docs/dev/protocol.md:65` | version=0x01000000, maxdata=256 KiB | A_VERSION 0x01000001 (skip checksum), MAX_PAYLOAD 1 MiB | `adb.h:34-59` |
+| `docs/dev/protocol.md:74-75` | Unknown version or too-small maxdata → close | No rejection: both sides take the minimum of version and payload | `transport.cpp:1233-1236` |
+| `docs/dev/protocol.md:77-80` | Identity `<systemtype>:<serialno>:<banner>` | `"%s::%s"` with an empty serial, then `;`-separated props and `features=` | `adb.cpp:294-316` |
+| `docs/dev/protocol.md:82-88` | `STLS(type, version, "")` | `arg0 = A_STLS_VERSION`, `arg1 = 0` | `adb.cpp:319-324` |
+| `docs/dev/protocol.md:111,136,155-170` | OPEN arg1 = 0; READY has no payload; one WRITE until READY | With delayed_ack: OPEN arg1 = 32 MiB window, OKAY carries an int32 credit, many WRITEs in flight | `sockets.cpp:600-603`, `adb.cpp:504-511,538-579` |
+| `docs/dev/protocol.md:124-133` | Destinations `udp:`, `local-dgram:`, `local-stream:`, `shell`, `upload`, `fs-bridge` | None of these exist. Real ones are `tcp:`, `vsock:`, `local*:`, `shell…:`, `sync:` and so on. | `socket_spec.cpp:70-80`, `daemon/services.cpp:284-410` |
+| `docs/dev/protocol.md:146-148` | READY for an unknown stream is ignored | The receiver answers `CLSE` | `adb.cpp:583-590` |
+| `docs/dev/overview.md:23-25` | States OFFLINE/BOOTLOADER/RECOVERY/ONLINE | 12 states, from connecting through rescue; "online" is shown as `device` | `adb.h:106-124`, `adb.cpp:144-173` |
+| `docs/dev/overview.md:107-109` | After OKAY the connection stays open for more requests | After a handled host request the smart socket is closed. Only a transport switch keeps it open. | `sockets.cpp:887-898` |
+| `docs/dev/internals.md:90` | "amessage arg1 and arg2"; "an apacket is sent only after the previous one has been confirmed" | The fields are arg0/arg1. With delayed_ack, many are in flight. | `types.h:148-155`, `sockets.cpp:240-253` |
+| `docs/dev/delayed_ack.md:40,69` | `A_OPEN(arg1=1MiB)`; OKAY acks "the last received A_WRTE" | The window is 32 MiB. OKAY credits the bytes flushed to the local fd, and the credit can be negative. | `adb.h:37-39`, `sockets.cpp:142-164` |
+| `docs/dev/sync.md:24` | "Sync mode is implicitly exited after each sync request" | The service loops until `QUIT` or an error | `daemon/file_sync_service.cpp:803-868` |
+| `docs/dev/sync.md:28-81` | Only v1 (LIST/RECV/SEND/STAT) | v2 also exists: STA2, LST2, LIS2/DNT2, SND2/RCV2 with compression and dry-run flags, plus QUIT | `file_sync_protocol.h:23-146` |
+| `docs/dev/asocket.md:73-77` | Back-pressure at a MAX_PAYLOAD queue threshold | Legacy: OKAY only when the queue is fully drained. Delayed-ack: OKAY(bytes) after any progress. | `sockets.cpp:142-164` |
+| `docs/dev/asocket.md:146-148,201-203` | The smart socket creates the remote socket when it sends OPEN | The remote socket is created when the first A_OKAY arrives | `sockets.cpp:952-964`, `adb.cpp:571-575` |
+| `docs/dev/services.md:44-60` | Lists `transport*` variants only | Also `host:tport:` (returns an 8-byte id), `host-transport-id:`, `features`, `host-features`, `connect`/`disconnect`/`pair`, `reconnect*`, `attach`/`detach`, `wait-for-*` | `adb.cpp:1302-1615`, `services.cpp:268-302`, `sockets.cpp:853-877` |
+| `docs/dev/services.md:55-58` | `transport-local` = one emulator | It also covers `adb connect` TCP devices | `transport.cpp:1578-1590` |
+| `docs/dev/services.md:171-176` | `shell:` args must be space-separated and cannot contain `"` | adbd runs `sh -c <cmd>` verbatim, so normal sh quoting applies | `daemon/shell_service.cpp:387-392` |
+| `docs/dev/services.md:193-196` | `abb:` is a "direct connection to Binder"; example uses the character `0` as separator | Output is framed with shell protocol v2. The separator is a NUL byte. Exit is always 1 (§3.4). | `daemon/abb.cpp:51-113`, `adb.h:206` |
+| `docs/dev/services.md:198-200` | `abb_exec:` uses a raw PTY | A socketpair from the in-process command, with stderr dup'd into stdout | `daemon/shell_service.cpp:421-446` |
+| `docs/dev/services.md:229-232` | `tcp:<port>:<server-name>` reaches a remote host | The form is `tcp:<host>:<port>`, and adbd refuses any non-localhost host | `socket_spec.cpp:81-117,228-253` |
+| `docs/dev/services.md:234-235` | `local:<path>` is a filesystem socket | On adbd `local:` means the RESERVED namespace (`/dev/socket/`) | `socket_spec.cpp:70-80` |
+| `docs/dev/services.md:243-263` | framebuffer: 16-byte header, depth 16, one byte from the client per snapshot | A 56-byte v2 header (14×u32: red, blue, green, alpha offsets), bpp 16/24/32. Single shot. | `daemon/framebuffer_service.cpp:42-58,60-187` |
+| `docs/dev/services.md:269,279` | track-jdwp is periodic; there is no one-shot variant | Sent on change only. A one-shot `jdwp` exists. | `daemon/jdwp_service.cpp:378-479`, `daemon/services.cpp:285-286` |
+| `docs/dev/services.md:281` | `track-app:` | It is an exact match on `track-app`, with no colon | `daemon/services.cpp:289` |
+| `docs/dev/services.md` (absent) | No `sink:`/`source:`, `reboot:`, `root:`/`unroot:`, `tcpip:`, `usb:`, `backup:`/`restore:`, `*-verity:`, `spin`, `reconnect`, `dev-raw:` semantics | All exist | `daemon/services.cpp:236-410` |
+| `docs/dev/root.md:21-22` | adbd stays root only with `service.adb.root=1` | When `ro.secure=0` it stays root unless `service.adb.root=0`; `=1` only works on debuggable builds | `daemon/main.cpp:80-98` |
+| `docs/dev/watchdog.md:5-6` | It "reboots the device" | It runs `reboot bootloader` | `daemon/watchdog.cpp:48-51` |
+| `docs/dev/zero_length_packet.md:215-217,254-270` | The device disconnects on merged packets ("received too many bytes …") | The device reassembles packets with `APacketReader`, and those log strings no longer exist | `daemon/usb.cpp:564-569`, `apacket_reader.cpp:33-112` |
+| `docs/dev/zero_length_packet.md:11-12` | Lists Linux/Windows/Mac/libusb backends | libadbusb, the default on macOS and Windows, is not mentioned. macOS sends an explicit ZLP; Windows uses `SHORT_PACKET_TERMINATE`. | `client/adbusb/macos.cpp:208-213`, `client/adbusb/windows.cpp:262-265`, `client/adbusb/adb_usb_connection.cpp:125-136` |
+| `docs/dev/adb_usb_windows.md` (whole; links at :40,50,64,89) | WinUSB through AdbWinApi; links to `adb.md` and similar | The default is libadbusb, which calls WinUSB directly; AdbWinApi is used only with `ADB_USB_LEGACY=1`. The linked examples are `.txt` files under `adb_usb_windows_examples/`. | `client/adbusb/windows.cpp:62-78`, `client/adbusb/adb_usb_connection.cpp:125-136` |
+| `docs/dev/adb_wifi.md:76-83,111-114`; `docs/dev/adbd_framework.md:39-46` | adbd publishes mDNS itself and starts mdnsd; IPC goes through `persist.adb.tls_server.enable` / `service.adb.tls.port` | On API ≥ 37 everything goes through `adbd_auth`. The mdnsd path is pre-37 only. adbd generates the instance GUID. | `daemon/mdns.cpp:58-108,143-160`, `daemon/adb_wifi.cpp:152-203`, `daemon/adb_wifi_pre37.cpp:31-68` |
+| `docs/dev/adb_wifi_2.md:135` [E] | macOS `server-status` shows `usb_backend: NATIVE` | The macOS default is now libadbusb, which reports `LIBADBUSB` | `adb.cpp:1362-1371` |
+| `docs/dev/incremental-install.md:86-103,115` | `pm install-incremental` / `pm incremental-install`; signature = "top merkle hash" | Sends `abb_exec:package install-incremental …`. The signature is base64 of the v4 signature bytes, followed by `:1`. | `client/incremental.cpp:87-94,124-172,272-285` |
+| `docs/dev/adb_tradeinmode.md:35` [E] | `setprop service.adb.tradeinmode 1` | adbd reads only `persist.adb.tradeinmode` | `daemon/tradeinmode.cpp:30-45` |
+| `docs/dev/overview.md:116`, `docs/dev/services.md:3`, `docs/dev/adb_wifi.md:62` | Point to OVERVIEW.TXT, SERVICES.TXT, `protocol.txt` | Dead links: the files are now `.md` under `docs/dev/` | — |
+
+Confirmed **correct**:
+- `services.md` says `exec:` uses a raw PTY. It does (`daemon/shell_service.cpp:832-847`).
+- The `host:emulator:<port>` port semantics are right (`client/transport_emulator.cpp:78-82`).
+
+### 7.3 Downstream notes in this repo to revisit
+- **#56.** It says adbd's "main loop is not blocked" on `localabstract:`. More exactly, adbd does no fork and one synchronous `connect()` on the looper (§6 note).
+- **PLAN §1, item 3, and `adb-protocol.md` (old).** They said throughput is "not host CPU". That still holds, but the per-stream stop-and-wait window (§2.3) is a host-*protocol* limit that adb2 can lift legally (P5, P6).

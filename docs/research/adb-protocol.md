@@ -13,7 +13,7 @@ Source of truth: AOSP `packages/modules/adb` at the tag above.
 
 - B = https://android.googlesource.com/platform/packages/modules/adb/+/refs/tags/android-17.0.0_r2
 - The old OVERVIEW.TXT, SERVICES.TXT, SYNC.TXT and protocol.txt now live at `docs/dev/{overview,services,sync,protocol}.md`.
-- Wire-format truth is in `adb.h`, `types.h`, `file_sync_protocol.h` and `shell_protocol.h`. Prefer those headers over the docs, which are partly stale (`aosp-adb-internals.md` §7.3).
+- Wire-format truth is in `adb.h`, `types.h`, `file_sync_protocol.h` and `shell_protocol.h`. Prefer those headers over the docs, which are partly stale (`aosp-adb-internals.md` §7.2).
   - Example: `docs/dev/protocol.md:65` still says version 0x01000000 and maxdata 256 KiB. `adb.h:34-59` says A_VERSION 0x01000001 and MAX_PAYLOAD 1 MiB.
 
 ## Client ↔ server (smart socket, localhost:5037 by default)
