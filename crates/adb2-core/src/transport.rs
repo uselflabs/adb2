@@ -138,6 +138,43 @@ impl Conn {
 }
 
 impl Server {
+    /// Connect and switch the connection to the selected device (`host:tport:..`).
+    fn switch(&self, sel: &Selector) -> Result<(Conn, Option<u64>), Error> {
+        let mut c = Conn::connect(self.addr)?;
+        let (service, reads_id) = smart::switch_service(sel);
+        c.send_request(&service)?;
+        let mut d = TportDecoder::new(reads_id);
+        let transport_id = match c.wait(|b| d.feed(b))? {
+            TportReply::Okay(id) => id,
+            TportReply::Fail(m) => {
+                return Err(Error::Fail(String::from_utf8_lossy(&m).into_owned()));
+            }
+        };
+        Ok((c, transport_id))
+    }
+
+    /// Open any device service (`exec:..`, `shell:..`) and hand back its raw byte stream. Reads
+    /// and writes time out after `io_timeout`; an error before the service request is written
+    /// means nothing ran.
+    pub fn open_raw(
+        &self,
+        sel: &Selector,
+        service: &str,
+        io_timeout: Duration,
+    ) -> Result<RawSession, Error> {
+        let (mut c, _) = self.switch(sel)?;
+        c.stream.set_read_timeout(Some(io_timeout))?;
+        c.stream.set_write_timeout(Some(io_timeout))?;
+        let started = |e: Error| Error::ServiceRequested(Box::new(e));
+        c.send_request(service).map_err(started)?;
+        c.expect_okay().map_err(started)?;
+        Ok(RawSession {
+            stream: c.stream,
+            pending: c.pending,
+            pos: 0,
+        })
+    }
+
     pub fn new(addr: SocketAddr) -> Self {
         Self { addr }
     }
@@ -175,16 +212,7 @@ impl Server {
         if gate_on_features && !smart::has_feature(&self.features(sel)?, FEATURE_SHELL_V2) {
             return Err(Error::Unsupported(FEATURE_SHELL_V2.into()));
         }
-        let mut c = Conn::connect(self.addr)?;
-        let (service, reads_id) = smart::switch_service(sel);
-        c.send_request(&service)?;
-        let mut d = TportDecoder::new(reads_id);
-        let transport_id = match c.wait(|b| d.feed(b))? {
-            TportReply::Okay(id) => id,
-            TportReply::Fail(m) => {
-                return Err(Error::Fail(String::from_utf8_lossy(&m).into_owned()));
-            }
-        };
+        let (mut c, transport_id) = self.switch(sel)?;
         // Boundary: up to here a failure (including the 5 s setup timeout) means nothing ran, so the
         // caller may fall back to stock. From the request on, wait without a timeout, like stock's
         // blocking `adb_status` (adb_client.cpp:134-153), and report failures as ServiceRequested.
@@ -196,6 +224,7 @@ impl Server {
         Ok(ShellSession {
             conn: c,
             transport_id,
+            read_timeout: None,
         })
     }
 }
@@ -204,9 +233,17 @@ impl Server {
 pub struct ShellSession {
     conn: Conn,
     transport_id: Option<u64>,
+    read_timeout: Option<Duration>,
 }
 
 impl ShellSession {
+    /// Give up on a silent device after `t` (default: wait forever, like stock). A timeout ends
+    /// the run like a dropped stream: exit code 255 unless an exit packet came first.
+    pub fn with_read_timeout(mut self, t: Duration) -> Self {
+        self.read_timeout = Some(t);
+        self
+    }
+
     /// Transport id the server reported (absent when the device was selected with `-t`).
     pub fn transport_id(&self) -> Option<u64> {
         self.transport_id
@@ -226,12 +263,14 @@ impl ShellSession {
         err: &mut impl Write,
         stop_on_write_error: bool,
     ) -> std::io::Result<i32> {
-        let ShellSession { conn, .. } = self;
+        let ShellSession {
+            conn, read_timeout, ..
+        } = self;
         let Conn {
             mut stream,
             pending,
         } = conn;
-        stream.set_read_timeout(None)?;
+        stream.set_read_timeout(read_timeout)?;
         stream.set_write_timeout(None)?;
 
         let mut writer = stream.try_clone()?;
@@ -304,5 +343,70 @@ impl ShellSession {
         }
         let _ = stream.shutdown(Shutdown::Both);
         Ok(code)
+    }
+}
+
+/// The byte stream of an open service. Bytes the server sent right behind OKAY are served first.
+pub struct RawSession {
+    stream: TcpStream,
+    pending: Vec<u8>,
+    pos: usize,
+}
+
+impl Read for RawSession {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.pos < self.pending.len() {
+            let n = buf.len().min(self.pending.len() - self.pos);
+            buf[..n].copy_from_slice(&self.pending[self.pos..self.pos + n]);
+            self.pos += n;
+            return Ok(n);
+        }
+        self.stream.read(buf)
+    }
+}
+
+impl Write for RawSession {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.stream.write(buf)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.stream.flush()
+    }
+}
+
+impl RawSession {
+    pub fn set_read_timeout(&self, t: Option<Duration>) -> std::io::Result<()> {
+        self.stream.set_read_timeout(t)
+    }
+
+    /// Read until the service ends.
+    pub fn read_to_end_vec(&mut self) -> std::io::Result<Vec<u8>> {
+        let mut v = Vec::new();
+        self.read_to_end(&mut v)?;
+        Ok(v)
+    }
+}
+
+/// `host:track-devices`: the server pushes the full device list (`serial\tstate\n` lines) once on
+/// connect and again on every change.
+pub struct DeviceTracker {
+    conn: Conn,
+}
+
+impl Server {
+    pub fn track_devices(&self) -> Result<DeviceTracker, Error> {
+        let mut c = Conn::connect(self.addr)?;
+        c.send_request("host:track-devices")?;
+        c.expect_okay()?;
+        c.stream.set_read_timeout(None)?;
+        Ok(DeviceTracker { conn: c })
+    }
+}
+
+impl DeviceTracker {
+    /// Block until the next list arrives.
+    pub fn next_list(&mut self) -> Result<Vec<u8>, Error> {
+        let mut d = LenDecoder::new();
+        self.conn.wait(|b| d.feed(b))
     }
 }

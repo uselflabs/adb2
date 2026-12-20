@@ -1,0 +1,23 @@
+stock 50 sequential getprop: total 1043.7 ms, median 20.27 ms
+verify:       20 props identical (cmp)
+== M1 ==
+open: 17.730333ms path=/data/local/tmp/adb2-agent-8938f7da8e01 pushed=false abi=aarch64-linux-android
+1000 sequential round trips: n=7 min=950.575ms p50=981.763ms p90=1026.963ms p99=1026.963ms max=1040.261ms
+1000 pipelined in one batch: n=7 min=2.396ms p50=2.584ms p90=2.861ms p99=2.861ms max=3.055ms
+1 getprop_many of 1000 names: n=7 min=1.832ms p50=2.067ms p90=2.272ms p99=2.272ms max=2.448ms
+echo x1000 (per-op list; transport floor): n=1000 min=0.488ms p50=0.900ms p90=1.072ms p99=1.275ms max=3.985ms
+exec getprop (fork) x200 (per-op list): n=200 min=2.609ms p50=3.239ms p90=4.132ms p99=5.185ms max=8.265ms
+== M2 ==
+ping: first call 1.921 ms (cold: opens the agent if needed) -> {"id":1,"jsonrpc":"2.0","result":"pong"}
+ping: n=1000 min=0.0043ms p50=0.0046ms p90=0.0070ms p99=0.0126ms max=0.0207ms
+devices: first call 0.013 ms (cold: opens the agent if needed) -> {"jsonrpc":"2.0","id":1052,"result":[{"serial":"emulator-5568","state":"device"}]}
+devices: n=1000 min=0.0041ms p50=0.0044ms p90=0.0051ms p99=0.0120ms max=0.0185ms
+agent_getprop: first call 22.302 ms (cold: opens the agent if needed) -> {"id":2103,"jsonrpc":"2.0","result":{"value":"sdk_gphone64_arm64","via":"agent"}}
+agent_getprop: n=1000 min=0.4915ms p50=0.9491ms p90=1.1261ms p99=1.2985ms max=1.6035ms
+shell_true_agent: first call 4.212 ms (cold: opens the agent if needed) -> {"id":3154,"jsonrpc":"2.0","result":{"exit":0,"stderr":"","stdout":"","via":"agent"}}
+shell_true_agent: n=1000 min=3.0012ms p50=3.5907ms p90=4.2878ms p99=5.2106ms max=11.8143ms
+agent_exec_true: first call 3.840 ms (cold: opens the agent if needed) -> {"id":4205,"jsonrpc":"2.0","result":{"exit":0,"stderr":"","stdout":"","via":"agent"}}
+agent_exec_true: n=1000 min=3.0081ms p50=3.6563ms p90=4.1787ms p99=5.3635ms max=22.3731ms
+shell_true_via_sh: first call 5.063 ms (cold: opens the agent if needed) -> {"id":5256,"jsonrpc":"2.0","result":{"exit":0,"stderr":"","stdout":"","via":"shell-v2"}}
+shell_true_via_sh: n=300 min=2.9295ms p50=3.6509ms p90=4.1651ms p99=8.0582ms max=11.5486ms
+stock 50 sequential getprop: total 1013.9 ms, median 20.29 ms

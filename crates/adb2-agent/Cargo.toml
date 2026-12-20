@@ -12,3 +12,10 @@ path = "src/main.rs"
 
 [dependencies]
 adb2-proto.workspace = true
+
+[lib]
+name = "adb2_agent"
+path = "src/lib.rs"
+
+[target.'cfg(target_os = "android")'.dependencies]
+libc = "0.2"
