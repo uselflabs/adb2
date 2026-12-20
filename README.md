@@ -138,6 +138,12 @@ A resident device-side agent plus a warm host session, measured end to end ([M1]
   the agent (about 77 ms emulator, 493 ms USB, audit).
 - `shell true` stays at the device's process-start floor (3.5 ms emulator, 35 ms phone): the 2 ms target is met only for in-process agent ops.
 
+## Docs
+
+- [Site source](site/index.html): the human-facing comparison page, generated from `bench/showcase.json` (`python3 -I -B site/build.py`).
+- [Using adb2](docs/agents/USING-ADB2.md): the guide for AI agents (entry points, exit codes, `serve` methods, recipes).
+- [CLI contract](docs/agents/cli-contract.md): the authoritative `--json` envelope and exit codes. Index for LLMs: [llms.txt](llms.txt).
+
 ## Layout
 
 ```
