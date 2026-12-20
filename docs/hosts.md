@@ -13,13 +13,15 @@ first `adb` on PATH that is not adb2 itself; `ADB2_PASSTHROUGH_DEPTH` stops at 5
 | | Unix (macOS, Linux, WSL2) | Windows |
 |---|---|---|
 | Launch | `exec` (adb2 is replaced) | spawn, inherit stdio, wait, exit with the child's full 32-bit exit code |
-| Executable test | `access(X_OK)` on a regular file | regular file whose extension is in `%PATHEXT%` (default `.COM;.EXE;.BAT;.CMD`) |
-| "Is it me" | same device + inode (symlinks, hardlinks) | same canonical path, case-folded (hardlinks not detected; the depth counter still stops a loop) |
+| Executable test | `access(X_OK)` on a regular file | regular file with extension `.exe .com .bat .cmd` that is also in `%PATHEXT%` (CreateProcess cannot start `.vbs`, `.js`, ...) |
+| "Is it me" | same device + inode (symlinks, hardlinks) | same volume serial + file index (case, `.\`, 8.3 names, symlinks, hardlinks) |
 | Empty PATH entry | cwd (POSIX) | skipped |
+| Killing adb2 | stock is adb2 (exec), nothing to orphan | stock runs in a kill-on-close Job Object with silent breakaway: killing adb2 ends stock, so the caller's pipes close; stock's own detached children (the adb server) are outside the job and survive |
 | Ctrl-C / Ctrl-Break | delivered to stock, adb2 is gone after `exec` | adb2 swallows them while waiting (console control handler, not the inherited "ignore" flag) so only stock reacts |
 
 Known differences from running stock adb directly on Windows:
 
+- adb2 searches PATH only, never the cwd first (unlike `cmd` and `where`).
 - Arguments are re-quoted by Rust's `std::process::Command` (CommandLineToArgvW rules). The child
   sees the same argv strings, but its command line is equivalent rather than byte-identical to what
   adb2 received.
@@ -29,17 +31,22 @@ Known differences from running stock adb directly on Windows:
 
 ## WSL2
 
-The common setup is the Linux build of adb2 inside WSL2, with emulators and a USB phone on the
-Windows side, served by a Windows-side adb server:
+The topology this targets: the adb server runs on **Windows**, and the Linux adb2 inside WSL2 is
+only a client of it, via `ADB_SERVER_SOCKET`.
 
-1. Run the adb server on Windows, listening where WSL2 can reach it (stock adb:
-   `adb -a nodaemon server start`, or `adb -a start-server`; `-a` listens on all interfaces, so
-   restrict it with the Windows firewall to the WSL2 virtual network).
+1. On Windows, start the server in the foreground, listening on all interfaces so WSL2 can reach it:
+   `adb -a nodaemon server`. Restrict it with the Windows firewall to the WSL2 virtual network.
+   With WSL2 mirrored networking, `127.0.0.1` already works and `-a` is not needed.
 2. In WSL2, point clients at it with `ADB_SERVER_SOCKET=tcp:<windows-host>:5037`. The host is the
-   Windows address as seen from WSL2 (with mirrored networking `127.0.0.1`; otherwise the default
-   gateway, `ip route show default`, or the `<hostname>.local` name).
+   Windows address as seen from WSL2 (mirrored networking: `127.0.0.1`; otherwise the default
+   gateway, `ip route show default`).
 3. Run `adb2` as usual. Today every command is passthrough, so stock adb inherits the environment
    and honours `ADB_SERVER_SOCKET` itself. Honouring it natively in adb2 is ticket #7.
+
+**Use the same platform-tools version on both sides.** A client whose version differs from the
+server's kills the server and tries to restart it (adb_client.cpp, `adb_query`/`__adb_connect`
+version check). A WSL2 client cannot restart a Windows server remotely, so the server goes down and
+every later call fails until someone restarts it on Windows.
 
 Emulators started by Windows-side `emulator.exe` register with the Windows server, so `adb2 devices`
 in WSL2 lists them. The device list can change across the WSL2/Windows boundary (server restarts on
