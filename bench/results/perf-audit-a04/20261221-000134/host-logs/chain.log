@@ -1,0 +1,166 @@
+session a04-20261220-231949
+waiting 23:42:14 load1=5.58 rustc=0 hyperfine=0 5037=0 state=device
+waiting 23:43:15 load1=10.47 rustc=0 hyperfine=0 5037=0 state=device
+waiting 23:44:17 load1=5.01 rustc=0 hyperfine=0 5037=0 state=device
+gate ok 23:44:42 load={ 3.86 5.36 5.37 }
+start adb2 23:44:42
+verified: 14
+# 20261220-234442
+
+```
+date: 2026-12-20T16:44:43Z
+bin: /private/tmp/claude-501/s/375343187251/scratchpad/a04/main/target/release/adb2 label: adb2-usb-a04
+Android Debug Bridge version 1.0.41
+Version 37.0.0-14910828
+serial: usb-a04
+transport: USB (usb:1-1)
+usb-link: 480 Mb/s
+session: a04-20261220-231949
+boot_id: 175c2eb5-6459-482e-ae7e-05ef0dd3515c
+bin-sha256: 07de61cb21325bf45e72976f41dfd068798a8dbd95246b4303b2db3acd49f43c
+stock-sha256: 5759ea07285e5a5b66d84f489c118a3fa3998e69cd37725e5a3dc7cbe0597278
+android: 14
+uptime: 2271022.08s
+host: Apple M2 Pro, loadavg { 3.86 5.36 5.37 }
+```
+
+| bench | mean ms | stddev | median | min | max | runs |
+|---|---:|---:|---:|---:|---:|---:|
+| d_dumpsys_window | 96.8 | 4.2 | 96.0 | 91.4 | 104.4 | 10 |
+| d_exec_out_true | 29.2 | 1.4 | 29.3 | 26.6 | 32.0 | 30 |
+| d_getprop | 46.8 | 2.2 | 46.5 | 41.8 | 52.1 | 30 |
+| d_pm_list | 88.4 | 5.3 | 88.4 | 78.4 | 98.9 | 10 |
+| d_pull_100m | 3876.3 | 189.8 | 3791.6 | 3786.9 | 4215.7 | 5 |
+| d_push_1000x4k | 2535.0 | 13.1 | 2542.2 | 2513.7 | 2544.8 | 5 |
+| d_push_100m | 3060.8 | 15.3 | 3062.6 | 3043.1 | 3083.6 | 5 |
+| d_screencap | 866.1 | 28.1 | 878.2 | 813.4 | 890.4 | 10 |
+| d_shell_batch50 | 1003.6 | 15.1 | 1007.0 | 962.2 | 1016.8 | 10 |
+| d_shell_true | 29.6 | 1.1 | 29.5 | 28.2 | 33.2 | 30 |
+| d_shell_x50 | 2342.4 | 44.7 | 2332.2 | 2299.1 | 2405.8 | 5 |
+| d_uidump | 3198.8 | 488.1 | 3003.1 | 2911.8 | 4068.9 | 5 |
+| h_devices | 2.1 | 0.2 | 2.0 | 1.9 | 2.5 | 30 |
+| h_version | 14.0 | 0.6 | 13.9 | 13.2 | 15.3 | 30 |
+end adb2 23:47:03 load={ 1.53 3.93 4.79 }
+gate ok 23:47:03 load={ 1.53 3.93 4.79 }
+start stock 23:47:03
+verified: 14
+# 20261220-234703
+
+```
+date: 2026-12-20T16:47:04Z
+bin: adb label: stock-adb-usb-a04
+Android Debug Bridge version 1.0.41
+Version 37.0.0-14910828
+serial: usb-a04
+transport: USB (usb:1-1)
+usb-link: 480 Mb/s
+session: a04-20261220-231949
+boot_id: 175c2eb5-6459-482e-ae7e-05ef0dd3515c
+bin-sha256: 5759ea07285e5a5b66d84f489c118a3fa3998e69cd37725e5a3dc7cbe0597278
+stock-sha256: 5759ea07285e5a5b66d84f489c118a3fa3998e69cd37725e5a3dc7cbe0597278
+android: 14
+uptime: 2271162.76s
+host: Apple M2 Pro, loadavg { 1.53 3.93 4.79 }
+```
+
+| bench | mean ms | stddev | median | min | max | runs |
+|---|---:|---:|---:|---:|---:|---:|
+| d_dumpsys_window | 108.3 | 6.9 | 110.1 | 98.6 | 120.8 | 10 |
+| d_exec_out_true | 43.8 | 2.3 | 43.3 | 41.4 | 54.4 | 30 |
+| d_getprop | 59.0 | 1.5 | 59.3 | 56.2 | 61.9 | 30 |
+| d_pm_list | 104.9 | 4.8 | 106.9 | 96.8 | 111.0 | 10 |
+| d_pull_100m | 4065.7 | 256.1 | 4219.9 | 3778.7 | 4276.1 | 5 |
+| d_push_1000x4k | 2536.4 | 9.9 | 2534.4 | 2526.9 | 2553.2 | 5 |
+| d_push_100m | 3068.7 | 8.9 | 3065.3 | 3059.5 | 3082.6 | 5 |
+| d_screencap | 891.0 | 24.3 | 897.4 | 835.3 | 912.5 | 10 |
+| d_shell_batch50 | 1030.1 | 14.3 | 1033.0 | 994.3 | 1044.3 | 10 |
+| d_shell_true | 41.4 | 1.5 | 41.7 | 38.3 | 44.8 | 30 |
+| d_shell_x50 | 2957.7 | 22.9 | 2951.7 | 2925.9 | 2984.6 | 5 |
+| d_uidump | 2999.0 | 44.3 | 3019.4 | 2922.0 | 3028.3 | 5 |
+| h_devices | 12.8 | 0.6 | 12.8 | 11.6 | 14.9 | 30 |
+| h_version | 12.2 | 0.6 | 12.2 | 11.2 | 13.3 | 30 |
+end stock 23:49:28 load={ 2.61 3.46 4.46 }
+gate ok 23:49:29 load={ 2.61 3.46 4.46 }
+start adb2 23:49:29
+verified: 14
+# 20261220-234929
+
+```
+date: 2026-12-20T16:49:29Z
+bin: /private/tmp/claude-501/s/375343187251/scratchpad/a04/main/target/release/adb2 label: adb2-usb-a04
+Android Debug Bridge version 1.0.41
+Version 37.0.0-14910828
+serial: usb-a04
+transport: USB (usb:1-1)
+usb-link: 480 Mb/s
+session: a04-20261220-231949
+boot_id: 175c2eb5-6459-482e-ae7e-05ef0dd3515c
+bin-sha256: 07de61cb21325bf45e72976f41dfd068798a8dbd95246b4303b2db3acd49f43c
+stock-sha256: 5759ea07285e5a5b66d84f489c118a3fa3998e69cd37725e5a3dc7cbe0597278
+android: 14
+uptime: 2271308.30s
+host: Apple M2 Pro, loadavg { 2.61 3.46 4.46 }
+```
+
+| bench | mean ms | stddev | median | min | max | runs |
+|---|---:|---:|---:|---:|---:|---:|
+| d_dumpsys_window | 98.5 | 10.8 | 95.7 | 87.4 | 122.8 | 10 |
+| d_exec_out_true | 31.1 | 1.8 | 30.9 | 28.1 | 37.1 | 30 |
+| d_getprop | 45.9 | 2.4 | 46.2 | 40.8 | 51.1 | 30 |
+| d_pm_list | 81.5 | 5.5 | 82.0 | 73.8 | 90.2 | 10 |
+| d_pull_100m | 3782.6 | 4.7 | 3782.3 | 3777.6 | 3789.2 | 5 |
+| d_push_1000x4k | 2523.0 | 24.1 | 2532.5 | 2497.8 | 2553.1 | 5 |
+| d_push_100m | 3037.6 | 24.9 | 3034.1 | 3010.4 | 3071.5 | 5 |
+| d_screencap | 868.6 | 20.1 | 872.8 | 821.0 | 892.3 | 10 |
+| d_shell_batch50 | 1012.1 | 10.8 | 1010.5 | 998.3 | 1027.1 | 10 |
+| d_shell_true | 28.5 | 1.0 | 28.4 | 26.1 | 31.0 | 30 |
+| d_shell_x50 | 2365.2 | 25.2 | 2357.6 | 2338.4 | 2392.8 | 5 |
+| d_uidump | 2984.0 | 46.0 | 2996.7 | 2903.8 | 3020.6 | 5 |
+| h_devices | 2.0 | 0.1 | 2.0 | 1.9 | 2.4 | 30 |
+| h_version | 13.7 | 0.5 | 13.7 | 13.0 | 14.8 | 30 |
+end adb2 23:51:46 load={ 6.78 4.26 4.59 }
+waiting 23:51:46 load1=6.78 rustc=0 hyperfine=0 5037=0 state=device
+waiting 23:52:48 load1=4.89 rustc=0 hyperfine=0 5037=0 state=device
+waiting 23:53:49 load1=5.65 rustc=0 hyperfine=0 5037=0 state=device
+waiting 23:54:50 load1=7.25 rustc=0 hyperfine=0 5037=0 state=device
+waiting 23:55:51 load1=5.12 rustc=0 hyperfine=0 5037=0 state=device
+waiting 23:56:53 load1=6.11 rustc=0 hyperfine=0 5037=0 state=device
+gate ok 23:57:54 load={ 3.96 4.77 4.76 }
+start stock 23:57:54
+verified: 14
+# 20261220-235754
+
+```
+date: 2026-12-20T16:57:55Z
+bin: adb label: stock-adb-usb-a04
+Android Debug Bridge version 1.0.41
+Version 37.0.0-14910828
+serial: usb-a04
+transport: USB (usb:1-1)
+usb-link: 480 Mb/s
+session: a04-20261220-231949
+boot_id: 175c2eb5-6459-482e-ae7e-05ef0dd3515c
+bin-sha256: 5759ea07285e5a5b66d84f489c118a3fa3998e69cd37725e5a3dc7cbe0597278
+stock-sha256: 5759ea07285e5a5b66d84f489c118a3fa3998e69cd37725e5a3dc7cbe0597278
+android: 14
+uptime: 2271814.27s
+host: Apple M2 Pro, loadavg { 3.96 4.77 4.76 }
+```
+
+| bench | mean ms | stddev | median | min | max | runs |
+|---|---:|---:|---:|---:|---:|---:|
+| d_dumpsys_window | 120.9 | 11.8 | 117.3 | 103.5 | 143.5 | 10 |
+| d_exec_out_true | 43.3 | 3.3 | 42.6 | 36.9 | 51.9 | 30 |
+| d_getprop | 60.2 | 5.2 | 59.0 | 52.5 | 74.7 | 30 |
+| d_pm_list | 103.1 | 3.4 | 103.7 | 96.9 | 108.3 | 10 |
+| d_pull_100m | 3997.7 | 256.4 | 3819.4 | 3801.8 | 4334.9 | 5 |
+| d_push_1000x4k | 2520.2 | 8.2 | 2524.5 | 2511.3 | 2529.2 | 5 |
+| d_push_100m | 3060.9 | 25.7 | 3057.2 | 3032.8 | 3099.2 | 5 |
+| d_screencap | 847.3 | 7.2 | 849.0 | 835.0 | 858.3 | 10 |
+| d_shell_batch50 | 1045.1 | 7.2 | 1042.3 | 1038.3 | 1061.3 | 10 |
+| d_shell_true | 43.7 | 4.1 | 42.4 | 39.2 | 57.1 | 30 |
+| d_shell_x50 | 3065.0 | 87.9 | 3073.7 | 2936.6 | 3179.7 | 5 |
+| d_uidump | 3176.1 | 57.8 | 3169.2 | 3117.2 | 3270.9 | 5 |
+| h_devices | 18.5 | 5.2 | 17.2 | 13.4 | 37.1 | 30 |
+| h_version | 12.9 | 1.2 | 12.7 | 11.6 | 18.0 | 30 |
+end stock 00:00:23 load={ 7.74 5.57 5.06 }

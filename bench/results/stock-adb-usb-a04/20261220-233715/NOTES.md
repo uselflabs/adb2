@@ -1,0 +1,1 @@
+Load-flagged: in-run host load1 max 10.38 (from 23:37:53), above the load1 < 6 rule. Nothing on 5037, phone on 5146 throughout. Kept as the stock run before adb2 20261220-234442: its medians are not slower than the clean stock 20261220-234703 (drift within 12.6%), so the load did not flatter adb2. See bench/results/perf-audit-a04/AUDIT-A04.md.
