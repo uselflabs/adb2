@@ -22,9 +22,21 @@ const EXIT_COMMAND_FAILED: u8 = 20;
 
 type Fields = Vec<(&'static str, String)>;
 
+/// What `--via` and the route table decided for this run.
+#[derive(Clone, Copy, Default)]
+pub struct Mode {
+    /// Run the stock recipe, not the native path.
+    pub force_stock: bool,
+    /// `fallback_reason` of the envelope when stock served a command whose default is not stock.
+    pub reason: Option<&'static str>,
+    /// `--via native`: no hand-over to stock, a failed native attempt is an error.
+    pub strict_native: bool,
+}
+
 struct Out {
     op: String,
     via: Option<&'static str>,
+    fallback_reason: Option<&'static str>,
     serial: Option<String>,
     /// From `-t`, or the id the server reported.
     transport_id: Option<u64>,
@@ -40,6 +52,9 @@ impl Out {
         );
         if let Some(via) = self.via {
             s.push_str(&format!(",\"via\":{}", json::string(via)));
+        }
+        if let Some(why) = self.fallback_reason {
+            s.push_str(&format!(",\"fallback_reason\":{}", json::string(why)));
         }
         if let Some(serial) = &self.serial {
             s.push_str(&format!(",\"serial\":{}", json::string(serial)));
@@ -159,7 +174,7 @@ fn text(name: &'static str, bytes: &[u8]) -> (&'static str, String) {
     }
 }
 
-pub fn run(sp: &Split, budget: Option<Budget>) -> ExitCode {
+pub fn run(sp: &Split, budget: Option<Budget>, mode: Mode) -> ExitCode {
     let started = Instant::now();
     let word = sp
         .command
@@ -175,6 +190,7 @@ pub fn run(sp: &Split, budget: Option<Budget>) -> ExitCode {
         let out = Out {
             op: word.clone().unwrap_or_default(),
             via: None,
+            fallback_reason: None,
             serial: None,
             transport_id: None,
             started,
@@ -190,6 +206,7 @@ pub fn run(sp: &Split, budget: Option<Budget>) -> ExitCode {
         let out = Out {
             op: word.clone().unwrap_or_default(),
             via: None,
+            fallback_reason: None,
             serial: None,
             transport_id: None,
             started,
@@ -198,11 +215,24 @@ pub fn run(sp: &Split, budget: Option<Budget>) -> ExitCode {
         return out.error(Kind::Usage, &refusal_text(w, what));
     }
     let env = |k: &str| std::env::var_os(k);
-    let native = match opts::plan(&sp.args, &env) {
-        Plan::Shell(n) => shell(n, started, budget),
-        Plan::ExecOut(n) => exec_out(n, started, budget),
-        Plan::Devices(n) => devices(n, started, budget),
-        Plan::Decline(_) => None,
+    let strict = mode.strict_native;
+    let native = if mode.force_stock {
+        None
+    } else {
+        match opts::plan(&sp.args, &env) {
+            Plan::Shell(n) => shell(n, started, budget, strict),
+            Plan::ExecOut(n) => exec_out(n, started, budget, strict),
+            Plan::Devices(n) => devices(n, started, budget, strict),
+            Plan::Decline(why) if strict => {
+                return usage(
+                    sp,
+                    &format!(
+                        "--via native: these arguments have no native path ({why}); `adb2 help --json` lists the routes"
+                    ),
+                );
+            }
+            Plan::Decline(_) => None,
+        }
     };
     if native.is_some() {
         via::note("native");
@@ -216,6 +246,7 @@ pub fn run(sp: &Split, budget: Option<Budget>) -> ExitCode {
             sp.transport_id,
             started,
             budget,
+            mode,
         )
     })
 }
@@ -229,6 +260,7 @@ pub fn usage(sp: &Split, msg: &str) -> ExitCode {
     Out {
         op,
         via: None,
+        fallback_reason: None,
         serial: None,
         transport_id: None,
         started: Instant::now(),
@@ -259,8 +291,19 @@ fn serial_of(sel: &Selector) -> Option<String> {
 
 /// A native failure as an envelope; `None` means stock may serve the command instead (nothing has
 /// run on the device and stock can do something about it, like starting a server).
-fn native_error(out: &Out, e: &Error, budget: Option<Budget>) -> Option<ExitCode> {
-    native_error_with(out, e, budget, Vec::new())
+fn native_error(out: &Out, e: &Error, budget: Option<Budget>, strict: bool) -> Option<ExitCode> {
+    native_error_with(out, e, budget, Vec::new()).or_else(|| {
+        // `--via native`: the failure is ours to report, stock does not get the command
+        strict.then(|| {
+            out.error(
+                Kind::Server,
+                &format!(
+                    "--via native: the native path failed before anything ran: {}; not handed to stock",
+                    String::from_utf8_lossy(&e.message_bytes())
+                ),
+            )
+        })
+    })
 }
 
 /// [`native_error`], with `partial` (what a stream produced before it failed) in the envelope of
@@ -295,10 +338,16 @@ fn native_error_with(
     })
 }
 
-fn shell(n: NativeShell, started: Instant, budget: Option<Budget>) -> Option<ExitCode> {
+fn shell(
+    n: NativeShell,
+    started: Instant,
+    budget: Option<Budget>,
+    strict: bool,
+) -> Option<ExitCode> {
     let mut out = Out {
         op: Shell::NAME.into(),
         via: Some("native"),
+        fallback_reason: None,
         serial: serial_of(&n.selector),
         transport_id: id_of(&n.selector),
         started,
@@ -351,14 +400,20 @@ fn shell(n: NativeShell, started: Instant, budget: Option<Budget>) -> Option<Exi
             ];
             native_error_with(&out, &e, budget, f)
         }
-        Err(e) => native_error(&out, &e, budget),
+        Err(e) => native_error(&out, &e, budget, strict),
     }
 }
 
-fn exec_out(n: NativeExec, started: Instant, budget: Option<Budget>) -> Option<ExitCode> {
+fn exec_out(
+    n: NativeExec,
+    started: Instant,
+    budget: Option<Budget>,
+    strict: bool,
+) -> Option<ExitCode> {
     let out = Out {
         op: ExecOut::NAME.into(),
         via: Some("native"),
+        fallback_reason: None,
         serial: serial_of(&n.selector),
         transport_id: id_of(&n.selector),
         started,
@@ -398,14 +453,20 @@ fn exec_out(n: NativeExec, started: Instant, budget: Option<Budget>) -> Option<E
             let f = vec![text("stdout", &stdout.buf), ("truncated", "true".into())];
             native_error_with(&out, &e, budget, f)
         }
-        Err(e) => native_error(&out, &e, budget),
+        Err(e) => native_error(&out, &e, budget, strict),
     }
 }
 
-fn devices(n: NativeDevices, started: Instant, budget: Option<Budget>) -> Option<ExitCode> {
+fn devices(
+    n: NativeDevices,
+    started: Instant,
+    budget: Option<Budget>,
+    strict: bool,
+) -> Option<ExitCode> {
     let out = Out {
         op: Devices::NAME.into(),
         via: Some("native"),
+        fallback_reason: None,
         serial: None,
         transport_id: None,
         started,
@@ -428,7 +489,7 @@ fn devices(n: NativeDevices, started: Instant, budget: Option<Budget>) -> Option
             };
             Some(out.emit(true, vec![("devices", device_list(&r.raw)), raw], 0))
         }
-        Err(e) => native_error(&out, &e, budget),
+        Err(e) => native_error(&out, &e, budget, strict),
     }
 }
 
@@ -472,10 +533,12 @@ fn passthrough(
     transport_id: Option<u64>,
     started: Instant,
     budget: Option<Budget>,
+    mode: Mode,
 ) -> ExitCode {
     let out = Out {
         op,
         via: Some("stock-adb"),
+        fallback_reason: mode.reason,
         serial,
         transport_id,
         started,
@@ -534,10 +597,12 @@ fn passthrough(
     transport_id: Option<u64>,
     started: Instant,
     _budget: Option<Budget>,
+    mode: Mode,
 ) -> ExitCode {
     let out = Out {
         op,
         via: Some("stock-adb"),
+        fallback_reason: mode.reason,
         serial,
         transport_id,
         started,
@@ -545,5 +610,26 @@ fn passthrough(
     out.error(
         Kind::StockAdb,
         "passthrough is not supported on this platform",
+    )
+}
+
+/// `adb2 help --json`: the route table as an envelope (`help_schema` versions the `commands`
+/// layout), built from the same rows dispatch uses.
+pub fn help() -> ExitCode {
+    Out {
+        op: "help".into(),
+        via: Some("native"),
+        fallback_reason: None,
+        serial: None,
+        transport_id: None,
+        started: Instant::now(),
+    }
+    .emit(
+        true,
+        crate::route::help_fields()
+            .into_iter()
+            .map(|(k, v)| (k, v.to_string()))
+            .collect(),
+        0,
     )
 }

@@ -479,6 +479,59 @@ pub fn is_adb2_only(word: &str) -> bool {
     matches!(word, "serve" | "agent")
 }
 
+/// The property names after `agent getprop`, and the serial of the older `-s X` spelling.
+fn getprop_args(args: &[&str]) -> (Vec<String>, Option<String>) {
+    let (mut names, mut serial) = (Vec::new(), None);
+    let mut it = args.iter();
+    while let Some(x) = it.next() {
+        if *x == "-s" {
+            serial = it.next().map(|v| (*v).to_string());
+        } else if !x.starts_with('-') {
+            names.push((*x).to_string());
+        }
+    }
+    (names, serial)
+}
+
+/// `--via stock agent getprop A B`: rewrite the command line into its written stock recipe,
+/// `adb <globals> shell 'getprop A; getprop B'` (the route table's `stock` text), which then runs
+/// through the ordinary stock path. A name a remote shell could read as anything but a name is
+/// refused, so the recipe cannot run something else.
+pub fn stock_recipe(sp: &mut crate::opts::Split) -> Result<(), Usage> {
+    let i = sp
+        .command
+        .ok_or_else(|| Usage("agent: usage `agent getprop <name>...`".into()))?;
+    let rest: Vec<&str> = sp.args[i + 1..].iter().filter_map(|a| a.to_str()).collect();
+    let ["getprop", args @ ..] = rest.as_slice() else {
+        return Err(Usage("agent: usage `agent getprop <name>...`".into()));
+    };
+    let (names, serial) = getprop_args(args);
+    if names.is_empty() {
+        return Err(Usage("agent: usage `agent getprop <name>...`".into()));
+    }
+    let ok = |n: &str| {
+        !n.is_empty()
+            && n.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    };
+    if let Some(bad) = names.iter().find(|n| !ok(n)) {
+        return Err(Usage(format!("agent getprop: bad property name '{bad}'")));
+    }
+    let script = names
+        .iter()
+        .map(|n| format!("getprop {n}"))
+        .collect::<Vec<_>>()
+        .join("; ");
+    sp.args.truncate(i);
+    if let Some(s) = serial {
+        sp.args.push("-s".into());
+        sp.args.push(s.into());
+    }
+    sp.args.push("shell".into());
+    sp.args.push(script.into());
+    Ok(())
+}
+
 /// Run `serve` or `agent` for a split command line. `None` when the word is not one of ours.
 pub fn try_run(sp: &crate::opts::Split) -> Option<Result<ExitCode, Usage>> {
     let i = sp.command?;
@@ -496,8 +549,11 @@ fn run_adb2_only(sp: &crate::opts::Split, word: &str) -> Result<ExitCode, Usage>
         .map(|a| a.to_str())
         .collect::<Option<_>>()
         .ok_or_else(|| Usage(format!("{word}: arguments must be valid UTF-8")))?;
-    let g = crate::opts::parse_globals(&strs, &|k| std::env::var_os(k))
-        .map_err(|why| Usage(format!("{word}: cannot use these global options here ({why})")))?;
+    let g = crate::opts::parse_globals(&strs, &|k| std::env::var_os(k)).map_err(|why| {
+        Usage(format!(
+            "{word}: cannot use these global options here ({why})"
+        ))
+    })?;
     let settings = Settings {
         server: g.server,
         selector: g.selector,
@@ -510,19 +566,8 @@ fn run_adb2_only(sp: &crate::opts::Split, word: &str) -> Result<ExitCode, Usage>
                 .into(),
         )),
         ("agent", ["getprop", args @ ..]) if !args.is_empty() => {
-            let mut names = Vec::new();
-            let mut selector = settings.selector.clone();
-            let mut it = args.iter();
-            while let Some(x) = it.next() {
-                if *x == "-s" {
-                    // the older spelling, after the subcommand
-                    if let Some(v) = it.next() {
-                        selector = Selector::Serial((*v).to_string());
-                    }
-                } else if !x.starts_with('-') {
-                    names.push((*x).to_string());
-                }
-            }
+            let (names, serial) = getprop_args(args);
+            let selector = serial.map_or(settings.selector.clone(), Selector::Serial);
             let settings = Settings {
                 selector,
                 ..settings

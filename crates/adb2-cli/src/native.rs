@@ -22,13 +22,32 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::process::ExitCode;
 
-pub fn try_run(args: &[OsString], budget: Option<Budget>) -> Option<ExitCode> {
+/// `strict` is `--via native`: nothing may be handed to stock, so a decline or a failed native
+/// attempt ends here with a message instead of returning `None`.
+pub fn try_run(args: &[OsString], budget: Option<Budget>, strict: bool) -> Option<ExitCode> {
     match opts::plan(args, &|k| std::env::var_os(k)) {
-        Plan::Shell(n) => shell(n, budget),
-        Plan::ExecOut(n) => exec_out(n, budget),
-        Plan::Devices(n) => devices(n, budget),
+        Plan::Shell(n) => shell(n, budget, strict),
+        Plan::ExecOut(n) => exec_out(n, budget, strict),
+        Plan::Devices(n) => devices(n, budget, strict),
+        Plan::Decline(why) if strict => {
+            let _ = writeln!(
+                std::io::stderr(),
+                "adb2: --via native: these arguments have no native path ({why}); `adb2 help --json` lists the routes"
+            );
+            Some(ExitCode::from(2))
+        }
         Plan::Decline(_) => None,
     }
+}
+
+/// `--via native` and the native attempt did not serve: say why and stop (exit 1), never stock.
+fn strict_fail(e: &Error) -> ExitCode {
+    let _ = writeln!(
+        std::io::stderr(),
+        "adb2: --via native: the native path failed before anything ran: {}; not handed to stock",
+        String::from_utf8_lossy(&e.message_bytes())
+    );
+    ExitCode::from(1)
 }
 
 /// The server, with every wait bounded by the whole-run budget when `--timeout` was given.
@@ -62,7 +81,7 @@ fn error_line(e: &Error) {
     let _ = std::io::stderr().write_all(&line);
 }
 
-fn shell(n: NativeShell, budget: Option<Budget>) -> Option<ExitCode> {
+fn shell(n: NativeShell, budget: Option<Budget>, strict: bool) -> Option<ExitCode> {
     let req = ShellRequest {
         selector: n.selector,
         term: std::env::var("TERM").ok(),
@@ -90,6 +109,7 @@ fn shell(n: NativeShell, budget: Option<Budget>) -> Option<ExitCode> {
             error_line(&e);
             Some(ExitCode::from(1))
         }
+        Err(e) if strict => Some(strict_fail(&e)),
         Err(_) => None,
     }
 }
@@ -98,7 +118,7 @@ fn shell(n: NativeShell, budget: Option<Budget>) -> Option<ExitCode> {
 /// A failure of the device selection (`FAIL` to `host:tport:`) is also stock's `error: <msg>`,
 /// exit 255 (`return -1`, commandline.cpp:1824-1828), so it is printed here rather than handed
 /// over; only failures that carry no such message (server down, odd replies) go to stock.
-fn exec_out(n: NativeExec, budget: Option<Budget>) -> Option<ExitCode> {
+fn exec_out(n: NativeExec, budget: Option<Budget>, strict: bool) -> Option<ExitCode> {
     let req = ExecOutRequest {
         selector: n.selector,
         service: n.service,
@@ -125,6 +145,7 @@ fn exec_out(n: NativeExec, budget: Option<Budget>) -> Option<ExitCode> {
             error_line(&e);
             Some(ExitCode::from(255))
         }
+        Err(e) if strict => Some(strict_fail(&e)),
         Err(_) => None,
     }
 }
@@ -132,7 +153,7 @@ fn exec_out(n: NativeExec, budget: Option<Budget>) -> Option<ExitCode> {
 /// `devices [-l]`: stock prints the header, then `<reply>\n`; on a server error the header is
 /// already out and it prints `error: <msg>`, exit 1 (commandline.cpp:1765, :1491-1499). The query
 /// is read-only, so every failure except the server's own FAIL is left to stock.
-fn devices(n: NativeDevices, budget: Option<Budget>) -> Option<ExitCode> {
+fn devices(n: NativeDevices, budget: Option<Budget>, strict: bool) -> Option<ExitCode> {
     const HEADER: &[u8] = b"List of devices attached\n";
     let stdout = std::io::stdout();
     let stderr = std::io::stderr();
@@ -167,6 +188,7 @@ fn devices(n: NativeDevices, budget: Option<Budget>) -> Option<ExitCode> {
             error_line(&e);
             Some(ExitCode::from(1))
         }
+        Err(e) if strict => Some(strict_fail(&e)),
         Err(_) => None,
     }
 }

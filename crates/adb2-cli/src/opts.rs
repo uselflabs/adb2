@@ -106,6 +106,10 @@ pub struct Split {
     /// `timeout_ms` came from `ADB2_TIMEOUT_MS`, not the flag: it must not cut an interactive or
     /// unbounded plan (`shell` on a tty, `logcat`, `server nodaemon`); only the flag does.
     pub timeout_from_env: bool,
+    /// `--via <v>` / `--via=<v>` among the global options (adb2-only, never reaches stock).
+    pub via: crate::route::Via,
+    /// The `--via` value was missing or not one of the four: a usage error.
+    pub via_error: Option<String>,
     /// The timeout value was missing, not a number, zero or too large: a usage error.
     pub timeout_error: Option<String>,
 }
@@ -193,6 +197,7 @@ pub fn split_json(
     let mut usb_local = false;
     let mut transport_id: Option<u64> = None;
     let mut timeout: Option<Result<u64, String>> = None;
+    let mut via: Result<crate::route::Via, String> = Ok(crate::route::Via::Auto);
     let mut out: Vec<OsString> = Vec::with_capacity(args.len());
     let mut i = 0;
     while i < args.len() {
@@ -213,6 +218,18 @@ pub fn split_json(
             _ if b.starts_with(b"--timeout=") => {
                 let v = String::from_utf8_lossy(&b[b"--timeout=".len()..]).into_owned();
                 timeout = Some(parse_timeout(&v, "--timeout"));
+                i += 1;
+                continue;
+            }
+            b"--via" => {
+                let v = args.get(i + 1).map(|v| v.to_string_lossy().into_owned());
+                via = crate::route::Via::parse(v.as_deref().unwrap_or(""));
+                i = (i + 2).min(args.len());
+                continue;
+            }
+            _ if b.starts_with(b"--via=") => {
+                let v = String::from_utf8_lossy(&b[b"--via=".len()..]).into_owned();
+                via = crate::route::Via::parse(&v);
                 i += 1;
                 continue;
             }
@@ -281,6 +298,10 @@ pub fn split_json(
         Some(Err(e)) => (None, Some(e)),
         None => (None, None),
     };
+    let (via, via_error) = match via {
+        Ok(v) => (v, None),
+        Err(e) => (crate::route::Via::Auto, Some(e)),
+    };
     let command = (i < args.len()).then_some(out.len());
     out.extend(args[i..].iter().cloned());
     Split {
@@ -293,6 +314,8 @@ pub fn split_json(
         timeout_ms,
         timeout_error,
         timeout_from_env,
+        via,
+        via_error,
     }
 }
 
@@ -374,11 +397,11 @@ pub fn parse_globals<'a>(
                 };
                 transport_id = id;
             }
-            _ if a.starts_with("-H") => match flag_value(&args, &mut i, true) {
+            _ if a.starts_with("-H") => match flag_value(args, &mut i, true) {
                 Some(v) => host = Some(v),
                 None => return Err("-H without argument"),
             },
-            _ if a.starts_with("-P") => match flag_value(&args, &mut i, true) {
+            _ if a.starts_with("-P") => match flag_value(args, &mut i, true) {
                 Some(v) => port = Some(v),
                 None => return Err("-P without argument"),
             },
@@ -588,6 +611,62 @@ mod tests {
             .collect();
         let a: Vec<OsString> = args.iter().map(OsString::from).collect();
         split_json(&a, &|k| m.get(k).cloned(), None)
+    }
+
+    #[test]
+    fn via_is_a_global_option_stripped_like_json_and_a_serial_may_be_called_via() {
+        use crate::route::Via;
+        let s = split(
+            &[
+                "--via", "stock", "-s", "X", "--json", "shell", "--via", "native",
+            ],
+            &[],
+        );
+        assert_eq!(
+            (s.via, s.via_error.as_deref(), s.json),
+            (Via::Stock, None, true)
+        );
+        assert_eq!(strs(&s), ["-s", "X", "shell", "--via", "native"]);
+        let s = split(&["--via=agent", "serve", "--stdio"], &[]);
+        assert_eq!((s.via, strs(&s)), (Via::Agent, vec!["serve", "--stdio"]));
+        let s = split(&["-s", "--via", "shell", "true"], &[]);
+        assert_eq!((s.via, s.serial.as_deref()), (Via::Auto, Some("--via")));
+        for bad in [
+            &["--via", "x", "devices"][..],
+            &["--via"],
+            &["--via=", "devices"],
+        ] {
+            assert!(
+                split(bad, &[]).via_error.unwrap().contains("--via takes"),
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_globals_resolves_server_device_and_command_for_every_consumer() {
+        let env = |_: &str| None;
+        let g = parse_globals(
+            &[
+                "-H",
+                "127.0.0.1",
+                "-P",
+                "5146",
+                "-s",
+                "X",
+                "serve",
+                "--stdio",
+            ],
+            &env,
+        )
+        .unwrap();
+        assert_eq!(g.server, SocketAddr::from(([127, 0, 0, 1], 5146)));
+        assert_eq!(g.selector, Selector::Serial("X".into()));
+        assert_eq!((g.command, g.rest), (Some("serve"), &["--stdio"][..]));
+        let g = parse_globals(&["-L", "tcp:5147", "-d", "agent", "getprop", "a"], &env).unwrap();
+        assert_eq!((g.server.port(), g.selector), (5147, Selector::Usb));
+        assert!(parse_globals(&["-L", "tcp:1", "-P", "2", "serve"], &env).is_err());
+        assert!(parse_globals(&["-a", "serve"], &env).unwrap().listen_all);
     }
 
     fn strs(s: &Split) -> Vec<&str> {

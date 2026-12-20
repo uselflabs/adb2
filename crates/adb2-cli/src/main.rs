@@ -6,6 +6,7 @@ mod opts;
 #[cfg(any(unix, windows))]
 mod passthrough;
 mod refuse;
+mod route;
 mod rpc;
 mod serve;
 mod via;
@@ -23,7 +24,40 @@ fn main() -> ExitCode {
     if let (Some(e), true) = (&split.timeout_error, split.is_adb2_only()) {
         return usage_exit(&split, e);
     }
-    if let Some(r) = serve::try_run(&split) {
+    if let Some(e) = &split.via_error {
+        return usage_exit(&split, e);
+    }
+    let word = split.word().map(str::to_owned);
+    let rest: Vec<String> = split.command.map_or(Vec::new(), |i| {
+        split.args[i + 1..]
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
+    });
+    let entry = route::entry_for(word.as_deref(), &rest, split.json);
+    let mut mode = json_run::Mode {
+        strict_native: split.via == route::Via::Native,
+        ..Default::default()
+    };
+    match route::decide(split.via, entry, word.as_deref().unwrap_or("")) {
+        route::Decision::Reject(msg) => return usage_exit(&split, &msg),
+        route::Decision::Stock { reason } => {
+            mode.force_stock = true;
+            mode.reason = reason;
+            if entry.name == "agent getprop"
+                && let Err(serve::Usage(msg)) = serve::stock_recipe(&mut split)
+            {
+                return usage_exit(&split, &msg);
+            }
+        }
+        route::Decision::Proceed => {}
+    }
+    if route::is_help_json(word.as_deref(), &rest, split.json) {
+        return json_run::help();
+    }
+    if !mode.force_stock
+        && let Some(r) = serve::try_run(&split)
+    {
         return match r {
             Ok(code) => code,
             Err(serve::Usage(msg)) => usage_exit(&split, &msg),
@@ -31,14 +65,16 @@ fn main() -> ExitCode {
     }
     let budget = split.timeout_ms.map(|ms| budget::Budget::new(ms, started));
     if split.json {
-        return json_run::run(&split, budget);
+        return json_run::run(&split, budget, mode);
     }
     if let Some(e) = &split.timeout_error {
         // a closed or broken stderr must not turn the usage error into a panic (`eprintln!` would)
         let _ = writeln!(std::io::stderr(), "adb2: {e}");
         return ExitCode::from(2);
     }
-    if let Some(code) = native::try_run(&split.args, budget) {
+    if !mode.force_stock
+        && let Some(code) = native::try_run(&split.args, budget, mode.strict_native)
+    {
         return code;
     }
     via::note("stock-adb");

@@ -349,6 +349,8 @@ fn dispatch_inner(
     let serial = params.get("serial").and_then(Value::as_str);
     match method {
         "ping" => Ok(Value::from("pong")),
+        // the route table, as `adb2 help --json` prints it
+        "rpc.discover" => Ok(crate::route::help_value()),
         "devices" => {
             let devices = ops.devices_json(dl).map_err(dev_err)?;
             serde_json::from_str(&devices).map_err(|e| rerr(ERR_DEVICE, e.to_string()))

@@ -378,10 +378,14 @@ fn global_server_options_before_serve_pick_the_server() {
     let agent_dir = d.dir.clone();
     let env = [("ADB2_AGENT_DIR", agent_dir.as_os_str())];
     let closed = closed_port();
-    let cases: Vec<(Vec<&str>, Vec<(&str, &std::ffi::OsStr)>)> = vec![
+    type Env<'a> = Vec<(&'a str, &'a std::ffi::OsStr)>;
+    let cases: Vec<(Vec<&str>, Env)> = vec![
         (vec!["-P", &p, "serve", "--stdio"], vec![]),
         (vec!["-P", &p, "--json", "serve", "--stdio"], vec![]),
-        (vec!["-H", "127.0.0.1", "-P", &p, "serve", "--stdio"], vec![]),
+        (
+            vec!["-H", "127.0.0.1", "-P", &p, "serve", "--stdio"],
+            vec![],
+        ),
         (vec!["-L", &sock, "serve", "--stdio"], vec![]),
         (
             vec!["serve", "--stdio"],
@@ -400,17 +404,16 @@ fn global_server_options_before_serve_pick_the_server() {
 #[test]
 fn device_selectors_before_serve_become_the_default_device() {
     let cases: [(&[&str], &str); 3] = [
-        (&["-s", "SER1", "serve", "--stdio"], "host:tport:serial:SER1"),
+        (
+            &["-s", "SER1", "serve", "--stdio"],
+            "host:tport:serial:SER1",
+        ),
         (&["-d", "serve", "--stdio"], "host:tport:usb"),
         (&["-t", "7", "serve", "--stdio"], "host:transport-id:7"),
     ];
     for (i, (args, want)) in cases.into_iter().enumerate() {
         let d = dying_agent_device(&format!("sel{i}"), true);
-        let mut s = Serve::start_args(
-            args,
-            d.port,
-            &[("ADB2_AGENT_DIR", d.dir.as_os_str())],
-        );
+        let mut s = Serve::start_args(args, d.port, &[("ADB2_AGENT_DIR", d.dir.as_os_str())]);
         s.send(&rpc(
             1,
             "shell",
@@ -428,11 +431,7 @@ fn device_selectors_before_serve_become_the_default_device() {
 
 #[test]
 fn global_timeout_is_the_default_per_request_deadline_of_a_session() {
-    let mut s = Serve::start_args(
-        &["--timeout", "300", "serve", "--stdio"],
-        black_hole(),
-        &[],
-    );
+    let mut s = Serve::start_args(&["--timeout", "300", "serve", "--stdio"], black_hole(), &[]);
     let t = Instant::now();
     s.send(&rpc(1, "shell", serde_json::json!({"command":"true"})));
     let r = s.line();
