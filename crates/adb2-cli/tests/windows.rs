@@ -478,9 +478,14 @@ fn detached_grandchild_survives_adb2_being_killed() {
     let d = tempdir("detach");
     fake_adb(&d);
     let (mut adb2, mut r) = spawn_holding(&d, &[("FAKE_DETACH", "1")]);
-    let mut line = String::new();
-    std::io::BufRead::read_line(&mut r, &mut line).unwrap();
-    let pid: u32 = line.trim().strip_prefix("child:").unwrap().parse().unwrap();
+    let pid: u32 = loop {
+        let mut line = String::new();
+        let n = std::io::BufRead::read_line(&mut r, &mut line).unwrap();
+        assert!(n > 0, "fake stock never reported its detached child");
+        if let Some(p) = line.trim().strip_prefix("child:") {
+            break p.parse().unwrap();
+        }
+    };
     adb2.kill().unwrap();
     let _ = adb2.wait();
     assert!(eof_within_10s(r));
