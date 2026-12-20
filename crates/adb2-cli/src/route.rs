@@ -173,7 +173,7 @@ pub static TABLE: &[Entry] = &[
     },
     Entry {
         name: "agent getprop",
-        summary: "read properties, one value per line. Default: the stock recipe, because a cold agent start from a one-shot is 0.36-0.67x of stock [M, perf-audit-pr24]; --via agent uses the agent; for many reads use serve",
+        summary: "read properties, one value per line. Default: the stock recipe, because a cold agent start from a one-shot is 0.36-0.67x of stock [M, perf-audit-pr24]; --via agent uses the agent (with -s SERIAL and a daemon from `agent up`: a connect, no process start; no daemon: shell v2 now and a background start for the next call); for many reads use serve",
         args: "<name>...",
         route: Route::Stock,
         via: &[Via::Agent, Via::Stock],

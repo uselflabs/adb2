@@ -118,7 +118,7 @@ Once the service request is written, adb2 waits for the device command like stoc
 | `auto` | the table: native where adb2 serves it, else stock |
 | `stock` | the stock recipe, no native attempt (no connection to the server from adb2); JSON `via: "stock-adb"` plus `fallback_reason: "--via stock"` when stock is not that command's default route (the field is absent otherwise) |
 | `native` | native only. No native path (`install`, `shell` forms stock must handle, a server spec adb2 cannot use): usage, status 2, nothing runs. Native attempt fails before anything ran: plain exit 1 with `adb2: --via native: ...`; JSON `server`, status 14. Never stock. |
-| `agent` | `serve`, `agent getprop` only; any other command is usage, status 2 |
+| `agent` | `serve`, `agent getprop`, `agent up|down|status` only; any other command is usage, status 2 |
 
 A bad, missing or repeated value (`--via`, `--timeout`) is a usage error in both modes, checked before anything (even `help --json`) runs. `agent getprop` (adb2-only) defaults to its stock recipe with `fallback_reason` explaining it, and its `--json` envelope has one shape on every route (`op: "agent getprop"`, `values` object keyed by name, missing property = empty string as `getprop` prints it; in JSON mode the recipe puts a sentinel line after each value so multi-line values split exactly); `--via agent` opts in. `serve`'s default per-request deadline comes from the explicit `--timeout` flag only, never from `ADB2_TIMEOUT_MS`. `serve` and `help` have no stock recipe, so `--via stock` on them is usage too. Envelope shape is unchanged: `via` is still `native` or `stock-adb`.
 

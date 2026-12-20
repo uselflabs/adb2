@@ -4,8 +4,9 @@ adb2 owns this protocol; nothing here comes from AOSP. The codec is `adb2_proto:
 examples below are the test vectors (`crates/adb2-proto/src/agent.rs`, tests `spec_*`).
 v2 replaced v1 (u16 lengths, buffered EXEC output): see "Changes from v1".
 
-Transport: the byte stream of `exec:/data/local/tmp/adb2-agent-<sha256-prefix>` (raw, no PTY: adbd
-runs `sh -c <cmd>` with the socket as stdin/stdout). All integers are little endian.
+Transport: the byte stream of `exec:/data/local/tmp/adb2-agent-<sha256-prefix>` (adbd runs `sh -c <cmd>` with
+the socket as stdin/stdout, on a PTY in raw mode: bytes are clean, `daemon/shell_service.cpp:841-846`; the
+stream ends with the SIGHUP the PTY hangup sends). The resident agent below uses a different transport. All integers are little endian.
 
 ## Stream start
 
@@ -100,3 +101,74 @@ final, exit code 3: `09000000 00 04000000 03000000`
 u16 -> u32 lengths and counts (a 65536-byte argument used to be truncated and ran as a different argv);
 EXEC output streamed in chunks instead of one reply (an agent holding 900 MB of child output ran the device
 out of memory); magic + SHA-256 in the stream start; the agent enforces the frame cap on what it sends.
+
+## Resident agent (`adb2-agent --listen`, `localabstract:`)
+
+A daemon the host starts once and later reaches with adbd's `localabstract:` service: adbd does a
+`connect()`, no fork and no shell (`daemon/services.cpp`, `socket_spec.cpp`). Frames are the ones above
+(ops, ids, streamed EXEC), with a MAC after every frame. `OP_SHUTDOWN = 0x07` (empty payload, OK, then the
+daemon exits) exists only here. Codec: `adb2_proto::auth`; vectors in its tests come from python `hmac`
+(`bench/probes/resident-agent/vectors.py`) and RFC 4231 cases 1 and 2.
+
+### Start
+
+`adb2-agent --listen <secret-file> [--ttl <secs>]` (also `ADB2_AGENT_TTL_SECS`; default 600 s idle).
+It refuses to run as root, refuses a secret file that is not a regular file of its own uid with mode
+0600 (no group/other bits) and exactly 32 bytes, hashes `/proc/self/exe`, binds
+`@adb2-<first 12 hex of that hash>-<16 hex random>` **before** forking (a taken name fails where the
+starter sees it), then `fork`, `setsid`, `fork`; the intermediate child exits and **the original process
+`waitpid`s it** before printing one line and exiting 0:
+`adb2-agent listening <name> <boot_id> <sha256 hex>`. The daemon ignores SIGHUP and points stdio at
+/dev/null, so the `exec:` stream that started it ends. (Without the wait the starter can exit while its
+child is still in its session and the PTY hangup kills the daemon; `docs/research/agent-cold-start.md`.)
+The version is in the name: a new agent binary gets a new name and an old daemon is never reached by a
+new client (it exits on its TTL).
+
+### Handshake (per connection)
+
+```
+server -> "A2AL" u16 1 nonce_s[16]                                  22 bytes, sent on accept
+client -> nonce_c[16] HMAC(secret, "adb2-c" nonce_s nonce_c)        48 bytes
+server -> u16 n  hello[n]  HMAC(secret, "adb2-s" nonce_s nonce_c hello)
+hello  =  u16 protocol version, [u8;32] sha256 of /proc/self/exe, u8 len + boot_id, u8 len + abi
+```
+Then every frame, both ways, is `frame ‖ HMAC(k_dir, u64le counter ‖ frame)` with
+`k_c2s = HMAC(secret, "adb2-k1" nonce_s nonce_c)` and `k_s2c = HMAC(secret, "adb2-k2" ...)`; the counter is
+implicit, per direction, from 0. Replay, reorder, drop, bit flips and a frame bounced back all fail the
+tag; the session ends on the first failure. Integrity only, nothing is encrypted. The server answers
+nothing to a bad proof (closes). Before the proof every message is fixed-size (the client caps the
+server hello at 256 bytes), so an unauthenticated peer cannot make either side buffer more.
+The agent serves only peers whose `SO_PEERCRED` uid is 0, 2000 (adbd as shell) or its own, with a read
+timeout on the handshake, at most 16 connections and one thread per connection; open connections and
+served requests count as activity for the TTL.
+
+The host may append one ECHO, GETPROP or GETPROP_MANY frame to its hello (`Client::seal_early`): one round
+trip less, and what a squatter on the name could read is a property name. EXEC, file ops and SHUTDOWN
+cannot be sealed before the server's proof verified (the type has no channel until then).
+
+### Host side
+
+- Secret: 32 random bytes in `<state dir>/secret` (0600, created with `create_new` + `link`, so racing
+  processes agree). State dir: `$ADB2_STATE_DIR`, else `$XDG_STATE_HOME/adb2`, else `~/.local/state/adb2`.
+  Pushed to `/data/local/tmp/adb2-s-<sha256(secret)[..8]>/secret` (dir 0700, file 0600) over `shell,v2,raw`
+  stdin under `umask 077`, never in argv: two hosts with different secrets never share a file.
+- Record per device serial (`dev-<hash>.rec`): name, boot_id, sha256 of the executable, ABI triple, the host
+  agent file's (size, mtime), device path and `inode mtime size` of the file as verified. The full file
+  check (`deploy`: sha256, mode 755, owner) runs when the daemon is started, i.e. once per boot, and on any
+  mismatch (a changed host binary, other hash or boot id in the authenticated hello) the record is a miss.
+- Hit path: read the record, stat the host agent file, `localabstract:<name>` (no `host:version`, no
+  other device service), handshake, compare hello with the record, frames. The device is selected by serial
+  (`-s`); other selectors take the existing routes.
+- Every failure before the first request is a typed miss with a `fallback_reason`: no record, no secret,
+  no socket (`FAIL closed`), proof failed ("squatted or not ours"), version, mismatch, binary changed.
+  Nothing is retried after a request was sent; the hit path only sends reads.
+- Root adbd: the start command prints `ROOT` and nothing runs (same rule as the exec agent); the
+  daemon itself refuses euid 0.
+
+### Threat model
+
+As above, plus: an app can bind any abstract name (measured), so it can squat `@adb2-...`. It cannot learn
+the secret (only MACs cross the wire), cannot be accepted by the client, and sees at most the property
+names of an early GETPROP. The random 64 bits of the name and SELinux (`untrusted_app` cannot
+`connectto` shell) are defence in depth; the MAC does not depend on either. Code that already runs as the shell uid can read the secret file and ptrace the
+daemon: out of scope, as for the exec agent.
