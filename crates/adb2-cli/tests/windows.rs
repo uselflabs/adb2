@@ -200,11 +200,10 @@ fn stock_env_pointing_at_adb2_is_refused_even_with_different_case() {
         me.to_str().unwrap().to_string(),
         me.to_str().unwrap().to_uppercase(),
     ] {
-        let o = run(
-            &["shell", "true"],
-            "C:\\nonexistent",
-            &[("ADB2_STOCK_ADB", &value)],
-        );
+        // Run the copy itself: adb2 can only recognise itself by the file it was started from.
+        let mut c = Command::new(&me);
+        c.args(["shell", "true"]);
+        let o = run_cmd(c, "C:\\nonexistent", &[("ADB2_STOCK_ADB", &value)]);
         assert_eq!(o.status.code(), Some(1), "{value}");
         assert_eq!(err(&o).lines().count(), 1);
         assert!(err(&o).contains("points at adb2 itself"), "{}", err(&o));
@@ -391,11 +390,10 @@ fn self_found_through_different_spellings_is_refused() {
     let hard = d.join("hard.exe");
     std::fs::hard_link(&me, &hard).unwrap();
     for value in [up, dotted, hard.to_str().unwrap().to_string()] {
-        let o = run(
-            &["shell", "true"],
-            "C:\\nonexistent",
-            &[("ADB2_STOCK_ADB", &value)],
-        );
+        // Run the copy itself: adb2 can only recognise itself by the file it was started from.
+        let mut c = Command::new(&me);
+        c.args(["shell", "true"]);
+        let o = run_cmd(c, "C:\\nonexistent", &[("ADB2_STOCK_ADB", &value)]);
         assert!(
             err(&o).contains("points at adb2 itself"),
             "{value}: {}",
@@ -489,8 +487,8 @@ fn detached_grandchild_survives_adb2_being_killed() {
     };
     adb2.kill().unwrap();
     let _ = adb2.wait();
-    // (Not waiting for EOF here: std lets the detached grandchild inherit the pipe handle, which
-    // real stock avoids with an explicit handle list.) Give a wrongly-scoped job time to act.
+    // (Not waiting for EOF here: the fake's detached grandchild inherits the pipe handle here, unlike
+    // the stock-like mode in the server test below.) Give a wrongly-scoped job time to act.
     drop(r);
     std::thread::sleep(Duration::from_secs(1));
     let alive = pid_alive(pid);

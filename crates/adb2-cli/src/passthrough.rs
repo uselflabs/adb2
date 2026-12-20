@@ -64,12 +64,13 @@ fn depth() -> u32 {
         .unwrap_or(0)
 }
 
-fn same_file(p: &Path, me: &sys::FileId) -> bool {
-    sys::file_id(p).is_some_and(|id| id == *me)
+/// `me` is None if adb2 cannot identify its own executable; then only the depth counter guards.
+fn same_file(p: &Path, me: &Option<sys::FileId>) -> bool {
+    me.is_some() && sys::file_id(p) == *me
 }
 
 /// Find the stock adb, or the one-line reason there is none.
-fn resolve_stock(me: &sys::FileId) -> Result<PathBuf, String> {
+fn resolve_stock(me: &Option<sys::FileId>) -> Result<PathBuf, String> {
     match std::env::var_os(STOCK_ENV).filter(|p| !p.is_empty()) {
         Some(v) => {
             let cands = if sys::is_path_like(&v) {
@@ -114,9 +115,7 @@ pub fn exec_stock(args: &[OsString]) -> ExitCode {
             "adb2 re-ran itself {depth} times (a wrapper or a copy of adb2 named adb on PATH?); {hint}"
         ));
     }
-    let Some(me) = std::env::current_exe().ok().and_then(|p| sys::file_id(&p)) else {
-        return fail("cannot determine own executable".into());
-    };
+    let me = std::env::current_exe().ok().and_then(|p| sys::file_id(&p));
     match resolve_stock(&me) {
         Ok(stock) => sys::launch(&stock, args, depth + 1),
         Err(msg) => fail(msg),

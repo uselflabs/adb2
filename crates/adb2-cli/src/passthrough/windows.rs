@@ -15,10 +15,21 @@
 //!   safely for it (the spawn then fails with one stderr line).
 //! - adb2 does not search the cwd first (unlike `cmd` and `where`): only PATH entries.
 //! - Stock runs inside a Job Object with kill-on-close, so killing adb2 also ends stock and the
-//!   caller's pipes close (no hang). `SILENT_BREAKAWAY_OK` keeps stock's own children out of the
-//!   job: stock starts its server detached (adb.cpp, `DETACHED_PROCESS`, no breakaway) and that
-//!   server must outlive adb2. A grandchild created before the job assignment (a few
-//!   microseconds after spawn) would be inside the job; stock does not spawn that early.
+//!   caller's pipes close (no hang). `SILENT_BREAKAWAY_OK` makes stock's own children start
+//!   outside the job: stock starts its server with `DETACHED_PROCESS` and no breakaway
+//!   (adb.cpp), and that server must outlive adb2. Limitation: a `.cmd`/`.bat` stock leaves only
+//!   `cmd.exe` in the job; the real `adb.exe` it starts breaks away and is not killed with adb2.
+//!   The real stock is an `.exe`, so this matters only for wrapper scripts. Job membership is
+//!   inherited at creation, so the spawn-to-assign gap only matters if adb2 itself dies inside
+//!   it (stock would then be unguarded). `CREATE_SUSPENDED` would close the gap but is not
+//!   reachable from stable `std::process::Command`. If the job cannot be created or assigned
+//!   (adb2 already in a restrictive job), stock runs unguarded.
+//! - Stdio handles: adb2 clears HANDLE_FLAG_INHERIT on its own std handles before spawning.
+//!   `Command` hands stock *duplicates* of them, but the originals stay inheritable and, since
+//!   `CreateProcess` runs with inherit=TRUE, would also flow into stock. Stock clears inherit only
+//!   on the handle `GetStdHandle` returns (adb.cpp `_try_make_handle_noninheritable`) and then
+//!   starts its server with bInheritHandles=TRUE, so the server would keep the caller's pipe open
+//!   and the caller would never see EOF.
 //! - Arguments are re-quoted by `std::process::Command` with the MSVCRT/CommandLineToArgvW rules,
 //!   so the child sees the same argv strings adb2 parsed. Stock adb sees a command line that is
 //!   equivalent, not necessarily byte-identical to the one adb2 received.
@@ -32,26 +43,46 @@ use std::process::{Command, ExitCode};
 
 use super::{DEPTH_ENV, fail};
 
-/// Volume serial number and file index of the open file.
-pub type FileId = (u32, u64);
+/// Volume serial number and 128-bit file id (ReFS / Dev Drive safe).
+pub type FileId = (u64, u128);
 
 pub fn file_id(p: &Path) -> Option<FileId> {
+    use std::os::windows::fs::OpenOptionsExt;
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+        BY_HANDLE_FILE_INFORMATION, FILE_ID_INFO, FileIdInfo, GetFileInformationByHandle,
+        GetFileInformationByHandleEx,
     };
-    let f = std::fs::File::open(p).ok()?;
-    // SAFETY: zeroed is a valid initial value for this plain-data struct, and the handle is a
-    // live file handle owned by `f` for the whole call.
-    let info = unsafe {
+    const FILE_READ_ATTRIBUTES: u32 = 0x0080;
+    const SHARE_ALL: u32 = 0x7;
+    // Attribute access only: no read permission on the file is needed to identify it.
+    let f = std::fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .share_mode(SHARE_ALL)
+        .open(p)
+        .ok()?;
+    let h = f.as_raw_handle();
+    // SAFETY: zeroed is a valid initial value for these plain-data structs, and `h` is a live
+    // file handle owned by `f` for the whole function; sizes are those of the structs passed.
+    unsafe {
+        let mut id: FILE_ID_INFO = std::mem::zeroed();
+        let size = std::mem::size_of::<FILE_ID_INFO>() as u32;
+        if GetFileInformationByHandleEx(h, FileIdInfo, std::ptr::from_mut(&mut id).cast(), size)
+            != 0
+        {
+            return Some((
+                id.VolumeSerialNumber,
+                u128::from_le_bytes(id.FileId.Identifier),
+            ));
+        }
+        // Older file systems: 32-bit volume serial + 64-bit index.
         let mut info: BY_HANDLE_FILE_INFORMATION = std::mem::zeroed();
-        if GetFileInformationByHandle(f.as_raw_handle(), &mut info) == 0 {
+        if GetFileInformationByHandle(h, &mut info) == 0 {
             return None;
         }
-        info
-    };
-    let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
-    Some((info.dwVolumeSerialNumber, index))
+        let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+        Some((u64::from(info.dwVolumeSerialNumber), u128::from(index)))
+    }
 }
 
 /// An empty PATH entry is not the cwd on Windows.
@@ -148,12 +179,25 @@ fn guard_child(child: &std::process::Child) -> Option<OwnedHandle> {
     }
 }
 
+/// See the module docs ("Stdio handles"). Failures (no console, closed handle) are harmless.
+fn make_std_handles_noninheritable() {
+    use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+    use windows_sys::Win32::System::Console::{
+        GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+    };
+    for id in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        // SAFETY: plain Win32 calls on this process's own std handles; invalid values just fail.
+        unsafe { SetHandleInformation(GetStdHandle(id), HANDLE_FLAG_INHERIT, 0) };
+    }
+}
+
 /// Spawn stock adb, wait, and exit with its exit code.
 pub fn launch(stock: &Path, args: &[OsString], depth: u32) -> ExitCode {
     use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
     // SAFETY: `swallow_ctrl_c` is a valid handler routine for the whole process lifetime and only
     // reads its integer argument.
     unsafe { SetConsoleCtrlHandler(Some(swallow_ctrl_c), 1) };
+    make_std_handles_noninheritable();
     let mut child = match Command::new(stock)
         .args(args)
         .env(DEPTH_ENV, depth.to_string())
