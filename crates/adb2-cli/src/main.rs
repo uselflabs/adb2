@@ -21,7 +21,12 @@ fn main() -> ExitCode {
     }
     let argv0 = std::env::args_os().next();
     let split = opts::split_json(&args, &|k| std::env::var_os(k), argv0.as_deref());
-    let budget = split.timeout_ms.map(|ms| budget::Budget::new(ms, started));
+    let mut budget = split.timeout_ms.map(|ms| budget::Budget::new(ms, started));
+    if split.timeout_from_env && !split.json && unbounded_plan(&split) {
+        // ADB2_TIMEOUT_MS must not cut `shell` on a tty, `logcat`, `server nodaemon`...: only the
+        // explicit flag does
+        budget = None;
+    }
     if split.json {
         return json_run::run(&split, budget);
     }
@@ -52,4 +57,18 @@ fn fallback(args: &[OsString]) -> ExitCode {
 fn fallback(_args: &[OsString]) -> ExitCode {
     eprintln!("adb2: passthrough is not supported on this platform");
     ExitCode::from(1)
+}
+
+/// True for what `--json` refuses as unbounded or interactive (and the server modes).
+fn unbounded_plan(split: &opts::Split) -> bool {
+    if split.server_mode {
+        return true;
+    }
+    let Some(i) = split.command else { return false };
+    let word = split.args[i].to_string_lossy();
+    let rest: Vec<String> = split.args[i + 1..]
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    refuse::refusal(&word, &rest).is_some()
 }

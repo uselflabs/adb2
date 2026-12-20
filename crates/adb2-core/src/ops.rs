@@ -118,7 +118,9 @@ impl Op for ExecOut {
             Err(e) if is_timeout(&e) => {
                 return Err(Error::ServiceRequested(Box::new(Error::Io(e))));
             }
-            r => r.unwrap_or_default(),
+            Ok(end) => end,
+            // anything else is a failure of the copy, never a clean end (silent truncation)
+            Err(e) => return Err(Error::ServiceRequested(Box::new(Error::Io(e)))),
         };
         Ok(ExecOutResponse {
             read_error: end.read_error.map(|e| e.to_string()),

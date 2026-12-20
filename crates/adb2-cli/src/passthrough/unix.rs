@@ -52,6 +52,36 @@ pub fn launch(stock: &Path, args: &[OsString], depth: u32) -> ExitCode {
 
 use std::sync::atomic::{AtomicI32, Ordering};
 
+/// Every signal whose default action ends the process, except SIGPIPE (the Rust runtime ignores
+/// it): each is forwarded to stock, so none of them orphans it. SIGKILL and SIGSTOP cannot be
+/// caught.
+const FORWARDED: [libc::c_int; 11] = [
+    libc::SIGINT,
+    libc::SIGTERM,
+    libc::SIGHUP,
+    libc::SIGQUIT,
+    libc::SIGUSR1,
+    libc::SIGUSR2,
+    libc::SIGALRM,
+    libc::SIGVTALRM,
+    libc::SIGPROF,
+    libc::SIGXCPU,
+    libc::SIGXFSZ,
+];
+
+/// Signals whose default action dumps core or raises a crash report: a stock that dies of one is
+/// not re-raised on adb2 (a second report under adb2's name); adb2 exits 128 + n instead.
+const CORE_SIGNALS: [libc::c_int; 8] = [
+    libc::SIGQUIT,
+    libc::SIGILL,
+    libc::SIGTRAP,
+    libc::SIGABRT,
+    libc::SIGFPE,
+    libc::SIGBUS,
+    libc::SIGSEGV,
+    libc::SIGSYS,
+];
+
 static CHILD: AtomicI32 = AtomicI32::new(0);
 static SIGNAL: AtomicI32 = AtomicI32::new(0);
 
@@ -69,7 +99,7 @@ extern "C" fn on_signal(n: libc::c_int) {
 /// entry stays ignored, as for stock and for plain mode: `nohup adb2 --json ...` must survive
 /// SIGHUP (the child inherits the ignore too).
 pub fn prepare() {
-    for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+    for sig in FORWARDED {
         // SAFETY: querying the current disposition (null new action) and installing `on_signal`,
         // an `extern "C"` function that only does async-signal-safe work.
         unsafe {
@@ -133,7 +163,7 @@ pub fn release() {
         let mut set: libc::sigset_t = std::mem::zeroed();
         let mut old: libc::sigset_t = std::mem::zeroed();
         libc::sigemptyset(&mut set);
-        for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+        for sig in FORWARDED {
             libc::sigaddset(&mut set, sig);
         }
         libc::pthread_sigmask(libc::SIG_BLOCK, &set, &mut old);
@@ -166,7 +196,7 @@ pub fn terminate(h: KillHandle) {
 pub fn exit_like(s: &std::process::ExitStatus) -> ExitCode {
     use std::os::unix::process::ExitStatusExt;
     if let Some(n) = s.signal() {
-        if !s.core_dumped() {
+        if !s.core_dumped() && !CORE_SIGNALS.contains(&n) {
             // SAFETY: restore the default action for `n`, unblock it, and raise it on ourselves;
             // plain libc calls on integers and a zeroed sigset_t.
             unsafe {
@@ -181,4 +211,31 @@ pub fn exit_like(s: &std::process::ExitStatus) -> ExitCode {
         return ExitCode::from((128 + n) as u8);
     }
     ExitCode::from(s.code().unwrap_or(255) as u8)
+}
+
+/// The terminal settings of stdin, if it is a terminal.
+pub struct Tty(Option<libc::termios>);
+
+pub fn save_tty() -> Tty {
+    // SAFETY: tcgetattr into zeroed storage on fd 0; it fails with ENOTTY when stdin is no tty.
+    unsafe {
+        let mut t: libc::termios = std::mem::zeroed();
+        Tty((libc::tcgetattr(0, &mut t) == 0).then_some(t))
+    }
+}
+
+impl Tty {
+    /// Put the saved settings back. A stock that is stopped mid-session cannot do it itself
+    /// (it restores only on a normal exit). SIGTTOU is ignored meanwhile, so a background job
+    /// is not stopped by it.
+    pub fn restore(&self) {
+        let Some(t) = &self.0 else { return };
+        // SAFETY: SIGTTOU ignored for the call and put back; tcsetattr on fd 0 with a termios we
+        // read earlier.
+        unsafe {
+            let old = libc::signal(libc::SIGTTOU, libc::SIG_IGN);
+            libc::tcsetattr(0, libc::TCSANOW, t);
+            libc::signal(libc::SIGTTOU, old);
+        }
+    }
 }

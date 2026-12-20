@@ -20,6 +20,7 @@
 //! ignores the variable.
 
 use std::ffi::{OsStr, OsString};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -161,8 +162,13 @@ impl Watchdog {
                 flag.store(true, SeqCst);
                 sys::terminate(kill);
             }
-            if matches!(rx.recv_timeout(KILL_GRACE), Err(Timeout)) && *alive.lock().unwrap() {
-                sys::kill(kill);
+            if matches!(rx.recv_timeout(KILL_GRACE), Err(Timeout)) {
+                // the guard stays held across the kill: the main thread clears `alive` under it
+                // before it reaps, so the pid is never a recycled one
+                let alive = alive.lock().unwrap();
+                if *alive {
+                    sys::kill(kill);
+                }
             }
         });
         Watchdog { fired, _stop: tx }
@@ -184,6 +190,8 @@ pub fn run_bounded(args: &[OsString], budget: crate::budget::Budget) -> ExitCode
         Err(msg) => return fail(msg),
     };
     sys::prepare();
+    // stock puts an interactive terminal in raw mode and restores it only on a normal exit
+    let tty = sys::save_tty();
     let mut child = match std::process::Command::new(&stock)
         .args(args)
         .env(DEPTH_ENV, depth.to_string())
@@ -200,7 +208,9 @@ pub fn run_bounded(args: &[OsString], budget: crate::budget::Budget) -> ExitCode
     sys::release();
     let status = child.wait();
     if dog.fired() {
-        eprintln!("adb2: {}", budget.message());
+        tty.restore();
+        // a closed or broken stderr must not turn the timeout into a panic (`eprintln!` would)
+        let _ = writeln!(std::io::stderr(), "adb2: {}", budget.message());
         return ExitCode::from(crate::budget::EXIT_TIMEOUT);
     }
     match status {

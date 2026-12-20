@@ -113,3 +113,97 @@ fn a_stalled_exec_stream_ends_at_the_deadline_with_the_partial_output() {
         "the fake saw other bytes"
     );
 }
+
+// ---- a reset after the data must not turn a readable stream into an error -----------------------
+// On macOS `setsockopt(SO_RCVTIMEO)` fails with EINVAL once the peer's RST has arrived. The slow
+// writer keeps the client busy while the RST lands, so the next timeout re-arm runs on a dead socket.
+
+/// A sink that takes `ms` per write.
+struct Slow(Vec<u8>, u64);
+impl std::io::Write for Slow {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        std::thread::sleep(Duration::from_millis(self.1));
+        self.0.extend_from_slice(b);
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_reset_after_the_exit_packet_keeps_the_exit_code() {
+    let f = Fake::start_v(vec![
+        vec![expect(FEATURES_REQ), send(FEATURES_OK)],
+        vec![
+            expect(TPORT_REQ),
+            send(TPORT_OK),
+            expect(&b"0011shell,v2,raw:exit 3"[..]),
+            send(b"OKAY"),
+            expect(CLOSE),
+            send(b"\x01\x03\0\0\0hi\n\x03\x01\0\0\0\x03"),
+            Step::Sleep(60),
+            Step::Reset,
+        ],
+    ]);
+    let server = Server::new(f.addr).with_deadline(Deadline::after(Duration::from_secs(20)));
+    let mut out = Slow(Vec::new(), 400);
+    let mut err = Vec::new();
+    let r = Shell::run(
+        &server,
+        &ShellRequest {
+            selector: sel(),
+            term: None,
+            command: "exit 3".into(),
+            stop_on_write_error: false,
+        },
+        Io {
+            stdin: None,
+            out: &mut out,
+            err: &mut err,
+        },
+    )
+    .expect("a stream that was read must not become an error");
+    assert_eq!((r.exit_code, r.exit_seen), (3, true), "{r:?}");
+    assert_eq!(out.0, b"hi\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_reset_during_exec_output_is_a_cut_stream_never_a_clean_end() {
+    let f = Fake::start_v(vec![vec![
+        expect(TPORT_REQ),
+        send(TPORT_OK),
+        expect(&svc_exec()),
+        send(b"OKAY"),
+        send(&[b'A'; 4096]),
+        Step::Sleep(60),
+        Step::Reset,
+    ]]);
+    let server = Server::new(f.addr).with_deadline(Deadline::after(Duration::from_secs(20)));
+    let mut out = Slow(Vec::new(), 400);
+    let mut err = Vec::new();
+    let r = ExecOut::run(
+        &server,
+        &ExecOutRequest {
+            selector: sel(),
+            service: "exec:cat".into(),
+            stop_on_write_error: false,
+        },
+        Io {
+            stdin: None,
+            out: &mut out,
+            err: &mut err,
+        },
+    );
+    match r {
+        Ok(r) => assert!(r.read_error.is_some(), "silent truncation: {r:?}"),
+        Err(e) => assert!(e.command_may_have_started(), "{e:?}"),
+    }
+    assert_eq!(out.0.len(), 4096);
+}
+
+fn svc_exec() -> Vec<u8> {
+    b"0008exec:cat".to_vec()
+}

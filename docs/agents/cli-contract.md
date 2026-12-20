@@ -116,9 +116,22 @@ rest; in JSON mode it is final (`timeout`, status 30, message from the socket, n
 | | no `--timeout` | `--timeout` not reached | `--timeout` reached |
 |---|---|---|---|
 | plain, native | stock-identical | stock-identical | partial output already streamed; stderr `adb2: timed out after <ms> ms`; exit 124 |
-| plain, passthrough | `exec` of stock | stock as a child: same argv, env, stdio, stdin, exit status (a fatal signal is re-raised); signals forwarded | stock stopped (SIGTERM, SIGKILL after 500 ms; Windows: `TerminateProcess`, job object kills its children); stderr line; exit 124 |
+| plain, passthrough | `exec` of stock | stock as a child: same argv, env, stdio, stdin, exit status (a fatal signal is re-raised); signals forwarded | stock stopped (SIGTERM, SIGKILL after 500 ms; Windows: `TerminateProcess`; the job object is created with SILENT_BREAKAWAY_OK, so a server that stock started detached is NOT killed); stderr line (a closed stderr is ignored); exit 124; a terminal stock left raw is restored |
 | JSON, native | `ok` / typed errors | the usual envelope | `error.kind` `timeout`, `status` 30, `message` `timed out after <ms> ms`, partial `stdout` / `stderr` (`exec-out`: `stdout`), `truncated: true` |
 | JSON, passthrough | captured | the usual envelope | same envelope, `via: "stock-adb"`, `message` ends `; stock adb was stopped`, whatever stock had written is kept |
+
+`ADB2_TIMEOUT_MS` applies only to plans that end on their own: it is ignored for what `--json` refuses
+(`shell` with no command, following `logcat`, `track-*`, `wait-for-*`, `server`/`nodaemon`), so an
+inherited variable never cuts an interactive session. The explicit flag cuts any plan.
+
+Plain mode with the flag forwards INT, TERM, HUP, QUIT, USR1, USR2, ALRM, VTALRM, PROF, XCPU and XFSZ to
+stock (Unix). If stock dies of a signal, adb2 dies of the same one, except for the core-dumping ones
+(QUIT, ILL, TRAP, ABRT, FPE, BUS, SEGV, SYS): those are not re-raised (that would give a second crash
+report under adb2's name) and adb2 exits 128 + n, a known deviation from `exec`.
+
+Stock autostarting a server: the server survives only if the timeout lands after stock's ACK; a very short
+timeout during startup makes the half-started server exit on its own (stock's behaviour; adb2 does not
+kill it). Run `adb start-server` without a timeout, or give it a few seconds.
 
 A timeout after the service request is final: the device command may still be running, and adb2
 never hands the command to stock afterwards (the double-run rule). Commands that `--json` refuses

@@ -485,7 +485,10 @@ impl ExecSession {
             pending,
             ..
         } = self.conn;
-        stream.set_read_timeout(None)?;
+        // best effort: macOS refuses setsockopt (EINVAL) once the peer's RST has arrived, and a
+        // stream that can still be read must not become an error. The deadline is also checked
+        // against the clock before every read, and a dead socket fails its read at once.
+        let _ = stream.set_read_timeout(None);
         let mut end = CopyEnd::default();
         if !pending.is_empty() && out.write_all(&pending).and_then(|()| out.flush()).is_err() {
             end.write_failed = true;
@@ -497,7 +500,9 @@ impl ExecSession {
         loop {
             if let Some(d) = deadline {
                 match d.remaining() {
-                    Ok(t) => stream.set_read_timeout(Some(t))?,
+                    Ok(t) => {
+                        let _ = stream.set_read_timeout(Some(t)); // best effort, see above
+                    }
                     Err(e) => {
                         let _ = stream.shutdown(Shutdown::Both);
                         return Err(e);
@@ -590,8 +595,9 @@ impl ShellSession {
             pending,
             ..
         } = conn;
-        stream.set_read_timeout(None)?;
-        stream.set_write_timeout(None)?;
+        // best effort, see `ExecSession::copy`
+        let _ = stream.set_read_timeout(None);
+        let _ = stream.set_write_timeout(None);
 
         let mut writer = stream.try_clone()?;
         // Detached on purpose: it may sit in a blocking stdin read until the process exits
@@ -659,7 +665,9 @@ impl ShellSession {
         loop {
             if let Some(d) = deadline {
                 match d.remaining() {
-                    Ok(t) => stream.set_read_timeout(Some(t))?,
+                    Ok(t) => {
+                        let _ = stream.set_read_timeout(Some(t)); // best effort, see above
+                    }
                     Err(e) => {
                         let _ = stream.shutdown(Shutdown::Both);
                         return Err(e);

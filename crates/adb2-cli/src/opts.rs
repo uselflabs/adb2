@@ -103,6 +103,9 @@ pub struct Split {
     /// `--timeout <ms>` / `--timeout=<ms>` among the global options, or `ADB2_TIMEOUT_MS`: the
     /// bound on the whole run (adb2-only, never reaches stock).
     pub timeout_ms: Option<u64>,
+    /// `timeout_ms` came from `ADB2_TIMEOUT_MS`, not the flag: it must not cut an interactive or
+    /// unbounded plan (`shell` on a tty, `logcat`, `server nodaemon`); only the flag does.
+    pub timeout_from_env: bool,
     /// The timeout value was missing, not a number, zero or too large: a usage error.
     pub timeout_error: Option<String>,
 }
@@ -252,12 +255,15 @@ pub fn split_json(
     {
         serial = Some(v.to_string_lossy().into_owned());
     }
+    let mut env_timeout_used = false;
     if timeout.is_none()
         && !invoked_as_adb(argv0)
         && let Some(v) = env("ADB2_TIMEOUT_MS").filter(|v| !v.is_empty())
     {
         timeout = Some(parse_timeout(&v.to_string_lossy(), "ADB2_TIMEOUT_MS"));
+        env_timeout_used = true;
     }
+    let timeout_from_env = env_timeout_used;
     let (timeout_ms, timeout_error) = match timeout {
         Some(Ok(ms)) => (Some(ms), None),
         Some(Err(e)) => (None, Some(e)),
@@ -274,6 +280,7 @@ pub fn split_json(
         transport_id,
         timeout_ms,
         timeout_error,
+        timeout_from_env,
     }
 }
 
@@ -1116,5 +1123,14 @@ mod tests {
             split_json(&a, &env, Some(std::ffi::OsStr::new("adb"))).timeout_ms,
             Some(7)
         );
+    }
+
+    #[test]
+    fn the_env_timeout_is_marked_as_such() {
+        assert!(split(&["shell"], &[("ADB2_TIMEOUT_MS", "250")]).timeout_from_env);
+        assert!(
+            !split(&["--timeout", "9", "shell"], &[("ADB2_TIMEOUT_MS", "250")]).timeout_from_env
+        );
+        assert!(!split(&["shell"], &[]).timeout_from_env);
     }
 }
