@@ -15,10 +15,12 @@ The adb server on port 5037 and the AVDs are shared with other sessions and tool
 2. **Check for an existing device.** Run `adb devices -l` on your port. A physical phone the user plugged in is fine to use read-mostly; ask before installing or wiping anything on it.
 3. **Otherwise start your own emulator**, read-only, on an even console port in **5560–5584**. adb servers only auto-scan emulator adb ports 5555–5585 (`client/transport_emulator.cpp:51` at android-17.0.0_r2), so an emulator on console 5586 or higher is invisible to a freshly started server unless registered by hand. Give each parallel agent its own console port:
    ```
+   ANDROID_ADB_SERVER_PORT=<your port> ADB_USB=0 ADB_MDNS=0 \
    ~/Library/Android/sdk/emulator/emulator -avd Pixel_10_b -no-window -no-audio -no-boot-anim \
      -read-only -no-snapshot-save -port 5570 -gpu swiftshader_indirect > "$SCRATCH/emu.log" 2>&1 &
    echo $! > "$SCRATCH/emu.pid"
    ```
+   **Set `ANDROID_ADB_SERVER_PORT` and `ADB_USB=0` on the emulator command itself.** The emulator registers with an adb server at boot and, with the variable unset, starts one on 5037 that inherits its environment: without `ADB_USB=0` that server grabs the user's USB phone from the server holding it. Observed four times on 2026-12-20; the stray server's environment carried `ANDROID_EMULATOR_WRAPPER_PID`, and the emulator binary reads `ANDROID_ADB_SERVER_PORT` (`strings qemu-system-aarch64`).
    `-read-only` lets several instances share one AVD. Record the PID, because it is the only emulator you may stop.
 4. **Wait for boot.** Done when `adb -s emulator-5570 shell getprop sys.boot_completed` prints `1`. This takes about 60–120 s cold.
 5. **Clean up when done.** Kill only your recorded PID (`kill $(cat "$SCRATCH/emu.pid")`) and kill only your private server (`adb -P <port> kill-server`). Remove what you created under `/data/local/tmp`.
