@@ -2,7 +2,7 @@
 
 A fast, agent-friendly reimplementation of Android's `adb`, written in Rust.
 
-> **Status: pre-alpha (phase 0).** There is a benchmark harness, a validated baseline, and a plan. The `adb2` binary does nothing useful yet.
+> **Status: alpha (phase 1 landing, 2026-12-21).** Native `shell`, `exec-out` and `devices`, a typed `--json` contract, and `adb2 serve --stdio` with a resident on-device agent are on `main`; everything else passes through to stock adb. Build from source. See [docs/agents/USING-ADB2.md](docs/agents/USING-ADB2.md) and the roadmap in [docs/PLAN.md](docs/PLAN.md).
 > No speedup is claimed until it has been measured. Every number below comes from a saved run in `bench/results/`.
 
 ## Why
