@@ -1,0 +1,84 @@
+Benchmark 1: target/release/adb2 version (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     16.3 ms  ±     0.5 ms      15.3 ms  …    17.1 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: target/release/adb2 devices (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.8 ms  ±     0.7 ms       2.3 ms  …     6.1 ms
+  Memory         2.0 MiB ±     0.0 MiB      1.9 MiB …     2.0 MiB
+ 
+Benchmark 1: target/release/adb2 -s emulator-5574 shell true (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      7.2 ms  ±     0.8 ms       6.3 ms  …     9.7 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 1: target/release/adb2 -s emulator-5574 shell getprop ro.product.model (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      9.3 ms  ±     0.8 ms       8.3 ms  …    12.1 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 1: target/release/adb2 -s emulator-5574 exec-out true (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      6.6 ms  ±     0.7 ms       6.0 ms  …     9.8 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 1: bash (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      1.9 ms  ±     0.1 ms       1.8 ms  …     2.1 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: Command took less than 5 ms to complete. Note that the wall-clock measurements might be inaccurate because hyperfine can not calibrate the shell startup time much more precise than this limit. You can try to use the `-N`/`--shell=none` option to disable the shell completely.
+ 
+Benchmark 2: for i in $(seq 50); do target/release/adb2 -s emulator-5574 shell getprop ro.product.model >/dev/null; done (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    516.6 ms  ±    29.6 ms     488.7 ms  …   564.1 ms        +26933.2%  (270.3x slower)
+  Memory         2.3 MiB ±     0.0 MiB      2.3 MiB …     2.3 MiB           +4.9%
+ 
+Benchmark 1: target/release/adb2 -s emulator-5574 shell 'for i in $(seq 50); do getprop ro.product.model; done' (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    136.7 ms  ±     8.6 ms     130.7 ms  …   159.5 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 1: target/release/adb2 -s emulator-5574 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    207.7 ms  ±     4.2 ms     204.5 ms  …   215.0 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: target/release/adb2 -s emulator-5574 pull /data/local/tmp/adb2-bench/big.bin bench/results/adb2/20261221-025219/pulled.bin (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    495.5 ms  ±    17.1 ms     477.9 ms  …   522.2 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: target/release/adb2 -s emulator-5574 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    212.4 ms  ±     2.6 ms     209.3 ms  …   216.1 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: bash (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.0 ms  ±     0.1 ms       1.9 ms  …     2.3 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: Command took less than 5 ms to complete. Note that the wall-clock measurements might be inaccurate because hyperfine can not calibrate the shell startup time much more precise than this limit. You can try to use the `-N`/`--shell=none` option to disable the shell completely.
+ 
+Benchmark 2: target/release/adb2 -s emulator-5574 exec-out screencap -p > bench/results/adb2/20261221-025219/s.png (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    651.1 ms  ±     8.8 ms     639.8 ms  …   664.3 ms        +31777.6%  (318.8x slower)
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB           +2.8%
+ 
+Benchmark 1: target/release/adb2 -s emulator-5574 shell pm list packages (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     15.9 ms  ±     0.6 ms      15.2 ms  …    17.2 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 1: target/release/adb2 -s emulator-5574 exec-out uiautomator dump /dev/tty (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    2.067 s   ±   0.011 s      2.055 s   …   2.085 s
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 1: target/release/adb2 -s emulator-5574 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     21.1 ms  ±     3.0 ms      16.8 ms  …    26.2 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 

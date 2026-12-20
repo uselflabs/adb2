@@ -49,36 +49,36 @@
           "title": "`adb version` (host only)",
           "transport": "emulator",
           "stock": {
-            "median_ms": 13.169,
-            "mean_ms": 13.235,
-            "stddev_ms": 0.557,
+            "median_ms": 11.736,
+            "mean_ms": 11.776,
+            "stddev_ms": 0.368,
             "n": 30,
             "label": "M",
-            "dir": "bench/results/stock-adb/20261220-210014",
+            "dir": "bench/results/stock-adb/20261221-032611",
             "run_label": "stock-adb",
             "transport": "emulator TCP"
           },
           "stock_range": null,
           "adb2": {
-            "median_ms": 15.546,
-            "mean_ms": 15.529,
-            "stddev_ms": 0.618,
+            "median_ms": 13.61,
+            "mean_ms": 13.662,
+            "stddev_ms": 0.413,
             "n": 30,
             "label": "M",
-            "dir": "bench/results/adb2/20261220-205936",
+            "dir": "bench/results/adb2/20261221-032335",
             "run_label": "adb2",
             "transport": "emulator TCP",
             "passthrough": true,
             "via": "stock-adb"
           },
-          "ratio": 0.847,
+          "ratio": 0.862,
           "ratio_range": null,
           "ratio_kind": "passthrough",
-          "ratio_text": "0.85× (passthrough via stock adb)",
+          "ratio_text": "0.86× (passthrough via stock adb)",
           "pair": {
-            "stock_dir": "bench/results/stock-adb/20261220-210014",
-            "adb2_dir": "bench/results/adb2/20261220-205936",
-            "delta_s": 39
+            "stock_dir": "bench/results/stock-adb/20261221-032611",
+            "adb2_dir": "bench/results/adb2/20261221-032335",
+            "delta_s": 156
           },
           "caveats": [
             "passthrough ratio outside 0.9–1.1: investigate, not a speedup"
@@ -87,7 +87,9 @@
           "target_missed": null,
           "na": [],
           "unpaired_adb2_dirs": [],
-          "superseded_adb2_dirs": []
+          "superseded_adb2_dirs": [
+            "bench/results/adb2/20261220-205936"
+          ]
         },
         {
           "workload": "h_version",
@@ -139,23 +141,23 @@
           "title": "`adb version` (host only)",
           "transport": "usb-a04",
           "stock": {
-            "median_ms": 12.247,
-            "mean_ms": 12.204,
-            "stddev_ms": 0.618,
+            "median_ms": 11.96,
+            "mean_ms": 12.12,
+            "stddev_ms": 0.57,
             "n": 30,
             "label": "M",
-            "dir": "bench/results/stock-adb-usb-a04/20261220-234703",
+            "dir": "bench/results/stock-adb-usb-a04/20261221-033139",
             "run_label": "stock-adb-usb-a04",
             "transport": "USB (Galaxy A04-class, USB 2.0)"
           },
           "stock_range": null,
           "adb2": {
-            "median_ms": 13.903,
-            "mean_ms": 14.028,
-            "stddev_ms": 0.557,
+            "median_ms": 13.57,
+            "mean_ms": 13.601,
+            "stddev_ms": 0.452,
             "n": 30,
             "label": "M",
-            "dir": "bench/results/adb2-usb-a04/20261220-234442",
+            "dir": "bench/results/adb2-usb-a04/20261221-032918",
             "run_label": "adb2-usb-a04",
             "transport": "USB (Galaxy A04-class, USB 2.0)",
             "passthrough": true,
@@ -166,9 +168,9 @@
           "ratio_kind": "passthrough",
           "ratio_text": "0.88× (passthrough via stock adb)",
           "pair": {
-            "stock_dir": "bench/results/stock-adb-usb-a04/20261220-234703",
-            "adb2_dir": "bench/results/adb2-usb-a04/20261220-234442",
-            "delta_s": 141
+            "stock_dir": "bench/results/stock-adb-usb-a04/20261221-033139",
+            "adb2_dir": "bench/results/adb2-usb-a04/20261221-032918",
+            "delta_s": 142
           },
           "caveats": [
             "passthrough ratio outside 0.9–1.1: investigate, not a speedup"
@@ -178,6 +180,7 @@
           "na": [],
           "unpaired_adb2_dirs": [],
           "superseded_adb2_dirs": [
+            "bench/results/adb2-usb-a04/20261220-234442",
             "bench/results/adb2-usb-a04/20261220-233457",
             "bench/results/adb2-usb-a04/20261220-231437"
           ]
@@ -187,45 +190,45 @@
           "title": "`adb devices`",
           "transport": "emulator",
           "stock": {
-            "median_ms": 13.983,
-            "mean_ms": 14.104,
-            "stddev_ms": 0.818,
+            "median_ms": 12.147,
+            "mean_ms": 12.13,
+            "stddev_ms": 0.293,
             "n": 30,
             "label": "M",
-            "dir": "bench/results/stock-adb/20261220-210014",
+            "dir": "bench/results/stock-adb/20261221-032611",
             "run_label": "stock-adb",
             "transport": "emulator TCP"
           },
           "stock_range": null,
           "adb2": {
-            "median_ms": 15.647,
-            "mean_ms": 15.718,
-            "stddev_ms": 0.524,
+            "median_ms": 2.114,
+            "mean_ms": 2.221,
+            "stddev_ms": 0.206,
             "n": 30,
             "label": "M",
-            "dir": "bench/results/adb2/20261220-205936",
+            "dir": "bench/results/adb2/20261221-032335",
             "run_label": "adb2",
             "transport": "emulator TCP",
-            "passthrough": true,
-            "via": "stock-adb"
+            "passthrough": false,
+            "via": "native"
           },
-          "ratio": 0.894,
+          "ratio": 5.747,
           "ratio_range": null,
-          "ratio_kind": "passthrough",
-          "ratio_text": "0.89× (passthrough via stock adb)",
+          "ratio_kind": "native",
+          "ratio_text": "5.7×",
           "pair": {
-            "stock_dir": "bench/results/stock-adb/20261220-210014",
-            "adb2_dir": "bench/results/adb2/20261220-205936",
-            "delta_s": 39
+            "stock_dir": "bench/results/stock-adb/20261221-032611",
+            "adb2_dir": "bench/results/adb2/20261221-032335",
+            "delta_s": 156
           },
-          "caveats": [
-            "passthrough ratio outside 0.9–1.1: investigate, not a speedup"
-          ],
+          "caveats": [],
           "missed": null,
           "target_missed": null,
           "na": [],
           "unpaired_adb2_dirs": [],
-          "superseded_adb2_dirs": []
+          "superseded_adb2_dirs": [
+            "bench/results/adb2/20261220-205936"
+          ]
         },
         {
           "workload": "h_devices",
@@ -277,36 +280,36 @@
           "title": "`adb devices`",
           "transport": "usb-a04",
           "stock": {
-            "median_ms": 12.787,
-            "mean_ms": 12.812,
-            "stddev_ms": 0.643,
+            "median_ms": 12.389,
+            "mean_ms": 12.437,
+            "stddev_ms": 0.53,
             "n": 30,
             "label": "M",
-            "dir": "bench/results/stock-adb-usb-a04/20261220-234703",
+            "dir": "bench/results/stock-adb-usb-a04/20261221-033139",
             "run_label": "stock-adb-usb-a04",
             "transport": "USB (Galaxy A04-class, USB 2.0)"
           },
           "stock_range": null,
           "adb2": {
-            "median_ms": 2.028,
-            "mean_ms": 2.112,
-            "stddev_ms": 0.187,
+            "median_ms": 2.091,
+            "mean_ms": 2.215,
+            "stddev_ms": 0.252,
             "n": 30,
             "label": "M",
-            "dir": "bench/results/adb2-usb-a04/20261220-234442",
+            "dir": "bench/results/adb2-usb-a04/20261221-032918",
             "run_label": "adb2-usb-a04",
             "transport": "USB (Galaxy A04-class, USB 2.0)",
             "passthrough": false,
             "via": "native"
           },
-          "ratio": 6.306,
+          "ratio": 5.924,
           "ratio_range": null,
           "ratio_kind": "native",
-          "ratio_text": "6.3×",
+          "ratio_text": "5.9×",
           "pair": {
-            "stock_dir": "bench/results/stock-adb-usb-a04/20261220-234703",
-            "adb2_dir": "bench/results/adb2-usb-a04/20261220-234442",
-            "delta_s": 141
+            "stock_dir": "bench/results/stock-adb-usb-a04/20261221-033139",
+            "adb2_dir": "bench/results/adb2-usb-a04/20261221-032918",
+            "delta_s": 142
           },
           "caveats": [],
           "missed": null,
@@ -314,6 +317,7 @@
           "na": [],
           "unpaired_adb2_dirs": [],
           "superseded_adb2_dirs": [
+            "bench/results/adb2-usb-a04/20261220-234442",
             "bench/results/adb2-usb-a04/20261220-233457",
             "bench/results/adb2-usb-a04/20261220-231437"
           ]
@@ -350,46 +354,45 @@
           "title": "`shell true`",
           "transport": "emulator",
           "stock": {
-            "median_ms": 19.809,
-            "mean_ms": 20.223,
-            "stddev_ms": 1.545,
+            "median_ms": 16.114,
+            "mean_ms": 16.211,
+            "stddev_ms": 0.503,
             "n": 30,
             "label": "M",
-            "dir": "bench/results/stock-adb/20261220-210014",
+            "dir": "bench/results/stock-adb/20261221-032611",
             "run_label": "stock-adb",
             "transport": "emulator TCP"
           },
           "stock_range": null,
           "adb2": {
-            "median_ms": 7.451,
-            "mean_ms": 7.799,
-            "stddev_ms": 0.966,
+            "median_ms": 6.824,
+            "mean_ms": 6.879,
+            "stddev_ms": 0.578,
             "n": 30,
             "label": "M",
-            "dir": "bench/results/adb2/20261220-205936",
+            "dir": "bench/results/adb2/20261221-032335",
             "run_label": "adb2",
             "transport": "emulator TCP",
             "passthrough": false,
             "via": "native"
           },
-          "ratio": 2.659,
+          "ratio": 2.362,
           "ratio_range": null,
           "ratio_kind": "native",
-          "ratio_text": "2.7×",
+          "ratio_text": "2.4×",
           "pair": {
-            "stock_dir": "bench/results/stock-adb/20261220-210014",
-            "adb2_dir": "bench/results/adb2/20261220-205936",
-            "delta_s": 39
+            "stock_dir": "bench/results/stock-adb/20261221-032611",
+            "adb2_dir": "bench/results/adb2/20261221-032335",
+            "delta_s": 156
           },
           "caveats": [],
           "missed": null,
-          "target_missed": {
-            "target_ms": 7.0,
-            "cause": "not recorded"
-          },
+          "target_missed": null,
           "na": [],
           "unpaired_adb2_dirs": [],
-          "superseded_adb2_dirs": []
+          "superseded_adb2_dirs": [
+            "bench/results/adb2/20261220-205936"
+          ]
         },
         {
           "workload": "d_shell_true",
@@ -442,46 +445,47 @@
           "title": "`shell true`",
           "transport": "usb-a04",
           "stock": {
-            "median_ms": 41.652,
-            "mean_ms": 41.376,
-            "stddev_ms": 1.531,
+            "median_ms": 42.247,
+            "mean_ms": 42.312,
+            "stddev_ms": 1.485,
             "n": 30,
             "label": "M",
-            "dir": "bench/results/stock-adb-usb-a04/20261220-234703",
+            "dir": "bench/results/stock-adb-usb-a04/20261221-033139",
             "run_label": "stock-adb-usb-a04",
             "transport": "USB (Galaxy A04-class, USB 2.0)"
           },
           "stock_range": null,
           "adb2": {
-            "median_ms": 29.502,
-            "mean_ms": 29.624,
-            "stddev_ms": 1.057,
+            "median_ms": 30.31,
+            "mean_ms": 30.242,
+            "stddev_ms": 1.272,
             "n": 30,
             "label": "M",
-            "dir": "bench/results/adb2-usb-a04/20261220-234442",
+            "dir": "bench/results/adb2-usb-a04/20261221-032918",
             "run_label": "adb2-usb-a04",
             "transport": "USB (Galaxy A04-class, USB 2.0)",
             "passthrough": false,
             "via": "native"
           },
-          "ratio": 1.412,
+          "ratio": 1.394,
           "ratio_range": null,
           "ratio_kind": "native",
           "ratio_text": "1.4×",
           "pair": {
-            "stock_dir": "bench/results/stock-adb-usb-a04/20261220-234703",
-            "adb2_dir": "bench/results/adb2-usb-a04/20261220-234442",
-            "delta_s": 141
+            "stock_dir": "bench/results/stock-adb-usb-a04/20261221-033139",
+            "adb2_dir": "bench/results/adb2-usb-a04/20261221-032918",
+            "delta_s": 142
           },
           "caveats": [],
-          "missed": null,
+          "missed": "emulator target; device floor on this phone is 25.45 ms (raw shell,v2:true)",
           "target_missed": {
             "target_ms": 7.0,
-            "cause": "not recorded"
+            "cause": "emulator target; device floor on this phone is 25.45 ms (raw shell,v2:true)"
           },
           "na": [],
           "unpaired_adb2_dirs": [],
           "superseded_adb2_dirs": [
+            "bench/results/adb2-usb-a04/20261220-234442",
             "bench/results/adb2-usb-a04/20261220-233457",
             "bench/results/adb2-usb-a04/20261220-231437"
           ]
@@ -491,43 +495,45 @@
           "title": "`shell getprop`",
           "transport": "emulator",
           "stock": {
-            "median_ms": 21.325,
-            "mean_ms": 21.244,
-            "stddev_ms": 1.324,
+            "median_ms": 17.966,
+            "mean_ms": 18.002,
+            "stddev_ms": 0.754,
             "n": 30,
             "label": "M",
-            "dir": "bench/results/stock-adb/20261220-210014",
+            "dir": "bench/results/stock-adb/20261221-032611",
             "run_label": "stock-adb",
             "transport": "emulator TCP"
           },
           "stock_range": null,
           "adb2": {
-            "median_ms": 10.345,
-            "mean_ms": 10.336,
-            "stddev_ms": 1.194,
+            "median_ms": 9.416,
+            "mean_ms": 9.533,
+            "stddev_ms": 1.517,
             "n": 30,
             "label": "M",
-            "dir": "bench/results/adb2/20261220-205936",
+            "dir": "bench/results/adb2/20261221-032335",
             "run_label": "adb2",
             "transport": "emulator TCP",
             "passthrough": false,
             "via": "native"
           },
-          "ratio": 2.061,
+          "ratio": 1.908,
           "ratio_range": null,
           "ratio_kind": "native",
-          "ratio_text": "2.1×",
+          "ratio_text": "1.9×",
           "pair": {
-            "stock_dir": "bench/results/stock-adb/20261220-210014",
-            "adb2_dir": "bench/results/adb2/20261220-205936",
-            "delta_s": 39
+            "stock_dir": "bench/results/stock-adb/20261221-032611",
+            "adb2_dir": "bench/results/adb2/20261221-032335",
+            "delta_s": 156
           },
           "caveats": [],
           "missed": null,
           "target_missed": null,
           "na": [],
           "unpaired_adb2_dirs": [],
-          "superseded_adb2_dirs": []
+          "superseded_adb2_dirs": [
+            "bench/results/adb2/20261220-205936"
+          ]
         },
         {
           "workload": "d_getprop",
@@ -577,36 +583,36 @@
           "title": "`shell getprop`",
           "transport": "usb-a04",
           "stock": {
-            "median_ms": 59.307,
-            "mean_ms": 58.97,
-            "stddev_ms": 1.54,
+            "median_ms": 60.641,
+            "mean_ms": 60.614,
+            "stddev_ms": 2.28,
             "n": 30,
             "label": "M",
-            "dir": "bench/results/stock-adb-usb-a04/20261220-234703",
+            "dir": "bench/results/stock-adb-usb-a04/20261221-033139",
             "run_label": "stock-adb-usb-a04",
             "transport": "USB (Galaxy A04-class, USB 2.0)"
           },
           "stock_range": null,
           "adb2": {
-            "median_ms": 46.537,
-            "mean_ms": 46.75,
-            "stddev_ms": 2.152,
+            "median_ms": 49.147,
+            "mean_ms": 48.857,
+            "stddev_ms": 2.216,
             "n": 30,
             "label": "M",
-            "dir": "bench/results/adb2-usb-a04/20261220-234442",
+            "dir": "bench/results/adb2-usb-a04/20261221-032918",
             "run_label": "adb2-usb-a04",
             "transport": "USB (Galaxy A04-class, USB 2.0)",
             "passthrough": false,
             "via": "native"
           },
-          "ratio": 1.274,
+          "ratio": 1.234,
           "ratio_range": null,
           "ratio_kind": "native",
-          "ratio_text": "1.3×",
+          "ratio_text": "1.2×",
           "pair": {
-            "stock_dir": "bench/results/stock-adb-usb-a04/20261220-234703",
-            "adb2_dir": "bench/results/adb2-usb-a04/20261220-234442",
-            "delta_s": 141
+            "stock_dir": "bench/results/stock-adb-usb-a04/20261221-033139",
+            "adb2_dir": "bench/results/adb2-usb-a04/20261221-032918",
+            "delta_s": 142
           },
           "caveats": [],
           "missed": null,
@@ -614,6 +620,7 @@
           "na": [],
           "unpaired_adb2_dirs": [],
           "superseded_adb2_dirs": [
+            "bench/results/adb2-usb-a04/20261220-234442",
             "bench/results/adb2-usb-a04/20261220-233457",
             "bench/results/adb2-usb-a04/20261220-231437"
           ]
@@ -623,43 +630,45 @@
           "title": "`exec-out true`",
           "transport": "emulator",
           "stock": {
-            "median_ms": 19.179,
-            "mean_ms": 19.091,
-            "stddev_ms": 1.287,
+            "median_ms": 15.785,
+            "mean_ms": 15.844,
+            "stddev_ms": 0.424,
             "n": 30,
             "label": "M",
-            "dir": "bench/results/stock-adb/20261220-210014",
+            "dir": "bench/results/stock-adb/20261221-032611",
             "run_label": "stock-adb",
             "transport": "emulator TCP"
           },
           "stock_range": null,
           "adb2": {
-            "median_ms": 20.984,
-            "mean_ms": 21.364,
-            "stddev_ms": 1.645,
+            "median_ms": 6.109,
+            "mean_ms": 6.294,
+            "stddev_ms": 0.753,
             "n": 30,
             "label": "M",
-            "dir": "bench/results/adb2/20261220-205936",
+            "dir": "bench/results/adb2/20261221-032335",
             "run_label": "adb2",
             "transport": "emulator TCP",
-            "passthrough": true,
-            "via": "stock-adb"
+            "passthrough": false,
+            "via": "native"
           },
-          "ratio": 0.914,
+          "ratio": 2.584,
           "ratio_range": null,
-          "ratio_kind": "passthrough",
-          "ratio_text": "0.91× (passthrough via stock adb)",
+          "ratio_kind": "native",
+          "ratio_text": "2.6×",
           "pair": {
-            "stock_dir": "bench/results/stock-adb/20261220-210014",
-            "adb2_dir": "bench/results/adb2/20261220-205936",
-            "delta_s": 39
+            "stock_dir": "bench/results/stock-adb/20261221-032611",
+            "adb2_dir": "bench/results/adb2/20261221-032335",
+            "delta_s": 156
           },
           "caveats": [],
           "missed": null,
           "target_missed": null,
           "na": [],
           "unpaired_adb2_dirs": [],
-          "superseded_adb2_dirs": []
+          "superseded_adb2_dirs": [
+            "bench/results/adb2/20261220-205936"
+          ]
         },
         {
           "workload": "d_exec_out_true",
@@ -709,36 +718,36 @@
           "title": "`exec-out true`",
           "transport": "usb-a04",
           "stock": {
-            "median_ms": 43.278,
-            "mean_ms": 43.751,
-            "stddev_ms": 2.305,
+            "median_ms": 42.465,
+            "mean_ms": 42.835,
+            "stddev_ms": 1.445,
             "n": 30,
             "label": "M",
-            "dir": "bench/results/stock-adb-usb-a04/20261220-234703",
+            "dir": "bench/results/stock-adb-usb-a04/20261221-033139",
             "run_label": "stock-adb-usb-a04",
             "transport": "USB (Galaxy A04-class, USB 2.0)"
           },
           "stock_range": null,
           "adb2": {
-            "median_ms": 29.345,
-            "mean_ms": 29.249,
-            "stddev_ms": 1.434,
+            "median_ms": 31.76,
+            "mean_ms": 31.652,
+            "stddev_ms": 1.568,
             "n": 30,
             "label": "M",
-            "dir": "bench/results/adb2-usb-a04/20261220-234442",
+            "dir": "bench/results/adb2-usb-a04/20261221-032918",
             "run_label": "adb2-usb-a04",
             "transport": "USB (Galaxy A04-class, USB 2.0)",
             "passthrough": false,
             "via": "native"
           },
-          "ratio": 1.475,
+          "ratio": 1.337,
           "ratio_range": null,
           "ratio_kind": "native",
-          "ratio_text": "1.5×",
+          "ratio_text": "1.3×",
           "pair": {
-            "stock_dir": "bench/results/stock-adb-usb-a04/20261220-234703",
-            "adb2_dir": "bench/results/adb2-usb-a04/20261220-234442",
-            "delta_s": 141
+            "stock_dir": "bench/results/stock-adb-usb-a04/20261221-033139",
+            "adb2_dir": "bench/results/adb2-usb-a04/20261221-032918",
+            "delta_s": 142
           },
           "caveats": [],
           "missed": null,
@@ -746,6 +755,7 @@
           "na": [],
           "unpaired_adb2_dirs": [],
           "superseded_adb2_dirs": [
+            "bench/results/adb2-usb-a04/20261220-234442",
             "bench/results/adb2-usb-a04/20261220-233457",
             "bench/results/adb2-usb-a04/20261220-231437"
           ]
@@ -782,46 +792,48 @@
           "title": "50× `shell getprop`, sequential",
           "transport": "emulator",
           "stock": {
-            "median_ms": 1058.364,
-            "mean_ms": 1080.572,
-            "stddev_ms": 59.195,
+            "median_ms": 939.712,
+            "mean_ms": 940.353,
+            "stddev_ms": 6.267,
             "n": 5,
             "label": "M",
-            "dir": "bench/results/stock-adb/20261220-210014",
+            "dir": "bench/results/stock-adb/20261221-032611",
             "run_label": "stock-adb",
             "transport": "emulator TCP"
           },
           "stock_range": null,
           "adb2": {
-            "median_ms": 448.803,
-            "mean_ms": 450.633,
-            "stddev_ms": 8.964,
+            "median_ms": 449.818,
+            "mean_ms": 450.556,
+            "stddev_ms": 16.541,
             "n": 5,
             "label": "M",
-            "dir": "bench/results/adb2/20261220-205936",
+            "dir": "bench/results/adb2/20261221-032335",
             "run_label": "adb2",
             "transport": "emulator TCP",
             "passthrough": false,
             "via": "native"
           },
-          "ratio": 2.358,
+          "ratio": 2.089,
           "ratio_range": null,
           "ratio_kind": "native",
-          "ratio_text": "2.4×",
+          "ratio_text": "2.1×",
           "pair": {
-            "stock_dir": "bench/results/stock-adb/20261220-210014",
-            "adb2_dir": "bench/results/adb2/20261220-205936",
-            "delta_s": 39
+            "stock_dir": "bench/results/stock-adb/20261221-032611",
+            "adb2_dir": "bench/results/adb2/20261221-032335",
+            "delta_s": 156
           },
           "caveats": [],
-          "missed": null,
+          "missed": "50 processes x device fork; needs one round trip to a fork-free agent (phase 2; serve does 1000 getprop in 3.44 ms)",
           "target_missed": {
             "target_ms": 11.0,
-            "cause": "not recorded"
+            "cause": "50 processes x device fork; needs one round trip to a fork-free agent (phase 2; serve does 1000 getprop in 3.44 ms)"
           },
           "na": [],
           "unpaired_adb2_dirs": [],
-          "superseded_adb2_dirs": []
+          "superseded_adb2_dirs": [
+            "bench/results/adb2/20261220-205936"
+          ]
         },
         {
           "workload": "d_shell_x50",
@@ -876,46 +888,47 @@
           "title": "50× `shell getprop`, sequential",
           "transport": "usb-a04",
           "stock": {
-            "median_ms": 2951.695,
-            "mean_ms": 2957.684,
-            "stddev_ms": 22.861,
+            "median_ms": 3069.986,
+            "mean_ms": 3073.402,
+            "stddev_ms": 15.979,
             "n": 5,
             "label": "M",
-            "dir": "bench/results/stock-adb-usb-a04/20261220-234703",
+            "dir": "bench/results/stock-adb-usb-a04/20261221-033139",
             "run_label": "stock-adb-usb-a04",
             "transport": "USB (Galaxy A04-class, USB 2.0)"
           },
           "stock_range": null,
           "adb2": {
-            "median_ms": 2332.217,
-            "mean_ms": 2342.398,
-            "stddev_ms": 44.715,
+            "median_ms": 2476.846,
+            "mean_ms": 2481.882,
+            "stddev_ms": 28.652,
             "n": 5,
             "label": "M",
-            "dir": "bench/results/adb2-usb-a04/20261220-234442",
+            "dir": "bench/results/adb2-usb-a04/20261221-032918",
             "run_label": "adb2-usb-a04",
             "transport": "USB (Galaxy A04-class, USB 2.0)",
             "passthrough": false,
             "via": "native"
           },
-          "ratio": 1.266,
+          "ratio": 1.239,
           "ratio_range": null,
           "ratio_kind": "native",
-          "ratio_text": "1.3×",
+          "ratio_text": "1.2×",
           "pair": {
-            "stock_dir": "bench/results/stock-adb-usb-a04/20261220-234703",
-            "adb2_dir": "bench/results/adb2-usb-a04/20261220-234442",
-            "delta_s": 141
+            "stock_dir": "bench/results/stock-adb-usb-a04/20261221-033139",
+            "adb2_dir": "bench/results/adb2-usb-a04/20261221-032918",
+            "delta_s": 142
           },
           "caveats": [],
-          "missed": null,
+          "missed": "50 processes x device fork; needs one round trip to a fork-free agent (phase 2)",
           "target_missed": {
             "target_ms": 11.0,
-            "cause": "not recorded"
+            "cause": "50 processes x device fork; needs one round trip to a fork-free agent (phase 2)"
           },
           "na": [],
           "unpaired_adb2_dirs": [],
           "superseded_adb2_dirs": [
+            "bench/results/adb2-usb-a04/20261220-234442",
             "bench/results/adb2-usb-a04/20261220-233457",
             "bench/results/adb2-usb-a04/20261220-231437"
           ]
@@ -925,43 +938,45 @@
           "title": "50× getprop in one shell",
           "transport": "emulator",
           "stock": {
-            "median_ms": 143.001,
-            "mean_ms": 145.27,
-            "stddev_ms": 5.511,
+            "median_ms": 127.944,
+            "mean_ms": 127.8,
+            "stddev_ms": 0.933,
             "n": 10,
             "label": "M",
-            "dir": "bench/results/stock-adb/20261220-210014",
+            "dir": "bench/results/stock-adb/20261221-032611",
             "run_label": "stock-adb",
             "transport": "emulator TCP"
           },
           "stock_range": null,
           "adb2": {
-            "median_ms": 131.686,
-            "mean_ms": 131.469,
-            "stddev_ms": 4.825,
+            "median_ms": 118.75,
+            "mean_ms": 118.125,
+            "stddev_ms": 2.883,
             "n": 10,
             "label": "M",
-            "dir": "bench/results/adb2/20261220-205936",
+            "dir": "bench/results/adb2/20261221-032335",
             "run_label": "adb2",
             "transport": "emulator TCP",
             "passthrough": false,
             "via": "native"
           },
-          "ratio": 1.086,
+          "ratio": 1.077,
           "ratio_range": null,
           "ratio_kind": "native",
           "ratio_text": "1.1×",
           "pair": {
-            "stock_dir": "bench/results/stock-adb/20261220-210014",
-            "adb2_dir": "bench/results/adb2/20261220-205936",
-            "delta_s": 39
+            "stock_dir": "bench/results/stock-adb/20261221-032611",
+            "adb2_dir": "bench/results/adb2/20261221-032335",
+            "delta_s": 156
           },
           "caveats": [],
           "missed": null,
           "target_missed": null,
           "na": [],
           "unpaired_adb2_dirs": [],
-          "superseded_adb2_dirs": []
+          "superseded_adb2_dirs": [
+            "bench/results/adb2/20261220-205936"
+          ]
         },
         {
           "workload": "d_shell_batch50",
@@ -1011,36 +1026,36 @@
           "title": "50× getprop in one shell",
           "transport": "usb-a04",
           "stock": {
-            "median_ms": 1033.015,
-            "mean_ms": 1030.065,
-            "stddev_ms": 14.304,
+            "median_ms": 1043.792,
+            "mean_ms": 1044.798,
+            "stddev_ms": 5.076,
             "n": 10,
             "label": "M",
-            "dir": "bench/results/stock-adb-usb-a04/20261220-234703",
+            "dir": "bench/results/stock-adb-usb-a04/20261221-033139",
             "run_label": "stock-adb-usb-a04",
             "transport": "USB (Galaxy A04-class, USB 2.0)"
           },
           "stock_range": null,
           "adb2": {
-            "median_ms": 1007.004,
-            "mean_ms": 1003.632,
-            "stddev_ms": 15.119,
+            "median_ms": 1020.1,
+            "mean_ms": 1023.281,
+            "stddev_ms": 6.873,
             "n": 10,
             "label": "M",
-            "dir": "bench/results/adb2-usb-a04/20261220-234442",
+            "dir": "bench/results/adb2-usb-a04/20261221-032918",
             "run_label": "adb2-usb-a04",
             "transport": "USB (Galaxy A04-class, USB 2.0)",
             "passthrough": false,
             "via": "native"
           },
-          "ratio": 1.026,
+          "ratio": 1.023,
           "ratio_range": null,
           "ratio_kind": "native",
           "ratio_text": "1.0×",
           "pair": {
-            "stock_dir": "bench/results/stock-adb-usb-a04/20261220-234703",
-            "adb2_dir": "bench/results/adb2-usb-a04/20261220-234442",
-            "delta_s": 141
+            "stock_dir": "bench/results/stock-adb-usb-a04/20261221-033139",
+            "adb2_dir": "bench/results/adb2-usb-a04/20261221-032918",
+            "delta_s": 142
           },
           "caveats": [],
           "missed": null,
@@ -1048,6 +1063,7 @@
           "na": [],
           "unpaired_adb2_dirs": [],
           "superseded_adb2_dirs": [
+            "bench/results/adb2-usb-a04/20261220-234442",
             "bench/results/adb2-usb-a04/20261220-233457",
             "bench/results/adb2-usb-a04/20261220-231437"
           ]
@@ -1071,46 +1087,48 @@
           "title": "`shell pm list packages`",
           "transport": "emulator",
           "stock": {
-            "median_ms": 26.232,
-            "mean_ms": 26.336,
-            "stddev_ms": 1.324,
+            "median_ms": 26.024,
+            "mean_ms": 25.748,
+            "stddev_ms": 1.129,
             "n": 10,
             "label": "M",
-            "dir": "bench/results/stock-adb/20261220-210014",
+            "dir": "bench/results/stock-adb/20261221-032611",
             "run_label": "stock-adb",
             "transport": "emulator TCP"
           },
           "stock_range": null,
           "adb2": {
-            "median_ms": 13.087,
-            "mean_ms": 13.202,
-            "stddev_ms": 0.28,
+            "median_ms": 11.542,
+            "mean_ms": 11.713,
+            "stddev_ms": 0.52,
             "n": 10,
             "label": "M",
-            "dir": "bench/results/adb2/20261220-205936",
+            "dir": "bench/results/adb2/20261221-032335",
             "run_label": "adb2",
             "transport": "emulator TCP",
             "passthrough": false,
             "via": "native"
           },
-          "ratio": 2.004,
+          "ratio": 2.255,
           "ratio_range": null,
           "ratio_kind": "native",
-          "ratio_text": "2.0×",
+          "ratio_text": "2.3×",
           "pair": {
-            "stock_dir": "bench/results/stock-adb/20261220-210014",
-            "adb2_dir": "bench/results/adb2/20261220-205936",
-            "delta_s": 39
+            "stock_dir": "bench/results/stock-adb/20261221-032611",
+            "adb2_dir": "bench/results/adb2/20261221-032335",
+            "delta_s": 156
           },
           "caveats": [],
-          "missed": null,
+          "missed": "no abb_exec yet (raw abb_exec floor 2.52 ms)",
           "target_missed": {
             "target_ms": 3.5,
-            "cause": "not recorded"
+            "cause": "no abb_exec yet (raw abb_exec floor 2.52 ms)"
           },
           "na": [],
           "unpaired_adb2_dirs": [],
-          "superseded_adb2_dirs": []
+          "superseded_adb2_dirs": [
+            "bench/results/adb2/20261220-205936"
+          ]
         },
         {
           "workload": "d_pm_list",
@@ -1163,46 +1181,47 @@
           "title": "`shell pm list packages`",
           "transport": "usb-a04",
           "stock": {
-            "median_ms": 106.886,
-            "mean_ms": 104.857,
-            "stddev_ms": 4.79,
+            "median_ms": 102.212,
+            "mean_ms": 101.947,
+            "stddev_ms": 3.117,
             "n": 10,
             "label": "M",
-            "dir": "bench/results/stock-adb-usb-a04/20261220-234703",
+            "dir": "bench/results/stock-adb-usb-a04/20261221-033139",
             "run_label": "stock-adb-usb-a04",
             "transport": "USB (Galaxy A04-class, USB 2.0)"
           },
           "stock_range": null,
           "adb2": {
-            "median_ms": 88.439,
-            "mean_ms": 88.364,
-            "stddev_ms": 5.279,
+            "median_ms": 88.774,
+            "mean_ms": 89.518,
+            "stddev_ms": 1.965,
             "n": 10,
             "label": "M",
-            "dir": "bench/results/adb2-usb-a04/20261220-234442",
+            "dir": "bench/results/adb2-usb-a04/20261221-032918",
             "run_label": "adb2-usb-a04",
             "transport": "USB (Galaxy A04-class, USB 2.0)",
             "passthrough": false,
             "via": "native"
           },
-          "ratio": 1.209,
+          "ratio": 1.151,
           "ratio_range": null,
           "ratio_kind": "native",
           "ratio_text": "1.2×",
           "pair": {
-            "stock_dir": "bench/results/stock-adb-usb-a04/20261220-234703",
-            "adb2_dir": "bench/results/adb2-usb-a04/20261220-234442",
-            "delta_s": 141
+            "stock_dir": "bench/results/stock-adb-usb-a04/20261221-033139",
+            "adb2_dir": "bench/results/adb2-usb-a04/20261221-032918",
+            "delta_s": 142
           },
           "caveats": [],
-          "missed": null,
+          "missed": "no abb_exec yet (raw abb_exec floor 15.66 ms)",
           "target_missed": {
             "target_ms": 3.5,
-            "cause": "not recorded"
+            "cause": "no abb_exec yet (raw abb_exec floor 15.66 ms)"
           },
           "na": [],
           "unpaired_adb2_dirs": [],
           "superseded_adb2_dirs": [
+            "bench/results/adb2-usb-a04/20261220-234442",
             "bench/results/adb2-usb-a04/20261220-233457",
             "bench/results/adb2-usb-a04/20261220-231437"
           ]
@@ -1226,43 +1245,47 @@
           "title": "push 100 MiB",
           "transport": "emulator",
           "stock": {
-            "median_ms": 202.274,
-            "mean_ms": 201.36,
-            "stddev_ms": 5.649,
+            "median_ms": 181.285,
+            "mean_ms": 211.489,
+            "stddev_ms": 60.948,
             "n": 5,
             "label": "M",
-            "dir": "bench/results/stock-adb/20261220-210014",
+            "dir": "bench/results/stock-adb/20261221-032611",
             "run_label": "stock-adb",
             "transport": "emulator TCP"
           },
           "stock_range": null,
           "adb2": {
-            "median_ms": 187.523,
-            "mean_ms": 187.989,
-            "stddev_ms": 1.767,
+            "median_ms": 182.657,
+            "mean_ms": 184.892,
+            "stddev_ms": 9.069,
             "n": 5,
             "label": "M",
-            "dir": "bench/results/adb2/20261220-205936",
+            "dir": "bench/results/adb2/20261221-032335",
             "run_label": "adb2",
             "transport": "emulator TCP",
             "passthrough": true,
             "via": "stock-adb"
           },
-          "ratio": 1.079,
+          "ratio": 0.992,
           "ratio_range": null,
           "ratio_kind": "passthrough",
-          "ratio_text": "1.08× (passthrough via stock adb)",
+          "ratio_text": "0.99× (passthrough via stock adb)",
           "pair": {
-            "stock_dir": "bench/results/stock-adb/20261220-210014",
-            "adb2_dir": "bench/results/adb2/20261220-205936",
-            "delta_s": 39
+            "stock_dir": "bench/results/stock-adb/20261221-032611",
+            "adb2_dir": "bench/results/adb2/20261221-032335",
+            "delta_s": 156
           },
-          "caveats": [],
+          "caveats": [
+            "noisy (stddev > 25% of mean)"
+          ],
           "missed": null,
           "target_missed": null,
           "na": [],
           "unpaired_adb2_dirs": [],
-          "superseded_adb2_dirs": []
+          "superseded_adb2_dirs": [
+            "bench/results/adb2/20261220-205936"
+          ]
         },
         {
           "workload": "d_push_100m",
@@ -1312,36 +1335,36 @@
           "title": "push 100 MiB",
           "transport": "usb-a04",
           "stock": {
-            "median_ms": 3065.285,
-            "mean_ms": 3068.724,
-            "stddev_ms": 8.926,
+            "median_ms": 3072.43,
+            "mean_ms": 3068.94,
+            "stddev_ms": 6.763,
             "n": 5,
             "label": "M",
-            "dir": "bench/results/stock-adb-usb-a04/20261220-234703",
+            "dir": "bench/results/stock-adb-usb-a04/20261221-033139",
             "run_label": "stock-adb-usb-a04",
             "transport": "USB (Galaxy A04-class, USB 2.0)"
           },
           "stock_range": null,
           "adb2": {
-            "median_ms": 3062.582,
-            "mean_ms": 3060.835,
-            "stddev_ms": 15.341,
+            "median_ms": 3064.031,
+            "mean_ms": 3062.489,
+            "stddev_ms": 7.117,
             "n": 5,
             "label": "M",
-            "dir": "bench/results/adb2-usb-a04/20261220-234442",
+            "dir": "bench/results/adb2-usb-a04/20261221-032918",
             "run_label": "adb2-usb-a04",
             "transport": "USB (Galaxy A04-class, USB 2.0)",
             "passthrough": true,
             "via": "stock-adb"
           },
-          "ratio": 1.001,
+          "ratio": 1.003,
           "ratio_range": null,
           "ratio_kind": "passthrough",
           "ratio_text": "1.00× (passthrough via stock adb)",
           "pair": {
-            "stock_dir": "bench/results/stock-adb-usb-a04/20261220-234703",
-            "adb2_dir": "bench/results/adb2-usb-a04/20261220-234442",
-            "delta_s": 141
+            "stock_dir": "bench/results/stock-adb-usb-a04/20261221-033139",
+            "adb2_dir": "bench/results/adb2-usb-a04/20261221-032918",
+            "delta_s": 142
           },
           "caveats": [],
           "missed": null,
@@ -1349,6 +1372,7 @@
           "na": [],
           "unpaired_adb2_dirs": [],
           "superseded_adb2_dirs": [
+            "bench/results/adb2-usb-a04/20261220-234442",
             "bench/results/adb2-usb-a04/20261220-233457",
             "bench/results/adb2-usb-a04/20261220-231437"
           ]
@@ -1358,43 +1382,45 @@
           "title": "pull 100 MiB",
           "transport": "emulator",
           "stock": {
-            "median_ms": 406.664,
-            "mean_ms": 406.166,
-            "stddev_ms": 13.253,
+            "median_ms": 445.665,
+            "mean_ms": 434.31,
+            "stddev_ms": 15.822,
             "n": 5,
             "label": "M",
-            "dir": "bench/results/stock-adb/20261220-210014",
+            "dir": "bench/results/stock-adb/20261221-032611",
             "run_label": "stock-adb",
             "transport": "emulator TCP"
           },
           "stock_range": null,
           "adb2": {
-            "median_ms": 426.109,
-            "mean_ms": 437.825,
-            "stddev_ms": 28.093,
+            "median_ms": 418.003,
+            "mean_ms": 418.165,
+            "stddev_ms": 18.278,
             "n": 5,
             "label": "M",
-            "dir": "bench/results/adb2/20261220-205936",
+            "dir": "bench/results/adb2/20261221-032335",
             "run_label": "adb2",
             "transport": "emulator TCP",
             "passthrough": true,
             "via": "stock-adb"
           },
-          "ratio": 0.954,
+          "ratio": 1.066,
           "ratio_range": null,
           "ratio_kind": "passthrough",
-          "ratio_text": "0.95× (passthrough via stock adb)",
+          "ratio_text": "1.07× (passthrough via stock adb)",
           "pair": {
-            "stock_dir": "bench/results/stock-adb/20261220-210014",
-            "adb2_dir": "bench/results/adb2/20261220-205936",
-            "delta_s": 39
+            "stock_dir": "bench/results/stock-adb/20261221-032611",
+            "adb2_dir": "bench/results/adb2/20261221-032335",
+            "delta_s": 156
           },
           "caveats": [],
           "missed": null,
           "target_missed": null,
           "na": [],
           "unpaired_adb2_dirs": [],
-          "superseded_adb2_dirs": []
+          "superseded_adb2_dirs": [
+            "bench/results/adb2/20261220-205936"
+          ]
         },
         {
           "workload": "d_pull_100m",
@@ -1444,45 +1470,44 @@
           "title": "pull 100 MiB",
           "transport": "usb-a04",
           "stock": {
-            "median_ms": 4219.883,
-            "mean_ms": 4065.657,
-            "stddev_ms": 256.097,
+            "median_ms": 3798.653,
+            "mean_ms": 3974.042,
+            "stddev_ms": 254.363,
             "n": 5,
             "label": "M",
-            "dir": "bench/results/stock-adb-usb-a04/20261220-234703",
+            "dir": "bench/results/stock-adb-usb-a04/20261221-033139",
             "run_label": "stock-adb-usb-a04",
             "transport": "USB (Galaxy A04-class, USB 2.0)"
           },
           "stock_range": null,
           "adb2": {
-            "median_ms": 3791.633,
-            "mean_ms": 3876.327,
-            "stddev_ms": 189.786,
+            "median_ms": 3825.179,
+            "mean_ms": 3999.72,
+            "stddev_ms": 264.733,
             "n": 5,
             "label": "M",
-            "dir": "bench/results/adb2-usb-a04/20261220-234442",
+            "dir": "bench/results/adb2-usb-a04/20261221-032918",
             "run_label": "adb2-usb-a04",
             "transport": "USB (Galaxy A04-class, USB 2.0)",
             "passthrough": true,
             "via": "stock-adb"
           },
-          "ratio": 1.113,
+          "ratio": 0.993,
           "ratio_range": null,
           "ratio_kind": "passthrough",
-          "ratio_text": "1.11× (passthrough via stock adb)",
+          "ratio_text": "0.99× (passthrough via stock adb)",
           "pair": {
-            "stock_dir": "bench/results/stock-adb-usb-a04/20261220-234703",
-            "adb2_dir": "bench/results/adb2-usb-a04/20261220-234442",
-            "delta_s": 141
+            "stock_dir": "bench/results/stock-adb-usb-a04/20261221-033139",
+            "adb2_dir": "bench/results/adb2-usb-a04/20261221-032918",
+            "delta_s": 142
           },
-          "caveats": [
-            "passthrough ratio outside 0.9–1.1: investigate, not a speedup"
-          ],
+          "caveats": [],
           "missed": null,
           "target_missed": null,
           "na": [],
           "unpaired_adb2_dirs": [],
           "superseded_adb2_dirs": [
+            "bench/results/adb2-usb-a04/20261220-234442",
             "bench/results/adb2-usb-a04/20261220-233457",
             "bench/results/adb2-usb-a04/20261220-231437"
           ]
@@ -1519,43 +1544,45 @@
           "title": "push 1000 × 4 KiB",
           "transport": "emulator",
           "stock": {
-            "median_ms": 207.838,
-            "mean_ms": 232.215,
-            "stddev_ms": 57.549,
+            "median_ms": 198.933,
+            "mean_ms": 198.055,
+            "stddev_ms": 1.673,
             "n": 5,
             "label": "M",
-            "dir": "bench/results/stock-adb/20261220-210014",
+            "dir": "bench/results/stock-adb/20261221-032611",
             "run_label": "stock-adb",
             "transport": "emulator TCP"
           },
           "stock_range": null,
           "adb2": {
-            "median_ms": 201.383,
-            "mean_ms": 234.701,
-            "stddev_ms": 51.265,
+            "median_ms": 198.569,
+            "mean_ms": 198.839,
+            "stddev_ms": 2.358,
             "n": 5,
             "label": "M",
-            "dir": "bench/results/adb2/20261220-205936",
+            "dir": "bench/results/adb2/20261221-032335",
             "run_label": "adb2",
             "transport": "emulator TCP",
             "passthrough": true,
             "via": "stock-adb"
           },
-          "ratio": 1.032,
+          "ratio": 1.002,
           "ratio_range": null,
           "ratio_kind": "passthrough",
-          "ratio_text": "1.03× (passthrough via stock adb)",
+          "ratio_text": "1.00× (passthrough via stock adb)",
           "pair": {
-            "stock_dir": "bench/results/stock-adb/20261220-210014",
-            "adb2_dir": "bench/results/adb2/20261220-205936",
-            "delta_s": 39
+            "stock_dir": "bench/results/stock-adb/20261221-032611",
+            "adb2_dir": "bench/results/adb2/20261221-032335",
+            "delta_s": 156
           },
           "caveats": [],
           "missed": null,
           "target_missed": null,
           "na": [],
           "unpaired_adb2_dirs": [],
-          "superseded_adb2_dirs": []
+          "superseded_adb2_dirs": [
+            "bench/results/adb2/20261220-205936"
+          ]
         },
         {
           "workload": "d_push_1000x4k",
@@ -1605,36 +1632,36 @@
           "title": "push 1000 × 4 KiB",
           "transport": "usb-a04",
           "stock": {
-            "median_ms": 2534.422,
-            "mean_ms": 2536.365,
-            "stddev_ms": 9.936,
+            "median_ms": 2530.465,
+            "mean_ms": 2551.653,
+            "stddev_ms": 58.639,
             "n": 5,
             "label": "M",
-            "dir": "bench/results/stock-adb-usb-a04/20261220-234703",
+            "dir": "bench/results/stock-adb-usb-a04/20261221-033139",
             "run_label": "stock-adb-usb-a04",
             "transport": "USB (Galaxy A04-class, USB 2.0)"
           },
           "stock_range": null,
           "adb2": {
-            "median_ms": 2542.2,
-            "mean_ms": 2535.009,
-            "stddev_ms": 13.124,
+            "median_ms": 2524.567,
+            "mean_ms": 2524.403,
+            "stddev_ms": 4.382,
             "n": 5,
             "label": "M",
-            "dir": "bench/results/adb2-usb-a04/20261220-234442",
+            "dir": "bench/results/adb2-usb-a04/20261221-032918",
             "run_label": "adb2-usb-a04",
             "transport": "USB (Galaxy A04-class, USB 2.0)",
             "passthrough": true,
             "via": "stock-adb"
           },
-          "ratio": 0.997,
+          "ratio": 1.002,
           "ratio_range": null,
           "ratio_kind": "passthrough",
           "ratio_text": "1.00× (passthrough via stock adb)",
           "pair": {
-            "stock_dir": "bench/results/stock-adb-usb-a04/20261220-234703",
-            "adb2_dir": "bench/results/adb2-usb-a04/20261220-234442",
-            "delta_s": 141
+            "stock_dir": "bench/results/stock-adb-usb-a04/20261221-033139",
+            "adb2_dir": "bench/results/adb2-usb-a04/20261221-032918",
+            "delta_s": 142
           },
           "caveats": [],
           "missed": null,
@@ -1642,6 +1669,7 @@
           "na": [],
           "unpaired_adb2_dirs": [],
           "superseded_adb2_dirs": [
+            "bench/results/adb2-usb-a04/20261220-234442",
             "bench/results/adb2-usb-a04/20261220-233457",
             "bench/results/adb2-usb-a04/20261220-231437"
           ]
@@ -1665,43 +1693,48 @@
           "title": "`exec-out screencap -p`",
           "transport": "emulator",
           "stock": {
-            "median_ms": 588.426,
-            "mean_ms": 588.765,
-            "stddev_ms": 4.129,
+            "median_ms": 627.713,
+            "mean_ms": 622.904,
+            "stddev_ms": 25.513,
             "n": 10,
             "label": "M",
-            "dir": "bench/results/stock-adb/20261220-210014",
+            "dir": "bench/results/stock-adb/20261221-032611",
             "run_label": "stock-adb",
             "transport": "emulator TCP"
           },
           "stock_range": null,
           "adb2": {
-            "median_ms": 582.942,
-            "mean_ms": 586.693,
-            "stddev_ms": 11.485,
+            "median_ms": 541.073,
+            "mean_ms": 543.454,
+            "stddev_ms": 5.664,
             "n": 10,
             "label": "M",
-            "dir": "bench/results/adb2/20261220-205936",
+            "dir": "bench/results/adb2/20261221-032335",
             "run_label": "adb2",
             "transport": "emulator TCP",
-            "passthrough": true,
-            "via": "stock-adb"
+            "passthrough": false,
+            "via": "native"
           },
-          "ratio": 1.009,
+          "ratio": 1.16,
           "ratio_range": null,
-          "ratio_kind": "passthrough",
-          "ratio_text": "1.01× (passthrough via stock adb)",
+          "ratio_kind": "native",
+          "ratio_text": "1.2×",
           "pair": {
-            "stock_dir": "bench/results/stock-adb/20261220-210014",
-            "adb2_dir": "bench/results/adb2/20261220-205936",
-            "delta_s": 39
+            "stock_dir": "bench/results/stock-adb/20261221-032611",
+            "adb2_dir": "bench/results/adb2/20261221-032335",
+            "delta_s": 156
           },
           "caveats": [],
-          "missed": null,
-          "target_missed": null,
+          "missed": "the 1.2x pairs with one stock run only; vs both stock runs 1.07-1.16x, alternating A/B 1.02x (client overhead only, see phase1-signoff/AUDIT.md); target needs the phase 4 frame path (device PNG encode ~550 ms)",
+          "target_missed": {
+            "target_ms": 150.0,
+            "cause": "the 1.2x pairs with one stock run only; vs both stock runs 1.07-1.16x, alternating A/B 1.02x (client overhead only, see phase1-signoff/AUDIT.md); target needs the phase 4 frame path (device PNG encode ~550 ms)"
+          },
           "na": [],
           "unpaired_adb2_dirs": [],
-          "superseded_adb2_dirs": []
+          "superseded_adb2_dirs": [
+            "bench/results/adb2/20261220-205936"
+          ]
         },
         {
           "workload": "d_screencap",
@@ -1753,46 +1786,47 @@
           "title": "`exec-out screencap -p`",
           "transport": "usb-a04",
           "stock": {
-            "median_ms": 897.381,
-            "mean_ms": 890.991,
-            "stddev_ms": 24.319,
+            "median_ms": 827.068,
+            "mean_ms": 829.697,
+            "stddev_ms": 6.255,
             "n": 10,
             "label": "M",
-            "dir": "bench/results/stock-adb-usb-a04/20261220-234703",
+            "dir": "bench/results/stock-adb-usb-a04/20261221-033139",
             "run_label": "stock-adb-usb-a04",
             "transport": "USB (Galaxy A04-class, USB 2.0)"
           },
           "stock_range": null,
           "adb2": {
-            "median_ms": 878.226,
-            "mean_ms": 866.135,
-            "stddev_ms": 28.143,
+            "median_ms": 826.769,
+            "mean_ms": 825.334,
+            "stddev_ms": 7.589,
             "n": 10,
             "label": "M",
-            "dir": "bench/results/adb2-usb-a04/20261220-234442",
+            "dir": "bench/results/adb2-usb-a04/20261221-032918",
             "run_label": "adb2-usb-a04",
             "transport": "USB (Galaxy A04-class, USB 2.0)",
             "passthrough": false,
             "via": "native"
           },
-          "ratio": 1.022,
+          "ratio": 1.0,
           "ratio_range": null,
           "ratio_kind": "native",
           "ratio_text": "1.0×",
           "pair": {
-            "stock_dir": "bench/results/stock-adb-usb-a04/20261220-234703",
-            "adb2_dir": "bench/results/adb2-usb-a04/20261220-234442",
-            "delta_s": 141
+            "stock_dir": "bench/results/stock-adb-usb-a04/20261221-033139",
+            "adb2_dir": "bench/results/adb2-usb-a04/20261221-032918",
+            "delta_s": 142
           },
           "caveats": [],
-          "missed": null,
+          "missed": "device PNG encode; phase 4 frame path",
           "target_missed": {
             "target_ms": 150.0,
-            "cause": "not recorded"
+            "cause": "device PNG encode; phase 4 frame path"
           },
           "na": [],
           "unpaired_adb2_dirs": [],
           "superseded_adb2_dirs": [
+            "bench/results/adb2-usb-a04/20261220-234442",
             "bench/results/adb2-usb-a04/20261220-233457",
             "bench/results/adb2-usb-a04/20261220-231437"
           ]
@@ -1816,53 +1850,58 @@
           "title": "`exec-out uiautomator dump`",
           "transport": "emulator",
           "stock": {
-            "median_ms": 2064.845,
-            "mean_ms": 2066.862,
-            "stddev_ms": 21.141,
+            "median_ms": 2066.596,
+            "mean_ms": 2092.755,
+            "stddev_ms": 55.893,
             "n": 5,
             "label": "M",
-            "dir": "bench/results/stock-adb/20261220-210014",
+            "dir": "bench/results/stock-adb/20261221-032611",
             "run_label": "stock-adb",
             "transport": "emulator TCP"
           },
           "stock_range": {
-            "min_ms": 2042.712,
-            "max_ms": 2064.845,
+            "min_ms": 2066.596,
+            "max_ms": 2076.35,
             "dirs": [
-              "bench/results/stock-adb/20261220-210014",
-              "bench/results/stock-adb/20261220-205853"
+              "bench/results/stock-adb/20261221-032611",
+              "bench/results/stock-adb/20261221-031553"
             ]
           },
           "adb2": {
-            "median_ms": 2077.406,
-            "mean_ms": 2118.222,
-            "stddev_ms": 117.755,
+            "median_ms": 2086.647,
+            "mean_ms": 2088.556,
+            "stddev_ms": 8.349,
             "n": 5,
             "label": "M",
-            "dir": "bench/results/adb2/20261220-205936",
+            "dir": "bench/results/adb2/20261221-032335",
             "run_label": "adb2",
             "transport": "emulator TCP",
-            "passthrough": true,
-            "via": "stock-adb"
+            "passthrough": false,
+            "via": "native"
           },
           "ratio": null,
           "ratio_range": [
-            0.983,
-            0.994
+            0.99,
+            0.995
           ],
-          "ratio_kind": "passthrough",
-          "ratio_text": "1.0–1.0× (passthrough via stock adb)",
+          "ratio_kind": "native",
+          "ratio_text": "1.0–1.0×",
           "pair": {
-            "stock_dir": "bench/results/stock-adb/20261220-210014",
-            "adb2_dir": "bench/results/adb2/20261220-205936",
-            "delta_s": 39
+            "stock_dir": "bench/results/stock-adb/20261221-032611",
+            "adb2_dir": "bench/results/adb2/20261221-032335",
+            "delta_s": 156
           },
           "caveats": [],
-          "missed": null,
-          "target_missed": null,
+          "missed": "device uiautomator JVM start + dump; phase 4",
+          "target_missed": {
+            "target_ms": 150.0,
+            "cause": "device uiautomator JVM start + dump; phase 4"
+          },
           "na": [],
           "unpaired_adb2_dirs": [],
-          "superseded_adb2_dirs": []
+          "superseded_adb2_dirs": [
+            "bench/results/adb2/20261220-205936"
+          ]
         },
         {
           "workload": "d_uidump",
@@ -1922,30 +1961,30 @@
           "title": "`exec-out uiautomator dump`",
           "transport": "usb-a04",
           "stock": {
-            "median_ms": 3019.401,
-            "mean_ms": 2999.018,
-            "stddev_ms": 44.306,
+            "median_ms": 3165.168,
+            "mean_ms": 3142.841,
+            "stddev_ms": 40.533,
             "n": 5,
             "label": "M",
-            "dir": "bench/results/stock-adb-usb-a04/20261220-234703",
+            "dir": "bench/results/stock-adb-usb-a04/20261221-033139",
             "run_label": "stock-adb-usb-a04",
             "transport": "USB (Galaxy A04-class, USB 2.0)"
           },
           "stock_range": {
-            "min_ms": 2992.261,
-            "max_ms": 3019.401,
+            "min_ms": 3165.168,
+            "max_ms": 3188.102,
             "dirs": [
-              "bench/results/stock-adb-usb-a04/20261220-234703",
-              "bench/results/stock-adb-usb-a04/20261220-233715"
+              "bench/results/stock-adb-usb-a04/20261221-033139",
+              "bench/results/stock-adb-usb-a04/20261221-032652"
             ]
           },
           "adb2": {
-            "median_ms": 3003.068,
-            "mean_ms": 3198.756,
-            "stddev_ms": 488.144,
+            "median_ms": 3174.207,
+            "mean_ms": 3178.24,
+            "stddev_ms": 22.106,
             "n": 5,
             "label": "M",
-            "dir": "bench/results/adb2-usb-a04/20261220-234442",
+            "dir": "bench/results/adb2-usb-a04/20261221-032918",
             "run_label": "adb2-usb-a04",
             "transport": "USB (Galaxy A04-class, USB 2.0)",
             "passthrough": false,
@@ -1953,25 +1992,26 @@
           },
           "ratio": null,
           "ratio_range": [
-            0.996,
-            1.005
+            0.997,
+            1.004
           ],
           "ratio_kind": "native",
           "ratio_text": "1.0–1.0×",
           "pair": {
-            "stock_dir": "bench/results/stock-adb-usb-a04/20261220-234703",
-            "adb2_dir": "bench/results/adb2-usb-a04/20261220-234442",
-            "delta_s": 141
+            "stock_dir": "bench/results/stock-adb-usb-a04/20261221-033139",
+            "adb2_dir": "bench/results/adb2-usb-a04/20261221-032918",
+            "delta_s": 142
           },
           "caveats": [],
-          "missed": null,
+          "missed": "device uiautomator JVM start + dump; phase 4",
           "target_missed": {
             "target_ms": 150.0,
-            "cause": "not recorded"
+            "cause": "device uiautomator JVM start + dump; phase 4"
           },
           "na": [],
           "unpaired_adb2_dirs": [],
           "superseded_adb2_dirs": [
+            "bench/results/adb2-usb-a04/20261220-234442",
             "bench/results/adb2-usb-a04/20261220-233457",
             "bench/results/adb2-usb-a04/20261220-231437"
           ]
@@ -2006,6 +2046,50 @@
         "d_shell_x50": "native",
         "d_uidump": "stock-adb",
         "h_devices": "stock-adb",
+        "h_version": "stock-adb"
+      },
+      "workloads": [
+        "d_exec_out_true",
+        "d_getprop",
+        "d_pm_list",
+        "d_pull_100m",
+        "d_push_1000x4k",
+        "d_push_100m",
+        "d_screencap",
+        "d_shell_batch50",
+        "d_shell_true",
+        "d_shell_x50",
+        "d_uidump",
+        "h_devices",
+        "h_version"
+      ]
+    },
+    {
+      "dir": "bench/results/adb2/20261221-032335",
+      "label": "adb2",
+      "role": "adb2",
+      "serial": "emulator-5574",
+      "transport": "emulator TCP",
+      "session": "signoff-emu-20261221-031552",
+      "boot_id": "f516c4fa-2987-4834-ac55-9bbd39089637",
+      "date": "2026-12-20T20:23:35+00:00",
+      "caveats": [],
+      "notes": "Phase 1 sign-off (#6) headline run. In-run host load1: start 3.96, max 5.32 (5 s samples; rule: < 6); no rustc, no other hyperfine, nothing listening on 5037 at each start. See bench/results/phase1-signoff/AUDIT.md.",
+      "verify_log_sha256": "1836c445799e6a4dbe25bb477244bee772359c6e02ccde63279091245f06183c",
+      "na": {},
+      "via": {
+        "d_exec_out_true": "native",
+        "d_getprop": "native",
+        "d_pm_list": "native",
+        "d_pull_100m": "stock-adb",
+        "d_push_1000x4k": "stock-adb",
+        "d_push_100m": "stock-adb",
+        "d_screencap": "native",
+        "d_shell_batch50": "native",
+        "d_shell_true": "native",
+        "d_shell_x50": "native",
+        "d_uidump": "native",
+        "h_devices": "native",
         "h_version": "stock-adb"
       },
       "workloads": [
@@ -2329,6 +2413,50 @@
       ]
     },
     {
+      "dir": "bench/results/adb2-usb-a04/20261221-032918",
+      "label": "adb2-usb-a04",
+      "role": "adb2",
+      "serial": "usb-a04",
+      "transport": "USB (Galaxy A04-class, USB 2.0)",
+      "session": "signoff-a04-20261221-032651",
+      "boot_id": "175c2eb5-6459-482e-ae7e-05ef0dd3515c",
+      "date": "2026-12-20T20:29:18+00:00",
+      "caveats": [],
+      "notes": "Phase 1 sign-off (#6) headline run. In-run host load1: start 2.18, max 3.78 (5 s samples; rule: < 6); no rustc, no other hyperfine, nothing listening on 5037 at each start. See bench/results/phase1-signoff/AUDIT.md.",
+      "verify_log_sha256": "ea6ead205b961006bb95483bc44fb5f874b280dc435b116590c05c20bc46e01b",
+      "na": {},
+      "via": {
+        "d_exec_out_true": "native",
+        "d_getprop": "native",
+        "d_pm_list": "native",
+        "d_pull_100m": "stock-adb",
+        "d_push_1000x4k": "stock-adb",
+        "d_push_100m": "stock-adb",
+        "d_screencap": "native",
+        "d_shell_batch50": "native",
+        "d_shell_true": "native",
+        "d_shell_x50": "native",
+        "d_uidump": "native",
+        "h_devices": "native",
+        "h_version": "stock-adb"
+      },
+      "workloads": [
+        "d_exec_out_true",
+        "d_getprop",
+        "d_pm_list",
+        "d_pull_100m",
+        "d_push_1000x4k",
+        "d_push_100m",
+        "d_screencap",
+        "d_shell_batch50",
+        "d_shell_true",
+        "d_shell_x50",
+        "d_uidump",
+        "h_devices",
+        "h_version"
+      ]
+    },
+    {
       "dir": "bench/results/stock-adb/20261220-170157",
       "label": "stock-adb",
       "role": "stock",
@@ -2450,6 +2578,94 @@
       "caveats": [],
       "notes": "",
       "verify_log_sha256": "47f0ae84b99687bc4efc2f10d8506ea106aac18a2c5bf87d9bdbf393cd07071a",
+      "na": {},
+      "via": {
+        "d_exec_out_true": "stock",
+        "d_getprop": "stock",
+        "d_pm_list": "stock",
+        "d_pull_100m": "stock",
+        "d_push_1000x4k": "stock",
+        "d_push_100m": "stock",
+        "d_screencap": "stock",
+        "d_shell_batch50": "stock",
+        "d_shell_true": "stock",
+        "d_shell_x50": "stock",
+        "d_uidump": "stock",
+        "h_devices": "stock",
+        "h_version": "stock"
+      },
+      "workloads": [
+        "d_exec_out_true",
+        "d_getprop",
+        "d_pm_list",
+        "d_pull_100m",
+        "d_push_1000x4k",
+        "d_push_100m",
+        "d_screencap",
+        "d_shell_batch50",
+        "d_shell_true",
+        "d_shell_x50",
+        "d_uidump",
+        "h_devices",
+        "h_version"
+      ]
+    },
+    {
+      "dir": "bench/results/stock-adb/20261221-031553",
+      "label": "stock-adb",
+      "role": "stock",
+      "serial": "emulator-5574",
+      "transport": "emulator TCP",
+      "session": "signoff-emu-20261221-031552",
+      "boot_id": "f516c4fa-2987-4834-ac55-9bbd39089637",
+      "date": "2026-12-20T20:15:53+00:00",
+      "caveats": [],
+      "notes": "Phase 1 sign-off (#6) headline run. In-run host load1: start 3.32, max 5.64 (5 s samples; rule: < 6); no rustc, no other hyperfine, nothing listening on 5037 at each start. See bench/results/phase1-signoff/AUDIT.md.",
+      "verify_log_sha256": "4b2a2546e1029803a2d025dbe96cf979397ba3cb7b09f26eb321f796405bf40d",
+      "na": {},
+      "via": {
+        "d_exec_out_true": "stock",
+        "d_getprop": "stock",
+        "d_pm_list": "stock",
+        "d_pull_100m": "stock",
+        "d_push_1000x4k": "stock",
+        "d_push_100m": "stock",
+        "d_screencap": "stock",
+        "d_shell_batch50": "stock",
+        "d_shell_true": "stock",
+        "d_shell_x50": "stock",
+        "d_uidump": "stock",
+        "h_devices": "stock",
+        "h_version": "stock"
+      },
+      "workloads": [
+        "d_exec_out_true",
+        "d_getprop",
+        "d_pm_list",
+        "d_pull_100m",
+        "d_push_1000x4k",
+        "d_push_100m",
+        "d_screencap",
+        "d_shell_batch50",
+        "d_shell_true",
+        "d_shell_x50",
+        "d_uidump",
+        "h_devices",
+        "h_version"
+      ]
+    },
+    {
+      "dir": "bench/results/stock-adb/20261221-032611",
+      "label": "stock-adb",
+      "role": "stock",
+      "serial": "emulator-5574",
+      "transport": "emulator TCP",
+      "session": "signoff-emu-20261221-031552",
+      "boot_id": "f516c4fa-2987-4834-ac55-9bbd39089637",
+      "date": "2026-12-20T20:26:11+00:00",
+      "caveats": [],
+      "notes": "Phase 1 sign-off (#6) headline run. In-run host load1: start 2.80, max 4.02 (5 s samples; rule: < 6); no rustc, no other hyperfine, nothing listening on 5037 at each start. See bench/results/phase1-signoff/AUDIT.md.",
+      "verify_log_sha256": "737dffa78e695ffc846f81dcb5f0e1717fa6de6d79c9ceb9fb53001674515a97",
       "na": {},
       "via": {
         "d_exec_out_true": "stock",
@@ -2735,6 +2951,94 @@
         "h_devices",
         "h_version"
       ]
+    },
+    {
+      "dir": "bench/results/stock-adb-usb-a04/20261221-032652",
+      "label": "stock-adb-usb-a04",
+      "role": "stock",
+      "serial": "usb-a04",
+      "transport": "USB (Galaxy A04-class, USB 2.0)",
+      "session": "signoff-a04-20261221-032651",
+      "boot_id": "175c2eb5-6459-482e-ae7e-05ef0dd3515c",
+      "date": "2026-12-20T20:26:52+00:00",
+      "caveats": [],
+      "notes": "Phase 1 sign-off (#6) headline run. In-run host load1: start 3.94, max 4.23 (5 s samples; rule: < 6); no rustc, no other hyperfine, nothing listening on 5037 at each start. See bench/results/phase1-signoff/AUDIT.md.",
+      "verify_log_sha256": "8fd857145ca83d6e0f48844b7bac8f4a589e30a7f6a75d2c91d1a73c56a5526c",
+      "na": {},
+      "via": {
+        "d_exec_out_true": "stock",
+        "d_getprop": "stock",
+        "d_pm_list": "stock",
+        "d_pull_100m": "stock",
+        "d_push_1000x4k": "stock",
+        "d_push_100m": "stock",
+        "d_screencap": "stock",
+        "d_shell_batch50": "stock",
+        "d_shell_true": "stock",
+        "d_shell_x50": "stock",
+        "d_uidump": "stock",
+        "h_devices": "stock",
+        "h_version": "stock"
+      },
+      "workloads": [
+        "d_exec_out_true",
+        "d_getprop",
+        "d_pm_list",
+        "d_pull_100m",
+        "d_push_1000x4k",
+        "d_push_100m",
+        "d_screencap",
+        "d_shell_batch50",
+        "d_shell_true",
+        "d_shell_x50",
+        "d_uidump",
+        "h_devices",
+        "h_version"
+      ]
+    },
+    {
+      "dir": "bench/results/stock-adb-usb-a04/20261221-033139",
+      "label": "stock-adb-usb-a04",
+      "role": "stock",
+      "serial": "usb-a04",
+      "transport": "USB (Galaxy A04-class, USB 2.0)",
+      "session": "signoff-a04-20261221-032651",
+      "boot_id": "175c2eb5-6459-482e-ae7e-05ef0dd3515c",
+      "date": "2026-12-20T20:31:40+00:00",
+      "caveats": [],
+      "notes": "Phase 1 sign-off (#6) headline run. In-run host load1: start 3.64, max 3.64 (5 s samples; rule: < 6); no rustc, no other hyperfine, nothing listening on 5037 at each start. See bench/results/phase1-signoff/AUDIT.md.",
+      "verify_log_sha256": "cdccdb0f94d7d496bca7699ac1dcd67fa24daa32e775a8abcd11b1ef558a8984",
+      "na": {},
+      "via": {
+        "d_exec_out_true": "stock",
+        "d_getprop": "stock",
+        "d_pm_list": "stock",
+        "d_pull_100m": "stock",
+        "d_push_1000x4k": "stock",
+        "d_push_100m": "stock",
+        "d_screencap": "stock",
+        "d_shell_batch50": "stock",
+        "d_shell_true": "stock",
+        "d_shell_x50": "stock",
+        "d_uidump": "stock",
+        "h_devices": "stock",
+        "h_version": "stock"
+      },
+      "workloads": [
+        "d_exec_out_true",
+        "d_getprop",
+        "d_pm_list",
+        "d_pull_100m",
+        "d_push_1000x4k",
+        "d_push_100m",
+        "d_screencap",
+        "d_shell_batch50",
+        "d_shell_true",
+        "d_shell_x50",
+        "d_uidump",
+        "h_devices",
+        "h_version"
+      ]
     }
   ],
   "excluded": [
@@ -2745,6 +3049,10 @@
     {
       "dir": "bench/results/adb2/20261220-203851",
       "reason": "Stock drift above 15% (session pa22-emu2-20261220): d_shell_true -33.6%, d_getprop -16.6%, d_exec_out_true -24.2%; first stock run noisy (shell_true sd 9.1 on mean 33.0) while load5/15 were still decaying from 20-30."
+    },
+    {
+      "dir": "bench/results/adb2/20261221-025219",
+      "reason": "INVALID: the same-session stock drift run (stock-adb/20261221-025558) is load-flagged (in-run load1 max 8.06), so this session (signoff-emu-20261221-025131) has no valid stock drift check. Superseded by session signoff-emu-20261221-031552. See bench/results/phase1-signoff/AUDIT.md."
     },
     {
       "dir": "bench/results/adb2-usb/20261220-200218",
@@ -2781,6 +3089,14 @@
     {
       "dir": "bench/results/stock-adb/20261220-204346",
       "reason": "Stock drift above 15% (session pa22-emu2-20261220): d_shell_true -33.6%, d_getprop -16.6%, d_exec_out_true -24.2%; first stock run noisy (shell_true sd 9.1 on mean 33.0) while load5/15 were still decaying from 20-30."
+    },
+    {
+      "dir": "bench/results/stock-adb/20261221-025131",
+      "reason": "INVALID: the same-session stock drift run (stock-adb/20261221-025558) is load-flagged (in-run load1 max 8.06), so this session (signoff-emu-20261221-025131) has no valid stock drift check. Superseded by session signoff-emu-20261221-031552. See bench/results/phase1-signoff/AUDIT.md."
+    },
+    {
+      "dir": "bench/results/stock-adb/20261221-025558",
+      "reason": "INVALID: in-run host load1 max 8.06 (>= 6, other sessions), drift vs stock-adb/20261221-025131 above 15% on d_pull_100m (+37.0%), d_push_100m (+29.5%), d_shell_batch50 (+27.1%). See bench/results/phase1-signoff/AUDIT.md."
     },
     {
       "dir": "bench/results/stock-adb-usb/20261220-195823",

@@ -1,0 +1,1 @@
+Phase 1 sign-off (#6) headline run. In-run host load1: start 2.80, max 4.02 (5 s samples; rule: < 6); no rustc, no other hyperfine, nothing listening on 5037 at each start. See bench/results/phase1-signoff/AUDIT.md.

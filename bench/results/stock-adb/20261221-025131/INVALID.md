@@ -1,0 +1,1 @@
+INVALID: the same-session stock drift run (stock-adb/20261221-025558) is load-flagged (in-run load1 max 8.06), so this session (signoff-emu-20261221-025131) has no valid stock drift check. Superseded by session signoff-emu-20261221-031552. See bench/results/phase1-signoff/AUDIT.md.

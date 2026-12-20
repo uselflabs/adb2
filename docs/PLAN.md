@@ -4,7 +4,7 @@ Goal: a Rust replacement/accelerator for Google platform-tools `adb`, ~x100 fast
 with helpers that collapse multi-step chores into one call, and an interface built for AI agents.
 Where x100 is impossible, this plan states the measured floor and the best achievable ratio.
 
-Status: **Phase 0 done** (environment, baseline, floors). The plan, both ADRs, and the phase and moonshot order were approved by the user on 2026-12-20. Next: phase 1 (in progress: spec and tickets on GitHub Issues).
+Status: **Phase 0 done** (environment, baseline, floors). The plan, both ADRs, and the phase and moonshot order were approved by the user on 2026-12-20. **Phase 1 perf sign-off done (2026-12-21, #6):** `adb2 shell true` 6.8 ms on the emulator [M] (exit criterion <= 8 ms), `BENCH_VERIFY_ONLY=1` 14/14, see `bench/results/phase1-signoff/AUDIT.md`; the compat-auditor report is still to be linked in #6.
 
 **Verification labels** — every number in this repo carries one:
 - **[M]** measured here; the result dir is cited.
@@ -40,21 +40,61 @@ What the numbers say:
 3. **Bulk bytes are bounded by the link and the device.** The emulator does ~500 MB/s push. [C] AOSP's own numbers (`docs/dev/internals.md`, `delayed_ack.md`; Pixel 8 USB: push 143 MiB/s, pull 190 MiB/s; burst 202→341 MB/s) show host CPU is not the limit. x100 on bulk transfer is physically impossible. The only "x100" there is avoided work (unchanged files skipped).
 4. **Heavy agent ops are slow on the device, not in adb.** PNG encoding takes ~550 ms and uiautomator's JVM start + dump ~2.1 s. The win is a warm device-side helper plus encoding on the host or with lz4/zstd.
 
+### 1.1 Re-measured at the phase 1 sign-off (2026-12-21) — all [M]
+
+Same host, a fresh read-only Pixel_10_b instance (emulator TCP) and the Galaxy A04-class phone `usb-a04` (USB 2.0), stock adb
+1.0.41 / 37.0.0. Stock runs validated by a second stock run in the same session (`compare.py --max-drift 15`: max 12.0% emulator,
+14.2% USB). Dirs: emulator `bench/results/stock-adb/20261221-031553` + `…/20261221-032611`; USB `bench/results/stock-adb-usb-a04/20261221-032652`
++ `…/20261221-033139`; raw floors `bench/results/phase1-signoff/20261221-031440-emulator-floor`, `…/20261221-035946-usb-a04-floor`.
+
+| Workload | stock emulator, median ms | raw floor emulator | stock usb-a04, median ms | raw floor usb-a04 |
+|---|---:|---:|---:|---:|
+| `adb version` | 11.6–11.7 | — | 12.0–13.9 | — |
+| `adb devices` | 12.1–12.3 | 0.15 (`host:devices`) | 12.4–14.0 | 0.20 |
+| `adb shell true` | 16.1–16.2 | 3.51 (`shell,v2:true`) | 39.6–42.2 | 25.45 |
+| `adb shell getprop X` | 18.0–18.3 | 5.28 | 55.6–60.6 | 41.58 |
+| `adb shell pm list packages` | 26.0–27.1 | 2.52 (`abb_exec`) | 102.2–104.3 | 15.66 |
+| 50× `adb shell getprop`, sequential | 939.7–992.2 | 123.2 (one shell) · 180.9 (persistent sh) | 2816.1–3070.0 | 1012.5 · 1160.6 |
+| push / pull 100 MiB | 181–193 / 416–446 | link bound | 3067–3072 / 3779–3799 | link bound |
+| push 1000 × 4 KiB | 199–200 | — | 2527–2531 | — |
+| `exec-out screencap -p` | 579–628 | device PNG encode | 827–850 | device PNG encode |
+| `exec-out uiautomator dump` | 2067–2076 | device JVM start + dump | 3165–3188 | device JVM start + dump |
+
+Section 1 claims, re-checked (verdict rule as in the audit: the claim, at its stated precision, must overlap the same-session range):
+
+| Section 1 claim | then | now [M] | verdict |
+|---|---:|---:|---|
+| raw `host:devices` | 0.38 | 0.15 | refuted as stated (faster now) |
+| raw `shell,v2:true` | 5.4 | 3.51 | refuted as stated (faster now) |
+| raw `shell,v2:getprop` | 6.9 | 5.28 | refuted as stated (faster now) |
+| raw `abb_exec` pm list | 3.4 | 2.52 | refuted as stated (faster now) |
+| 50× getprop in one shell | 120.8 | 123.2 | confirmed |
+| persistent sh, 50 round trips | 194 | 180.9 | refuted as stated (faster now) |
+| client overhead ~15 ms per call | ~15 | 12.6 (stock 16.1 − raw 3.51) | refuted: ~12.6 ms |
+| persistent client 3–4× on one shell call | 3–4× | 4.6× (16.1 / 3.51) | refuted: 4.6× |
+| ~9× on `pm`-style calls via abb_exec | ~9× | 10.3–10.8× (26.0–27.1 / 2.52) | refuted: ~10.5× |
+| process spawn floor 2.0 ms (empty binary) | 2.0 | not re-measured; adb2 `devices` 2.1 total bounds it at ≤ ~1.95 | consistent |
+
+The stock baseline on this emulator is 15–25% faster than on 2026-12-20. The cause is not isolated [E]: a different emulator
+instance and different host load are the likely factors. Even within this one boot, stock `shell true` ranged 16.1–22.0 ms across
+runs (22.0 in a run made at higher load, `stock-adb/20261221-025131`, INVALID for its session), so the headline baseline is the
+fast end. What adb2's native CLI saves per call [M]: 9–11 ms on the emulator, 7–12 ms on usb-a04.
+
 ## 2. x100 per workload class — Baseline [M]; Target and ratio [E] until an adb-bench run promotes them
 
-| Class | Baseline [M] | Target [E] | Ratio [E] | x100? | Ceiling and why |
-|---|---:|---:|---:|---|---|
-| A. Host query via CLI (`adb2 devices`) | 14.9 | ~2.5 | ~6× | **No** | Process spawn floor 2.0 ms [M] |
-| A'. Host query via daemon/lib/MCP, warm cache | 14.9 | ≤0.1 (memory lookup fed by `track-devices`) | ≥100× | **Yes, warm path only** | Raw socket round trip is 0.38 [M]; beyond that, cache |
-| B. Single device cmd, cold CLI | 20.6 | ~7 | ~3× | **No** | spawn 2.0 + raw shell 5.4 [M] |
-| B'. Single device cmd, warm daemon + `adb2-agent` (no fork) | 20.6 | ~1–2 | 10–20× | **No** | Transport round trip (to be measured with the agent echo) |
-| C. Agent loop, 50 small ops | 1140.7 | ≤11 (one round trip, ops in-process in `adb2-agent`) | ~100× | **Target** | Batched shell is still 120.8 [M] because of forks; needs a fork-free agent |
-| D. `pm`/`cmd`/`settings`/`am` | 30.1 | ~3.5 | ~9× | **No** | abb_exec 3.4 [M] |
-| E. Bulk push/pull, new data | 200 / 428 per 100 MiB | ~same | 1–2× | **No** | Link/flash bound [M]+[C] |
-| E'. Re-sync, unchanged tree | full copy | hash-diff | work avoided | **Yes, reported as "skipped"** | Device-side hashing via `adb2-agent` |
-| F. 1000 × 4 KiB files | 215.3 | ≤40 | ~5× | **No** | single tar/zstd stream into the agent |
-| G. Screenshot | 595.1 | ~100–150 single; ≤33 per frame streamed | ~4–6× single, ~18× per frame | **No** | 63–69 ms raw capture on device [M] |
-| H. UI tree dump | 2104–2723 | ~50–150 (persistent UiAutomation, needs a prototype) | ~18–50× | **No (likely)** | Dump cost without JVM start is unknown: measure it in phase 4 |
+| Class | Baseline [M] | Target [E] | Ratio [E] | x100? | Ceiling and why | Measured 2026-12-21 [M] (`bench/results/phase1-signoff/AUDIT.md`) |
+|---|---:|---:|---:|---|---|---|
+| A. Host query via CLI (`adb2 devices`) | 14.9 | ~2.5 | ~6× | **No** | Process spawn floor 2.0 ms [M] | 2.1 ms emulator (5.75–5.82×), 2.1 ms usb-a04 (5.92–6.68×): **met** |
+| A'. Host query via daemon/lib/MCP, warm cache | 14.9 | ≤0.1 (memory lookup fed by `track-devices`) | ≥100× | **Yes, warm path only** | Raw socket round trip is 0.38 [M]; beyond that, cache | 0.0053 ms p50 warm `serve` cache, emulator (`spike-m1m2/signoff-emulator-20261221-035220`): **met** (work avoided) |
+| B. Single device cmd, cold CLI | 20.6 | ~7 | ~3× | **No** | spawn 2.0 + raw shell 5.4 [M] | 6.8 ms emulator (2.36–2.37×): **met**; 30.3 ms usb-a04 (1.31–1.39×), device floor 25.45 |
+| B'. Single device cmd, warm daemon + `adb2-agent` (no fork) | 20.6 | ~1–2 | 10–20× | **No** | Transport round trip (to be measured with the agent echo) | agent getprop 0.94 ms p50: met; agent exec / shell v2 `true` 3.5 ms: missed (device fork) |
+| C. Agent loop, 50 small ops | 1140.7 | ≤11 (one round trip, ops in-process in `adb2-agent`) | ~100× | **Target** | Batched shell is still 120.8 [M] because of forks; needs a fork-free agent | CLI 449.8 emulator (2.09–2.21×), 2476.8 usb-a04: **missed** (50 processes × device fork); serve: 1000 getprop in one request 3.44 ms |
+| D. `pm`/`cmd`/`settings`/`am` | 30.1 | ~3.5 | ~9× | **No** | abb_exec 3.4 [M] | 11.5 emulator (2.25–2.35×), 88.8 usb-a04 (1.15–1.17×): **missed** (no abb_exec yet; floor 2.52 / 15.66) |
+| E. Bulk push/pull, new data | 200 / 428 per 100 MiB | ~same | 1–2× | **No** | Link/flash bound [M]+[C] | passthrough 0.99–1.07× emulator, 0.99–1.00× usb-a04: as expected |
+| E'. Re-sync, unchanged tree | full copy | hash-diff | work avoided | **Yes, reported as "skipped"** | Device-side hashing via `adb2-agent` | not measured (phase 3) |
+| F. 1000 × 4 KiB files | 215.3 | ≤40 | ~5× | **No** | single tar/zstd stream into the agent | 198.6 emulator, 2524.6 usb-a04 (passthrough, 1.00×): **missed** (not implemented, phase 3) |
+| G. Screenshot | 595.1 | ~100–150 single; ≤33 per frame streamed | ~4–6× single, ~18× per frame | **No** | 63–69 ms raw capture on device [M] | 541.1 emulator (A/B 1.02×), 826.8 usb-a04 (1.00–1.03×): **missed** (device PNG encode, phase 4) |
+| H. UI tree dump | 2104–2723 | ~50–150 (persistent UiAutomation, needs a prototype) | ~18–50× | **No (likely)** | Dump cost without JVM start is unknown: measure it in phase 4 | 2086.6 emulator, 3174.2 usb-a04 (1.00×): **missed** (device JVM start, phase 4) |
 
 **Honest summary.** On this emulator, x100 is reachable only where calls are batched into one fork-free round trip (C) or answered from a warm cache (A'), plus avoided work (E'). Single cold calls are capped at about 3–9×: spawn takes 2.0 ms [M], and the device does real work per call [M]. These are the "only optimisable to this level" figures, with evidence. They are re-measured whenever the implementation lands.
 
@@ -138,6 +178,7 @@ Each phase ends **green**: tests pass, `bench/run.sh` verification passes, and i
   - `adb2-proto` smart-socket codec and `adb2-core` `Transport::Server`, with the `Op` registry skeleton.
   - `adb2 devices|shell|exec-out --json`, plus passthrough to stock adb for everything else.
   - Exit criterion: `adb2 shell true` ≤8 ms median on the emulator (stock 20.6 [M]), and output byte-identical to stock adb (`BENCH_VERIFY_ONLY=1` passes 14/14 via native or passthrough).
+  - **Met, 2026-12-21 (#6):** 6.8 ms [M] vs stock 16.1–16.2 ms in the same session (`bench/results/adb2/20261221-032335`), 14/14 verified, 36/36 `cmp`-identical extra cases on the emulator and on usb-a04 (`bench/results/phase1-signoff/AUDIT.md`). Native `devices` and `exec-out` measured at 5.8× and 2.6× on the emulator; passthrough costs +2.1–2.4 ms per call (#28), and `--timeout` that is not reached costs < 0.6 ms (#31).
 - **Phase 1.5, showcase (decided by the user 2026-12-20: the benefit over stock adb must be dramatic and visible early)**:
   - M1 + M2 spike pulled forward, starting right after the native-shell tracer (#7): a resident `adb2-agent` plus `adb2 serve --stdio`,
     with M1's kill test run on the emulator **and** the USB phone (stock: 50 sequential getprop = 2989 ms on USB [M], provisional run

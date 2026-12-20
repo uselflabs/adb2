@@ -1,0 +1,23 @@
+session signoff-emu-20261221-031552
+gate ok 03:15:53 load={ 3.32 4.93 6.66 }
+STEP stock1 start 03:15:53
+session: signoff-emu-20261221-031552
+STEP stock1 end 03:16:34 load={ 5.64 5.24 6.69 } inrun-max-load1=4.21
+gate wait 03:16:34 load1=5.64 rustc=0 hyperfine=0 5037=0 dev=ok
+gate wait 03:17:34 load1=11.78 rustc=0 hyperfine=0 5037=0 dev=ok
+gate wait 03:18:34 load1=9.29 rustc=0 hyperfine=0 5037=0 dev=ok
+gate wait 03:19:34 load1=6.02 rustc=0 hyperfine=0 5037=0 dev=ok
+gate wait 03:20:34 load1=20.47 rustc=0 hyperfine=0 5037=0 dev=ok
+gate wait 03:21:34 load1=10.71 rustc=0 hyperfine=0 5037=0 dev=ok
+gate wait 03:22:35 load1=5.50 rustc=0 hyperfine=0 5037=0 dev=ok
+gate ok 03:23:35 load={ 3.96 7.26 7.48 }
+STEP adb2 start 03:23:35
+session: signoff-emu-20261221-031552
+STEP adb2 end 03:24:10 load={ 4.97 7.15 7.43 } inrun-max-load1=5.32
+gate wait 03:24:10 load1=4.97 rustc=0 hyperfine=0 5037=0 dev=ok
+gate wait 03:25:11 load1=4.07 rustc=0 hyperfine=0 5037=0 dev=ok
+gate ok 03:26:11 load={ 2.80 5.72 6.83 }
+STEP stock2 start 03:26:11
+session: signoff-emu-20261221-031552
+STEP stock2 end 03:26:51 load={ 3.86 5.60 6.74 } inrun-max-load1=4.02
+CHAIN DONE

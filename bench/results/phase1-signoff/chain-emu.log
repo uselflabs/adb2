@@ -1,0 +1,38 @@
+session signoff-emu-20261221-025131
+gate ok 02:51:31 load={ 3.50 8.17 8.15 }
+STEP stock1 start 02:51:31
+session: signoff-emu-20261221-025131
+STEP stock1 end 02:52:19 load={ 4.01 7.65 7.96 }
+gate ok 02:52:19 load={ 4.01 7.65 7.96 }
+STEP adb2 start 02:52:19
+session: signoff-emu-20261221-025131
+STEP adb2 end 02:52:58 load={ 5.71 7.56 7.91 }
+gate wait 02:52:58 load1=5.71 rustc=0 hyperfine=0 5037=0 dev=ok
+gate wait 02:53:58 load1=6.78 rustc=0 hyperfine=0 5037=0 dev=ok
+gate wait 02:54:58 load1=5.57 rustc=0 hyperfine=0 5037=0 dev=ok
+gate ok 02:55:58 load={ 4.99 6.50 7.40 }
+STEP stock2 start 02:55:58
+session: signoff-emu-20261221-025131
+STEP stock2 end 02:56:47 load={ 7.36 7.01 7.54 }
+gate wait 02:56:47 load1=7.36 rustc=0 hyperfine=0 5037=0 dev=ok
+gate wait 02:57:48 load1=10.14 rustc=0 hyperfine=0 5037=0 dev=ok
+gate wait 02:58:48 load1=8.21 rustc=0 hyperfine=0 5037=0 dev=ok
+gate wait 02:59:48 load1=7.12 rustc=0 hyperfine=0 5037=0 dev=ok
+gate wait 03:00:48 load1=5.43 rustc=0 hyperfine=0 5037=0 dev=ok
+gate wait 03:01:48 load1=7.16 rustc=0 hyperfine=0 5037=0 dev=ok
+gate wait 03:02:48 load1=12.26 rustc=0 hyperfine=0 5037=0 dev=ok
+gate wait 03:03:48 load1=19.34 rustc=0 hyperfine=0 5037=0 dev=ok
+gate wait 03:04:48 load1=15.11 rustc=0 hyperfine=0 5037=0 dev=ok
+gate wait 03:05:48 load1=8.67 rustc=0 hyperfine=0 5037=0 dev=ok
+gate wait 03:06:48 load1=8.01 rustc=0 hyperfine=0 5037=0 dev=ok
+gate wait 03:07:49 load1=6.29 rustc=8 hyperfine=0 5037=0 dev=ok
+gate ok 03:08:49 load={ 3.92 7.88 8.30 }
+STEP verify start 03:08:49
+STEP verify end 03:08:56 load={ 4.01 7.84 8.28 }
+gate ok 03:08:56 load={ 4.01 7.84 8.28 }
+STEP extra start 03:08:56
+STEP extra end 03:14:40 load={ 4.52 5.54 7.02 }
+gate ok 03:14:40 load={ 4.52 5.54 7.02 }
+STEP floor start 03:14:40
+STEP floor end 03:14:45 load={ 4.64 5.55 7.02 }
+CHAIN DONE

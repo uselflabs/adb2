@@ -30,19 +30,19 @@ Stock adb medians are [M] (measured, saved runs). Targets are [E] (estimates fro
 
 | Class | Workload | Stock, emulator TCP [M] | Stock, USB 2.0 [M] | Stock, USB (Galaxy A04-class, USB 2.0) [M] | adb2 [M] | Target [E], ms |
 |---|---|---:|---:|---:|---|---|
-| A | `adb version` (host only) | 13.2 ms ±0.6 | 12.2 ms ±0.5 | 12.2 ms ±0.6 | emulator: 15.5 ms vs stock 13.2 ms = 0.85× (passthrough via stock adb) [M][1]‡<br>usb: 14.0 ms vs stock 12.2 ms = 0.87× (passthrough via stock adb) [M][2]‡<br>usb-a04: 13.9 ms vs stock 12.2 ms = 0.88× (passthrough via stock adb) [M][3]‡ | ~2.5 |
-| A | `adb devices` | 14.0 ms ±0.8 | 12.6 ms ±0.4 | 12.8 ms ±0.6 | emulator: 15.6 ms vs stock 14.0 ms = 0.89× (passthrough via stock adb) [M][4]‡<br>usb: 14.3 ms vs stock 12.6 ms = 0.88× (passthrough via stock adb) [M][5]‡<br>usb-a04: 2.0 ms vs stock 12.8 ms = 6.3× [M][6] |  |
-| B | `shell true` | 19.8 ms ±1.5 | 55.7 ms ±3.2 | 41.7 ms ±1.5 | emulator: 7.5 ms vs stock 19.8 ms = 2.7× [M][7] target missed (not recorded)<br>usb: 38.2 ms vs stock 55.7 ms = 1.5× [M][8] target missed (not recorded)<br>usb-a04: 29.5 ms vs stock 41.7 ms = 1.4× [M][9] target missed (not recorded) | ~7 |
-| B | `shell getprop` | 21.3 ms ±1.3 | 64.4 ms ±7.1 | 59.3 ms ±1.5 | emulator: 10.3 ms vs stock 21.3 ms = 2.1× [M][10]<br>usb: 50.5 ms vs stock 64.4 ms = 1.3× [M][11]<br>usb-a04: 46.5 ms vs stock 59.3 ms = 1.3× [M][12] |  |
-| B | `exec-out true` | 19.2 ms ±1.3 | 50.3 ms ±3.9 | 43.3 ms ±2.3 | emulator: 21.0 ms vs stock 19.2 ms = 0.91× (passthrough via stock adb) [M][13]<br>usb: 54.6 ms vs stock 50.3 ms = 0.92× (passthrough via stock adb) [M][14]<br>usb-a04: 29.3 ms vs stock 43.3 ms = 1.5× [M][15] |  |
-| C | 50× `shell getprop`, sequential | 1058.4 ms ±59.2 | 3088.9 ms ±689.0 | 2951.7 ms ±22.9 | emulator: 448.8 ms vs stock 1058.4 ms = 2.4× [M][16] target missed (not recorded)<br>usb: 2732.0 ms vs stock 3088.9 ms = 1.1× [M][17]‡ target missed (not recorded)<br>usb-a04: 2332.2 ms vs stock 2951.7 ms = 1.3× [M][18] target missed (not recorded) | ≤11 |
-| C | 50× getprop in one shell | 143.0 ms ±5.5 | 1384.1 ms ±173.0 | 1033.0 ms ±14.3 | emulator: 131.7 ms vs stock 143.0 ms = 1.1× [M][19]<br>usb: 1379.4 ms vs stock 1384.1 ms = 1.0× [M][20]<br>usb-a04: 1007.0 ms vs stock 1033.0 ms = 1.0× [M][21] |  |
-| D | `shell pm list packages` | 26.2 ms ±1.3 | 73.6 ms ±7.2 | 106.9 ms ±4.8 | emulator: 13.1 ms vs stock 26.2 ms = 2.0× [M][22] target missed (not recorded)<br>usb: 86.4 ms vs stock 73.6 ms = 0.9× [M][23] target missed (not recorded)<br>usb-a04: 88.4 ms vs stock 106.9 ms = 1.2× [M][24] target missed (not recorded) | ~3.5 |
-| E | push 100 MiB | 202.3 ms ±5.6 | 2898.5 ms ±40.4 | 3065.3 ms ±8.9 | emulator: 187.5 ms vs stock 202.3 ms = 1.08× (passthrough via stock adb) [M][25]<br>usb: 2894.2 ms vs stock 2898.5 ms = 1.00× (passthrough via stock adb) [M][26]<br>usb-a04: 3062.6 ms vs stock 3065.3 ms = 1.00× (passthrough via stock adb) [M][27] | ~same |
-| E | pull 100 MiB | 406.7 ms ±13.3 | 2452.8 ms ±116.6 | 4219.9 ms ±256.1 | emulator: 426.1 ms vs stock 406.7 ms = 0.95× (passthrough via stock adb) [M][28]<br>usb: 2471.8 ms vs stock 2452.8 ms = 0.99× (passthrough via stock adb) [M][29]<br>usb-a04: 3791.6 ms vs stock 4219.9 ms = 1.11× (passthrough via stock adb) [M][30]‡ |  |
-| F | push 1000 × 4 KiB | 207.8 ms ±57.5 | 411.9 ms ±2.3 | 2534.4 ms ±9.9 | emulator: 201.4 ms vs stock 207.8 ms = 1.03× (passthrough via stock adb) [M][31]<br>usb: 380.2 ms vs stock 411.9 ms = 1.08× (passthrough via stock adb) [M][32]<br>usb-a04: 2542.2 ms vs stock 2534.4 ms = 1.00× (passthrough via stock adb) [M][33] | ≤40 |
-| G | `exec-out screencap -p` | 588.4 ms ±4.1 | 1609.1 ms ±85.6 | 897.4 ms ±24.3 | emulator: 582.9 ms vs stock 588.4 ms = 1.01× (passthrough via stock adb) [M][34]<br>usb: 1452.6 ms vs stock 1609.1 ms = 1.11× (passthrough via stock adb) [M][35]‡<br>usb-a04: 878.2 ms vs stock 897.4 ms = 1.0× [M][36] target missed (not recorded) | ~100–150 single; ≤33 per frame streamed |
-| H | `exec-out uiautomator dump` | 2043–2065 ms (bimodal) | 2334–2366 ms (bimodal) | 2992–3019 ms (bimodal) | emulator: 2077.4 ms vs stock 2064.8 ms = 1.0–1.0× (passthrough via stock adb) [M][37]<br>usb: 2344.4 ms vs stock 2365.8 ms = 1.0–1.0× (passthrough via stock adb) [M][38]<br>usb-a04: 3003.1 ms vs stock 3019.4 ms = 1.0–1.0× [M][39] target missed (not recorded) | ~50–150 |
+| A | `adb version` (host only) | 11.7 ms ±0.4 | 12.2 ms ±0.5 | 12.0 ms ±0.6 | emulator: 13.6 ms vs stock 11.7 ms = 0.86× (passthrough via stock adb) [M][1]‡<br>usb: 14.0 ms vs stock 12.2 ms = 0.87× (passthrough via stock adb) [M][2]‡<br>usb-a04: 13.6 ms vs stock 12.0 ms = 0.88× (passthrough via stock adb) [M][3]‡ | ~2.5 |
+| A | `adb devices` | 12.1 ms ±0.3 | 12.6 ms ±0.4 | 12.4 ms ±0.5 | emulator: 2.1 ms vs stock 12.1 ms = 5.7× [M][4]<br>usb: 14.3 ms vs stock 12.6 ms = 0.88× (passthrough via stock adb) [M][5]‡<br>usb-a04: 2.1 ms vs stock 12.4 ms = 5.9× [M][6] |  |
+| B | `shell true` | 16.1 ms ±0.5 | 55.7 ms ±3.2 | 42.2 ms ±1.5 | emulator: 6.8 ms vs stock 16.1 ms = 2.4× [M][7]<br>usb: 38.2 ms vs stock 55.7 ms = 1.5× [M][8] target missed (not recorded)<br>usb-a04: 30.3 ms vs stock 42.2 ms = 1.4× [M][9] target missed (emulator target; device floor on this phone is 25.45 ms (raw shell,v2:true)) | ~7 |
+| B | `shell getprop` | 18.0 ms ±0.8 | 64.4 ms ±7.1 | 60.6 ms ±2.3 | emulator: 9.4 ms vs stock 18.0 ms = 1.9× [M][10]<br>usb: 50.5 ms vs stock 64.4 ms = 1.3× [M][11]<br>usb-a04: 49.1 ms vs stock 60.6 ms = 1.2× [M][12] |  |
+| B | `exec-out true` | 15.8 ms ±0.4 | 50.3 ms ±3.9 | 42.5 ms ±1.4 | emulator: 6.1 ms vs stock 15.8 ms = 2.6× [M][13]<br>usb: 54.6 ms vs stock 50.3 ms = 0.92× (passthrough via stock adb) [M][14]<br>usb-a04: 31.8 ms vs stock 42.5 ms = 1.3× [M][15] |  |
+| C | 50× `shell getprop`, sequential | 939.7 ms ±6.3 | 3088.9 ms ±689.0 | 3070.0 ms ±16.0 | emulator: 449.8 ms vs stock 939.7 ms = 2.1× [M][16] target missed (50 processes x device fork; needs one round trip to a fork-free agent (phase 2; serve does 1000 getprop in 3.44 ms))<br>usb: 2732.0 ms vs stock 3088.9 ms = 1.1× [M][17]‡ target missed (not recorded)<br>usb-a04: 2476.8 ms vs stock 3070.0 ms = 1.2× [M][18] target missed (50 processes x device fork; needs one round trip to a fork-free agent (phase 2)) | ≤11 |
+| C | 50× getprop in one shell | 127.9 ms ±0.9 | 1384.1 ms ±173.0 | 1043.8 ms ±5.1 | emulator: 118.8 ms vs stock 127.9 ms = 1.1× [M][19]<br>usb: 1379.4 ms vs stock 1384.1 ms = 1.0× [M][20]<br>usb-a04: 1020.1 ms vs stock 1043.8 ms = 1.0× [M][21] |  |
+| D | `shell pm list packages` | 26.0 ms ±1.1 | 73.6 ms ±7.2 | 102.2 ms ±3.1 | emulator: 11.5 ms vs stock 26.0 ms = 2.3× [M][22] target missed (no abb_exec yet (raw abb_exec floor 2.52 ms))<br>usb: 86.4 ms vs stock 73.6 ms = 0.9× [M][23] target missed (not recorded)<br>usb-a04: 88.8 ms vs stock 102.2 ms = 1.2× [M][24] target missed (no abb_exec yet (raw abb_exec floor 15.66 ms)) | ~3.5 |
+| E | push 100 MiB | 181.3 ms ±60.9 | 2898.5 ms ±40.4 | 3072.4 ms ±6.8 | emulator: 182.7 ms vs stock 181.3 ms = 0.99× (passthrough via stock adb) [M][25]‡<br>usb: 2894.2 ms vs stock 2898.5 ms = 1.00× (passthrough via stock adb) [M][26]<br>usb-a04: 3064.0 ms vs stock 3072.4 ms = 1.00× (passthrough via stock adb) [M][27] | ~same |
+| E | pull 100 MiB | 445.7 ms ±15.8 | 2452.8 ms ±116.6 | 3798.7 ms ±254.4 | emulator: 418.0 ms vs stock 445.7 ms = 1.07× (passthrough via stock adb) [M][28]<br>usb: 2471.8 ms vs stock 2452.8 ms = 0.99× (passthrough via stock adb) [M][29]<br>usb-a04: 3825.2 ms vs stock 3798.7 ms = 0.99× (passthrough via stock adb) [M][30] |  |
+| F | push 1000 × 4 KiB | 198.9 ms ±1.7 | 411.9 ms ±2.3 | 2530.5 ms ±58.6 | emulator: 198.6 ms vs stock 198.9 ms = 1.00× (passthrough via stock adb) [M][31]<br>usb: 380.2 ms vs stock 411.9 ms = 1.08× (passthrough via stock adb) [M][32]<br>usb-a04: 2524.6 ms vs stock 2530.5 ms = 1.00× (passthrough via stock adb) [M][33] | ≤40 |
+| G | `exec-out screencap -p` | 627.7 ms ±25.5 | 1609.1 ms ±85.6 | 827.1 ms ±6.3 | emulator: 541.1 ms vs stock 627.7 ms = 1.2× [M][34] target missed (the 1.2x pairs with one stock run only; vs both stock runs 1.07-1.16x, alternating A/B 1.02x (client overhead only, see phase1-signoff/AUDIT.md); target needs the phase 4 frame path (device PNG encode ~550 ms))<br>usb: 1452.6 ms vs stock 1609.1 ms = 1.11× (passthrough via stock adb) [M][35]‡<br>usb-a04: 826.8 ms vs stock 827.1 ms = 1.0× [M][36] target missed (device PNG encode; phase 4 frame path) | ~100–150 single; ≤33 per frame streamed |
+| H | `exec-out uiautomator dump` | 2067–2076 ms (bimodal) | 2334–2366 ms (bimodal) | 3165–3188 ms (bimodal) | emulator: 2086.6 ms vs stock 2066.6 ms = 1.0–1.0× [M][37] target missed (device uiautomator JVM start + dump; phase 4)<br>usb: 2344.4 ms vs stock 2365.8 ms = 1.0–1.0× (passthrough via stock adb) [M][38]<br>usb-a04: 3174.2 ms vs stock 3165.2 ms = 1.0–1.0× [M][39] target missed (device uiautomator JVM start + dump; phase 4) | ~50–150 |
 
 - **emulator TCP** stock baseline: `bench/results/stock-adb/20261220-170157` (caveats: loadavg unknown, verification not recorded).
 - **USB 2.0** stock baseline: `bench/results/stock-adb-usb/20261220-174529` (caveats: provisional, USB 2.0 link, host loaded (loadavg 9.54)). † = provisional.
@@ -50,14 +50,14 @@ Stock adb medians are [M] (measured, saved runs). Targets are [E] (estimates fro
 - Caveat, `adb version` (host only) (emulator): passthrough ratio outside 0.9–1.1: investigate, not a speedup
 - Caveat, `adb version` (host only) (usb): passthrough ratio outside 0.9–1.1: investigate, not a speedup
 - Caveat, `adb version` (host only) (usb-a04): passthrough ratio outside 0.9–1.1: investigate, not a speedup
-- Caveat, `adb devices` (emulator): passthrough ratio outside 0.9–1.1: investigate, not a speedup
 - Caveat, `adb devices` (usb): passthrough ratio outside 0.9–1.1: investigate, not a speedup
 - Caveat, 50× `shell getprop`, sequential (usb): noisy (stddev > 25% of mean)
-- Caveat, pull 100 MiB (usb-a04): passthrough ratio outside 0.9–1.1: investigate, not a speedup
+- Caveat, push 100 MiB (emulator): noisy (stddev > 25% of mean)
 - Caveat, `exec-out screencap -p` (usb): passthrough ratio outside 0.9–1.1: investigate, not a speedup
-- Older adb2 runs not in the table (superseded by a newer run): `bench/results/adb2-usb-a04/20261220-233457`, `bench/results/adb2-usb-a04/20261220-231437`
+- Older adb2 runs not in the table (superseded by a newer run): `bench/results/adb2/20261220-205936`, `bench/results/adb2-usb-a04/20261220-234442`, `bench/results/adb2-usb-a04/20261220-233457`, `bench/results/adb2-usb-a04/20261220-231437`
 - Excluded: `bench/results/adb2/20261220-200825` (No same-session stock drift run: the third run of session pa22-emu-20261220 was aborted by the load gate (load1 reached 79 from other sessions), so the stock baseline is unvalidated (adb-bench rule).).
 - Excluded: `bench/results/adb2/20261220-203851` (Stock drift above 15% (session pa22-emu2-20261220): d_shell_true -33.6%, d_getprop -16.6%, d_exec_out_true -24.2%; first stock run noisy (shell_true sd 9.1 on mean 33.0) while load5/15 were still decaying from 20-30.).
+- Excluded: `bench/results/adb2/20261221-025219` (INVALID: the same-session stock drift run (stock-adb/20261221-025558) is load-flagged (in-run load1 max 8.06), so this session (signoff-emu-20261221-025131) has no valid stock drift check. Superseded by session signoff-emu-20261221-031552. See bench/results/phase1-signoff/AUDIT.md.).
 - Excluded: `bench/results/adb2-usb/20261220-200218` (A stray adb server on 5037 (auto-started with USB by the audit's emulator launch, later killed by the coordinator at an unrecorded time) may have run concurrently with this USB run; no precheck was recorded.).
 - Excluded: `bench/results/adb2-usb/20261220-205227` (A stray adb server on 5037 (auto-started with USB by the audit's emulator launch, later killed by the coordinator at an unrecorded time) may have run concurrently with this USB run; no precheck was recorded.).
 - Excluded: `bench/results/adb2-usb-a04/20261220-234929` (Excluded (load-flagged): in-run host load1 max 6.32. Not used. See bench/results/perf-audit-a04/AUDIT-A04.md.).
@@ -67,6 +67,8 @@ Stock adb medians are [M] (measured, saved runs). Targets are [E] (estimates fro
 - Excluded: `bench/results/stock-adb/20261220-200725` (No same-session stock drift run: the third run of session pa22-emu-20261220 was aborted by the load gate (load1 reached 79 from other sessions), so the stock baseline is unvalidated (adb-bench rule).).
 - Excluded: `bench/results/stock-adb/20261220-203804` (Stock drift above 15% (session pa22-emu2-20261220): d_shell_true -33.6%, d_getprop -16.6%, d_exec_out_true -24.2%; first stock run noisy (shell_true sd 9.1 on mean 33.0) while load5/15 were still decaying from 20-30.).
 - Excluded: `bench/results/stock-adb/20261220-204346` (Stock drift above 15% (session pa22-emu2-20261220): d_shell_true -33.6%, d_getprop -16.6%, d_exec_out_true -24.2%; first stock run noisy (shell_true sd 9.1 on mean 33.0) while load5/15 were still decaying from 20-30.).
+- Excluded: `bench/results/stock-adb/20261221-025131` (INVALID: the same-session stock drift run (stock-adb/20261221-025558) is load-flagged (in-run load1 max 8.06), so this session (signoff-emu-20261221-025131) has no valid stock drift check. Superseded by session signoff-emu-20261221-031552. See bench/results/phase1-signoff/AUDIT.md.).
+- Excluded: `bench/results/stock-adb/20261221-025558` (INVALID: in-run host load1 max 8.06 (>= 6, other sessions), drift vs stock-adb/20261221-025131 above 15% on d_pull_100m (+37.0%), d_push_100m (+29.5%), d_shell_batch50 (+27.1%). See bench/results/phase1-signoff/AUDIT.md.).
 - Excluded: `bench/results/stock-adb-usb/20261220-195823` (A stray adb server on 5037 (auto-started with USB by the audit's emulator launch, later killed by the coordinator at an unrecorded time) may have run concurrently with this USB run; no precheck was recorded.).
 - Excluded: `bench/results/stock-adb-usb/20261220-200425` (A stray adb server on 5037 (auto-started with USB by the audit's emulator launch, later killed by the coordinator at an unrecorded time) may have run concurrently with this USB run; no precheck was recorded.).
 - Excluded: `bench/results/stock-adb-usb/20261220-204430` (A stray adb server on 5037 (auto-started with USB by the audit's emulator launch, later killed by the coordinator at an unrecorded time) may have run concurrently with this USB run; no precheck was recorded.).
@@ -103,45 +105,45 @@ Stock adb medians are [M] (measured, saved runs). Targets are [E] (estimates fro
 - Differential suite `bench/results/diff-stock-t8b/20261220-233940-12790`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-stock-t8b/20261220-234317-23052`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 
-[1] adb2 `bench/results/adb2/20261220-205936` vs stock `bench/results/stock-adb/20261220-210014` (`adb version` (host only), emulator, Δ 39 s)
+[1] adb2 `bench/results/adb2/20261221-032335` vs stock `bench/results/stock-adb/20261221-032611` (`adb version` (host only), emulator, Δ 156 s)
 [2] adb2 `bench/results/adb2-usb/20261220-210416` vs stock `bench/results/stock-adb-usb/20261220-210619` (`adb version` (host only), usb, Δ 123 s)
-[3] adb2 `bench/results/adb2-usb-a04/20261220-234442` vs stock `bench/results/stock-adb-usb-a04/20261220-234703` (`adb version` (host only), usb-a04, Δ 141 s)
-[4] adb2 `bench/results/adb2/20261220-205936` vs stock `bench/results/stock-adb/20261220-210014` (`adb devices`, emulator, Δ 39 s)
+[3] adb2 `bench/results/adb2-usb-a04/20261221-032918` vs stock `bench/results/stock-adb-usb-a04/20261221-033139` (`adb version` (host only), usb-a04, Δ 142 s)
+[4] adb2 `bench/results/adb2/20261221-032335` vs stock `bench/results/stock-adb/20261221-032611` (`adb devices`, emulator, Δ 156 s)
 [5] adb2 `bench/results/adb2-usb/20261220-210416` vs stock `bench/results/stock-adb-usb/20261220-210619` (`adb devices`, usb, Δ 123 s)
-[6] adb2 `bench/results/adb2-usb-a04/20261220-234442` vs stock `bench/results/stock-adb-usb-a04/20261220-234703` (`adb devices`, usb-a04, Δ 141 s)
-[7] adb2 `bench/results/adb2/20261220-205936` vs stock `bench/results/stock-adb/20261220-210014` (`shell true`, emulator, Δ 39 s)
+[6] adb2 `bench/results/adb2-usb-a04/20261221-032918` vs stock `bench/results/stock-adb-usb-a04/20261221-033139` (`adb devices`, usb-a04, Δ 142 s)
+[7] adb2 `bench/results/adb2/20261221-032335` vs stock `bench/results/stock-adb/20261221-032611` (`shell true`, emulator, Δ 156 s)
 [8] adb2 `bench/results/adb2-usb/20261220-210416` vs stock `bench/results/stock-adb-usb/20261220-210619` (`shell true`, usb, Δ 123 s)
-[9] adb2 `bench/results/adb2-usb-a04/20261220-234442` vs stock `bench/results/stock-adb-usb-a04/20261220-234703` (`shell true`, usb-a04, Δ 141 s)
-[10] adb2 `bench/results/adb2/20261220-205936` vs stock `bench/results/stock-adb/20261220-210014` (`shell getprop`, emulator, Δ 39 s)
+[9] adb2 `bench/results/adb2-usb-a04/20261221-032918` vs stock `bench/results/stock-adb-usb-a04/20261221-033139` (`shell true`, usb-a04, Δ 142 s)
+[10] adb2 `bench/results/adb2/20261221-032335` vs stock `bench/results/stock-adb/20261221-032611` (`shell getprop`, emulator, Δ 156 s)
 [11] adb2 `bench/results/adb2-usb/20261220-210416` vs stock `bench/results/stock-adb-usb/20261220-210619` (`shell getprop`, usb, Δ 123 s)
-[12] adb2 `bench/results/adb2-usb-a04/20261220-234442` vs stock `bench/results/stock-adb-usb-a04/20261220-234703` (`shell getprop`, usb-a04, Δ 141 s)
-[13] adb2 `bench/results/adb2/20261220-205936` vs stock `bench/results/stock-adb/20261220-210014` (`exec-out true`, emulator, Δ 39 s)
+[12] adb2 `bench/results/adb2-usb-a04/20261221-032918` vs stock `bench/results/stock-adb-usb-a04/20261221-033139` (`shell getprop`, usb-a04, Δ 142 s)
+[13] adb2 `bench/results/adb2/20261221-032335` vs stock `bench/results/stock-adb/20261221-032611` (`exec-out true`, emulator, Δ 156 s)
 [14] adb2 `bench/results/adb2-usb/20261220-210416` vs stock `bench/results/stock-adb-usb/20261220-210619` (`exec-out true`, usb, Δ 123 s)
-[15] adb2 `bench/results/adb2-usb-a04/20261220-234442` vs stock `bench/results/stock-adb-usb-a04/20261220-234703` (`exec-out true`, usb-a04, Δ 141 s)
-[16] adb2 `bench/results/adb2/20261220-205936` vs stock `bench/results/stock-adb/20261220-210014` (50× `shell getprop`, sequential, emulator, Δ 39 s)
+[15] adb2 `bench/results/adb2-usb-a04/20261221-032918` vs stock `bench/results/stock-adb-usb-a04/20261221-033139` (`exec-out true`, usb-a04, Δ 142 s)
+[16] adb2 `bench/results/adb2/20261221-032335` vs stock `bench/results/stock-adb/20261221-032611` (50× `shell getprop`, sequential, emulator, Δ 156 s)
 [17] adb2 `bench/results/adb2-usb/20261220-210416` vs stock `bench/results/stock-adb-usb/20261220-210619` (50× `shell getprop`, sequential, usb, Δ 123 s)
-[18] adb2 `bench/results/adb2-usb-a04/20261220-234442` vs stock `bench/results/stock-adb-usb-a04/20261220-234703` (50× `shell getprop`, sequential, usb-a04, Δ 141 s)
-[19] adb2 `bench/results/adb2/20261220-205936` vs stock `bench/results/stock-adb/20261220-210014` (50× getprop in one shell, emulator, Δ 39 s)
+[18] adb2 `bench/results/adb2-usb-a04/20261221-032918` vs stock `bench/results/stock-adb-usb-a04/20261221-033139` (50× `shell getprop`, sequential, usb-a04, Δ 142 s)
+[19] adb2 `bench/results/adb2/20261221-032335` vs stock `bench/results/stock-adb/20261221-032611` (50× getprop in one shell, emulator, Δ 156 s)
 [20] adb2 `bench/results/adb2-usb/20261220-210416` vs stock `bench/results/stock-adb-usb/20261220-210619` (50× getprop in one shell, usb, Δ 123 s)
-[21] adb2 `bench/results/adb2-usb-a04/20261220-234442` vs stock `bench/results/stock-adb-usb-a04/20261220-234703` (50× getprop in one shell, usb-a04, Δ 141 s)
-[22] adb2 `bench/results/adb2/20261220-205936` vs stock `bench/results/stock-adb/20261220-210014` (`shell pm list packages`, emulator, Δ 39 s)
+[21] adb2 `bench/results/adb2-usb-a04/20261221-032918` vs stock `bench/results/stock-adb-usb-a04/20261221-033139` (50× getprop in one shell, usb-a04, Δ 142 s)
+[22] adb2 `bench/results/adb2/20261221-032335` vs stock `bench/results/stock-adb/20261221-032611` (`shell pm list packages`, emulator, Δ 156 s)
 [23] adb2 `bench/results/adb2-usb/20261220-210416` vs stock `bench/results/stock-adb-usb/20261220-210619` (`shell pm list packages`, usb, Δ 123 s)
-[24] adb2 `bench/results/adb2-usb-a04/20261220-234442` vs stock `bench/results/stock-adb-usb-a04/20261220-234703` (`shell pm list packages`, usb-a04, Δ 141 s)
-[25] adb2 `bench/results/adb2/20261220-205936` vs stock `bench/results/stock-adb/20261220-210014` (push 100 MiB, emulator, Δ 39 s)
+[24] adb2 `bench/results/adb2-usb-a04/20261221-032918` vs stock `bench/results/stock-adb-usb-a04/20261221-033139` (`shell pm list packages`, usb-a04, Δ 142 s)
+[25] adb2 `bench/results/adb2/20261221-032335` vs stock `bench/results/stock-adb/20261221-032611` (push 100 MiB, emulator, Δ 156 s)
 [26] adb2 `bench/results/adb2-usb/20261220-210416` vs stock `bench/results/stock-adb-usb/20261220-210619` (push 100 MiB, usb, Δ 123 s)
-[27] adb2 `bench/results/adb2-usb-a04/20261220-234442` vs stock `bench/results/stock-adb-usb-a04/20261220-234703` (push 100 MiB, usb-a04, Δ 141 s)
-[28] adb2 `bench/results/adb2/20261220-205936` vs stock `bench/results/stock-adb/20261220-210014` (pull 100 MiB, emulator, Δ 39 s)
+[27] adb2 `bench/results/adb2-usb-a04/20261221-032918` vs stock `bench/results/stock-adb-usb-a04/20261221-033139` (push 100 MiB, usb-a04, Δ 142 s)
+[28] adb2 `bench/results/adb2/20261221-032335` vs stock `bench/results/stock-adb/20261221-032611` (pull 100 MiB, emulator, Δ 156 s)
 [29] adb2 `bench/results/adb2-usb/20261220-210416` vs stock `bench/results/stock-adb-usb/20261220-210619` (pull 100 MiB, usb, Δ 123 s)
-[30] adb2 `bench/results/adb2-usb-a04/20261220-234442` vs stock `bench/results/stock-adb-usb-a04/20261220-234703` (pull 100 MiB, usb-a04, Δ 141 s)
-[31] adb2 `bench/results/adb2/20261220-205936` vs stock `bench/results/stock-adb/20261220-210014` (push 1000 × 4 KiB, emulator, Δ 39 s)
+[30] adb2 `bench/results/adb2-usb-a04/20261221-032918` vs stock `bench/results/stock-adb-usb-a04/20261221-033139` (pull 100 MiB, usb-a04, Δ 142 s)
+[31] adb2 `bench/results/adb2/20261221-032335` vs stock `bench/results/stock-adb/20261221-032611` (push 1000 × 4 KiB, emulator, Δ 156 s)
 [32] adb2 `bench/results/adb2-usb/20261220-210416` vs stock `bench/results/stock-adb-usb/20261220-210619` (push 1000 × 4 KiB, usb, Δ 123 s)
-[33] adb2 `bench/results/adb2-usb-a04/20261220-234442` vs stock `bench/results/stock-adb-usb-a04/20261220-234703` (push 1000 × 4 KiB, usb-a04, Δ 141 s)
-[34] adb2 `bench/results/adb2/20261220-205936` vs stock `bench/results/stock-adb/20261220-210014` (`exec-out screencap -p`, emulator, Δ 39 s)
+[33] adb2 `bench/results/adb2-usb-a04/20261221-032918` vs stock `bench/results/stock-adb-usb-a04/20261221-033139` (push 1000 × 4 KiB, usb-a04, Δ 142 s)
+[34] adb2 `bench/results/adb2/20261221-032335` vs stock `bench/results/stock-adb/20261221-032611` (`exec-out screencap -p`, emulator, Δ 156 s)
 [35] adb2 `bench/results/adb2-usb/20261220-210416` vs stock `bench/results/stock-adb-usb/20261220-210619` (`exec-out screencap -p`, usb, Δ 123 s)
-[36] adb2 `bench/results/adb2-usb-a04/20261220-234442` vs stock `bench/results/stock-adb-usb-a04/20261220-234703` (`exec-out screencap -p`, usb-a04, Δ 141 s)
-[37] adb2 `bench/results/adb2/20261220-205936` vs stock `bench/results/stock-adb/20261220-210014` (`exec-out uiautomator dump`, emulator, Δ 39 s)
+[36] adb2 `bench/results/adb2-usb-a04/20261221-032918` vs stock `bench/results/stock-adb-usb-a04/20261221-033139` (`exec-out screencap -p`, usb-a04, Δ 142 s)
+[37] adb2 `bench/results/adb2/20261221-032335` vs stock `bench/results/stock-adb/20261221-032611` (`exec-out uiautomator dump`, emulator, Δ 156 s)
 [38] adb2 `bench/results/adb2-usb/20261220-210416` vs stock `bench/results/stock-adb-usb/20261220-210619` (`exec-out uiautomator dump`, usb, Δ 123 s)
-[39] adb2 `bench/results/adb2-usb-a04/20261220-234442` vs stock `bench/results/stock-adb-usb-a04/20261220-234703` (`exec-out uiautomator dump`, usb-a04, Δ 141 s)
+[39] adb2 `bench/results/adb2-usb-a04/20261221-032918` vs stock `bench/results/stock-adb-usb-a04/20261221-033139` (`exec-out uiautomator dump`, usb-a04, Δ 142 s)
 <!-- showcase:end -->
 
 What adb2 aims for, in [docs/PLAN.md](docs/PLAN.md):

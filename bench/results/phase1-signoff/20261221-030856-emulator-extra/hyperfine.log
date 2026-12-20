@@ -1,0 +1,720 @@
+Benchmark 1: target/release/adb2 -s emulator-5574 exec-out true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      7.2 ms  ±     1.0 ms       6.4 ms  …     9.3 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: target/release/adb2 --timeout 60000 -s emulator-5574 exec-out true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      7.5 ms  ±     1.1 ms       6.6 ms  …    10.7 ms            +5.0%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB           -0.1%
+ 
+Benchmark 3: adb -s emulator-5574 exec-out true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     22.1 ms  ±     3.6 ms      17.8 ms  …    31.1 ms          +208.1%  (3.1x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +408.7%  (5.1x more)
+ 
+Benchmark 1: target/release/adb2 -s emulator-5574 shell true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     13.8 ms  ±     9.2 ms       7.4 ms  …    35.1 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: target/release/adb2 --timeout 60000 -s emulator-5574 shell true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      9.1 ms  ±     1.2 ms       7.5 ms  …    11.8 ms           -34.3%  (1.5x faster)
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB           -0.1%
+ 
+Benchmark 3: adb -s emulator-5574 shell true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     19.8 ms  ±     1.1 ms      17.4 ms  …    22.2 ms           +43.1%  (1.4x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +396.4%  (5.0x more)
+ 
+Benchmark 1: target/release/adb2 version (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     16.5 ms  ±     0.7 ms      14.9 ms  …    17.3 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 --timeout 60000 version (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     16.7 ms  ±     0.8 ms      15.4 ms  …    17.7 ms            +1.1%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 3: adb version (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     13.8 ms  ±     0.9 ms      12.4 ms  …    14.9 ms           -16.3%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 -s emulator-5574 get-state (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     17.4 ms  ±     0.8 ms      15.9 ms  …    19.1 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 --timeout 60000 -s emulator-5574 get-state (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     17.0 ms  ±     0.5 ms      16.0 ms  …    17.6 ms            -2.3%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 3: adb -s emulator-5574 get-state (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     15.6 ms  ±     1.1 ms      14.6 ms  …    18.5 ms           -10.4%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 -s emulator-5574 exec-out 'head -c 16777216 /dev/zero' (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    802.3 ms  ±    36.7 ms     760.9 ms  …   915.5 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: target/release/adb2 --timeout 60000 -s emulator-5574 exec-out 'head -c 16777216 /dev/zero' (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    790.6 ms  ±    21.8 ms     765.3 ms  …   857.9 ms            -1.5%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.1 MiB           +0.1%
+ 
+Benchmark 3: adb -s emulator-5574 exec-out 'head -c 16777216 /dev/zero' (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    813.5 ms  ±    35.7 ms     774.6 ms  …   908.9 ms            +1.4%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +393.1%  (4.9x more)
+ 
+Benchmark 1: target/release/adb2 devices (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.7 ms  ±     0.3 ms       2.4 ms  …     3.6 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: target/release/adb2 --timeout 60000 devices (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.6 ms  ±     0.3 ms       2.3 ms  …     3.5 ms            -1.0%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB            0.0%
+ 
+Benchmark 3: adb devices (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     14.5 ms  ±     0.7 ms      12.7 ms  …    15.1 ms          +447.1%  (5.5x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +416.8%  (5.2x more)
+ 
+Benchmark 1: target/release/adb2 --timeout 60000 -s emulator-5574 shell true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      7.6 ms  ±     1.2 ms       6.7 ms  …    11.0 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: adb -s emulator-5574 shell true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     19.6 ms  ±     1.7 ms      17.4 ms  …    25.1 ms          +157.9%  (2.6x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +396.9%  (5.0x more)
+ 
+Benchmark 3: target/release/adb2 -s emulator-5574 shell true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      7.4 ms  ±     1.1 ms       6.5 ms  …    10.4 ms            -2.1%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 --timeout 60000 version (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     16.5 ms  ±     0.5 ms      15.4 ms  …    17.2 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: adb version (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     14.0 ms  ±     0.5 ms      12.7 ms  …    14.5 ms           -15.1%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 3: target/release/adb2 version (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     16.5 ms  ±     0.6 ms      15.2 ms  …    17.2 ms            -0.1%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 --timeout 60000 -s emulator-5574 get-state (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     17.3 ms  ±     0.8 ms      15.3 ms  …    18.6 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: adb -s emulator-5574 get-state (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     14.2 ms  ±     0.9 ms      12.8 ms  …    15.5 ms           -18.3%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 3: target/release/adb2 -s emulator-5574 get-state (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     16.6 ms  ±     0.7 ms      15.0 ms  …    17.4 ms            -4.3%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 --timeout 60000 -s emulator-5574 exec-out 'head -c 16777216 /dev/zero' (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    799.1 ms  ±    30.2 ms     773.7 ms  …   893.0 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: adb -s emulator-5574 exec-out 'head -c 16777216 /dev/zero' (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    801.5 ms  ±    28.2 ms     777.0 ms  …   898.1 ms            +0.3%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +393.1%  (4.9x more)
+ 
+Benchmark 3: target/release/adb2 -s emulator-5574 exec-out 'head -c 16777216 /dev/zero' (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    783.3 ms  ±    39.3 ms     728.9 ms  …   909.3 ms            -2.0%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB           -0.1%
+ 
+Benchmark 1: target/release/adb2 --timeout 60000 devices (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.7 ms  ±     0.1 ms       2.5 ms  …     2.9 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: adb devices (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     14.4 ms  ±     0.7 ms      13.4 ms  …    15.3 ms          +433.5%  (5.3x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +416.5%  (5.2x more)
+ 
+Benchmark 3: target/release/adb2 devices (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.5 ms  ±     0.2 ms       2.2 ms  …     2.8 ms            -5.8%
+  Memory         2.0 MiB ±     0.0 MiB      1.9 MiB …     2.0 MiB           -0.2%
+ 
+Benchmark 1: target/release/adb2 --timeout 60000 -s emulator-5574 exec-out true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      7.7 ms  ±     0.8 ms       6.1 ms  …     8.8 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: adb -s emulator-5574 exec-out true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     19.9 ms  ±     1.2 ms      18.0 ms  …    21.4 ms          +160.2%  (2.6x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +408.9%  (5.1x more)
+ 
+Benchmark 3: target/release/adb2 -s emulator-5574 exec-out true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      7.2 ms  ±     0.5 ms       6.4 ms  …     8.0 ms            -5.4%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB           +0.1%
+ 
+Benchmark 1: adb version (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     13.7 ms  ±     1.1 ms      12.2 ms  …    15.3 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 version (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     15.9 ms  ±     0.9 ms      14.8 ms  …    17.2 ms           +16.2%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 3: target/release/adb2 --timeout 60000 version (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     17.2 ms  ±     1.2 ms      15.2 ms  …    19.4 ms           +25.4%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: adb -s emulator-5574 get-state (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     14.2 ms  ±     0.8 ms      13.3 ms  …    15.2 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s emulator-5574 get-state (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     16.5 ms  ±     0.7 ms      15.4 ms  …    17.4 ms           +15.5%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 3: target/release/adb2 --timeout 60000 -s emulator-5574 get-state (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     17.3 ms  ±     0.5 ms      15.8 ms  …    18.1 ms           +21.2%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: adb -s emulator-5574 exec-out 'head -c 16777216 /dev/zero' (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    801.4 ms  ±    30.1 ms     779.7 ms  …   906.4 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s emulator-5574 exec-out 'head -c 16777216 /dev/zero' (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    814.1 ms  ±    49.7 ms     710.8 ms  …   892.1 ms            +1.6%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -79.7%  (4.9x less)
+ 
+Benchmark 3: target/release/adb2 --timeout 60000 -s emulator-5574 exec-out 'head -c 16777216 /dev/zero' (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    845.1 ms  ±    41.8 ms     775.2 ms  …   958.0 ms            +5.5%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -79.7%  (4.9x less)
+ 
+Benchmark 1: adb devices (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     14.5 ms  ±     0.9 ms      13.2 ms  …    15.5 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 devices (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.6 ms  ±     0.1 ms       2.3 ms  …     2.8 ms           -82.3%  (5.6x faster)
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -80.7%  (5.2x less)
+ 
+Benchmark 3: target/release/adb2 --timeout 60000 devices (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.7 ms  ±     0.7 ms       2.2 ms  …     5.3 ms           -81.5%  (5.4x faster)
+  Memory         2.0 MiB ±     0.0 MiB      1.9 MiB …     2.0 MiB          -80.7%  (5.2x less)
+ 
+Benchmark 1: adb -s emulator-5574 exec-out true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     20.1 ms  ±     1.2 ms      17.7 ms  …    23.0 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s emulator-5574 exec-out true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      7.1 ms  ±     0.5 ms       6.3 ms  …     8.1 ms           -64.6%  (2.8x faster)
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -80.3%  (5.1x less)
+ 
+Benchmark 3: target/release/adb2 --timeout 60000 -s emulator-5574 exec-out true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      6.8 ms  ±     0.6 ms       5.7 ms  …     7.7 ms           -66.0%  (2.9x faster)
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -80.3%  (5.1x less)
+ 
+Benchmark 1: adb -s emulator-5574 shell true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     19.8 ms  ±     0.7 ms      18.6 ms  …    21.3 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s emulator-5574 shell true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      7.1 ms  ±     0.3 ms       6.5 ms  …     7.9 ms           -64.1%  (2.8x faster)
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -79.9%  (5.0x less)
+ 
+Benchmark 3: target/release/adb2 --timeout 60000 -s emulator-5574 shell true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      7.4 ms  ±     0.5 ms       6.7 ms  …     8.8 ms           -62.5%  (2.7x faster)
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -79.9%  (5.0x less)
+ 
+Benchmark 1: target/release/adb2 -s emulator-5574 get-state (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     17.2 ms  ±     0.5 ms      16.2 ms  …    17.8 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 --timeout 60000 -s emulator-5574 get-state (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     17.2 ms  ±     0.6 ms      16.1 ms  …    18.0 ms            +0.2%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 3: adb -s emulator-5574 get-state (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     14.6 ms  ±     0.6 ms      13.5 ms  …    15.4 ms           -14.9%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 -s emulator-5574 exec-out 'head -c 16777216 /dev/zero' (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    804.7 ms  ±    44.9 ms     746.7 ms  …   907.1 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: target/release/adb2 --timeout 60000 -s emulator-5574 exec-out 'head -c 16777216 /dev/zero' (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    692.5 ms  ±    64.9 ms     637.7 ms  …   821.4 ms           -14.0%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB           +0.1%
+ 
+Benchmark 3: adb -s emulator-5574 exec-out 'head -c 16777216 /dev/zero' (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    680.4 ms  ±    33.7 ms     652.5 ms  …   788.7 ms           -15.5%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +393.4%  (4.9x more)
+ 
+Benchmark 1: target/release/adb2 devices (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.2 ms  ±     0.2 ms       2.1 ms  …     2.7 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: target/release/adb2 --timeout 60000 devices (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.2 ms  ±     0.1 ms       2.0 ms  …     2.5 ms            -3.2%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB            0.0%
+ 
+Benchmark 3: adb devices (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     12.7 ms  ±     0.4 ms      12.1 ms  …    13.6 ms          +465.2%  (5.7x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +416.8%  (5.2x more)
+ 
+Benchmark 1: target/release/adb2 -s emulator-5574 exec-out true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      5.9 ms  ±     0.7 ms       5.1 ms  …     7.5 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: target/release/adb2 --timeout 60000 -s emulator-5574 exec-out true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      6.8 ms  ±     0.3 ms       6.1 ms  …     7.3 ms           +15.2%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB           +0.1%
+ 
+Benchmark 3: adb -s emulator-5574 exec-out true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     17.4 ms  ±     0.8 ms      16.4 ms  …    18.9 ms          +193.2%  (2.9x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +408.9%  (5.1x more)
+ 
+Benchmark 1: target/release/adb2 -s emulator-5574 shell true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      6.2 ms  ±     0.3 ms       5.8 ms  …     6.9 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: target/release/adb2 --timeout 60000 -s emulator-5574 shell true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      6.1 ms  ±     0.4 ms       5.7 ms  …     6.8 ms            -1.2%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB           +0.1%
+ 
+Benchmark 3: adb -s emulator-5574 shell true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     17.0 ms  ±     0.6 ms      16.1 ms  …    18.0 ms          +173.0%  (2.7x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +397.2%  (5.0x more)
+ 
+Benchmark 1: target/release/adb2 version (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     14.2 ms  ±     0.5 ms      13.5 ms  …    15.0 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 --timeout 60000 version (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     14.4 ms  ±     0.5 ms      13.8 ms  …    15.4 ms            +1.5%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 3: adb version (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     12.3 ms  ±     0.4 ms      11.7 ms  …    13.1 ms           -13.4%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 --timeout 60000 -s emulator-5574 exec-out 'head -c 16777216 /dev/zero' (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    586.9 ms  ±    45.5 ms     533.8 ms  …   668.9 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: adb -s emulator-5574 exec-out 'head -c 16777216 /dev/zero' (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    650.2 ms  ±    10.1 ms     630.2 ms  …   668.3 ms           +10.8%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +393.1%  (4.9x more)
+ 
+Benchmark 3: target/release/adb2 -s emulator-5574 exec-out 'head -c 16777216 /dev/zero' (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    647.7 ms  ±    10.4 ms     632.7 ms  …   677.3 ms           +10.4%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB           -0.1%
+ 
+Benchmark 1: target/release/adb2 --timeout 60000 devices (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.2 ms  ±     0.1 ms       2.1 ms  …     2.4 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: adb devices (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     12.3 ms  ±     0.2 ms      12.0 ms  …    12.7 ms          +464.0%  (5.6x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +416.8%  (5.2x more)
+ 
+Benchmark 3: target/release/adb2 devices (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.3 ms  ±     0.2 ms       2.1 ms  …     2.9 ms            +4.1%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 --timeout 60000 -s emulator-5574 exec-out true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      5.8 ms  ±     0.6 ms       5.0 ms  …     7.3 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: adb -s emulator-5574 exec-out true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     16.6 ms  ±     0.7 ms      15.7 ms  …    18.5 ms          +184.6%  (2.8x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +408.7%  (5.1x more)
+ 
+Benchmark 3: target/release/adb2 -s emulator-5574 exec-out true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      6.1 ms  ±     0.4 ms       5.1 ms  …     6.8 ms            +4.1%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 --timeout 60000 -s emulator-5574 shell true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      5.9 ms  ±     0.2 ms       5.4 ms  …     6.5 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: adb -s emulator-5574 shell true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     17.0 ms  ±     0.5 ms      16.1 ms  …    17.7 ms          +185.6%  (2.9x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +396.9%  (5.0x more)
+ 
+Benchmark 3: target/release/adb2 -s emulator-5574 shell true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      6.0 ms  ±     0.4 ms       5.6 ms  …     7.0 ms            +1.4%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 --timeout 60000 version (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     14.4 ms  ±     0.5 ms      13.7 ms  …    15.6 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: adb version (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     12.1 ms  ±     0.4 ms      11.5 ms  …    12.9 ms           -16.3%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 3: target/release/adb2 version (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     14.2 ms  ±     0.4 ms      13.6 ms  …    14.8 ms            -1.8%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 --timeout 60000 -s emulator-5574 get-state (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     15.0 ms  ±     0.6 ms      14.1 ms  …    16.2 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: adb -s emulator-5574 get-state (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     12.9 ms  ±     0.6 ms      12.0 ms  …    14.0 ms           -13.7%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 3: target/release/adb2 -s emulator-5574 get-state (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     14.6 ms  ±     0.5 ms      13.9 ms  …    15.7 ms            -2.3%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: adb devices (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     12.4 ms  ±     0.3 ms      12.0 ms  …    12.9 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 devices (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.2 ms  ±     0.2 ms       2.1 ms  …     2.6 ms           -81.9%  (5.5x faster)
+  Memory         2.0 MiB ±     0.0 MiB      1.9 MiB …     2.0 MiB          -80.7%  (5.2x less)
+ 
+Benchmark 3: target/release/adb2 --timeout 60000 devices (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.2 ms  ±     0.2 ms       2.1 ms  …     2.6 ms           -82.0%  (5.6x faster)
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -80.7%  (5.2x less)
+ 
+Benchmark 1: adb -s emulator-5574 exec-out true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     16.7 ms  ±     0.6 ms      16.1 ms  …    18.1 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s emulator-5574 exec-out true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      5.6 ms  ±     0.4 ms       5.1 ms  …     6.4 ms           -66.5%  (3.0x faster)
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -80.3%  (5.1x less)
+ 
+Benchmark 3: target/release/adb2 --timeout 60000 -s emulator-5574 exec-out true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      5.6 ms  ±     0.2 ms       5.2 ms  …     6.2 ms           -66.7%  (3.0x faster)
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -80.3%  (5.1x less)
+ 
+Benchmark 1: adb -s emulator-5574 shell true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     16.7 ms  ±     0.5 ms      15.8 ms  …    17.6 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s emulator-5574 shell true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      6.1 ms  ±     0.5 ms       5.6 ms  …     7.7 ms           -63.6%  (2.7x faster)
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -79.9%  (5.0x less)
+ 
+Benchmark 3: target/release/adb2 --timeout 60000 -s emulator-5574 shell true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      6.0 ms  ±     0.3 ms       5.6 ms  …     6.7 ms           -64.0%  (2.8x faster)
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -79.9%  (5.0x less)
+ 
+Benchmark 1: adb version (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     12.3 ms  ±     0.4 ms      11.8 ms  …    12.9 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 version (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     13.9 ms  ±     0.5 ms      13.5 ms  …    14.9 ms           +13.5%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 3: target/release/adb2 --timeout 60000 version (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     14.4 ms  ±     0.6 ms      13.5 ms  …    15.7 ms           +17.0%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: adb -s emulator-5574 get-state (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     12.5 ms  ±     0.4 ms      11.9 ms  …    13.3 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s emulator-5574 get-state (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     15.2 ms  ±     1.1 ms      13.9 ms  …    17.3 ms           +21.9%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 3: target/release/adb2 --timeout 60000 -s emulator-5574 get-state (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     14.6 ms  ±     0.4 ms      14.0 ms  …    15.2 ms           +17.1%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: adb -s emulator-5574 exec-out 'head -c 16777216 /dev/zero' (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    657.3 ms  ±     9.0 ms     644.3 ms  …   672.4 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s emulator-5574 exec-out 'head -c 16777216 /dev/zero' (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    644.2 ms  ±    14.5 ms     627.8 ms  …   686.9 ms            -2.0%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -79.7%  (4.9x less)
+ 
+Benchmark 3: target/release/adb2 --timeout 60000 -s emulator-5574 exec-out 'head -c 16777216 /dev/zero' (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    647.1 ms  ±     9.3 ms     635.3 ms  …   666.6 ms            -1.5%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -79.7%  (4.9x less)
+ 
+Benchmark 1: target/release/adb2 -s emulator-5574 exec-out true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      5.8 ms  ±     0.5 ms       5.0 ms  …     6.8 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: target/release/adb2 --timeout 60000 -s emulator-5574 exec-out true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      5.4 ms  ±     0.3 ms       5.0 ms  …     6.3 ms            -6.1%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB           +0.1%
+ 
+Benchmark 3: adb -s emulator-5574 exec-out true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     16.4 ms  ±     0.7 ms      15.5 ms  …    18.0 ms          +183.5%  (2.8x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +408.9%  (5.1x more)
+ 
+Benchmark 1: target/release/adb2 -s emulator-5574 shell true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      5.9 ms  ±     0.3 ms       5.5 ms  …     6.6 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: target/release/adb2 --timeout 60000 -s emulator-5574 shell true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      6.0 ms  ±     0.4 ms       5.5 ms  …     6.9 ms            +2.2%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB           +0.1%
+ 
+Benchmark 3: adb -s emulator-5574 shell true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     16.6 ms  ±     0.5 ms      16.0 ms  …    18.0 ms          +183.7%  (2.8x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +397.2%  (5.0x more)
+ 
+Benchmark 1: target/release/adb2 version (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     14.3 ms  ±     0.6 ms      13.8 ms  …    15.6 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 --timeout 60000 version (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     14.6 ms  ±     0.5 ms      13.6 ms  …    15.3 ms            +1.9%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 3: adb version (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     12.4 ms  ±     0.7 ms      11.6 ms  …    14.3 ms           -13.7%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 -s emulator-5574 get-state (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     15.1 ms  ±     0.6 ms      14.1 ms  …    16.2 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 --timeout 60000 -s emulator-5574 get-state (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     16.3 ms  ±     1.9 ms      14.9 ms  …    22.9 ms            +8.4%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 3: adb -s emulator-5574 get-state (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     12.9 ms  ±     0.4 ms      12.5 ms  …    13.8 ms           -14.2%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 -s emulator-5574 exec-out 'head -c 16777216 /dev/zero' (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    773.6 ms  ±     8.5 ms     757.5 ms  …   787.5 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: target/release/adb2 --timeout 60000 -s emulator-5574 exec-out 'head -c 16777216 /dev/zero' (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    780.5 ms  ±    11.1 ms     762.7 ms  …   797.6 ms            +0.9%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB            0.0%
+ 
+Benchmark 3: adb -s emulator-5574 exec-out 'head -c 16777216 /dev/zero' (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    709.5 ms  ±    50.7 ms     647.8 ms  …   804.0 ms            -8.3%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +393.1%  (4.9x more)
+ 
+Benchmark 1: target/release/adb2 devices (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.5 ms  ±     0.1 ms       2.2 ms  …     2.8 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: target/release/adb2 --timeout 60000 devices (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.2 ms  ±     0.1 ms       2.1 ms  …     2.4 ms            -9.7%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB            0.0%
+ 
+Benchmark 3: adb devices (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     12.8 ms  ±     0.5 ms      12.2 ms  …    13.8 ms          +422.4%  (5.2x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +416.8%  (5.2x more)
+ 
+Benchmark 1: target/release/adb2 --timeout 60000 -s emulator-5574 shell true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      6.0 ms  ±     0.3 ms       5.5 ms  …     6.6 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: adb -s emulator-5574 shell true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     16.6 ms  ±     0.5 ms      15.9 ms  …    17.5 ms          +178.3%  (2.8x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +397.2%  (5.0x more)
+ 
+Benchmark 3: target/release/adb2 -s emulator-5574 shell true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      5.9 ms  ±     0.4 ms       5.5 ms  …     6.6 ms            -1.5%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB           +0.1%
+ 
+Benchmark 1: target/release/adb2 --timeout 60000 version (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     14.1 ms  ±     0.3 ms      13.6 ms  …    14.6 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: adb version (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     12.1 ms  ±     0.4 ms      11.6 ms  …    13.0 ms           -14.2%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 3: target/release/adb2 version (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     14.6 ms  ±     0.6 ms      13.6 ms  …    15.6 ms            +3.5%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 --timeout 60000 -s emulator-5574 get-state (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     15.5 ms  ±     0.6 ms      14.6 ms  …    16.7 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: adb -s emulator-5574 get-state (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     13.3 ms  ±     0.5 ms      12.7 ms  …    14.4 ms           -14.1%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 3: target/release/adb2 -s emulator-5574 get-state (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     15.1 ms  ±     0.5 ms      14.2 ms  …    16.0 ms            -2.5%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 --timeout 60000 -s emulator-5574 exec-out 'head -c 16777216 /dev/zero' (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    656.0 ms  ±    20.8 ms     632.7 ms  …   700.5 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: adb -s emulator-5574 exec-out 'head -c 16777216 /dev/zero' (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    679.9 ms  ±    28.5 ms     612.1 ms  …   723.0 ms            +3.6%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +393.4%  (4.9x more)
+ 
+Benchmark 3: target/release/adb2 -s emulator-5574 exec-out 'head -c 16777216 /dev/zero' (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    673.9 ms  ±    25.1 ms     637.0 ms  …   716.4 ms            +2.7%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 --timeout 60000 devices (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.3 ms  ±     0.2 ms       2.1 ms  …     2.9 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: adb devices (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     13.1 ms  ±     0.8 ms      12.1 ms  …    14.3 ms          +461.6%  (5.6x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +416.8%  (5.2x more)
+ 
+Benchmark 3: target/release/adb2 devices (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.2 ms  ±     0.2 ms       2.0 ms  …     2.6 ms            -5.7%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 --timeout 60000 -s emulator-5574 exec-out true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      5.6 ms  ±     0.4 ms       5.0 ms  …     6.4 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: adb -s emulator-5574 exec-out true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     16.5 ms  ±     0.8 ms      15.7 ms  …    18.2 ms          +193.5%  (2.9x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +408.7%  (5.1x more)
+ 
+Benchmark 3: target/release/adb2 -s emulator-5574 exec-out true (15 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      5.5 ms  ±     0.4 ms       5.1 ms  …     6.0 ms            -1.8%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB            0.0%
+ 
