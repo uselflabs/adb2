@@ -1,0 +1,17 @@
+device has     1531 property names
+stock[before] A 50 sequential: total 2957 ms, median 59.90 ms/call | B one shell loop of 1000 getprop: median 19560 ms | C one `getprop` dump: median 104.6 ms
+names: 1000 used, 1000 distinct
+COLD new process, 1000 names, spawn to response: n=10 min=126.0860ms p50=133.8413ms p90=134.8909ms p99=134.8909ms max=135.1221ms
+COLD new process, one getprop, spawn to response: n=10 min=118.3012ms p50=123.7655ms p90=127.2513ms p99=127.2513ms max=129.4933ms
+cold first agent request: 118.6 ms -> <response not shown>
+warm-up done (300 requests)
+M1 1000 different props, one request: n=30 min=9.8617ms p50=13.0307ms p90=14.9751ms p99=18.5170ms max=29.8324ms
+M1 1000 separate requests, total per repeat: n=5 min=1577.0361ms p50=1697.6288ms p90=1880.8117ms p99=1880.8117ms max=1956.4806ms
+M1 per separate request: n=5000 min=0.5733ms p50=1.5358ms p90=2.0802ms p99=7.0824ms max=17.2727ms
+m2_ping: n=1000 min=0.0054ms p50=0.0058ms p90=0.0085ms p99=0.0140ms max=0.0281ms  e.g. <response not shown>
+m2_devices: n=1000 min=0.0051ms p50=0.0056ms p90=0.0077ms p99=0.0129ms max=0.0451ms  e.g. <response not shown>
+m2_agent_getprop_single: n=1000 min=1.0588ms p50=1.4808ms p90=2.0250ms p99=11.6914ms max=18.6350ms  e.g. <response not shown>
+m2_agent_exec_true: n=1000 min=25.4528ms p50=28.3501ms p90=30.6152ms p99=37.3255ms max=45.5487ms  e.g. <response not shown>
+m2_shell_true_shell_v2: n=300 min=23.9417ms p50=25.9664ms p90=26.8490ms p99=27.9854ms max=38.1157ms  e.g. <response not shown>
+stock[after] A 50 sequential: total 2858 ms, median 57.32 ms/call | B one shell loop of 1000 getprop: median 19585 ms | C one `getprop` dump: median 100.4 ms
+verify: 1000 property values, adb2 (via agent) vs stock loop before, right after and at the end: 1003 lines compared equal to stock, 0 unexplained differences, 0 volatile lines (stock itself changed between its three reads)

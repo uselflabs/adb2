@@ -1,0 +1,1 @@
+Headline adb2 run. In-run host load1: start 3.86, max 3.87, no rustc, nothing on 5037, phone on 5146 throughout. Stock pair: 20261220-233715 (before) and 20261220-234703 (after, clean). See bench/results/perf-audit-a04/AUDIT-A04.md.
