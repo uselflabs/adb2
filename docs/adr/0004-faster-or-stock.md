@@ -19,7 +19,8 @@ Agents and humans should never have to know which path is faster. adb2 must be a
 3. **Passthrough must be free.** The stock path adds ≤0.3 ms over running stock directly (target [E]); until met, #28 tracks the ceiling and cause.
 4. **One-shots never pay for a session.** The CLI uses the on-device agent only where a measured one-shot win exists; sessions (`serve --stdio`, `batch`, helpers that make many calls) use it by default.
 5. **Helpers for every common case.** A helper replaces a multi-call stock recipe with one call. Each helper ships with: (a) its stock recipe written down and runnable (`--via stock` forces it), (b) a same-session benchmark against that recipe on emulator and USB phone, (c) a verification that both produce the same result, (d) JSON output per ADR-0003 and a bounded wait. If the helper's fast backend is unavailable (agent unsupported, root adbd, missing tools), it runs the stock recipe and says so.
-6. **Ambition is measured, never claimed.** Targets stay [E] until a saved run makes them [M]; misses are published with their measured ceiling and cause.
+6. **Slower means explore, not settle** (added 2026-12-21, user decision, every feature): a measured loss or an infeasible target triggers a research note with ≥5 approaches from different angles and probes of the best ones before the stock route is accepted as final.
+7. **Ambition is measured, never claimed.** Targets stay [E] until a saved run makes them [M]; misses are published with their measured ceiling and cause.
 
 ## Consequences
 

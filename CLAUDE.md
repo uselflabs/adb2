@@ -10,6 +10,7 @@ Every claim needs evidence: a speed number, "it works", "it is compatible", or a
 - **Behaviour:** prove it with a test that was red before the fix and green after it, or with a differential run against stock adb that compares bytes (`cmp`), not just exit codes.
 - **Protocol:** cite the AOSP header or source line (`adb.h`, `file_sync_protocol.h`, `shell_protocol.h`, `client/*.cpp`). Headers win over `docs/dev/*.md`, which are partly stale.
 - When a target can't be met, the deliverable is the measured ceiling plus its cause (profile with `samply`). Report "missed, here's why" with the data.
+- **Slower than stock or looks infeasible → explore before falling back (user rule, 2026-12-21, applies to every feature).** Write `docs/research/<topic>.md` with ≥5 genuinely different approaches (protocol, host process model, device process model, OS/kernel, Android framework, transport, caching/speculation, avoiding the work), probe the top 2–3 with same-session [M] numbers, and open issues for the winners. Stock fallback (ADR-0004) is the safety net, not the answer.
 
 ## Shared-machine safety
 
