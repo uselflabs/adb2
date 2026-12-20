@@ -1,22 +1,23 @@
 # M2 kill test: warm `devices` <= 0.1 ms and warm `shell true` <= 2 ms [E], end to end through `adb2 serve --stdio`
 
-Verdict: **`devices` PASS (4.8 us p50 emulator, 10.9 us phone). `shell true` MISSED: 3.4 ms emulator, 35.6 ms phone, because the device forks.
-A fork-free op over the same warm channel (agent.getprop) is 0.97 ms / 1.10 ms p50, under 2 ms, but it is not `shell true`.**
+Verdict: **`devices` PASS (5.3 us p50 emulator, 10.5 us phone). `shell true` MISSED: 3.3 ms emulator, 35.3 ms phone, because the device forks.
+A fork-free op over the same warm channel (agent.getprop) is 0.98 ms / 1.18 ms p50, under 2 ms, but it is not `shell true`.**
 
-Same runs and method as M1-RESULT.md (`emulator-20261220-211607/`, `usb-phone-20261220-211641/`). Each request is one JSON line written and
-one read, 1000 requests after 30 warm-up (300 for the shell v2 case); raw ns in `m/*.ns`. `devices` is answered from the `host:track-devices`
-cache only while the tracker is healthy; if it is down the server is queried directly, and if that fails the request is an error (never a
-stale or empty list).
+Same runs and method as M1-RESULT.md (`emulator-20261220-221452/`, `usb-phone-20261220-221612/`). These are warm numbers: one running `serve` process,
+agent started and warmed up, each request one JSON line written and one read, 1000 requests after 30 warm-up (300 for the shell v2 case); raw ns in
+`m/*.ns`. They exclude process start, deploy and the agent start (cold numbers are in M1-RESULT.md). `devices` is answered from the
+`host:track-devices` cache only while the tracker is healthy; if it is down the server is queried directly (after a version check), and if that fails
+the request is an error (never a stale or empty list); a stale server is the typed error -32002. The cache avoids work, it is not a faster transport.
 
 | Method [M], p50 / p90 / p99 ms | Target | Emulator | USB phone |
 |---|---:|---:|---:|
-| `ping` (stdio and JSON only) | - | 0.0047 / 0.0074 / 0.0100 | 0.0096 / 0.0166 / 0.0293 |
-| `devices` | <= 0.1 | **0.0048 / 0.0051 / 0.0090 PASS** | **0.0109 / 0.0177 / 0.0564 PASS** |
-| `agent.getprop` (fork-free) | - | 0.967 / 1.097 / 1.239 | 1.098 / 1.516 / 3.091 |
-| `agent.exec ["true"]` (fork+exec on device) | <= 2 | **3.429 / 3.779 / 4.209 MISSED** | **35.14 / 39.34 / 42.15 MISSED** |
-| `shell` `true` (shell v2, the stock path; `shell` never uses the agent) | <= 2 | 3.417 / 3.778 / 4.260 | 35.59 / 39.62 / 42.84 |
+| `ping` (stdio and JSON only) | - | 0.0047 / 0.0075 / 0.0087 | 0.0119 / 0.0197 / 0.0320 |
+| `devices` | <= 0.1 | **0.0053 / 0.0073 / 0.0127 PASS** | **0.0105 / 0.0192 / 0.0303 PASS** |
+| `agent.getprop` (fork-free) | - | 0.979 / 1.128 / 1.361 | 1.182 / 1.451 / 2.620 |
+| `agent.exec ["true"]` (fork+exec on device) | <= 2 | **3.403 / 3.738 / 4.102 MISSED** | **35.52 / 39.53 / 42.36 MISSED** |
+| `shell` `true` (shell v2, the stock path; `shell` never uses the agent) | <= 2 | 3.337 / 3.700 / 4.163 | 35.33 / 39.82 / 43.85 |
 
-Cause: forking and exec'ing `true` on the device costs about 2.5 ms on the emulator (3.43 - 0.97) and about 34 ms on this phone (35.14 - 1.10),
-derived from the paired measurements; the agent's fork is no cheaper than a fresh shell v2 connection (3.43 vs 3.42 ms; 35.1 vs 35.6 ms).
+Cause: forking and exec'ing `true` on the device costs about 2.4 ms on the emulator (3.40 - 0.98) and about 34 ms on this phone (35.5 - 1.18),
+derived from the paired measurements; the agent's fork is no cheaper than a fresh shell v2 connection (3.40 vs 3.34 ms; 35.5 vs 35.3 ms).
 No simpleperf profile was taken. Proposal: the M2 shell target applies to ops the agent runs in-process (getprop, stat, read_file, later
 cat/ls/hash), measured at about 1 ms; forking commands stay at the device floor (about 3 ms emulator, about 35 ms this phone).

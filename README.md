@@ -110,6 +110,17 @@ What adb2 aims for, in [docs/PLAN.md](docs/PLAN.md):
 - **An interface built for AI agents**: `--json` everywhere, stable exit codes, no prompts, and an MCP/stdio server.
 - **Drop-in compatibility**: commands adb2 doesn't implement pass through to stock adb. Google's binary is the behavioural oracle ([ADR-0002](docs/adr/0002-upstream-compatibility.md)).
 
+## Resident agent spike (`adb2 serve --stdio`, `adb2 agent getprop`)
+
+A resident device-side agent plus a warm host session, measured end to end ([M1](bench/results/spike-m1m2/M1-RESULT.md),
+[M2](bench/results/spike-m1m2/M2-RESULT.md), audit in `bench/results/perf-audit-pr24/AUDIT.md`). It is a session feature, not a x100 CLI speedup:
+- Warm session reading every property: 13.9 ms vs 63 ms for a warm shell dump and about 82 ms for a stock `adb shell getprop` process on USB 2.0
+  (4.5-6x); on the emulator 6x vs a stock process and 1.9x vs a warm dump. Per lookup 3-6 microseconds. `devices` from the track-devices cache: 5 microseconds.
+- What the warm number includes: a request line to an already running `serve` with the agent started. It excludes process start, the agent start and
+  deploy, which a stock process pays every time. A new process each time (agent already on the device): 11.2 ms emulator and 64.6 ms phone, against
+  20.2 / 90.8 ms for stock `adb shell getprop`; the first-ever call on a device also deploys the agent (about 77 ms emulator, 493 ms USB, audit).
+- `shell true` stays at the device's process-start floor (3.3 ms emulator, 35 ms phone): the 2 ms target is met only for in-process agent ops.
+
 ## Layout
 
 ```
