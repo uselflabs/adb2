@@ -13,11 +13,14 @@ In other words: read the source, learn exactly how stock adb works, copy what mu
 - Line numbers are at the tag above.
 - **Every bullet that carries a citation is [C].** [E] marks an inference from code or an estimate. [M] numbers come from this repo's saved runs, and the directory is cited.
 
-**Method.** Three parallel read-only passes covered the client, the server and transport core, and the daemon with its SELinux policy. A fourth pass audited `docs/dev/*.md`. I re-read every citation behind a top finding, a correction or a proposal with `sed -n`. The other citations were checked mechanically: the file exists and the line is in range.
+**Method.** Three parallel read-only passes covered the client, the server and transport core, and the daemon with its SELinux policy. A fourth pass audited `docs/dev/*.md`.
+- **Mechanical check, every citation:** the file exists and the cited range is inside it.
+- **Re-read by hand with `sed -n`:** the citations behind the top findings, the §6 proposals and the §7.1 corrections.
+- **Not re-read by hand:** most other citations, and most rows of the §7.2 audit table. Those come from the read-only passes and could be off by a few lines.
 
 ## Top findings
 
-1. **adbd's main loop blocks for every `shell:` and `exec:` until fork+exec succeeds** (`daemon/shell_service.cpp:403-410`). On a USB phone that is ≈27 ms [M], during which every other stream to that device waits. `localabstract:` costs one synchronous `connect()` instead (`socket_spec.cpp:336-358`).
+1. **adbd's main loop blocks for every `shell:` and `exec:` until fork+exec succeeds** (`daemon/shell_service.cpp:403-410`). [E] On a USB phone that stall is a sizeable part of the ≈27 ms that one fork+exec+run costs ([M] whole, `docs/research/call-latency.md`; the fork/exec split there is itself [E]). During it, every other stream to that device waits. `localabstract:` costs one synchronous `connect()` instead (`socket_spec.cpp:336-358`).
 2. **Every stock stream is stop-and-wait** unless the server was started with `ADB_BURST_MODE=1`. Then it gets a 32 MiB window (`sockets.cpp:240-253`, `transport.cpp:1299-1305`). adbd always advertises `delayed_ack`; only the host gates it.
 3. **`abb:` always reports exit 1, by construction.** The in-process command's return value is dropped and `pid_ = -1` skips `waitpid` (`daemon/shell_service.cpp:203,454-456,764-791`). `abb_exec:` has no status at all.
 4. **`exec:` is a PTY in raw mode, not a pipe** (`daemon/shell_service.cpp:832-847`). [E] That likely explains #75's slow bulk reads.
@@ -292,7 +295,7 @@ Every A_OPEN is handled on the looper: `HandleRead` → `fdevent_run_on_looper(h
   - calls `setsid`, `dup2`s the fds, resets SIGPIPE and writes `oom_score_adj=-950` — `daemon/shell_service.cpp:337-367`;
   - execs `sh -c cmd`, or `-/system/bin/sh` for a login shell — `daemon/shell_service.cpp:387-396`.
 - **The parent blocks on a CLOEXEC error socket until the exec succeeds**, all inside `daemon_service_to_fd`, i.e. on the looper — `daemon/shell_service.cpp:403-410`.
-  - [M] On a USB phone this is ≈27 ms per fork+exec (`docs/research/call-latency.md`, `bench/results/adb2-usb/20261220-210416`).
+  - [M] On a USB phone a whole fork+exec+run of `getprop` costs ≈27 ms (`docs/research/call-latency.md`, `bench/results/adb2-usb/20261220-210416`). [E] The looper stall is the fork+exec part of that, an upper bound; call-latency.md's own fork/exec split is [E].
   - [E] Every other stream on that device stalls for that time.
 - Each subprocess gets one detached thread. In v2 the thread `poll()`s stdin/out, stderr and the protocol fd. Without the protocol the thread only waits for the child — `daemon/shell_service.cpp:502-560,563-671`.
 - **Exit-code packet ordering:**
@@ -424,13 +427,16 @@ These are observable to the user or to adbd, so adb2 must match them byte for by
 Each item below changes only what adb2 does as a client, or how it starts the stock server. Nothing new goes on the wire.
 - **Skip the redundant per-process probes.** `host:version` and `features` come from server memory (`adb.cpp:1434-1445,1497-1500`). Cache them per (server, transport id), or skip them when a `tport` reply already proves the server speaks the protocol. This is already measured in agent-cold-start.md (`tportcache_hit` 1.6–1.8 ms vs 19.3 ms stock) [M].
 - **Do not start a stdin pump the call does not need.** Stock always starts one (`client/commandline.cpp:690-692`). For a non-interactive call with stdin at EOF, a client can send `kIdCloseStdin` (`shell_protocol.h:51`) and skip the thread. This is observable only through stdin consumption, which the differential suite must cover.
-- **Pipeline pull.** adbd's sync loop is serial but accepts back-to-back requests (`daemon/file_sync_service.cpp:862-866`), so a client can queue several `RECV`/`LIST`/`STAT` requests and read the replies in order. Stock does not (`client/file_sync_client.cpp:1641-1664`).
+- **Pipeline pull [E, needs a probe].** adbd's sync loop is serial but reads back-to-back requests (`daemon/file_sync_service.cpp:862-866`), so a client can queue several `RECV`/`LIST`/`STAT` requests and read the replies in order. Stock does not (`client/file_sync_client.cpp:1641-1664`).
 - **Parallel sync streams.** Every `sync:` gets its own adbd thread (`daemon/services.cpp:401-402`). Without burst mode each stream is stop-and-wait. [E] So N parallel sync connections keep N WRTEs in flight, which partly recovers what burst mode gives.
 - **Opt-in burst mode.** When adb2 is the one starting the server, it can export `ADB_BURST_MODE=1`: a flag Google ships, with a 32 MiB window (`transport.cpp:1251-1305`, `adb.h:39`). `server-status` tells adb2 whether a running server has it (`adb.cpp:1389`).
 - **Install without the speculative probe.** If no `.idsig` exists locally, incremental cannot succeed (`client/incremental.cpp:118-152`), so the `settings get` round trip (`client/adb_install.cpp:388-407`) changes nothing and can be skipped. `install-write` streams for splits can run in parallel if PackageInstaller sessions accept them [E, needs a probe].
 - **Event-driven waits.** `track-devices` pushes state changes (`transport.cpp:670-785`). A wait built on it notices a change at once, where `wait-for-*`'s server poll can be up to 100 ms late (`services.cpp:251-257`).
 - **Real exit codes for framework commands.** `abb:` always reports 1 (§3.4). A helper that needs a status must parse the output, or use `shell,v2:cmd …`. The resident agent can run `cmd` itself and report the real code.
-- **Raw frames for screenshots.** `framebuffer:` and `exec:screencap` (without `-p`) return raw pixels and skip PNG encoding on the device. [M] Encoding is ≈550 ms of the 595 ms (PLAN §1). The `framebuffer:` relay copies in 640-byte pieces (`daemon/framebuffer_service.cpp:172-187`), so `exec:screencap` is likely the faster raw route [E].
+- **Raw frames for screenshots.** Raw `screencap` (no `-p`) skips the device's PNG encoder, which takes ≈550 ms of the 595 ms (PLAN §1) [M].
+  - Carry the pixels over `shell,v2` (a socketpair), not `exec:` (a PTY, see P11) and not `framebuffer:`.
+  - `framebuffer:` relays in 640-byte pieces (`daemon/framebuffer_service.cpp:172-187`).
+  - #74 measured this route [M]: 128.7 vs 649.5 ms on the home scene, pixel-identical.
 
 ---
 
@@ -445,9 +451,9 @@ Each item below changes only what adb2 does as a client, or how it starts the st
 | P5 | Opt-in burst mode for servers that adb2 starts, plus a `server-status` check and a push/pull benchmark | host-only gate (`transport.cpp:1299-1302`); [C] 202→341 MB/s | up to ~1.7× bulk on USB 3 [C], unmeasured here | #80 (new) |
 | P6 | Pull and LIST pipelining, plus N parallel `sync:` streams for many-file push/pull | serial RECV (`client/file_sync_client.cpp:1641-1664`); one thread per sync (`daemon/services.cpp:401-402`) | many-file pull, class F [E] | #41 (added as a comment) |
 | P7 | Waits built on `track-devices` and device-side polling, not `wait-for-*` | 100 ms server poll (`services.cpp:251-257`) | ≤100 ms per wait, no extra processes | #35 (added as a comment) |
-| P8 | Raw-frame screenshot route (`exec:screencap`, host-side encode) | PNG encoding dominates; `framebuffer:` relays 640 B at a time | [M] 595 → ~70 ms of device capture | #36, #74 (added as a comment) |
-| P9 | Fleet mode on one tokio runtime, not N CLI processes | the server's looper dispatches one fd per wakeup (`fdevent/fdevent.cpp:152-162`) and linear socket lookups (`sockets.cpp:48-77`) | scaling, not latency | M7 (PLAN §8), no issue yet |
-| P10 | `Transport::Direct` over USB with several URBs in flight | the host has 1 synchronous transfer per direction (`client/usb_linux.cpp:72-82`) while the device has 8×16 KiB (`daemon/usb.cpp:62-66`) | bulk throughput toward link speed [E] | M9 (phase 5), no issue yet |
+| P8 | Raw-frame screenshot over `shell,v2` with a fast encode (not `exec:`, not `framebuffer:`) | PNG encoding dominates; `exec:` is a PTY; `framebuffer:` relays 640 B at a time | [M] #74: 128.7 vs 649.5 ms on the home scene | #74 (added as a comment), parent #36 |
+| P9 | Fleet mode on one tokio runtime, not N CLI processes | the server's looper dispatches one fd per wakeup (`fdevent/fdevent.cpp:152-162`) and linear socket lookups (`sockets.cpp:48-77`) | scaling, not latency | #42 (multi-device fan-out); M7 in PLAN §8 |
+| P10 | `Transport::Direct` over USB with several URBs in flight | the host has 1 synchronous transfer per direction (`client/usb_linux.cpp:72-82`) while the device has 8×16 KiB (`daemon/usb.cpp:62-66`) | bulk throughput toward link speed [E] | M9, phase 5. Deliberately not ticketed: PLAN §6 makes it optional and last, and #80 measures the cheaper lever first |
 | P11 | Bulk device→host reads go through `shell,v2` (a socketpair), not `exec:` (a PTY) | `exec:` is a PTY in raw mode (`daemon/shell_service.cpp:832-847`); v2 raw uses socketpairs (`daemon/shell_service.cpp:296-328`). [E] PTY master reads return small chunks, and each chunk becomes one stop-and-wait WRTE (`sockets.cpp:183-253`). | explains #75's ~3.5× [E, needs a strace/packet-size probe] | #75 (added as a comment) |
 
 **Note on #56 and #59.** Both describe the resident agent on `localabstract:`. #56 phrases it as "adbd's main loop is not blocked". The source is more exact: adbd does a synchronous `connect()` on its looper (`services.cpp:83-95`, `socket_spec.cpp:336-358`). That is no fork and microseconds when the agent is accepting [E], but a full listen backlog would stall it.
@@ -468,7 +474,7 @@ Each item below changes only what adb2 does as a client, or how it starts the st
 
 ### 7.2 AOSP `docs/dev/*.md` vs source
 
-The prose docs are partly stale, so the source wins. Each row was checked against the source at the tag. Doc paths are `docs/dev/<file>:<line>`.
+The prose docs are partly stale, so the source wins. The rows come from the audit pass, which cited source lines for each. I re-read about ten rows by hand: protocol.md:65, the delayed_ack trace, sync.md, internals.md:90, STLS, `local:`, track-app, unknown commands, the watchdog, root.md. Doc paths are `docs/dev/<file>:<line>`.
 
 | Doc:line | The doc says | The source does | Cite |
 |---|---|---|---|
@@ -515,5 +521,6 @@ Confirmed **correct**:
 - The `host:emulator:<port>` port semantics are right (`client/transport_emulator.cpp:78-82`).
 
 ### 7.3 Downstream notes in this repo to revisit
+- **`docs/research/call-latency.md` and #56.** "≈27 ms per fork+exec" is a whole fork+exec+run measured through `sh`. The looper stall covers only fork until a successful exec (`daemon/shell_service.cpp:403-410`), so quote it as an upper bound.
 - **#56.** It says adbd's "main loop is not blocked" on `localabstract:`. More exactly, adbd does no fork and one synchronous `connect()` on the looper (§6 note).
 - **PLAN §1, item 3, and `adb-protocol.md` (old).** They said throughput is "not host CPU". That still holds, but the per-stream stop-and-wait window (§2.3) is a host-*protocol* limit that adb2 can lift legally (P5, P6).

@@ -113,7 +113,8 @@ Source of truth: AOSP `packages/modules/adb` at the tag above.
 - [M] Our emulator (Android 17 image) advertises `openscreen_mdns` and `track_mdns`, without `delayed_ack` or `auto_setup_adb_over_wifi`.
   - Its adbd (the com.android.adbd APEX) therefore matches neither source revision exactly.
   - The missing `auto_setup_adb_over_wifi` is expected on API 37.
-  - The missing `delayed_ack` is not: r2's adbd always adds it. [E] The image's adbd APEX predates that change.
+  - The missing `delayed_ack` says nothing about adbd. If the list came from `adb features`, the CLI prints only features the host also supports (`client/commandline.cpp:2194-2203`). A host without `ADB_BURST_MODE=1` does not list `delayed_ack` (`transport.cpp:1299-1305`).
+  - To see the device's full banner list, use raw `host-serial:<s>:features`, which the server answers from its cache (`adb.cpp:1434-1445`).
 
 ## Install (`client/adb_install.cpp`)
 - **Streamed install.** With the `cmd` feature, install is streamed: `abb_exec:package\0install\0-S\0<size>` (or `exec:cmd package …` without abb_exec), then the raw APK bytes, then read until EOF; the reply must start with `Success` (`:152-247`).
