@@ -12,8 +12,11 @@ adb2 (spike) at 8a0cf26 and agent `adb2-agent-c6f33c4c54ae` (391888 bytes, aarch
 The host was shared and busy: other sessions ran two emulators, a VM and cargo builds, and load1 jumped from about 3 to 6-14
 several times. Every timed block started only when load1 < 4, no rustc or hyperfine was running, nothing listened on 5037
 and the phone was `device` on 5146 (`probes/gate.sh`). Load was sampled every 5 s (`host-logs/*load*.txt`), and from 23:32
-so were the 5037 listener and the phone state (`host-logs/state.txt`). **In-run rule:** a run is load-flagged if any sample
-during it reaches load1 >= 6. Each dir carries a `NOTES.md` (or `INVALID.md`) with its in-run max.
+so were the 5037 listener and the phone state (`host-logs/state.txt`). The task's load1 < 4 is applied as a start gate.
+**In-run rule**, set by this auditor after the first runs showed mid-run spikes (so the threshold was chosen after seeing data):
+a run is load-flagged if any 5 s sample during it reaches load1 >= 6. rustc sightings are recorded but do not disqualify.
+Any 5037 listener or a phone state change disqualifies. Unused load-flagged runs carry `INVALID.md` (so `showcase.py` skips
+them). The rest carry `NOTES.md` with their in-run max.
 
 A stray adb server from another session (no `ADB_USB=0`, `-L tcp:5037`) listened on 5037 from 23:17:28 until the
 coordinator stopped it at about 23:31. It held no device (the phone stayed on 5146). It overlapped only stock run
@@ -28,13 +31,13 @@ Runs (session `a04-20261220-231949` unless noted):
 | `stock-adb-usb-a04/20261220-231209` (session a04-20261220-231209) | stock | 2.95 / 5.09 | valid, drift reference |
 | `adb2-usb-a04/20261220-231437` (session a04-20261220-231209) | adb2 | 3.96 / 3.96 | valid, superseded |
 | `stock-adb-usb-a04/20261220-231700` | stock | 3.21 / 13.69 + stray 5037 server | **INVALID** |
-| `stock-adb-usb-a04/20261220-233232` | stock | 3.97 / 6.17 | load-flagged |
+| `stock-adb-usb-a04/20261220-233232` | stock | 3.97 / 6.17 | load-flagged, INVALID.md, unused |
 | `adb2-usb-a04/20261220-233457` | adb2 | 3.79 / 3.79 | valid, repeatability reference |
 | `stock-adb-usb-a04/20261220-233715` | stock | 2.23 / 10.38 | load-flagged, used as "stock before" (see below) |
 | **`adb2-usb-a04/20261220-234442`** | adb2 | 3.86 / 3.87 | **headline** |
-| **`stock-adb-usb-a04/20261220-234703`** | stock | 1.48 / 2.86 | **headline** |
-| `adb2-usb-a04/20261220-234929` | adb2 | 2.88 / 6.32 | load-flagged, unused |
-| `stock-adb-usb-a04/20261220-235754` | stock | 3.96 / 6.27 | load-flagged, unused |
+| **`stock-adb-usb-a04/20261220-234703`** | stock | 1.48 / 2.86 (rustc in 2 samples) | **headline** |
+| `adb2-usb-a04/20261220-234929` | adb2 | 2.88 / 6.32 | load-flagged, INVALID.md, unused |
+| `stock-adb-usb-a04/20261220-235754` | stock | 3.96 / 6.27 | load-flagged, INVALID.md, unused |
 
 No consecutive stock-adb2-stock window was fully clean. The headline pair, adb2 `234442` and the stock run right after it
 (`234703`), are both clean. The stock run right before it (`233715`) is load-flagged, but `compare.py 233715 234703
@@ -59,6 +62,10 @@ runs. All 14 workloads were verified (14/14 PASS); no sd/mean above 25% in the t
 | push 100 MiB | passthrough | 3089.2 | 3065.3 | 3062.6 | 1.00-1.01x |
 | pull 100 MiB | passthrough | 3747.9 | 4219.9 | 3791.6 | 0.99-1.11x |
 | push 1000 x 4 KiB | passthrough | 2534.4 | 2534.4 | 2542.2 | 1.00x |
+
+Corroboration: the first clean pair (stock `231209`, adb2 `231437`, other session id, both under the rule) gives the same
+picture: devices 5.74x, shell true 1.41x, exec-out true 1.39x, getprop 1.25x, 50x sequential 1.21x, pm list 1.19x,
+screencap 0.96x, uidump 1.00x, version (passthrough) 0.85x.
 
 What it says: the saving is the ~10-13 ms of client overhead per call. On this phone a device round trip with a process start
 costs 25-30 ms, so single calls gain only 1.2-1.5x. `devices` is host-only and gains 6x. Bulk and heavy device work is 1x.
@@ -110,7 +117,20 @@ The check takes three process starts on the device (about 24 ms each beyond `exe
 of the 392 KB agent costs the same as `id`. Because open waits for max(agent start, check), the check (96.7) is the
 critical path. It is about 45 ms longer than the agent start (51.2) and explains most of the 115.7 ms cold one-lookup.
 [E, not profiled] Dropping it to the agent-start bound would give about 70 ms, which is still slower than a 62 ms stock call.
-The PR #24 body's estimate ("about 150 ms" for the check on a phone) is pessimistic here: measured 96.7 ms on this phone.
+The PR #24 body's estimate (about 150 ms for the check) was made for the S24 Ultra. On this phone the check measures 96.7 ms
+as a raw round trip, or 118.4 ms through a stock `adb shell`.
+
+### Verdicts against PR #24's statements, on this phone
+
+| statement / target | measured here | verdict |
+|---|---|---|
+| phone cold start for the final code "expect slower than stock" [E in PR body] | 115.7 / 127.5 ms vs 62-65 / 100-103 ms stock | CONFIRMED: slower (0.53-0.81x) |
+| M1 1000 getprop, one request, warm <= 100 ms | 13.0 ms (1000 names); 33.6 ms (all 1531) | PASS |
+| M1 1000 separate requests <= 100 ms | 1697.6 ms | MISSED |
+| M2 warm `devices` <= 0.1 ms | 0.0056 / 0.014 ms | PASS (work avoided) |
+| M2 warm `shell true` <= 2 ms | 25.7-26.0 ms | MISSED (device process start) |
+| M2 `agent.getprop` <= 2 ms | 1.48-1.55 ms median (p99 11.7) | PASS on median |
+| "warm all-props 4.5-6x" (S24 audit) | 2.4x vs warm dump, 3.0-3.1x vs stock CLI | lower on this phone |
 
 ### Warm: one `serve`, agent open, after warm-up
 
@@ -134,7 +154,13 @@ Noise: `devices` and `ping` have sd/mean of 63% and 36% (microsecond scale). In 
   0 unexplained differences, 0 volatile lines. That is 1003 lines for 1000 values: one value spans several lines.
 - The one-lookup cold answers (agent present and absent) equal `adb shell getprop ro.build.version.sdk`, via `agent`.
 - The probe's own value check (`20 value mismatches over 20x1000`, `1 of 1531`) is a **probe artefact**. Its dump parser keeps
-  only the first line of the one multi-line property (`persist.sys.boot.reason.history`). The line-wise check above covers it.
+  only the first line of the one multi-line property (`persist.sys.boot.reason.history`), as checked offline. A multi-line
+  parser comparing the warm all-names answer (1531 values) with the stock dumps from before and after matches 1530/1531, with
+  `persist.sys.boot.reason.history` equal. The one difference is `cache_key.system_server.account_user_data`, a cache nonce.
+  Two facts say the device really held adb2's value at that moment. First, the shell-v2 `getprop` dump read in the same serve
+  right after agreed with it (the in-serve mismatch count of 1 is the multi-line property). Second, five later rounds each
+  read stock, `agent.getprop`, batched getprop and serve `shell getprop`, and all of them agreed, `via agent`. Stock before,
+  stock after and now hold the same nonce, which is odd for a counter, but the same-moment shell read rules out an adb2 error.
 - Every adb2 answer in the cold and warm tables was asserted `via: agent`.
 
 ### Disclosures
@@ -148,3 +174,16 @@ Noise: `devices` and `ping` have sd/mean of 63% and 36% (microsecond scale). In 
 - README showcase was not regenerated. `bench/showcase.py` keys transports by `emulator` / `usb` only. A dry run put this
   phone into the single `usb` column, displacing the S24 Ultra rows and marking `adb2-usb/20261220-210416` "superseded", so it
   cannot show a second USB device cleanly.
+
+## Suspicious or notable (for the coordinator)
+
+- The stray 5037 server (other session, no `ADB_USB=0`) from 23:17:28 to about 23:31. While diagnosing it, this auditor ran one
+  `adb -P 5037 devices` at about 23:25 against that running server. It only listed emulators 5580/5584 and did not start a
+  server, but it was a command outside the private port.
+- Another session's hyperfine ran at 00:15:32, between probe blocks (the gate waited it out). None ran during a timed block.
+- `stock-adb-usb-a04/20261220-233715` breaks the in-run rule (max 10.38) but is used as stock-before. It is not slower than the
+  clean `234703`, so it cannot inflate adb2's ratio. The ratio range is reported against both.
+- spike_m1m2 run `000545` reached load1 6.93 (see Disclosures). It is not re-run; its cases agree with the gated probe blocks.
+- **CI:** `bench/showcase.py --check` (`.github/workflows/ci.yml`) reports this branch's README as stale. Regenerating would
+  put the A04 into the single `usb` column and displace the S24 Ultra rows, so it is not regenerated. It needs a per-device
+  transport key in `showcase.py`, or a decision.
