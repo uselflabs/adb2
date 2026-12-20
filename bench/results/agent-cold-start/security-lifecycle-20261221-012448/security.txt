@@ -1,0 +1,15 @@
+== untrusted_app (Activity)
+context OK: u:r:untrusted_app:s0:c232,c256,c512,c768À€
+connect abstract java.io.IOException: Permission denied
+connect tcp OK
+bind abstract (squat) OK
+read /proc/net/unix java.io.FileNotFoundException: /proc/net/unix: open failed: EACCES (Permission denied)
+done
+== runas_app (run-as + native secprobe)
+connect abstract             Permission denied
+connect fs socket            No such file or directory
+connect tcp 127.0.0.1        OK
+bind (squat) abstract        OK
+== AVC denials
+avc:  denied  { connectto } for  comm="secprobe" path=00616462322D616373 scontext=u:r:runas_app:s0:c232,c256,c512,c768 tcontext=u:r:shell:s0 tclass=unix_stream_socket permissive=0 app=dev.adb2.secprobe
+avc:  denied  { connectto } for  path=00616462322D616373 scontext=u:r:runas_app:s0:c232,c256,c512,c768 tcontext=u:r:shell:s0 tclass=unix_stream_socket permissive=0 app=dev.adb2.secprobe

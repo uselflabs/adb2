@@ -61,6 +61,7 @@ Stock adb medians are [M] (measured, saved runs). Targets are [E] (estimates fro
 - Excluded: `bench/results/adb2-usb/20261220-200218` (A stray adb server on 5037 (auto-started with USB by the audit's emulator launch, later killed by the coordinator at an unrecorded time) may have run concurrently with this USB run; no precheck was recorded.).
 - Excluded: `bench/results/adb2-usb/20261220-205227` (A stray adb server on 5037 (auto-started with USB by the audit's emulator launch, later killed by the coordinator at an unrecorded time) may have run concurrently with this USB run; no precheck was recorded.).
 - Excluded: `bench/results/adb2-usb-a04/20261220-234929` (Excluded (load-flagged): in-run host load1 max 6.32. Not used. See bench/results/perf-audit-a04/AUDIT-A04.md.).
+- Excluded: `bench/results/call-latency/20261221-004718` (INVALID for absolute numbers).
 - Excluded: `bench/results/spike-m1m2/audit-emulator-20261220-214634` (INVALID: do not quote).
 - Excluded: `bench/results/stock-adb/20261220-165545` (INVALID as a baseline (cause not isolated)).
 - Excluded: `bench/results/stock-adb/20261220-200725` (No same-session stock drift run: the third run of session pa22-emu-20261220 was aborted by the load gate (load1 reached 79 from other sessions), so the stock baseline is unvalidated (adb-bench rule).).

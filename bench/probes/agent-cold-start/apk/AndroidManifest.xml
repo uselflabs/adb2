@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Probe app: Main runs in the untrusted_app domain and logs which agent endpoints it can reach;
+     debuggable so `run-as` (runas_app domain) can run secprobe too. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.adb2.secprobe">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <application android:debuggable="true" android:label="secprobe">
+        <activity android:name=".Main" android:exported="true" />
+    </application>
+</manifest>
