@@ -93,7 +93,7 @@ Decisions and why:
 
 - Two modes (ADR-0003): plain mode is byte- and exit-identical to stock adb; JSON mode is opted into with a global `--json` before the subcommand, or `ADB2_JSON=1`.
 - Every command takes `--json`. Streams (logcat, track-devices, frames meta) emit NDJSON. The schema is versioned and documented in `docs/agents/cli-contract.md`.
-- Exit codes are stable and typed: 0 ok, 2 usage, 10 no device, 11 multiple devices / ambiguous serial, 12 unauthorized, 13 offline, 20 command failed on device (carries the device exit code), 30 timeout. They apply in JSON mode only (confirmed 2026-12-20, ADR-0003); plain mode keeps stock exit codes.
+- Exit codes are stable and typed: 0 ok, 2 usage, 10 no device, 11 multiple devices / ambiguous serial, 12 unauthorized, 13 offline, 14 adb server / host-side error (added 2026-12-20), 20 command failed on device (carries the device exit code), 30 timeout. They apply in JSON mode only (confirmed 2026-12-20, ADR-0003); plain mode keeps stock exit codes.
 - Nothing is interactive. Every wait has `--timeout`, and every error carries a machine code plus a human hint.
 - Wait primitives instead of sleeps: `wait boot`, `wait activity <pkg/act>`, `wait idle`, `wait ui --text X`, `wait log --match RE`.
 - An MCP server (`adb2 mcp`) exposes the same ops as typed tools.

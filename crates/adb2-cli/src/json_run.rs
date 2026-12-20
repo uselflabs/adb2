@@ -9,7 +9,7 @@ use adb2_core::ops::{
     Devices, DevicesRequest, ExecOut, ExecOutRequest, Io, Op, Shell, ShellRequest,
 };
 use adb2_core::transport::{Error, Server};
-use adb2_proto::smart::Selector;
+use adb2_proto::smart::{Selector, parse_devices};
 use std::ffi::OsString;
 use std::io::Write;
 use std::process::ExitCode;
@@ -92,7 +92,12 @@ pub fn run(sp: &Split) -> ExitCode {
         .and_then(|i| sp.args.get(i))
         .map(|w| w.to_string_lossy().into_owned());
     let rest: &[OsString] = sp.command.map_or(&[], |i| &sp.args[i + 1..]);
-    if let Some(why) = word.as_deref().and_then(|w| refusal(w, rest)) {
+    let refused = if sp.server_mode {
+        Some(refusal_text("server"))
+    } else {
+        word.as_deref().and_then(|w| refusal(w, rest))
+    };
+    if let Some(why) = refused {
         let out = Out {
             op: word.clone().unwrap_or_default(),
             via: None,
@@ -124,15 +129,17 @@ fn refusal(word: &str, rest: &[OsString]) -> Option<String> {
     let unbounded = match word {
         "shell" => rest.is_empty(),
         "logcat" => !has(&["-d", "-t", "-g", "-c", "-S", "-L", "-m"]),
-        "track-devices" | "track-app" | "jdwp" | "server" | "nodaemon" | "fork-server" => true,
+        "track-devices" | "track-app" | "jdwp" => true,
         w => w.starts_with("wait-for-"),
     };
-    unbounded.then(|| {
-        format!(
-            "'{word}' does not end on its own, so --json mode refuses it; run it without --json, \
-             or use a bounded form (docs/agents/cli-contract.md)"
-        )
-    })
+    unbounded.then(|| refusal_text(word))
+}
+
+fn refusal_text(word: &str) -> String {
+    format!(
+        "'{word}' does not end on its own, so --json mode refuses it; run it without --json, \
+         or use a bounded form (docs/agents/cli-contract.md)"
+    )
 }
 
 fn serial_of(sel: &Selector) -> Option<String> {
@@ -232,37 +239,46 @@ fn devices(n: NativeDevices, started: Instant) -> Option<ExitCode> {
         err: &mut e,
     };
     match Devices::run(&Server::new(n.server), &DevicesRequest { long: n.long }, io) {
-        Ok(r) => Some(out.emit(true, vec![("devices", device_list(&r.raw))], 0)),
+        Ok(r) => {
+            let raw = match text("stdout", &r.raw) {
+                ("stdout", v) => ("raw", v),
+                (_, v) => ("raw_b64", v),
+            };
+            Some(out.emit(true, vec![("devices", device_list(&r.raw)), raw], 0))
+        }
         Err(e) => native_error(&out, &e),
     }
 }
 
-/// `host:devices[-l]` text to a JSON array. Per line: the serial is the first word; the state is
-/// the words up to the first `key:value` word; each `key:value` word goes into `info` (values
-/// stay strings, so `transport_id` is `"1"`).
+/// `host:devices[-l]` text to a JSON array, parsed by `adb2_proto::smart::parse_devices` (from the
+/// right, so a state with spaces such as kCsNoPerm survives). `info` holds only what the line
+/// carries: `usb` (the device path), `product`, `model`, `device` as strings, `transport_id` as a
+/// number.
 fn device_list(raw: &[u8]) -> String {
-    let mut items = Vec::new();
-    for line in String::from_utf8_lossy(raw).lines() {
-        let mut words = line.split_whitespace();
-        let Some(serial) = words.next() else { continue };
-        let mut state: Vec<&str> = Vec::new();
-        let mut info: Vec<String> = Vec::new();
-        for w in words {
-            match w.split_once(':') {
-                Some((k, v)) if !k.is_empty() => {
-                    info.push(format!("{}:{}", json::string(k), json::string(v)))
+    let items: Vec<String> = parse_devices(&String::from_utf8_lossy(raw))
+        .iter()
+        .map(|d| {
+            let mut info: Vec<String> = Vec::new();
+            let mut add = |k: &str, v: &Option<String>| {
+                if let Some(v) = v {
+                    info.push(format!("{}:{}", json::string(k), json::string(v)));
                 }
-                _ if info.is_empty() => state.push(w),
-                _ => {}
+            };
+            add("usb", &d.devpath);
+            add("product", &d.product);
+            add("model", &d.model);
+            add("device", &d.device);
+            if let Some(id) = d.transport_id {
+                info.push(format!("\"transport_id\":{id}"));
             }
-        }
-        items.push(format!(
-            "{{\"serial\":{},\"state\":{},\"info\":{{{}}}}}",
-            json::string(serial),
-            json::string(&state.join(" ")),
-            info.join(",")
-        ));
-    }
+            format!(
+                "{{\"serial\":{},\"state\":{},\"info\":{{{}}}}}",
+                json::string(&d.serial),
+                json::string(&d.state),
+                info.join(",")
+            )
+        })
+        .collect();
     format!("[{}]", items.join(","))
 }
 

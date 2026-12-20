@@ -12,9 +12,11 @@ Decided in ADR-0003, exit codes from PLAN §4. Every example below is real outpu
 | stdout / stderr / exit status | identical to stock adb (the oracle) | one envelope on stdout (one line, `\n` terminated), stderr empty |
 | Exit status | stock's | typed, table below |
 
-`--json` is read only among the global options adb2 knows: `-d -e -a -s -t -H -P -L
---exit-on-write-error` (`-s`, `-t`, `-H`, `-P`, `-L` take a value; `-s --json` names a serial called
-`--json`). The first other token starts the command, and everything from there on goes to the
+`--json` is read only among the global options of stock's own option loop (`adb_commandline`,
+`client/commandline.cpp:1569-1650` at android-17.0.0_r2): `server nodaemon fork-server -d -e -a
+--exit-on-write-error` stand alone; `--reply-fd --one-device -L -s -t -H -P` take the next token (`-s
+--json` names a serial called `--json`); `-H<host>`, `-P<port>`, `-s<digit..>`, `-t<digit..>` carry
+their value attached. The first other token starts the command, and everything from there on goes to the
 device and to stock untouched: `adb2 --json shell echo --json` runs `echo --json` on the device.
 `--json` is removed from the argv given to stock and nothing else changes in it.
 
@@ -38,7 +40,8 @@ device and to stock untouched: `adb2 --json shell echo --json` runs `echo --json
 | `duration_ms` | Wall time of the operation. |
 | `stdout`, `stderr` | Command output. See the `_b64` rule. `exec-out` has `stdout` only (the service has no stderr and no exit code). |
 | `transport_id` | `shell` only: the server's transport id, when it reports one. |
-| `devices` | `devices` only: list of `{"serial","state","info"}`. `state` is the words after the serial up to the first `key:value` word; `info` holds the `key:value` words of `devices -l` (`product`, `model`, `device`, `transport_id`, `usb`...), values always strings. |
+| `devices` | `devices` only: list of `{"serial","state","info"}`, parsed by `adb2_proto::smart::parse_devices` (from the right, so a state with spaces such as `no permissions (...); see [url]` is kept whole). `info` holds only what the line has: `usb` (device path), `product`, `model`, `device` (strings), `transport_id` (number). |
+| `raw`, `raw_b64` | `devices` only: the server's reply text, or its base64 under `raw_b64` when it is not valid UTF-8 (same rule as `stdout`). |
 
 **`_b64` rule.** `stdout` / `stderr` are JSON strings when the bytes are valid UTF-8. Otherwise the
 text field is absent and `stdout_b64` / `stderr_b64` carries the standard base64 (RFC 4648, padded)
@@ -49,7 +52,7 @@ Examples:
 
 ```
 $ adb2 --json devices
-{"schema":1,"op":"devices","ok":true,"via":"native","devices":[{"serial":"emulator-5574","state":"device","info":{}},{"serial":"emulator-5584","state":"device","info":{}}],"status":0,"duration_ms":0}
+{"schema":1,"op":"devices","ok":true,"via":"native","devices":[{"serial":"emulator-5568","state":"device","info":{}},{"serial":"emulator-5574","state":"device","info":{}}],"raw":"emulator-5568\tdevice\nemulator-5574\tdevice\n","status":0,"duration_ms":0}
 
 $ adb2 --json -s emulator-5574 exec-out 'head -c 8 /dev/urandom'
 {"schema":1,"op":"exec-out","ok":true,"via":"native","serial":"emulator-5574","stdout_b64":"IBUalbf6LAE=","status":0,"duration_ms":11}
@@ -69,19 +72,19 @@ $ adb2 --json -s emulator-5574 logcat
 | `status` | `error.kind` | When |
 |---|---|---|
 | 0 | none | `ok`: the command exited 0 |
-| 1 | `server`, `protocol`, `stock_adb` | An error with no row in PLAN §4: the server answered `FAIL` with an unrecognised message, the stream broke after the service request, or stock adb cannot be found or run (`$ADB2_STOCK_ADB`, recursion guard). **Not in ADR-0003's table; flagged for a decision.** |
 | 2 | `usage` | A command `--json` refuses (below). Nothing ran. |
-| 10 | `no_device`, `device_not_found` | `no devices/emulators found`, `no emulators found`, `no devices found`; `device '<s>' not found`, `no device with transport id '<n>'` (`transport.cpp:918-927`). |
-| 11 | `multiple_devices` | `more than one device/emulator`, `... USB device`, `... emulator`, `... device with serial <s>` (`transport.cpp:945-971`). |
-| 12 | `unauthorized` | `device unauthorized.` plus the adb key hint (`transport.cpp:998`). |
-| 13 | `offline` | `device offline`, `device still connecting`, `device still authorizing` (`transport.cpp:988-1010`). |
+| 10 | `no_device`, `device_not_found` | `no devices/emulators found`, `no emulators found`, `no devices found`; `device '<s>' not found`, `no device with transport id '<n>'` (`transport.cpp:979-988`). |
+| 11 | `multiple_devices` | `more than one device/emulator`, `... USB device`, `... emulator`, `... device with serial <s>` (`transport.cpp:1006-1032`). |
+| 12 | `unauthorized` | `device unauthorized.` plus the adb key hint (`transport.cpp:1059`). |
+| 13 | `offline` | `device offline`, `device still connecting`, `device still authorizing` (`transport.cpp:1049-1071`). |
+| 14 | `server`, `protocol`, `stock_adb` | Host-side error: the server answered `FAIL` with an unrecognised message, the stream broke after the service request, or stock adb cannot be found or run (`$ADB2_STOCK_ADB`, recursion guard). Added 2026-12-20 (ADR-0003 §3). |
 | 20 | none (`ok` false, `exit_code` set) | The command ran and exited non-zero. `exit_code` is the device's (native) or stock's (passthrough) status. A stock process killed by a signal reports 128 + signal. |
 | 30 | `timeout` | Connecting to the server, or the server's reply to a setup request (`host:version`, `host:features`, `host:tport:`), took more than 5 s. |
 
 Plain mode keeps stock's exit codes, never these. The `message` of a server `FAIL` is the server's
 text verbatim (it may span lines, like the unauthorized hint).
 
-Not emitted yet: code 30 for a command that runs long (there is no `--timeout`; ticket #19 adds it).
+Code 30 covers the setup bound only. There is no `--timeout` yet: it needs the `Deadline` threading of the resident-agent spike (PR #24, not merged), so it is left to a follow-up issue.
 Once the service request is written, adb2 waits for the device command like stock does.
 
 ## Passthrough under `--json`
@@ -98,7 +101,7 @@ private port returned in 34 ms with the `* daemon started successfully` banner i
 
 Commands that do not end on their own cannot produce one envelope, so they are refused instead of
 hanging: `shell` with no command (interactive); `logcat` without a bounding flag (`-d -t -g -c -S -L
--m`); `track-devices`, `track-app`, `jdwp`; `wait-for-*`; `server`, `nodaemon`, `fork-server`. Run
+-m`); `track-devices`, `track-app`, `jdwp`; `wait-for-*`; `server`, `nodaemon` or `fork-server` anywhere among the global options. Run
 them without `--json`, or use a bounded form. Other long-running passthrough commands (a slow
 `install`, `bugreport`) are not refused and are not time-limited yet.
 

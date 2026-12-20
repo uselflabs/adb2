@@ -93,39 +93,54 @@ pub struct Split {
     pub args: Vec<OsString>,
     /// Index into `args` of the subcommand word, if there is one.
     pub command: Option<usize>,
+    /// `server`, `nodaemon` or `fork-server` was among the global options (they never return).
+    pub server_mode: bool,
 }
 
 /// Find JSON mode and the subcommand without disturbing stock's option parsing.
 ///
-/// Walks the global options the way stock's loop does (`commandline.cpp:1546-1650`): `-d -e -a
-/// --exit-on-write-error` stand alone, `-s -t -H -P -L` take the next token unless the value is
-/// attached (`-P5141`), so `-s --json` names a serial and `--json` is not ours there. `--json` is
-/// removed only inside that prefix. The first token that is not a known global option ends the
-/// scan: it is the subcommand, or an option stock will reject, and everything from it on reaches
-/// stock and the device untouched.
+/// Walks the global options exactly as stock's loop does (`adb_commandline`, `client/commandline.cpp`
+/// lines 1569-1650 at android-17.0.0_r2, fetched from the tag):
+/// - modifiers with no value: `server`, `nodaemon`, `fork-server`, `-d`, `-e`, `-a`,
+///   `--exit-on-write-error`;
+/// - the next token is the value: `--reply-fd`, `--one-device`, `-L`, and `-s`, `-t`, `-H`, `-P`
+///   when nothing is attached (`-s --json` names a serial called `--json`);
+/// - one token with an attached value: `-H<host>`, `-P<port>`, and `-s<digit...>`, `-t<digit...>`
+///   (`-s5555`). `-sfoo` and `-Lx` are not modifiers (stock errors out or treats them as the command).
+///
+/// `--json` is removed only inside that prefix. The first other token is the subcommand, or an
+/// option stock will reject; everything from it on reaches stock and the device untouched.
 pub fn split_json(args: &[OsString], env: &dyn Fn(&str) -> Option<OsString>) -> Split {
     let mut json = env("ADB2_JSON").is_some_and(|v| !v.is_empty() && v != "0");
+    let mut server_mode = false;
     let mut out: Vec<OsString> = Vec::with_capacity(args.len());
     let mut i = 0;
     while i < args.len() {
         let Some(a) = args[i].to_str() else { break };
-        match a {
-            "--json" => json = true,
-            "-d" | "-e" | "-a" | "--exit-on-write-error" => out.push(args[i].clone()),
-            "-s" | "-t" | "-H" | "-P" | "-L" => {
-                out.push(args[i].clone());
-                if let Some(v) = args.get(i + 1) {
-                    out.push(v.clone());
-                    i += 1;
-                }
+        let takes_next = match a {
+            "--json" => {
+                json = true;
+                i += 1;
+                continue;
             }
-            _ if ["-s", "-t", "-H", "-P", "-L"]
-                .iter()
-                .any(|f| a.starts_with(f) && a.len() > 2) =>
+            "server" | "nodaemon" | "fork-server" => {
+                server_mode = true;
+                false
+            }
+            "-d" | "-e" | "-a" | "--exit-on-write-error" => false,
+            "--reply-fd" | "--one-device" | "-L" | "-s" | "-t" | "-H" | "-P" => true,
+            _ if a.starts_with("-H") || a.starts_with("-P") => false,
+            _ if (a.starts_with("-s") || a.starts_with("-t"))
+                && a.as_bytes().get(2).is_some_and(u8::is_ascii_digit) =>
             {
-                out.push(args[i].clone());
+                false
             }
             _ => break,
+        };
+        out.push(args[i].clone());
+        if takes_next && let Some(v) = args.get(i + 1) {
+            out.push(v.clone());
+            i += 1;
         }
         i += 1;
     }
@@ -135,6 +150,7 @@ pub fn split_json(args: &[OsString], env: &dyn Fn(&str) -> Option<OsString>) -> 
         json,
         args: out,
         command,
+        server_mode,
     }
 }
 
@@ -459,6 +475,35 @@ mod tests {
             assert_eq!(strs(&s), ["devices"]);
         }
         assert!(split(&["--json", "devices"], &[("ADB2_JSON", "0")]).json);
+    }
+
+    #[test]
+    fn the_option_loop_of_adb_commandline() {
+        // client/commandline.cpp:1569-1650 at android-17.0.0_r2: `--one-device` and `--reply-fd`
+        // take a value, `server` / `nodaemon` / `fork-server` are modifiers of the same loop,
+        // `-s`/`-t` attach a value only when a digit follows (`-s5555`), `-L` never attaches.
+        let s = split(&["--one-device", "--json", "start-server"], &[]);
+        assert!(!s.json);
+        assert_eq!(strs(&s), ["--one-device", "--json", "start-server"]);
+        assert_eq!(s.command, Some(2));
+        let s = split(&["--reply-fd", "3", "--json", "nodaemon", "server"], &[]);
+        assert!(s.json && s.server_mode);
+        assert_eq!(strs(&s), ["--reply-fd", "3", "nodaemon", "server"]);
+        assert_eq!(s.command, None);
+        let s = split(&["-s5555", "--json", "shell", "x"], &[]);
+        assert!(s.json);
+        assert_eq!(s.command, Some(1));
+        // non-digit attached value is stock's "-s requires an argument" error: not a modifier
+        for a in ["-sfoo", "-t", "-Lx"] {
+            let s = split(&[a, "--json", "devices"], &[]);
+            if a == "-t" {
+                assert!(!s.json, "-t takes --json as its value");
+            } else {
+                assert!(!s.json, "{a}");
+                assert_eq!(s.command, Some(0), "{a}");
+            }
+        }
+        assert!(!split(&["devices"], &[]).server_mode);
     }
 
     #[test]

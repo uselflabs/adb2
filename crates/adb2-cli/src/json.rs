@@ -33,8 +33,8 @@ impl Kind {
         }
     }
 
-    /// Process exit code in JSON mode. `server`, `protocol` and `stock_adb` have no row in PLAN §4;
-    /// they share the generic failure code 1 (documented in cli-contract.md).
+    /// Process exit code in JSON mode. `server`, `protocol` and `stock_adb` are host-side errors: 14
+    /// (ADR-0003 §3, added 2026-12-20).
     pub fn exit(self) -> u8 {
         match self {
             Kind::Usage => 2,
@@ -43,12 +43,12 @@ impl Kind {
             Kind::Unauthorized => 12,
             Kind::Offline => 13,
             Kind::Timeout => 30,
-            Kind::Server | Kind::Protocol | Kind::StockAdb => 1,
+            Kind::Server | Kind::Protocol | Kind::StockAdb => 14,
         }
     }
 }
 
-/// Map a server `FAIL` message to a kind (`acquire_one_transport`, `transport.cpp:918-1010`).
+/// Map a server `FAIL` message to a kind (`acquire_one_transport`, `transport.cpp:973-1071` at android-17.0.0_r2).
 /// Prefix matches: the unauthorized text continues over several lines.
 pub fn classify_fail(msg: &[u8]) -> Kind {
     let has = |p: &str| msg.starts_with(p.as_bytes());
@@ -121,8 +121,8 @@ mod tests {
 
     #[test]
     fn fail_texts_of_acquire_one_transport() {
-        // transport.cpp:918-927 (no match), :945 :955 :963 :971 (ambiguous), :988-1010 (state);
-        // the strings are also present in the stock 1.0.41 / 37.0.0 binary.
+        // transport.cpp (android-17.0.0_r2, fetched from the tag) :979-988 (no match), :1006 :1016
+        // :1024 :1032 (ambiguous), :1049-1071 (state).
         let cases: &[(&[u8], Kind)] = &[
             (b"no devices/emulators found", Kind::NoDevice),
             (b"no emulators found", Kind::NoDevice),
@@ -164,9 +164,9 @@ mod tests {
             (Kind::Offline, "offline", 13),
             (Kind::Timeout, "timeout", 30),
             (Kind::Usage, "usage", 2),
-            (Kind::Server, "server", 1),
-            (Kind::Protocol, "protocol", 1),
-            (Kind::StockAdb, "stock_adb", 1),
+            (Kind::Server, "server", 14),
+            (Kind::Protocol, "protocol", 14),
+            (Kind::StockAdb, "stock_adb", 14),
         ];
         for (k, name, code) in table {
             assert_eq!((k.name(), k.exit()), (name, code));

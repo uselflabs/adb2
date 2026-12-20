@@ -1,7 +1,7 @@
 //! JSON mode (ADR-0003) of the adb2 binary against a scripted fake adb server: envelope shape,
 //! `schema`, typed exit codes, `--json` placement, passthrough capture and refusals. Wire bytes
 //! are captures of stock adb 1.0.41 (bench/probes/captures/{c,d,e,f,g}); the FAIL texts are
-//! `transport.cpp:918-1010` (also present in the stock binary). Output is parsed with serde_json,
+//! `transport.cpp:973-1071` at android-17.0.0_r2. Output is parsed with serde_json,
 //! an independent decoder; `duration_ms` is only checked to be a number.
 
 #[path = "../../adb2-core/tests/fake_server.rs"]
@@ -330,7 +330,7 @@ fn device_selection_failures_are_typed() {
             script: vec![expect(DEVICES_C2S), send(&fail("unknown svc"))],
             args: vec!["devices"],
             kind: "server",
-            status: 1,
+            status: 14,
             msg: "unknown svc".into(),
         },
     ];
@@ -396,7 +396,7 @@ fn failure_after_the_service_request_is_reported_not_retried() {
     assert_eq!(v["via"], "native");
     assert_eq!(v["error"]["kind"], "server");
     assert_eq!(v["error"]["message"], "unknown svc");
-    assert_eq!(o.status.code(), Some(1));
+    assert_eq!(o.status.code(), Some(14));
     f.finish();
 }
 
@@ -492,8 +492,44 @@ fn devices_envelope_lists_entries() {
     );
     assert_eq!(
         first["info"],
-        json!({"product":"sdk_gphone64_arm64","model":"sdk_gphone64_arm64","device":"emu64a","transport_id":"1"})
+        json!({"product":"sdk_gphone64_arm64","model":"sdk_gphone64_arm64","device":"emu64a","transport_id":1})
     );
+    f.finish();
+
+    // kCsNoPerm: the state has spaces and a url (the line of adb2-proto's parse_devices test, `append_transport` transport.cpp:1478-1505);
+    // parsed from the right by adb2-proto
+    let line = "0123456789ABCDEF       no permissions (user in plugdev group; are your udev rules wrong?); see [https://developer.android.com/r/studio-ui/device-permission-help] usb:1-1 product:p model:M device:d transport_id:5";
+    let reply = format!("OKAY{:04x}{line}\n", line.len() + 1);
+    let f = Fake::start_v(vec![vec![expect(DEVICES_L_C2S), send(reply.as_bytes())]]);
+    let port = f.addr.port().to_string();
+    let v = envelope(&adb2(
+        &["--json", "-P", &port, "devices", "-l"],
+        &[],
+        b"",
+        &t,
+    ));
+    let d = &v["devices"][0];
+    assert_eq!(d["serial"], "0123456789ABCDEF");
+    assert_eq!(
+        d["state"],
+        "no permissions (user in plugdev group; are your udev rules wrong?); see [https://developer.android.com/r/studio-ui/device-permission-help]"
+    );
+    assert_eq!(
+        d["info"],
+        json!({"usb":"usb:1-1","product":"p","model":"M","device":"d","transport_id":5})
+    );
+    assert_eq!(v["raw"], format!("{line}\n"));
+    f.finish();
+
+    // a reply that is not UTF-8 keeps its bytes under raw_b64
+    let f = Fake::start_v(vec![vec![
+        expect(DEVICES_C2S),
+        send(b"OKAY0004\xff\xfe\xfd\n"),
+    ]]);
+    let port = f.addr.port().to_string();
+    let v = envelope(&adb2(&["--json", "-P", &port, "devices"], &[], b"", &t));
+    assert_eq!(v["raw_b64"], "//79Cg==");
+    assert!(v.get("raw").is_none(), "{v}");
     f.finish();
 
     // no device: an empty list, not an error (stock prints just the header)
@@ -557,7 +593,7 @@ fn a_declined_native_op_runs_stock_under_json_too() {
 fn stock_missing_is_a_typed_error_envelope() {
     let t = tempdir("nostock"); // empty PATH dir: no adb
     let o = adb2(&["--json", "install", "a.apk"], &[], b"", &t);
-    assert_eq!(o.status.code(), Some(1));
+    assert_eq!(o.status.code(), Some(14));
     let v = envelope(&o);
     assert_eq!(
         (&v["ok"], &v["via"], &v["error"]["kind"]),
@@ -588,6 +624,7 @@ fn unbounded_commands_are_refused_with_usage_and_stock_never_runs() {
         &["jdwp"],
         &["server"],
         &["nodaemon", "server"],
+        &["--one-device", "x", "fork-server", "server"],
     ];
     for c in cases {
         let mut argv = vec!["--json"];
