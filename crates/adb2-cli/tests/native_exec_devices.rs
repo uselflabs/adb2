@@ -94,6 +94,7 @@ fn text(reply: &[u8]) -> &[u8] {
     &reply[8..]
 }
 
+#[cfg(unix)]
 fn closed_port() -> String {
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     l.local_addr().unwrap().port().to_string()
