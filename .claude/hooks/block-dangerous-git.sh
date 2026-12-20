@@ -5,13 +5,13 @@
 INPUT=$(cat)
 COMMAND=$(echo "$INPUT" | jq -r '.tool_input.command // empty')
 DANGEROUS_PATTERNS=(
-  'git[^|;&]*push[^|;&]*(--force|--force-with-lease|[[:space:]]-f([[:space:]]|$)|[[:space:]]\+)'
-  'git[^|;&]*push[^|;&]*[[:space:]:](main|master)([[:space:]]|$)'
-  'git[^|;&]*reset[^|;&]*--hard'
-  'git[^|;&]*clean[^|;&]*-[a-zA-Z]*f'
-  'git[^|;&]*branch[^|;&]*[[:space:]]-D'
-  'git[^|;&]*checkout[[:space:]]+\.'
-  'git[^|;&]*restore[[:space:]]+\.'
+  '(^|[;&|(]|[[:space:]])git[[:space:]]+[^|;&]*push[^|;&]*(--force|--force-with-lease|[[:space:]]-f([[:space:]]|$)|[[:space:]]\+)'
+  '(^|[;&|(]|[[:space:]])git[[:space:]]+[^|;&]*push[^|;&]*[[:space:]:](main|master)([[:space:]]|$)'
+  '(^|[;&|(]|[[:space:]])git[[:space:]]+[^|;&]*reset[^|;&]*--hard'
+  '(^|[;&|(]|[[:space:]])git[[:space:]]+[^|;&]*clean[^|;&]*-[a-zA-Z]*f'
+  '(^|[;&|(]|[[:space:]])git[[:space:]]+[^|;&]*branch[^|;&]*[[:space:]]-D'
+  '(^|[;&|(]|[[:space:]])git[[:space:]]+[^|;&]*checkout[[:space:]]+\.'
+  '(^|[;&|(]|[[:space:]])git[[:space:]]+[^|;&]*restore[[:space:]]+\.'
 )
 for pattern in "${DANGEROUS_PATTERNS[@]}"; do
   if echo "$COMMAND" | grep -qE "$pattern"; then
@@ -20,7 +20,7 @@ for pattern in "${DANGEROUS_PATTERNS[@]}"; do
   fi
 done
 # a push without an explicit refspec while on main/master pushes main
-if echo "$COMMAND" | grep -qE 'git[^|;&]*[[:space:]]push([[:space:]]+(-u|--set-upstream))?([[:space:]]+[A-Za-z0-9_.-]+)?[[:space:]]*($|[|;&])'; then
+if echo "$COMMAND" | grep -qE '(^|[;&|(]|[[:space:]])git[[:space:]]+([^|;&]*[[:space:]])?push([[:space:]]+(-u|--set-upstream))?([[:space:]]+[A-Za-z0-9_.-]+)?[[:space:]]*($|[|;&])'; then
   BR=$(git -C "${CLAUDE_PROJECT_DIR:-.}" branch --show-current 2>/dev/null)
   if [ "$BR" = main ] || [ "$BR" = master ]; then
     echo "BLOCKED: '$COMMAND' would push '$BR'. Push a feature branch and open a PR instead." >&2

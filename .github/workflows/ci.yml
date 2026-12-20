@@ -16,6 +16,7 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo nextest run --workspace
+      - run: tools/test-git-hook.sh
   android-agent:
     runs-on: ubuntu-latest
     steps:
