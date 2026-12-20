@@ -1,7 +1,7 @@
 //! Bake `git describe` and the target triple into the binary for `adb2 --adb2-version`.
 //! Release CI sets `ADB2_GIT_DESCRIBE` (exact, no .git needed); otherwise ask git; else "unknown".
 //!
-//! Reruns when HEAD, the branch ref it points to, packed-refs or the index change (found through
+//! Reruns when HEAD, any ref (refs/heads, refs/tags, packed-refs) or the index change (found through
 //! `git rev-parse`, so it also works in a linked worktree where `.git` is a file), and when this
 //! crate's sources change (the `-dirty` mark). A local `-dirty` can still lag an edit to a file
 //! outside this crate until the index or HEAD moves; CI builds are exact.
@@ -26,16 +26,17 @@ fn watch_git() {
     let common = Path::new(&common)
         .canonicalize()
         .unwrap_or_else(|_| dir.clone());
-    let mut files = vec![
+    // Directories are scanned recursively by cargo, so a loose ref that appears later (the first
+    // commit on a packed branch creates one) and new tags are seen too.
+    let files = vec![
         dir.join("HEAD"),
         dir.join("index"),
         common.join("packed-refs"),
+        common.join("refs/heads"),
+        common.join("refs/tags"),
     ];
-    if let Some(r) = git(&["symbolic-ref", "-q", "HEAD"]) {
-        files.push(common.join(r));
-    }
     // A path that does not exist is always stale to cargo (it would rebuild every time), so only
-    // existing files are watched: a packed branch has no loose ref, and packed-refs covers it.
+    // existing paths are watched (packed refs may leave `refs/tags` empty or absent).
     for f in files.into_iter().filter(|f| f.exists()) {
         println!("cargo:rerun-if-changed={}", f.display());
     }
