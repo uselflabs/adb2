@@ -45,7 +45,9 @@ WORKLOADS = {
 }
 PRIMARY = {"A": "h_devices", "B": "d_shell_true", "C": "d_shell_x50", "D": "d_pm_list", "E": "d_push_100m",
            "F": "d_push_1000x4k", "G": "d_screencap", "H": "d_uidump"}  # the workload a class target is about
-TRANSPORT_ORDER = ["emulator", "usb", "other"]
+# One column per physical device. Transport ids: "emulator", "usb" (the original USB phone), "usb-<device>" for others
+# (the device is the suffix of the result label, e.g. stock-adb-usb-a04), "other". Order: emulator, USB devices, other.
+DEVICE_NAMES = {"usb-a04": "Galaxy A04-class"}  # public class name only: no serials, no phone properties
 UTC_MIN = dt.datetime.min.replace(tzinfo=dt.timezone.utc)
 
 
@@ -70,23 +72,33 @@ def parse_date(s):
     return d if d.tzinfo else None  # a date without a timezone is unparseable, never guessed
 
 
-def transport_id(env):
+def transport_id(env, label=""):
     t = env.get("transport", "").lower()
     if t.startswith("usb"):
-        return "usb"
+        m = re.search(r"(?:^|-)(usb-[a-z0-9][a-z0-9-]*)$", label)
+        return m.group(1) if m else "usb"
     if t.startswith("emulator") or env.get("serial", "").startswith("emulator-"):
         return "emulator"
     return "other"
 
 
+def transport_order(tids):
+    grp = lambda t: 0 if t == "emulator" else 1 if t.startswith("usb") else 2
+    return sorted(set(tids), key=lambda t: (grp(t), t != "usb", t))
+
+
 def transport_label(tid, notes="", link=""):
-    if tid == "usb":
+    if tid.startswith("usb"):
         if re.search(r"\b480\b", link):
-            return "USB 2.0"
-        if re.search(r"\b(5000|10000|20000)\b|\d+ Gb/s", link):
-            return "USB 3"
-        m = re.search(r"USB (\d(?:\.\d)?)", notes or "")
-        return f"USB {m.group(1)}" if m else "USB"
+            speed = "USB 2.0"
+        elif re.search(r"\b(5000|10000|20000)\b|\d+ Gb/s", link):
+            speed = "USB 3"
+        else:
+            m = re.search(r"USB (\d(?:\.\d)?)", notes or "")
+            speed = f"USB {m.group(1)}" if m else "USB"
+        if tid in DEVICE_NAMES:
+            return f"USB ({DEVICE_NAMES[tid]}, {speed})"
+        return speed if tid == "usb" else f"{speed} ({tid[4:]})"
     return {"emulator": "emulator TCP"}.get(tid, "other")
 
 
@@ -133,7 +145,7 @@ def load_run(d, results_root):
     label = d.parent.name
     rel = "bench/results/" + d.relative_to(results_root).as_posix()
     notes = (d / "NOTES.md").read_text().strip() if (d / "NOTES.md").exists() else ""
-    tid = transport_id(env)
+    tid = transport_id(env, label)
     bsha, ssha, bins = env.get("bin-sha256"), env.get("stock-sha256"), env.get("bin", "")
     refuse = None
     if label.startswith(("diff-", "verify-", "harness-")):
@@ -265,11 +277,12 @@ def build(results_root, plan_path):
     stocks = [r for r in runs if r["role"] == "stock" and r["workloads"]]
     adb2s = sorted((r for r in runs if r["role"] == "adb2"), key=lambda r: (r["date"] or UTC_MIN, r["dir"]), reverse=True)
     baseline = {}
-    for t in TRANSPORT_ORDER:
+    all_t = transport_order(r["tid"] for r in runs)
+    for t in all_t:
         c = [s for s in stocks if s["tid"] == t]
         if c:
             baseline[t] = sorted(c, key=lambda s: (-len(s["workloads"]), s["date"] or dt.datetime.max.replace(tzinfo=dt.timezone.utc), s["dir"]))[0]
-    present = [t for t in TRANSPORT_ORDER if any(r["tid"] == t and (r["workloads"] or r["na"]) for r in runs)]
+    present = [t for t in all_t if any(r["tid"] == t and (r["workloads"] or r["na"]) for r in runs)]
     targets = parse_targets(plan_path)
     classes = []
     for cid, info in targets.items():

@@ -30,6 +30,42 @@ def data(rows, title="C"):
         "excluded": [{"dir": "x", "reason": "r"}], "compat": [{"PASS": 3, "FAIL": 0, "INVALID": 0, "SKIP": 0}]}
 
 
+class Devices(unittest.TestCase):
+    def d3(self):
+        d = data([row("w", "emulator", stock(20), a2(7, "native"), 2.857, "native"),
+                  row("w", "usb", stock(50), a2(30, "native"), 1.667, "native"),
+                  row("w", "usb-a04", stock(100), a2(70, "native", "bench/results/adb2-usb-a04/B"), 1.43, "native")])
+        d["transports"] = [{"id": "emulator", "label": "emulator TCP"}, {"id": "usb", "label": "USB 2.0"},
+                           {"id": "usb-a04", "label": "USB (Galaxy A04-class, USB 2.0)"}]
+        return d
+
+    def test_table_gets_a_column_group_per_device(self):
+        h = build.render(self.d3(), TPL)
+        self.assertEqual(h.count('scope="colgroup"'), 3)
+        self.assertIn("USB (Galaxy A04-class, USB 2.0)", h)
+        self.assertIn("bench/results/adb2-usb-a04/B", h)
+        self.assertEqual(h.count('scope="col">ratio'), 3)
+
+    def test_missing_device_cell_spans_its_group(self):
+        d = self.d3()
+        d["classes"][0]["rows"].append(row("only_emu", "emulator", stock(1), a2(1, "native"), 1.0, "native"))
+        h = build.render(d, TPL)
+        self.assertEqual(h.count('colspan="3">not measured'), 2)
+
+    def test_native_bimodal_range_ratio_renders_as_a_range_not_a_crash(self):
+        r = row("w", "usb-a04", stock(100), a2(100, "native"), None, "native")
+        r["ratio_range"] = [0.996, 1.005]
+        d = data([r])
+        d["transports"] = [{"id": "usb-a04", "label": "A04"}]
+        self.assertIn("1.00\u20131.00\u00d7 about the same", build.render(d, TPL))
+        r["ratio_range"] = [3.0, 4.2]
+        self.assertIn('class="win num">3.0\u20134.2\u00d7 faster', build.render(d, TPL))
+
+    def test_two_device_data_without_transports_key_is_unchanged(self):
+        d = data([row("w", "emulator", stock(20), a2(7, "native"), 2.857, "native")])
+        self.assertEqual(build.render(d, TPL).count('scope="colgroup"'), 2)
+
+
 class Render(unittest.TestCase):
     def test_native_win_miss_and_passthrough_are_distinct(self):
         d = data([
