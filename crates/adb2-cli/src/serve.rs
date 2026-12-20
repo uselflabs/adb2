@@ -595,23 +595,20 @@ fn direct_resident(s: &Settings, names: &[String]) -> Result<Vec<Vec<u8>>, Direc
         Some(b) => Deadline::at(b.end()),
         None => Deadline::after(Duration::from_secs(10)),
     };
-    let mut sess = AgentSession::connect_resident(
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    AgentSession::connect_resident_getprop(
         &Server::new(s.server),
         &s.selector,
         serial,
         &state,
         &crate::resident::bin_stat,
         dl,
+        &refs,
     )
+    .map(|(_, vals)| vals)
     .map_err(|e| match e {
         ConnectError::Miss(m) => Direct::Miss(m.to_string()),
         ConnectError::Fatal(_) => Direct::Timeout,
-    })?;
-    sess.set_deadline(Some(dl));
-    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
-    sess.getprop_pipelined(&refs).map_err(|e| match e {
-        AgentError::Timeout => Direct::Timeout,
-        e => Direct::Miss(format!("resident agent: {e}")),
     })
 }
 

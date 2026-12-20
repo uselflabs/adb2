@@ -340,7 +340,35 @@ impl AgentSession {
         bin_stat: BinStat<'_>,
         deadline: Deadline,
     ) -> Result<Self, ConnectError> {
-        connect(server, sel, serial, state, Some(bin_stat), deadline)
+        connect(server, sel, serial, state, Some(bin_stat), deadline, None).map(|(s, _)| s)
+    }
+
+    /// [`connect_resident`](Self::connect_resident) with one `GETPROP_MANY` sent in the same write
+    /// as the client hello (one round trip less; a squatter on the name sees the property names,
+    /// nothing else). The values are returned only after the agent's proof verified.
+    pub fn connect_resident_getprop(
+        server: &Server,
+        sel: &Selector,
+        serial: &str,
+        state: &StateDir,
+        bin_stat: BinStat<'_>,
+        deadline: Deadline,
+        names: &[&str],
+    ) -> Result<(Self, Vec<Vec<u8>>), ConnectError> {
+        let mut p = Vec::new();
+        encode_names(names, &mut p);
+        let (s, v) = connect(
+            server,
+            sel,
+            serial,
+            state,
+            Some(bin_stat),
+            deadline,
+            Some((OP_GETPROP_MANY, &p)),
+        )?;
+        let v = decode_names(&v.unwrap_or_default())
+            .map_err(|e| ConnectError::Miss(Miss::Other(format!("bad reply: {e:?}"))))?;
+        Ok((s, v))
     }
 }
 
@@ -351,7 +379,8 @@ fn connect(
     state: &StateDir,
     bin_stat: Option<BinStat<'_>>,
     deadline: Deadline,
-) -> Result<AgentSession, ConnectError> {
+    early: Option<(u8, &[u8])>,
+) -> Result<(AgentSession, Option<Vec<u8>>), ConnectError> {
     let miss = |m: Miss| ConnectError::Miss(m);
     let rec = state.load(serial).ok_or(miss(Miss::NoRecord))?;
     if let Some(stat) = bin_stat
@@ -372,7 +401,7 @@ fn connect(
     };
     let mut io = server
         .with_deadline(deadline)
-        .open_raw(sel, &format!("localabstract:{}", rec.name), SETUP_IO)
+        .open_raw_unchecked(sel, &format!("localabstract:{}", rec.name), SETUP_IO)
         .map_err(|e| {
             if e.is_timeout() {
                 ConnectError::Fatal(AgentError::Timeout)
@@ -405,6 +434,11 @@ fn connect(
             e => miss(Miss::Other(format!("not an adb2 agent socket ({e:?})"))),
         })?;
         if !out.is_empty() {
+            if !sent && let Some((op, p)) = early {
+                client
+                    .seal_early(op, 1, p, &mut out)
+                    .map_err(|e| miss(Miss::Other(format!("{e:?}"))))?;
+            }
             io.write_all(&out).map_err(|e| {
                 if is_timeout(&e) {
                     timed_out(&e)
@@ -430,13 +464,12 @@ fn connect(
     if hello.boot_id != rec.boot_id {
         return Err(miss(Miss::Mismatch("another boot".into())));
     }
-    if !est.leftover.is_empty() {
+    if !est.leftover.is_empty() && early.is_none() {
         return Err(miss(Miss::Other(
             "unexpected data after the handshake".into(),
         )));
     }
-    io.set_deadline(None);
-    Ok(AgentSession {
+    let mut sess = AgentSession {
         io,
         dec: FrameDecoder::new(),
         ready: Default::default(),
@@ -445,7 +478,27 @@ fn connect(
         abi: hello.abi,
         pushed: false,
         chan: Some(est.channel),
-    })
+    };
+    let early_reply = if early.is_some() {
+        // the early request was id 1; its answer is the first frame, readable only now that the
+        // agent's proof verified
+        sess.next_id = 2;
+        // the answer may already have arrived with the proof (it is in the channel's buffer)
+        if let Some(c) = sess.chan.as_mut() {
+            let ready = &mut sess.ready;
+            c.feed(&[], |f| ready.push_back(f))
+                .map_err(|e| miss(Miss::Other(format!("{e:?}"))))?;
+        }
+        let f = sess.recv().map_err(|e| match e {
+            AgentError::Timeout => timed_out(&e),
+            e => miss(Miss::Other(e.to_string())),
+        })?;
+        Some(AgentSession::check(f, 1).map_err(|e| miss(Miss::Other(e.to_string())))?)
+    } else {
+        None
+    };
+    sess.io.set_deadline(None);
+    Ok((sess, early_reply))
 }
 
 /// The device directory that holds this host's secret: one per secret, so two hosts sharing a
@@ -549,8 +602,8 @@ pub fn stop(
     state: &StateDir,
     deadline: Deadline,
 ) -> Result<bool, AgentError> {
-    let r = match connect(server, sel, serial, state, None, deadline) {
-        Ok(mut s) => {
+    let r = match connect(server, sel, serial, state, None, deadline, None) {
+        Ok((mut s, _)) => {
             s.set_deadline(Some(deadline));
             s.call(OP_SHUTDOWN, &[])?;
             Ok(true)

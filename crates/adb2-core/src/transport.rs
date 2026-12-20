@@ -302,6 +302,18 @@ impl Server {
         io_timeout: Duration,
     ) -> Result<RawSession, Error> {
         self.check_version()?;
+        self.open_raw_unchecked(sel, service, io_timeout)
+    }
+
+    /// [`open_raw`](Self::open_raw) without the `host:version` round trip. For a service whose
+    /// failure costs nothing (the resident agent's `localabstract:`): if the server is stale or
+    /// gone, the open fails and the caller takes a route that does check.
+    pub fn open_raw_unchecked(
+        &self,
+        sel: &Selector,
+        service: &str,
+        io_timeout: Duration,
+    ) -> Result<RawSession, Error> {
         let (mut c, _) = self.switch(sel)?;
         c.cap = Some(io_timeout);
         let started = |e: Error| Error::ServiceRequested(Box::new(e));

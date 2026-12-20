@@ -1259,3 +1259,72 @@ fn the_background_start_lock_admits_one_starter_and_remembers_an_unsupported_dev
     // an old lock (a start that died) expires
     assert!(st.lock_start("e", Duration::ZERO) && st.lock_start("e", Duration::ZERO));
 }
+
+#[test]
+fn a_getprop_rides_with_the_handshake_and_the_hit_is_still_one_device_service() {
+    let f = start();
+    daemon(&f.dev, NAME, SECRET, sha(BIN));
+    let st = state_with(&record(NAME, &hexs(&sha(BIN))));
+    let (mut s, vals) = AgentSession::connect_resident_getprop(
+        &Server::new(f.addr),
+        &sel(),
+        "fake",
+        &st,
+        &bin_stat,
+        dl(),
+        &["ro.x", "ro.y"],
+    )
+    .unwrap_or_else(|_| panic!("miss"));
+    assert_eq!(vals, vec![b"val-ro.x".to_vec(), b"val-ro.y".to_vec()]);
+    // the session keeps going on the same channel (counter continues after the early frame)
+    assert_eq!(s.getprop("ro.z").unwrap(), b"val-ro.z");
+    assert_eq!(device_log(&f), vec![format!("localabstract:{NAME}")]);
+}
+
+#[test]
+fn what_a_squatter_sees_of_a_pipelined_getprop_is_the_property_names_only() {
+    let f = start();
+    let path = sock_dir("squat2").join("s");
+    let l = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    f.dev.socks.lock().unwrap().insert(NAME.into(), path);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let seen2 = seen.clone();
+    let h = std::thread::spawn(move || {
+        let (mut c, _) = l.accept().unwrap();
+        let mut g = b"A2AL\x01\x00".to_vec();
+        g.extend_from_slice(&[1u8; 16]);
+        c.write_all(&g).unwrap();
+        c.set_read_timeout(Some(Duration::from_millis(500)))
+            .unwrap();
+        let mut b = [0u8; 4096];
+        let n = c.read(&mut b).unwrap();
+        seen2.lock().unwrap().extend_from_slice(&b[..n]);
+        c.write_all(&[0u8; 34]).unwrap();
+        while let Ok(n) = c.read(&mut b) {
+            if n == 0 {
+                break;
+            }
+            seen2.lock().unwrap().extend_from_slice(&b[..n]);
+        }
+    });
+    let st = state_with(&record(NAME, &hexs(&sha(BIN))));
+    let r = AgentSession::connect_resident_getprop(
+        &Server::new(f.addr),
+        &sel(),
+        "fake",
+        &st,
+        &bin_stat,
+        dl(),
+        &["ro.x"],
+    );
+    assert!(matches!(r, Err(ConnectError::Miss(Miss::BadProof))));
+    h.join().unwrap();
+    let seen = seen.lock().unwrap().clone();
+    // nonce_c + proof (48) + one GETPROP_MANY frame + tag; never the secret
+    assert!(
+        seen.len() > 48 && seen.len() < 48 + 64,
+        "{} bytes",
+        seen.len()
+    );
+    assert!(!seen.windows(32).any(|w| w == SECRET));
+}
