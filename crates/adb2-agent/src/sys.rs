@@ -69,6 +69,11 @@ impl Sys {
     pub fn new() -> Sys {
         Sys { sha: hash_self() }
     }
+
+    /// For a resident daemon: the hash was taken once at start, not once per connection.
+    pub fn with_sha(sha: [u8; 32]) -> Sys {
+        Sys { sha: Ok(sha) }
+    }
 }
 
 impl Default for Sys {
@@ -80,7 +85,7 @@ impl Default for Sys {
 /// Hash what is executing, not what the path points at now: on Linux and Android
 /// `/proc/self/exe` opens the running inode even after a newer deploy replaced the file (reading
 /// the path through `current_exe()` then fails with "(deleted)"). Elsewhere, fall back to the path.
-fn hash_self() -> Result<[u8; 32], String> {
+pub fn hash_self() -> Result<[u8; 32], String> {
     let mut f = std::fs::File::open("/proc/self/exe")
         .or_else(|_| std::fs::File::open(std::env::current_exe()?))
         .map_err(|e| e.to_string())?;

@@ -15,6 +15,8 @@ pub const OP_GETPROP_MANY: u8 = 0x03;
 pub const OP_EXEC: u8 = 0x04;
 pub const OP_STAT: u8 = 0x05;
 pub const OP_READ_FILE: u8 = 0x06;
+/// Resident agent only (`--listen`): stop the daemon. Answered OK, then the process exits.
+pub const OP_SHUTDOWN: u8 = 0x07;
 
 pub const STATUS_OK: u8 = 0x00;
 pub const STATUS_ERR: u8 = 0x01;
