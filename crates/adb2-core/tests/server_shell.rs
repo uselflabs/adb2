@@ -55,7 +55,6 @@ fn okay_path_streams_stdout_stderr_and_exit_code() {
         feature_conn(),
         shell_conn(vec![
             send(b"\x01\x04\0\0\0out\n\x02\x04\0\0\0err\n\x03\x01\0\0\0\x07"),
-            Step::ReadToEof,
         ]),
     ]);
     let (code, out, err) = run(&f, b"").unwrap();
@@ -157,7 +156,6 @@ fn partial_reads_everywhere() {
                 b"\x01\x04\0\0\0out\n\x02\x04\0\0\0err\n\x03\x01\0\0\0\x00".to_vec(),
                 1,
             ),
-            Step::ReadToEof,
         ],
     ]);
     let (code, out, err) = run(&f, b"").unwrap();
@@ -199,7 +197,6 @@ fn transport_id_selector_uses_the_legacy_service_and_reads_no_id() {
             send(b"OKAY"),
             expect(CLOSE),
             send(b"\x03\x01\0\0\0\x02"),
-            Step::ReadToEof,
         ],
     ]);
     let s = Server::new(f.addr);
@@ -225,7 +222,6 @@ fn term_goes_into_the_service_string() {
             send(b"OKAY"),
             expect(CLOSE),
             send(b"\x03\x01\0\0\0\0"),
-            Step::ReadToEof,
         ],
     ]);
     let s = Server::new(f.addr);
@@ -252,7 +248,6 @@ fn broken_stdout_script() -> Vec<Vec<Step>> {
         feature_conn(),
         shell_conn(vec![
             send(b"\x01\x02\0\0\0a\n\x01\x02\0\0\0b\n\x03\x01\0\0\0\x00"),
-            Step::ReadToEof,
         ]),
     ]
 }
