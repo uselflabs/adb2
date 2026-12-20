@@ -34,7 +34,22 @@ impl Fake {
         let handle = std::thread::spawn(move || {
             let mut conns = Vec::new();
             for (i, script) in scripts.into_iter().enumerate() {
-                let (mut s, _) = l.accept().unwrap();
+                // Bounded accept: a client that never connects fails the test instead of hanging it.
+                l.set_nonblocking(true).unwrap();
+                let deadline = std::time::Instant::now() + Duration::from_secs(5);
+                let mut s = loop {
+                    match l.accept() {
+                        Ok((s, _)) => break s,
+                        Err(_) if std::time::Instant::now() < deadline => {
+                            std::thread::sleep(Duration::from_millis(2))
+                        }
+                        Err(_) => {
+                            e2.lock().unwrap().push(format!("conn{i}: client never connected"));
+                            return;
+                        }
+                    }
+                };
+                s.set_nonblocking(false).unwrap();
                 s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
                 let e = e2.clone();
                 conns.push(std::thread::spawn(move || {
