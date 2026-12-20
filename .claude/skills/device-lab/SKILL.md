@@ -7,8 +7,11 @@ The adb server on port 5037 and the AVDs are shared with other sessions and tool
 
 ## Steps
 
-0. **Pick a scratch dir** for logs and PIDs: `SCRATCH=${SCRATCH:-$(mktemp -d)}`. Use your session scratchpad if you have one. PIDs written here are the only processes you may stop.
-1. **Pick a private server port** in 5130–5199, and export `ANDROID_ADB_SERVER_PORT=<port>` in every command. Stock adb and adb2 both honour it.
+0. **Pick a scratch dir** for logs and PIDs: `SCRATCH=${SCRATCH:-$(mktemp -d)}`. Use a private subdir of your session scratchpad (e.g. `scratchpad/<ticket>/`): parallel agents share the scratchpad and have overwritten each other's PID files. PIDs written here are the only processes you may stop.
+1. **Pick a private server port** in 5130–5199, and export `ANDROID_ADB_SERVER_PORT=<port>` in every command. Stock adb and adb2 both honour it. Also `unset ADB_SERVER_SOCKET ANDROID_ADB_SERVER_ADDRESS ANDROID_SERIAL` first: `ADB_SERVER_SOCKET` overrides the port (`client/commandline.cpp`), and an inherited serial silently changes what a test checks.
+   - **Start your server without USB unless you need the phone:** `ADB_USB=0 adb start-server`. Every server otherwise opens USB and can grab the shared phone from the server that holds it (`client/main.cpp` calls `usb_init()` unless `ADB_USB=0`; `ADB_LIBUSB` only picks the backend). Only one server can hold a USB device at a time.
+   - For a server that must see no devices at all, add `ADB_LOCAL_TRANSPORT_MAX_PORT=5554` (disables the emulator port scan, `transport_emulator.cpp`).
+   - Every server scans emulator ports 5555–5585 and attaches to other sessions' emulators too: always pass `-s <your serial>`.
 2. **Check for an existing device.** Run `adb devices -l` on your port. A physical phone the user plugged in is fine to use read-mostly; ask before installing or wiping anything on it.
 3. **Otherwise start your own emulator**, read-only, on an even console port in 5580–5598:
    ```
