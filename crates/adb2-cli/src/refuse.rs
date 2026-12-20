@@ -36,14 +36,33 @@ pub fn refusal(word: &str, rest: &[String]) -> Option<&'static str> {
 /// adbd an empty command, which it answers with a login shell, shell_service.cpp:387-389).
 /// An option getopt rejects makes stock print its usage and exit, which is not unbounded.
 fn shell_is_interactive(rest: &[String]) -> bool {
-    matches!(shell_scan(rest), Some((_, true)))
+    matches!(shell_scan(rest), Some(ShellOpts { empty: true, .. }))
 }
 
-/// `Some((forces_tty, command_is_empty))` for a `shell` argument list, `None` when getopt
-/// rejects an option. `forces_tty` is `-t` / `-tt` among the options.
-fn shell_scan(rest: &[String]) -> Option<(bool, bool)> {
+/// How stock's `-t` / `-T` / `-x` options leave the pty choice (`adb_shell`, `PtyAllocationMode`,
+/// `client/commandline.cpp:704-760` at android-17.0.0_r2).
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
+enum Pty {
+    Auto,
+    No,
+    Yes,
+    Definitely,
+}
+
+struct ShellOpts {
+    pty: Pty,
+    /// `-n` closed stdin (`close_stdin`, :739), so it is no terminal any more.
+    stdin_closed: bool,
+    /// No command words: the interactive form.
+    empty: bool,
+}
+
+/// Parse a `shell` argument list the way stock does, `None` when getopt rejects an option.
+/// `-t` is cumulative (`Yes`, then `Definitely`), `-T` sets `No`, `-x` sets `Definitely`; the last
+/// one wins; the device is assumed to speak the shell protocol (a modern adbd).
+fn shell_scan(rest: &[String]) -> Option<ShellOpts> {
     let mut i = 0;
-    let mut tty = false;
+    let (mut pty, mut stdin_closed) = (Pty::Auto, false);
     while let Some(a) = rest.get(i) {
         if a == "--" {
             i += 1;
@@ -54,8 +73,16 @@ fn shell_scan(rest: &[String]) -> Option<(bool, bool)> {
         };
         for (k, ch) in cluster.char_indices() {
             match ch {
-                't' => tty = true,
-                'n' | 'T' | 'x' => {}
+                't' => {
+                    pty = if pty >= Pty::Yes {
+                        Pty::Definitely
+                    } else {
+                        Pty::Yes
+                    }
+                }
+                'T' => pty = Pty::No,
+                'x' => pty = Pty::Definitely,
+                'n' => stdin_closed = true,
                 'e' => {
                     // the value is the rest of this token, or the next token
                     if k + ch.len_utf8() == cluster.len() {
@@ -68,20 +95,42 @@ fn shell_scan(rest: &[String]) -> Option<(bool, bool)> {
         }
         i += 1;
     }
-    Some((tty, rest.get(i..).unwrap_or(&[]).join(" ").is_empty()))
+    Some(ShellOpts {
+        pty,
+        stdin_closed,
+        empty: rest.get(i..).unwrap_or(&[]).join(" ").is_empty(),
+    })
+}
+
+/// True when stock's `shell` allocates a remote pty and puts the local terminal in raw mode
+/// (`RemoteShell`'s `raw_stdin`, `commandline.cpp:636-660`), with stdin a terminal: an interactive
+/// session. Mirrors `adb_shell` (`:744-760`): `-T` never; `-x` and `-tt` always; a single `-t` only
+/// if stdin is a terminal; with none of them, a pty only for a terminal and no command. `-n` closes
+/// stdin first, so then there is no terminal.
+pub fn shell_puts_tty_raw(rest: &[String], stdin_tty: bool) -> bool {
+    let Some(o) = shell_scan(rest) else {
+        return false;
+    };
+    let tty = stdin_tty && !o.stdin_closed;
+    tty && match o.pty {
+        Pty::No => false,
+        Pty::Auto => o.empty,
+        Pty::Yes | Pty::Definitely => true,
+    }
 }
 
 /// Plans `ADB2_TIMEOUT_MS` must not cut (only the explicit `--timeout` does): a person is in
 /// front of them, or they follow something with no end. `stdin_tty` is whether stdin is a terminal.
-/// - `shell` is interactive only on a terminal: with no command, or with `-t` / `-tt` (a pty is
-///   allocated). Piped (`echo cmds | adb2 shell`) it ends with its input, so the variable bounds it.
+/// - `shell` is interactive when stock gives it a pty on a terminal ([`shell_puts_tty_raw`]): no
+///   command, `-t`, `-tt`, `-x` as stock's pty logic decides. Piped (`echo cmds | adb2 shell`) it ends
+///   with its input, so the variable bounds it.
 /// - `wait-for-*` is NOT exempt: it ends on its own once the device arrives, and it is the wait an
 ///   agent most needs bounded.
 /// - Everything else `--json` refuses as unbounded (following `logcat`, `track-*`, `pair` prompt,
 ///   `backup`, `raw`, `exec-out ''`) is exempt.
 pub fn env_timeout_exempt(word: &str, rest: &[String], stdin_tty: bool) -> bool {
     match word {
-        "shell" => stdin_tty && matches!(shell_scan(rest), Some((tty, empty)) if tty || empty),
+        "shell" => shell_puts_tty_raw(rest, stdin_tty),
         w if w.starts_with("wait-for-") => false,
         _ => refusal(word, rest).is_some(),
     }
@@ -176,7 +225,21 @@ mod tests {
         );
         assert!(env_timeout_exempt("shell", &r(&["-t", "top"]), true));
         assert!(env_timeout_exempt("shell", &r(&["-tt", "top"]), true));
-        assert!(env_timeout_exempt("shell", &r(&["-nt", "top"]), true));
+        assert!(
+            !env_timeout_exempt("shell", &r(&["-nt", "top"]), true),
+            "-n closes stdin, a single -t then finds no terminal (commandline.cpp:739, :752)"
+        );
+        assert!(env_timeout_exempt("shell", &r(&["-x", "top"]), true));
+        assert!(!env_timeout_exempt("shell", &r(&["-tT", "top"]), true));
+        assert!(
+            env_timeout_exempt("shell", &r(&["-Tt", "top"]), true),
+            "last wins"
+        );
+        assert!(env_timeout_exempt("shell", &r(&["-t", "-t", "top"]), true));
+        assert!(
+            !env_timeout_exempt("shell", &r(&["-T"]), true),
+            "-T: raw, no pty"
+        );
         assert!(!env_timeout_exempt("shell", &r(&["-t", "top"]), false));
         assert!(!env_timeout_exempt("shell", &r(&["ls"]), true));
         assert!(!env_timeout_exempt("shell", &r(&["-T", "ls"]), true));

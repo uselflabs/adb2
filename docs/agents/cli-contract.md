@@ -122,13 +122,17 @@ rest; in JSON mode it is final (`timeout`, status 30, message from the socket, n
 
 `ADB2_TIMEOUT_MS` is ignored for plans a person sits in front of or that follow something with no end; the
 explicit flag cuts any plan. Exactly:
-- ignored for: `shell` on a terminal (stdin is a tty) with no command, or with `-t` / `-tt` (`shell -t top`);
-  a following `logcat` (one `--json` refuses); `track-devices`, `track-app`, `track-jdwp`, `jdwp`,
-  `mdns track-services`; `pair HOST` without a code; `backup`, `restore`, `raw`; `exec-out ''`;
-  `server` / `nodaemon` / `fork-server`;
+- ignored for (plain mode only; under `--json` the variable always applies): a `shell` that stock gives a pty
+  on a terminal, decided as stock's `adb_shell` does (`client/commandline.cpp:704-760`, android-17.0.0_r2):
+  stdin is a terminal and there is no command (no `-t/-T/-x`, or `-t`), or `-t` / `-x` / `-tt` is given
+  (`-x` and `-tt` force a pty, a single `-t` only needs a terminal, `-T` never, the last of `-t`/`-T`/`-x` wins,
+  `-n` closes stdin first so `-nt top` finds no terminal and gets none); a following `logcat` (one `--json`
+  refuses); `track-devices`, `track-app`, `track-jdwp`, `jdwp`, `mdns track-services`; `pair HOST` without a
+  code; `backup`, `restore`, `raw`; `exec-out ''`; `server` / `nodaemon` / `fork-server`;
 - applies to everything else, including `shell` with piped or redirected stdin (`echo cmds | adb2 shell`,
   it ends with its input), `shell <command>`, and `wait-for-*` (it ends when the device arrives; the wait
   an agent most needs bounded).
+(Known gap, unverified: on Windows adb2 asks `IsTerminal`, which may count a mintty pipe as a terminal where stock's `_isatty` does not.)
 A malformed `ADB2_TIMEOUT_MS` is a usage error (exit 2, JSON `usage`) only where it would apply; for an
 ignored plan it is ignored too. A malformed `--timeout` is always an error.
 
@@ -138,8 +142,12 @@ macOS, where it is discarded by default). If stock dies of a signal, adb2 dies o
 signals whose default action dumps core or raises a crash report (QUIT, ILL, TRAP, ABRT, FPE, BUS, SEGV,
 SYS, XCPU, XFSZ, EMT): those are not re-raised (that would give a second crash report under adb2's name)
 and adb2 exits 128 + n, a known deviation from `exec`. When a timeout stops a stock that had the terminal in
-raw mode, adb2 restores the terminal settings it saw before the spawn, only if adb2 is in the terminal's
-foreground process group (a background job leaves the terminal alone) and the settings differ.
+raw mode, adb2 restores the terminal settings it saw before the spawn, but only for a plan where stock raws the
+terminal (an interactive `shell`, as above), only if adb2 is in the terminal's foreground process group
+(a background job leaves the terminal alone), and only if the terminal is still exactly in the state
+stock's `stdin_raw_init` leaves (`cfmakeraw`, VMIN 1, VTIME 0, `commandline.cpp:277-289`): a terminal that a
+parent or another program changed is never touched. A stock that is stopped (Ctrl-Z, SIGSTOP, SIGTTOU, a
+debugger) and continued does not disable the timeout.
 
 Stock autostarting a server: the server survives only if the timeout lands after stock's ACK; a very short
 timeout during startup makes the half-started server exit on its own (stock's behaviour; adb2 does not

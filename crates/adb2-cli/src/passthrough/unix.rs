@@ -157,8 +157,8 @@ pub fn wait_unreaped(child: &mut std::process::Child) {
     loop {
         // SAFETY: `info` is plain data the call fills; P_PID with a live child pid; WNOWAIT leaves
         // the zombie for `Child::wait`.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
         let r = unsafe {
-            let mut info: libc::siginfo_t = std::mem::zeroed();
             libc::waitid(
                 libc::P_PID,
                 child.id() as libc::id_t,
@@ -166,6 +166,20 @@ pub fn wait_unreaped(child: &mut std::process::Child) {
                 libc::WEXITED | libc::WNOWAIT,
             )
         };
+        // macOS reports CLD_STOPPED / CLD_CONTINUED even without WSTOPPED / WCONTINUED
+        if r == 0 && matches!(info.si_code, libc::CLD_STOPPED | libc::CLD_CONTINUED) {
+            // consume that stop / continue report (it does not reap), then wait on
+            let mut x: libc::siginfo_t = unsafe { std::mem::zeroed() };
+            unsafe {
+                libc::waitid(
+                    libc::P_PID,
+                    child.id() as libc::id_t,
+                    &mut x,
+                    libc::WSTOPPED | libc::WCONTINUED | libc::WNOHANG,
+                )
+            };
+            continue;
+        }
         if r == 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
             return;
         }
@@ -233,6 +247,11 @@ pub fn exit_like(s: &std::process::ExitStatus) -> ExitCode {
 /// The terminal settings of stdin, if it is a terminal.
 pub struct Tty(Option<libc::termios>);
 
+/// Nothing to restore.
+pub fn no_tty() -> Tty {
+    Tty(None)
+}
+
 pub fn save_tty() -> Tty {
     // SAFETY: tcgetattr into zeroed storage on fd 0; it fails with ENOTTY when stdin is no tty.
     unsafe {
@@ -242,12 +261,16 @@ pub fn save_tty() -> Tty {
 }
 
 impl Tty {
-    /// Put the saved settings back, if it is ours to do: only while adb2 is in the terminal's
-    /// foreground process group (a background job must leave the terminal to whatever program
-    /// is in the foreground), and only if the settings differ. A stock that is stopped
-    /// mid-session cannot restore them itself (it does so only on a normal exit). SIGTTOU is not
-    /// ignored: in the foreground it cannot arise, and if the group changed meanwhile the call
-    /// must not clobber the new owner.
+    /// Put the saved settings back after stock was stopped mid-session (it restores only on a
+    /// normal exit). Only if it is ours to do:
+    ///
+    /// - adb2 is in the terminal's foreground process group (a background job leaves the terminal
+    ///   to whatever is in the foreground), and
+    /// - the terminal is in exactly the state stock's `stdin_raw_init` leaves it in
+    ///   (`cfmakeraw`, VMIN 1, VTIME 0; `commandline.cpp:277-289`), so a terminal that anyone else
+    ///   changed is not touched.
+    ///
+    /// SIGTTOU is not ignored: in the foreground it cannot arise.
     pub fn restore(&self) {
         let Some(saved) = &self.0 else { return };
         // SAFETY: tcgetpgrp / getpgrp take no pointers; tcgetattr fills zeroed storage and
@@ -257,12 +280,22 @@ impl Tty {
                 return;
             }
             let mut now: libc::termios = std::mem::zeroed();
-            if libc::tcgetattr(0, &mut now) != 0 || termios_eq(&now, saved) {
+            if libc::tcgetattr(0, &mut now) != 0 || !termios_eq(&now, &stock_raw(saved)) {
                 return;
             }
-            libc::tcsetattr(0, libc::TCSANOW, saved);
+            libc::tcsetattr(0, libc::TCSAFLUSH, saved);
         }
     }
+}
+
+/// The settings stock's `stdin_raw_init` derives from `saved`.
+fn stock_raw(saved: &libc::termios) -> libc::termios {
+    let mut t = *saved;
+    // SAFETY: cfmakeraw only edits the struct it is given.
+    unsafe { libc::cfmakeraw(&mut t) };
+    t.c_cc[libc::VTIME] = 0;
+    t.c_cc[libc::VMIN] = 1;
+    t
 }
 
 fn termios_eq(a: &libc::termios, b: &libc::termios) -> bool {

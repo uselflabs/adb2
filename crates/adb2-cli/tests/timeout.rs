@@ -827,12 +827,19 @@ fn close_pty(master: i32, slave: i32, mut holder: std::process::Child) {
     }
 }
 
+/// `stty` arguments giving exactly what this platform's `cfmakeraw` does, with VMIN 1 and VTIME 0:
+/// the state stock's `stdin_raw_init` leaves (`commandline.cpp:277-289`).
+#[cfg(target_os = "macos")]
+const STOCK_RAW: &str = "-imaxbel -ixoff -inpck -brkint -parmrk -istrip -inlcr -igncr -icrnl -ixon -ignpar ignbrk -opost -echo -echoe -echok -echonl -icanon -isig -iexten -noflsh -tostop -pendin -parenb cs8 cread min 1 time 0";
+#[cfg(not(target_os = "macos"))]
+const STOCK_RAW: &str = "-ignbrk -brkint -parmrk -istrip -inlcr -igncr -icrnl -ixon -opost -echo -echonl -icanon -isig -iexten -parenb cs8 min 1 time 0";
+
 /// An interactive stock that put the tty in raw mode and is stopped by the timeout leaves nothing
 /// to restore it: adb2 does, from what it saved before the spawn (adb2 is the foreground job).
 #[test]
 fn a_timeout_restores_the_terminal_stock_left_raw() {
     let t = tempdir("tty");
-    stock(&t, "stty raw -echo\nsleep 5");
+    stock(&t, &format!("stty {STOCK_RAW}\nsleep 5"));
     let (master, slave) = openpty();
     let before = lflag(slave);
     assert!(before & libc::ICANON != 0 && before & libc::ECHO != 0);
@@ -853,6 +860,36 @@ fn a_timeout_restores_the_terminal_stock_left_raw() {
         (after & libc::ICANON != 0, after & libc::ECHO != 0),
         (true, true),
         "terminal left raw"
+    );
+    close_pty(master, slave, holder);
+}
+
+/// A parent in the same process group that went raw after spawning adb2 (a Python `Popen` user,
+/// an editor shelling out) owns the terminal: adb2 must not put the old state back when stock
+/// (here `install`) never touched it.
+#[test]
+fn a_timeout_of_a_plan_that_never_touches_the_terminal_leaves_it_alone() {
+    let t = tempdir("ttyparent");
+    stock(&t, "sleep 5");
+    let (master, slave) = openpty();
+    let adb2 = env!("CARGO_BIN_EXE_adb2");
+    let done = t.join("done");
+    let holder = tty_session(
+        &format!(
+            "'{adb2}' --timeout 1000 install x\necho $? > '{}'\nsleep 10\n",
+            done.display()
+        ),
+        &t,
+        slave,
+    );
+    std::thread::sleep(Duration::from_millis(400));
+    set_raw(slave); // the parent, same process group, goes raw
+    wait_for(&done);
+    assert_eq!(std::fs::read_to_string(&done).unwrap().trim(), "124");
+    assert_eq!(
+        lflag(slave) & libc::ICANON,
+        0,
+        "adb2 put the terminal back under its parent"
     );
     close_pty(master, slave, holder);
 }
@@ -883,4 +920,65 @@ fn a_background_job_timing_out_does_not_touch_the_terminal() {
         "adb2 in the background put the terminal back under the foreground program"
     );
     close_pty(master, slave, holder);
+}
+
+// ---- third review: a stock that is stopped and continued (Ctrl-Z + bg/fg, SIGTTOU) -----------
+
+/// Stop stock (only stock, as SIGTTOU or a debugger does) for 0.3 s; the budget must still hold.
+fn stopped_and_continued(json: bool) -> (Option<i32>, Duration) {
+    let t = tempdir(&format!("stopcont{json}"));
+    stock(&t, "exec sleep 30");
+    let mut args = vec!["--timeout", "1500", "install", "x"];
+    if json {
+        args.insert(0, "--json");
+    }
+    let started = Instant::now();
+    let mut child = command(&args, &[], &t)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    let kid: i32 = String::from_utf8(
+        Command::new("pgrep")
+            .args(["-P", &child.id().to_string()])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap()
+    .trim()
+    .parse()
+    .unwrap();
+    // SAFETY: plain kill(2) on the stock child of the adb2 this test spawned.
+    unsafe { libc::kill(kid, libc::SIGSTOP) };
+    std::thread::sleep(Duration::from_millis(300));
+    // SAFETY: as above.
+    unsafe { libc::kill(kid, libc::SIGCONT) };
+    let end = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(st) = child.try_wait().unwrap() {
+            return (st.code(), started.elapsed());
+        }
+        if Instant::now() > end {
+            // SAFETY: cleanup of processes this test started.
+            unsafe { libc::kill(kid, libc::SIGKILL) };
+            let _ = child.kill();
+            let _ = child.wait();
+            return (None, started.elapsed());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn rv3_a_stopped_and_continued_stock_still_times_out_plain() {
+    let (code, took) = stopped_and_continued(false);
+    assert_eq!(code, Some(124), "still running after {took:?}");
+}
+
+#[test]
+fn rv3_a_stopped_and_continued_stock_still_times_out_json() {
+    let (code, took) = stopped_and_continued(true);
+    assert_eq!(code, Some(30), "still running after {took:?}");
 }

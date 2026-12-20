@@ -183,7 +183,10 @@ impl Watchdog {
 /// argv and environment, stdin/stdout/stderr untouched, signals forwarded, stock's exit status,
 /// or its fatal signal, becomes ours), but as a child, so the budget can be enforced. When it runs
 /// out stock is stopped and the result is `adb2: timed out after <ms> ms`, exit 124.
-pub fn run_bounded(args: &[OsString], budget: crate::budget::Budget) -> ExitCode {
+///
+/// `raws_tty`: stock will put the terminal in raw mode (an interactive `shell`), so adb2 saves the
+/// terminal state and puts it back if the timeout stops stock. For any other plan adb2 never touches it.
+pub fn run_bounded(args: &[OsString], budget: crate::budget::Budget, raws_tty: bool) -> ExitCode {
     use std::sync::{Arc, Mutex};
     let (stock, depth) = match prepare() {
         Ok(x) => x,
@@ -191,7 +194,11 @@ pub fn run_bounded(args: &[OsString], budget: crate::budget::Budget) -> ExitCode
     };
     sys::prepare();
     // stock puts an interactive terminal in raw mode and restores it only on a normal exit
-    let tty = sys::save_tty();
+    let tty = if raws_tty {
+        sys::save_tty()
+    } else {
+        sys::no_tty()
+    };
     let mut child = match std::process::Command::new(&stock)
         .args(args)
         .env(DEPTH_ENV, depth.to_string())

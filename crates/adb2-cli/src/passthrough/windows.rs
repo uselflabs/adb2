@@ -278,6 +278,10 @@ pub fn save_tty() -> Tty {
     Tty
 }
 
+pub fn no_tty() -> Tty {
+    Tty
+}
+
 impl Tty {
     pub fn restore(&self) {}
 }
