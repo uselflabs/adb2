@@ -1,0 +1,86 @@
+Benchmark 1: adb version (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     12.9 ms  ±     0.7 ms      11.7 ms  …    14.9 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb devices (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     13.7 ms  ±     0.7 ms      12.7 ms  …    15.2 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s emulator-5582 shell true (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     33.0 ms  ±     9.1 ms      21.2 ms  …    59.6 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s emulator-5582 shell getprop ro.product.model (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     32.6 ms  ±     9.2 ms      21.3 ms  …    55.4 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s emulator-5582 exec-out true (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     25.9 ms  ±     5.6 ms      17.7 ms  …    44.7 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: bash (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      8.8 ms  ±     2.3 ms       5.5 ms  …    12.0 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: The first benchmarking run for this command was significantly slower than the rest (12.0 ms). This could be caused by (filesystem) caches that were not filled until after the first run. You are already using the '--warmup' option which helps to fill these caches before the actual benchmark. You can either try to increase the warmup count further or re-run this benchmark on a quiet system in case it was a random outlier. Alternatively, consider using the '--prepare' option to clear the caches before each timing run.
+ 
+Benchmark 2: for i in $(seq 50); do adb -s emulator-5582 shell getprop ro.product.model >/dev/null; done (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   1165.9 ms  ±   130.5 ms    1061.5 ms  …  1354.0 ms        +13172.9%  (132.7x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +360.8%  (4.6x more)
+ 
+Benchmark 1: adb -s emulator-5582 shell 'for i in $(seq 50); do getprop ro.product.model; done' (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    134.7 ms  ±     2.2 ms     131.3 ms  …   139.0 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s emulator-5582 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    244.3 ms  ±    80.1 ms     197.7 ms  …   384.8 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+  Warning: The first benchmarking run for this command was significantly slower than the rest (384.8 ms). This could be caused by (filesystem) caches that were not filled until after the first run. You are already using the '--warmup' option which helps to fill these caches before the actual benchmark. You can either try to increase the warmup count further or re-run this benchmark on a quiet system in case it was a random outlier. Alternatively, consider using the '--prepare' option to clear the caches before each timing run.
+ 
+Benchmark 1: adb -s emulator-5582 pull /data/local/tmp/adb2-bench/big.bin bench/results/stock-adb/20261220-203804/pulled.bin (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    461.2 ms  ±    14.5 ms     444.1 ms  …   479.0 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s emulator-5582 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    196.3 ms  ±     2.6 ms     192.9 ms  …   199.1 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: bash (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.0 ms  ±     0.3 ms       1.5 ms  …     2.5 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: Command took less than 5 ms to complete. Note that the wall-clock measurements might be inaccurate because hyperfine can not calibrate the shell startup time much more precise than this limit. You can try to use the `-N`/`--shell=none` option to disable the shell completely.
+ 
+Benchmark 2: adb -s emulator-5582 exec-out screencap -p > bench/results/stock-adb/20261220-203804/s.png (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    586.4 ms  ±    21.2 ms     565.2 ms  …   627.9 ms        +29328.3%  (294.3x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +363.1%  (4.6x more)
+ 
+Benchmark 1: adb -s emulator-5582 shell pm list packages (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     25.8 ms  ±     0.8 ms      24.7 ms  …    27.1 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s emulator-5582 exec-out uiautomator dump /dev/tty (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    2.148 s   ±   0.009 s      2.136 s   …   2.157 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s emulator-5582 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     35.5 ms  ±     5.8 ms      30.2 ms  …    48.3 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 

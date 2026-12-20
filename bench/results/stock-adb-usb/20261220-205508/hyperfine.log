@@ -1,0 +1,84 @@
+Benchmark 1: adb version (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     12.4 ms  ±     0.5 ms      11.5 ms  …    13.9 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb devices (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     12.8 ms  ±     0.5 ms      11.9 ms  …    13.9 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s R5CX90W6V6W shell true (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     56.2 ms  ±     4.0 ms      42.5 ms  …    62.8 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s R5CX90W6V6W shell getprop ro.product.model (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     67.8 ms  ±     5.5 ms      58.7 ms  …    78.0 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s R5CX90W6V6W exec-out true (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     55.3 ms  ±     3.9 ms      46.5 ms  …    61.2 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: bash (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.1 ms  ±     0.5 ms       1.5 ms  …     2.7 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: Command took less than 5 ms to complete. Note that the wall-clock measurements might be inaccurate because hyperfine can not calibrate the shell startup time much more precise than this limit. You can try to use the `-N`/`--shell=none` option to disable the shell completely.
+ 
+Benchmark 2: for i in $(seq 50); do adb -s R5CX90W6V6W shell getprop ro.product.model >/dev/null; done (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   3183.8 ms  ±    77.5 ms    3083.7 ms  …  3263.0 ms       +152421.4%  (1525.2x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +361.4%  (4.6x more)
+ 
+Benchmark 1: adb -s R5CX90W6V6W shell 'for i in $(seq 50); do getprop ro.product.model; done' (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    1.368 s   ±   0.056 s      1.230 s   …   1.441 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s R5CX90W6V6W push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    2.845 s   ±   0.017 s      2.817 s   …   2.858 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s R5CX90W6V6W pull /data/local/tmp/adb2-bench/big.bin bench/results/stock-adb-usb/20261220-205508/pulled.bin (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    2.501 s   ±   0.118 s      2.442 s   …   2.712 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s R5CX90W6V6W push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    376.5 ms  ±     3.4 ms     370.9 ms  …   379.6 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: bash (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      1.9 ms  ±     0.4 ms       1.3 ms  …     2.5 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: Command took less than 5 ms to complete. Note that the wall-clock measurements might be inaccurate because hyperfine can not calibrate the shell startup time much more precise than this limit. You can try to use the `-N`/`--shell=none` option to disable the shell completely.
+ 
+Benchmark 2: adb -s R5CX90W6V6W exec-out screencap -p > bench/results/stock-adb-usb/20261220-205508/s.png (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   1429.3 ms  ±    12.9 ms    1397.6 ms  …  1440.5 ms        +76624.9%  (767.2x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +361.4%  (4.6x more)
+ 
+Benchmark 1: adb -s R5CX90W6V6W shell pm list packages (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     98.7 ms  ±     8.3 ms      90.8 ms  …   118.3 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s R5CX90W6V6W exec-out uiautomator dump /dev/tty (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    2.288 s   ±   0.058 s      2.187 s   …   2.325 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s R5CX90W6V6W shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     87.9 ms  ±    13.4 ms      68.1 ms  …   105.8 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 

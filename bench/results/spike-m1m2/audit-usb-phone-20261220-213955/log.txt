@@ -1,0 +1,15 @@
+device has     1674 property names
+stock[before] A 50 sequential: total 3318 ms, median 66.90 ms/call | B one shell loop of 1000 getprop: median 26394 ms | C one `getprop` dump: median 91.2 ms
+verify: 1000 property values, adb2 (via agent) vs stock loop before and after: 1002 lines compared equal or matched one of the two stock reads, 0 unexplained differences, 1 volatile lines (stock itself changed between its two reads; see verify_moved.txt)
+names: 1000 used, 1000 distinct
+cold first agent request: 246.1 ms -> {"id":1,"jsonrpc":"2.0","result":{"value":"2000","via":"agent"}}
+warm-up done (300 requests)
+M1 1000 different props, one request: n=30 min=5.2115ms p50=6.4095ms p90=8.2967ms p99=19.3491ms max=21.7695ms
+M1 1000 separate requests, total per repeat: n=5 min=993.0202ms p50=1077.0468ms p90=1109.6550ms p99=1109.6550ms max=1143.5353ms
+M1 per separate request: n=5000 min=0.5302ms p50=1.0034ms p90=1.3602ms p99=2.2992ms max=21.4289ms
+m2_ping: n=1000 min=0.0040ms p50=0.0047ms p90=0.0076ms p99=0.0143ms max=0.0195ms  e.g. {"id":5362,"jsonrpc":"2.0","result":"pong"}
+m2_devices: n=1000 min=0.0045ms p50=0.0050ms p90=0.0068ms p99=0.0149ms max=0.0181ms  e.g. {"id":6392,"jsonrpc":"2.0","result":[{"serial":"R5CX90W6V6W","state":"device"}]}
+m2_agent_getprop_single: n=1000 min=0.6103ms p50=0.9566ms p90=1.2902ms p99=2.4504ms max=7.9462ms  e.g. {"id":7422,"jsonrpc":"2.0","result":{"value":"2000","via":"agent"}}
+m2_agent_exec_true: n=1000 min=21.2276ms p50=34.7068ms p90=39.4829ms p99=42.7895ms max=52.1739ms  e.g. {"id":8452,"jsonrpc":"2.0","result":{"exit":0,"stderr":"","stdout":"","truncated":false,"via":"agent"}}
+m2_shell_true_shell_v2: n=300 min=12.5913ms p50=36.1993ms p90=40.5932ms p99=44.9535ms max=55.4881ms  e.g. {"id":9482,"jsonrpc":"2.0","result":{"exit":0,"stderr":"","stdout":"","truncated":false,"via":"shell-v2"}}
+stock[after] A 50 sequential: total 3213 ms, median 63.80 ms/call | B one shell loop of 1000 getprop: median 26336 ms | C one `getprop` dump: median 85.7 ms

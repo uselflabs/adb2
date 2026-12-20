@@ -1,0 +1,23 @@
+date: 2026-12-20T13:57:19Z serial R5CX90W6V6W port 5146 loadavg-start { 2.96 4.06 8.12 }
+adb2 sha256 99dba619167cd67af18698ee9bb15bc908655a9010f63e65c7a5ecd14a9ccac0  stock sha256 5759ea07285e5a5b66d84f489c118a3fa3998e69cd37725e5a3dc7cbe0597278
+cmp c1 [getprop ro.product.model]: SAME rc stock=0 adb2=0 bytes=9/9
+cmp c2 [true]: SAME rc stock=0 adb2=0 bytes=0/0
+cmp c3 [echo hi]: SAME rc stock=0 adb2=0 bytes=3/3
+cmp c4 [exit 7]: SAME rc stock=7 adb2=7 bytes=0/0
+cmp c5 [echo err >&2; exit 3]: SAME rc stock=3 adb2=3 bytes=0/0
+cmp c6 [printf 'a\r\nb\0c\n']: SAME rc stock=0 adb2=0 bytes=7/7
+cmp c7 [ls /system/bin]: SAME rc stock=0 adb2=0 bytes=4163/4163
+cmp c8 [getprop]: SAME rc stock=0 adb2=0 bytes=71205/71205
+cmp c9 [cat /proc/version]: SAME rc stock=0 adb2=0 bytes=326/326
+cmp c10 [head -c 300000 /dev/zero | tr '\\0' x]: SAME rc stock=0 adb2=0 bytes=300000/300000
+via [shell true]: lines=30 distinct=native 
+via [shell getprop ro.product.model]: lines=30 distinct=native 
+via [exec-out true]: lines=30 distinct=stock-adb 
+marker lines after 30 timed adb2 runs: 30
+Traceback (most recent call last):
+  File "<stdin>", line 6, in <module>
+KeyError: 'times'
+loadavg-end { 2.73 3.97 8.04 }
+bench/results/harness-audit-pr22-usb/20261220-205719
+cold -w0 -r30 d_shell_true: stock med 30.69 first 42.58 mean 31.84±4.88 max 43.59 | adb2 med 20.32 first 23.75 mean 21.83±4.33 max 30.56 | ratio(med) 1.51x ratio(mean) 1.46x
+cold -w0 -r30 d_getprop: stock med 41.97 first 49.38 mean 41.73±3.19 max 49.38 | adb2 med 25.86 first 24.45 mean 26.94±6.73 max 59.65 | ratio(med) 1.62x ratio(mean) 1.55x
