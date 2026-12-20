@@ -1,0 +1,464 @@
+//! JSON mode (ADR-0003): run one invocation and print one envelope. Native ops go through the
+//! same `adb2_core::ops` registry as plain mode; whatever adb2 does not serve natively runs stock
+//! with captured output and is labelled `via: "stock-adb"`. See `docs/agents/cli-contract.md`.
+
+use crate::json::{self, Kind};
+use crate::opts::{self, NativeDevices, NativeExec, NativeShell, Plan, Split};
+use crate::refuse::refusal;
+use crate::via;
+use adb2_core::ops::{
+    Devices, DevicesRequest, ExecOut, ExecOutRequest, Io, Op, Shell, ShellRequest,
+};
+use adb2_core::transport::{Error, Server};
+use adb2_proto::smart::{Selector, parse_devices};
+use std::ffi::OsString;
+use std::io::Write;
+use std::process::ExitCode;
+use std::time::Instant;
+
+/// Process exit code when the command ran but exited non-zero (device or stock): PLAN §4 "20".
+const EXIT_COMMAND_FAILED: u8 = 20;
+
+type Fields = Vec<(&'static str, String)>;
+
+struct Out {
+    op: String,
+    via: Option<&'static str>,
+    serial: Option<String>,
+    /// From `-t`, or the id the server reported.
+    transport_id: Option<u64>,
+    started: Instant,
+}
+
+impl Out {
+    /// Print the envelope and return the process exit code.
+    fn emit(&self, ok: bool, mut fields: Fields, status: u8) -> ExitCode {
+        let mut s = format!(
+            "{{\"schema\":1,\"op\":{},\"ok\":{ok}",
+            json::string(&self.op)
+        );
+        if let Some(via) = self.via {
+            s.push_str(&format!(",\"via\":{}", json::string(via)));
+        }
+        if let Some(serial) = &self.serial {
+            s.push_str(&format!(",\"serial\":{}", json::string(serial)));
+        }
+        if let Some(id) = self.transport_id {
+            s.push_str(&format!(",\"transport_id\":{id}"));
+        }
+        fields.push(("status", status.to_string()));
+        fields.push((
+            "duration_ms",
+            self.started.elapsed().as_millis().to_string(),
+        ));
+        for (k, v) in fields {
+            s.push_str(&format!(",\"{k}\":{v}"));
+        }
+        s.push_str("}\n");
+        let _ = std::io::stdout().write_all(s.as_bytes());
+        ExitCode::from(status)
+    }
+
+    fn error(&self, kind: Kind, message: &str) -> ExitCode {
+        self.error_with(kind, message, kind.exit(), Vec::new())
+    }
+
+    /// An error envelope with extra fields (partial output, `truncated`) and an explicit status.
+    fn error_with(&self, kind: Kind, message: &str, status: u8, mut fields: Fields) -> ExitCode {
+        let e = format!(
+            "{{\"kind\":{},\"message\":{}}}",
+            json::string(kind.name()),
+            json::string(message)
+        );
+        fields.push(("error", e));
+        self.emit(false, fields, status)
+    }
+
+    /// A command ran to completion with `code`.
+    fn ran(&self, code: i32, mut fields: Fields) -> ExitCode {
+        fields.insert(0, ("exit_code", code.to_string()));
+        let status = if code == 0 { 0 } else { EXIT_COMMAND_FAILED };
+        self.emit(code == 0, fields, status)
+    }
+}
+
+/// Default cap on captured output, counted as the size it would have in the envelope (a control
+/// byte may take 6, binary 4/3): past it adb2 stops capturing, ends the run and reports
+/// `output_limit` (status 2). `ADB2_MAX_OUTPUT_BYTES` overrides it.
+const DEFAULT_MAX_OUTPUT: usize = 32 * 1024 * 1024;
+
+fn max_output() -> usize {
+    std::env::var("ADB2_MAX_OUTPUT_BYTES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(DEFAULT_MAX_OUTPUT)
+}
+
+/// A buffer whose total, shared with its sibling, may not pass the cap: the first write that would
+/// is refused, which stops the op (`stop_on_write_error`).
+struct Capped {
+    buf: Vec<u8>,
+    left: std::rc::Rc<std::cell::Cell<usize>>,
+    hit: std::rc::Rc<std::cell::Cell<bool>>,
+}
+
+impl Capped {
+    fn pair(cap: usize) -> (Capped, Capped, std::rc::Rc<std::cell::Cell<bool>>) {
+        let left = std::rc::Rc::new(std::cell::Cell::new(cap.saturating_mul(3)));
+        let hit = std::rc::Rc::new(std::cell::Cell::new(false));
+        let mk = || Capped {
+            buf: Vec::new(),
+            left: left.clone(),
+            hit: hit.clone(),
+        };
+        (mk(), mk(), hit.clone())
+    }
+}
+
+impl Write for Capped {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        let w = json::weigh(b);
+        if w > self.left.get() {
+            self.hit.set(true);
+            return Err(std::io::Error::other("output cap reached"));
+        }
+        self.left.set(self.left.get() - w);
+        self.buf.extend_from_slice(b);
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn output_limit(out: &Out, cap: usize) -> ExitCode {
+    out.error_with(
+        Kind::OutputLimit,
+        &format!(
+            "output went past {cap} bytes and was not kept; run the command without --json \
+             (stdout to a file) for large output"
+        ),
+        Kind::OutputLimit.exit(),
+        vec![("truncated", "true".into())],
+    )
+}
+
+/// `name` with the text, or `name_b64` with the base64 when the bytes are not valid UTF-8.
+fn text(name: &'static str, bytes: &[u8]) -> (&'static str, String) {
+    match std::str::from_utf8(bytes) {
+        Ok(s) => (name, json::string(s)),
+        Err(_) => (
+            match name {
+                "stdout" => "stdout_b64",
+                "stderr" => "stderr_b64",
+                _ => unreachable!("only the output streams are binary"),
+            },
+            json::string(&json::b64(bytes)),
+        ),
+    }
+}
+
+pub fn run(sp: &Split) -> ExitCode {
+    let started = Instant::now();
+    let word = sp
+        .command
+        .and_then(|i| sp.args.get(i))
+        .map(|w| w.to_string_lossy().into_owned());
+    let rest: Vec<String> = sp.command.map_or(Vec::new(), |i| {
+        sp.args[i + 1..]
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
+    });
+    let refused = if sp.server_mode {
+        Some("a server process")
+    } else {
+        word.as_deref().and_then(|w| refusal(w, &rest))
+    };
+    if let Some(what) = refused {
+        let out = Out {
+            op: word.clone().unwrap_or_default(),
+            via: None,
+            serial: None,
+            transport_id: None,
+            started,
+        };
+        let w = word.as_deref().unwrap_or("server");
+        return out.error(Kind::Usage, &refusal_text(w, what));
+    }
+    let env = |k: &str| std::env::var_os(k);
+    let native = match opts::plan(&sp.args, &env) {
+        Plan::Shell(n) => shell(n, started),
+        Plan::ExecOut(n) => exec_out(n, started),
+        Plan::Devices(n) => devices(n, started),
+        Plan::Decline(_) => None,
+    };
+    if native.is_some() {
+        via::note("native");
+    }
+    native.unwrap_or_else(|| {
+        via::note("stock-adb");
+        passthrough(
+            &sp.args,
+            word.unwrap_or_default(),
+            sp.serial.clone(),
+            sp.transport_id,
+            started,
+        )
+    })
+}
+
+fn refusal_text(word: &str, what: &str) -> String {
+    format!(
+        "'{word}' is {what} and does not end on its own, so --json mode refuses it; run it \
+         without --json, or use a bounded form (docs/agents/cli-contract.md)"
+    )
+}
+
+fn id_of(sel: &Selector) -> Option<u64> {
+    match sel {
+        Selector::TransportId(id) => Some(*id),
+        _ => None,
+    }
+}
+
+fn serial_of(sel: &Selector) -> Option<String> {
+    match sel {
+        Selector::Serial(s) => Some(s.clone()),
+        _ => None,
+    }
+}
+
+/// A native failure as an envelope; `None` means stock may serve the command instead (nothing has
+/// run on the device and stock can do something about it, like starting a server).
+fn native_error(out: &Out, e: &Error) -> Option<ExitCode> {
+    let msg = String::from_utf8_lossy(&e.message_bytes()).into_owned();
+    let kind = if e.is_timeout() {
+        Kind::Timeout
+    } else {
+        match e {
+            Error::Fail(m) => json::classify_fail(m),
+            Error::ServiceRequested(inner) => match &**inner {
+                Error::Fail(m) => json::classify_fail(m),
+                Error::Eof | Error::Status(_) | Error::Protocol(_) => Kind::Protocol,
+                _ => Kind::Server,
+            },
+            _ => return None,
+        }
+    };
+    Some(out.error(kind, &msg))
+}
+
+fn shell(n: NativeShell, started: Instant) -> Option<ExitCode> {
+    let mut out = Out {
+        op: Shell::NAME.into(),
+        via: Some("native"),
+        serial: serial_of(&n.selector),
+        transport_id: id_of(&n.selector),
+        started,
+    };
+    let req = ShellRequest {
+        selector: n.selector,
+        term: std::env::var("TERM").ok(),
+        command: n.command,
+        stop_on_write_error: n.stop_on_write_error,
+    };
+    let cap = max_output();
+    let (mut stdout, mut stderr, hit) = Capped::pair(cap);
+    let io = Io {
+        stdin: Some(Box::new(std::io::stdin())),
+        out: &mut stdout,
+        err: &mut stderr,
+    };
+    // JSON mode stops at the cap, whatever `--exit-on-write-error` says
+    let req = ShellRequest {
+        stop_on_write_error: true,
+        ..req
+    };
+    match Shell::run(&Server::new(n.server), &req, io) {
+        Ok(_) if hit.get() => Some(output_limit(&out, cap)),
+        Ok(r) => {
+            let mut f: Fields = Vec::new();
+            out.transport_id = r.transport_id.or(out.transport_id);
+            f.push(text("stdout", &stdout.buf));
+            f.push(text("stderr", &stderr.buf));
+            if !r.exit_seen {
+                // the stream was cut: stock's 255 is not a command status, report what we have
+                return Some(out.error_with(
+                    Kind::Protocol,
+                    "the shell stream ended without an exit status (device gone or connection reset)",
+                    Kind::Protocol.exit(),
+                    f,
+                ));
+            }
+            Some(out.ran(r.exit_code, f))
+        }
+        Err(e) => native_error(&out, &e),
+    }
+}
+
+fn exec_out(n: NativeExec, started: Instant) -> Option<ExitCode> {
+    let out = Out {
+        op: ExecOut::NAME.into(),
+        via: Some("native"),
+        serial: serial_of(&n.selector),
+        transport_id: id_of(&n.selector),
+        started,
+    };
+    let req = ExecOutRequest {
+        selector: n.selector,
+        service: n.service,
+        stop_on_write_error: false,
+    };
+    let cap = max_output();
+    let (mut stdout, mut stderr, hit) = Capped::pair(cap);
+    let io = Io {
+        stdin: None,
+        out: &mut stdout,
+        err: &mut stderr,
+    };
+    let req = ExecOutRequest {
+        stop_on_write_error: true,
+        ..req
+    };
+    match ExecOut::run(&Server::new(n.server), &req, io) {
+        Ok(_) if hit.get() => Some(output_limit(&out, cap)),
+        Ok(r) => match r.read_error {
+            None => Some(out.emit(true, vec![text("stdout", &stdout.buf)], 0)),
+            Some(e) => Some(out.error_with(
+                Kind::Protocol,
+                &format!("the exec stream was cut: {e}"),
+                Kind::Protocol.exit(),
+                vec![text("stdout", &stdout.buf), ("truncated", "true".into())],
+            )),
+        },
+        Err(e) => native_error(&out, &e),
+    }
+}
+
+fn devices(n: NativeDevices, started: Instant) -> Option<ExitCode> {
+    let out = Out {
+        op: Devices::NAME.into(),
+        via: Some("native"),
+        serial: None,
+        transport_id: None,
+        started,
+    };
+    let (mut o, mut e) = (Vec::new(), Vec::new());
+    let io = Io {
+        stdin: None,
+        out: &mut o,
+        err: &mut e,
+    };
+    match Devices::run(&Server::new(n.server), &DevicesRequest { long: n.long }, io) {
+        Ok(r) => {
+            let raw = match text("stdout", &r.raw) {
+                ("stdout", v) => ("raw", v),
+                (_, v) => ("raw_b64", v),
+            };
+            Some(out.emit(true, vec![("devices", device_list(&r.raw)), raw], 0))
+        }
+        Err(e) => native_error(&out, &e),
+    }
+}
+
+/// `host:devices[-l]` text to a JSON array, parsed by `adb2_proto::smart::parse_devices` (from the
+/// right, so a state with spaces such as kCsNoPerm survives). `info` holds only what the line
+/// carries: `usb` (the device path), `product`, `model`, `device` as strings, `transport_id` as a
+/// number.
+fn device_list(raw: &[u8]) -> String {
+    let items: Vec<String> = parse_devices(&String::from_utf8_lossy(raw))
+        .iter()
+        .map(|d| {
+            let mut info: Vec<String> = Vec::new();
+            let mut add = |k: &str, v: &Option<String>| {
+                if let Some(v) = v {
+                    info.push(format!("{}:{}", json::string(k), json::string(v)));
+                }
+            };
+            add("usb", &d.devpath);
+            add("product", &d.product);
+            add("model", &d.model);
+            add("device", &d.device);
+            if let Some(id) = d.transport_id {
+                info.push(format!("\"transport_id\":{id}"));
+            }
+            format!(
+                "{{\"serial\":{},\"state\":{},\"info\":{{{}}}}}",
+                json::string(&d.serial),
+                json::string(&d.state),
+                info.join(",")
+            )
+        })
+        .collect();
+    format!("[{}]", items.join(","))
+}
+
+#[cfg(any(unix, windows))]
+fn passthrough(
+    args: &[OsString],
+    op: String,
+    serial: Option<String>,
+    transport_id: Option<u64>,
+    started: Instant,
+) -> ExitCode {
+    let out = Out {
+        op,
+        via: Some("stock-adb"),
+        serial,
+        transport_id,
+        started,
+    };
+    let cap = max_output();
+    match crate::passthrough::run_captured(args, cap) {
+        Ok(c) if c.over_cap => output_limit(&out, cap),
+        Ok(c) => {
+            let fields = vec![text("stdout", &c.stdout), text("stderr", &c.stderr)];
+            if let Some(n) = c.signal {
+                let status = (128 + n) as u8;
+                let mut f = fields;
+                f.insert(0, ("exit_code", c.code.to_string()));
+                return out.error_with(
+                    Kind::Interrupted,
+                    &format!("adb2 received signal {n}; it was forwarded to stock adb"),
+                    status,
+                    f,
+                );
+            }
+            // same failure, same code: a device-selection error line of stock's gets the typed
+            // status a native run would have reported; exit_code stays stock's
+            // (not for commands whose stderr is the device's)
+            if c.code != 0
+                && !["shell", "exec-out", "exec-in"].contains(&out.op.as_str())
+                && let Some((kind, msg)) = json::classify_stock_stderr(&c.stderr)
+            {
+                let mut f = fields;
+                f.insert(0, ("exit_code", c.code.to_string()));
+                return out.error_with(kind, &msg, kind.exit(), f);
+            }
+            out.ran(c.code, fields)
+        }
+        Err(msg) => out.error(Kind::StockAdb, &msg),
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+fn passthrough(
+    _args: &[OsString],
+    op: String,
+    serial: Option<String>,
+    transport_id: Option<u64>,
+    started: Instant,
+) -> ExitCode {
+    let out = Out {
+        op,
+        via: Some("stock-adb"),
+        serial,
+        transport_id,
+        started,
+    };
+    out.error(
+        Kind::StockAdb,
+        "passthrough is not supported on this platform",
+    )
+}

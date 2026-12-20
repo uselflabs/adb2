@@ -1,0 +1,17 @@
+device has      545 property names
+stock[before] A 50 sequential: total 934 ms, median 18.51 ms/call | B one shell loop of 1000 getprop: median 2227 ms | C one `getprop` dump: median 20.7 ms
+names: 1000 used, 545 distinct
+COLD new process, 1000 names, spawn to response: n=10 min=20.4644ms p50=22.3446ms p90=23.4411ms p99=23.4411ms max=23.8122ms
+COLD new process, one getprop, spawn to response: n=10 min=18.0906ms p50=19.4005ms p90=20.0524ms p99=20.0524ms max=20.1123ms
+cold first agent request: 19.7 ms -> {"id":1,"jsonrpc":"2.0","result":{"value":"true","via":"agent"}}
+warm-up done (300 requests)
+M1 1000 different props, one request: n=30 min=3.1701ms p50=3.4822ms p90=3.8259ms p99=4.0684ms max=4.3556ms
+M1 1000 separate requests, total per repeat: n=5 min=937.5406ms p50=981.9232ms p90=991.8804ms p99=991.8804ms max=1006.0362ms
+M1 per separate request: n=5000 min=0.5210ms p50=0.9679ms p90=1.1478ms p99=1.3193ms max=3.4182ms
+m2_ping: n=1000 min=0.0043ms p50=0.0046ms p90=0.0057ms p99=0.0092ms max=0.0254ms  e.g. {"id":5362,"jsonrpc":"2.0","result":"pong"}
+m2_devices: n=1000 min=0.0043ms p50=0.0050ms p90=0.0073ms p99=0.0099ms max=0.0167ms  e.g. {"id":6392,"jsonrpc":"2.0","result":[{"serial":"emulator-5568","state":"device"}]}
+m2_agent_getprop_single: n=1000 min=0.6372ms p50=0.9551ms p90=1.1330ms p99=1.3261ms max=17.1460ms  e.g. {"id":7422,"jsonrpc":"2.0","result":{"value":"true","via":"agent"}}
+m2_agent_exec_true: n=1000 min=2.9796ms p50=3.6207ms p90=4.0567ms p99=4.4722ms max=4.7180ms  e.g. {"id":8452,"jsonrpc":"2.0","result":{"exit":0,"stderr":"","stderr_len":0,"stdout":"","stdout_len":0,"truncated":false,"v
+m2_shell_true_shell_v2: n=300 min=3.1223ms p50=3.4850ms p90=3.8914ms p99=4.4620ms max=4.8866ms  e.g. {"id":9482,"jsonrpc":"2.0","result":{"exit":0,"stderr":"","stderr_len":0,"stdout":"","stdout_len":0,"truncated":false,"v
+stock[after] A 50 sequential: total 957 ms, median 19.10 ms/call | B one shell loop of 1000 getprop: median 2240 ms | C one `getprop` dump: median 20.6 ms
+verify: 1000 property values, adb2 (via agent) vs stock loop before, right after and at the end: 1005 lines compared equal to stock, 0 unexplained differences, 0 volatile lines (stock itself changed between its three reads)

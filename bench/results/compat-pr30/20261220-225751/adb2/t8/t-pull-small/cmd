@@ -1,0 +1,1 @@
+"$A" $SS shell "echo pulled > $DEVDIR/pull.txt"; rm -f $T/pull.out; "$A" $SS pull $DEVDIR/pull.txt $T/pull.out; cat $T/pull.out

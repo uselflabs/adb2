@@ -1,0 +1,16 @@
+# adb2
+
+> adb2 is a Rust drop-in for Android's adb for humans and AI agents. It serves `shell`, `exec-out` and `devices` natively, runs every other command through stock adb unchanged, offers a typed `--json` mode, and a warm JSON-RPC session (`adb2 serve --stdio`). Pre-alpha, build from source. Speed numbers are measured and each links to its saved run.
+
+## Docs
+
+- [Using adb2 (agent guide)](https://github.com/uselflabs/adb2/blob/main/docs/agents/USING-ADB2.md): which entry point to use, envelope, exit codes, serve methods, recipes, limits.
+- [CLI contract](https://github.com/uselflabs/adb2/blob/main/docs/agents/cli-contract.md): authoritative `--json` envelope, exit codes and refusals.
+- [Agent protocol](https://github.com/uselflabs/adb2/blob/main/docs/agent-protocol.md): wire format between `serve` and the on-device agent.
+- [Plan](https://github.com/uselflabs/adb2/blob/main/docs/PLAN.md): baseline, targets ([E] estimates), phases, helper roadmap.
+
+## Optional
+
+- [Intended differences from stock](https://github.com/uselflabs/adb2/blob/main/docs/agents/compat-exceptions.md)
+- [Hosts: macOS, Linux, WSL2, Windows](https://github.com/uselflabs/adb2/blob/main/docs/hosts.md)
+- [Benchmark data](https://github.com/uselflabs/adb2/blob/main/bench/showcase.json)

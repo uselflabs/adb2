@@ -47,3 +47,109 @@ pub fn launch(stock: &Path, args: &[OsString], depth: u32) -> ExitCode {
         .exec();
     fail(format!("cannot exec {}: {err}", stock.display()))
 }
+
+// --- captured runs (JSON mode): forward signals to the child --------------------------------------
+
+use std::sync::atomic::{AtomicI32, Ordering};
+
+static CHILD: AtomicI32 = AtomicI32::new(0);
+static SIGNAL: AtomicI32 = AtomicI32::new(0);
+
+/// Async-signal-safe: an atomic store and `kill(2)`.
+extern "C" fn on_signal(n: libc::c_int) {
+    SIGNAL.store(n, Ordering::SeqCst);
+    let pid = CHILD.load(Ordering::SeqCst);
+    if pid > 0 {
+        // SAFETY: kill(2) is async-signal-safe and takes plain integers.
+        unsafe { libc::kill(pid, n) };
+    }
+}
+
+/// Install the forwarding handlers (before the child is spawned). A signal that was ignored on
+/// entry stays ignored, as for stock and for plain mode: `nohup adb2 --json ...` must survive
+/// SIGHUP (the child inherits the ignore too).
+pub fn prepare() {
+    for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+        // SAFETY: querying the current disposition (null new action) and installing `on_signal`,
+        // an `extern "C"` function that only does async-signal-safe work.
+        unsafe {
+            let mut old: libc::sigaction = std::mem::zeroed();
+            if libc::sigaction(sig, std::ptr::null(), &mut old) == 0
+                && old.sa_sigaction == libc::SIG_IGN
+            {
+                continue;
+            }
+            libc::signal(sig, on_signal as *const () as libc::sighandler_t);
+        }
+    }
+}
+
+/// Keeps the child registered as the signal target; the registration ends with the process.
+pub struct Guard;
+
+pub fn track(child: &std::process::Child) -> Guard {
+    let pid = child.id() as i32;
+    CHILD.store(pid, Ordering::SeqCst);
+    // a signal that arrived between spawn and now
+    let n = SIGNAL.load(Ordering::SeqCst);
+    if n != 0 {
+        // SAFETY: plain kill(2) on the child we spawned (not yet waited for).
+        unsafe { libc::kill(pid, n) };
+    }
+    Guard
+}
+
+/// The signal adb2 received, if any.
+pub fn signal_received() -> Option<i32> {
+    Some(SIGNAL.load(Ordering::SeqCst)).filter(|&n| n != 0)
+}
+
+/// Wait for the child to exit WITHOUT reaping it: until [`release`] its pid cannot be reused, so a
+/// late `kill(2)` from the handler or a reader thread hits at worst a zombie.
+pub fn wait_unreaped(child: &mut std::process::Child) {
+    loop {
+        // SAFETY: `info` is plain data the call fills; P_PID with a live child pid; WNOWAIT leaves
+        // the zombie for `Child::wait`.
+        let r = unsafe {
+            let mut info: libc::siginfo_t = std::mem::zeroed();
+            libc::waitid(
+                libc::P_PID,
+                child.id() as libc::id_t,
+                &mut info,
+                libc::WEXITED | libc::WNOWAIT,
+            )
+        };
+        if r == 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+            return;
+        }
+    }
+}
+
+/// Stop signalling the child, before it is reaped: the handler is told with signals blocked, so no
+/// handler can run between reading the pid and the `kill`.
+pub fn release() {
+    // SAFETY: standard sigprocmask block / store / restore of this thread's mask.
+    unsafe {
+        let mut set: libc::sigset_t = std::mem::zeroed();
+        let mut old: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut set);
+        for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+            libc::sigaddset(&mut set, sig);
+        }
+        libc::pthread_sigmask(libc::SIG_BLOCK, &set, &mut old);
+        CHILD.store(0, Ordering::SeqCst);
+        libc::pthread_sigmask(libc::SIG_SETMASK, &old, std::ptr::null_mut());
+    }
+}
+
+/// Something a reader thread can use to kill the child.
+pub type KillHandle = i32;
+
+pub fn kill_handle(child: &std::process::Child) -> KillHandle {
+    child.id() as i32
+}
+
+pub fn kill(h: KillHandle) {
+    // SAFETY: plain kill(2); the pid belongs to a child that is not reaped before its readers end.
+    unsafe { libc::kill(h, libc::SIGKILL) };
+}

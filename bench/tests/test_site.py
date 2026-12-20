@@ -1,0 +1,212 @@
+import importlib.util, pathlib, sys, tempfile, unittest, json, copy
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+SPEC = importlib.util.spec_from_file_location("site_build", ROOT / "site" / "build.py")
+build = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(build)
+
+TPL = "<html><body><!--BENCH_TABLE--></body></html>\n"
+
+
+def stock(m, d="bench/results/stock-adb/S"):
+    return {"median_ms": m, "mean_ms": m, "stddev_ms": 0.1, "n": 30, "label": "M", "dir": d}
+
+
+def a2(m, via, d="bench/results/adb2/A"):
+    return {"median_ms": m, "n": 30, "label": "M", "dir": d, "passthrough": via == "stock-adb", "via": via}
+
+
+def row(workload, transport, st, ad, ratio, kind, title=None, caveats=None):
+    return {"workload": workload, "title": title or workload, "transport": transport,
+            "stock": st, "stock_range": None, "adb2": ad, "ratio": ratio, "ratio_range": None,
+            "ratio_kind": kind, "ratio_text": "x", "caveats": caveats or [], "missed": None,
+            "target_missed": None}
+
+
+def data(rows, title="C"):
+    return {"schema_version": 2, "classes": [
+        {"id": "B", "title": title, "target": {"text": "~7", "tag": "E"}, "rows": rows},
+        {"id": "A'", "title": "unmeasured", "target": {"text": "<=0.1", "tag": "E"}, "rows": []}],
+        "excluded": [{"dir": "x", "reason": "r"}], "compat": [{"PASS": 3, "FAIL": 0, "INVALID": 0, "SKIP": 0}]}
+
+
+class Render(unittest.TestCase):
+    def test_native_win_miss_and_passthrough_are_distinct(self):
+        d = data([
+            row("fast", "emulator", stock(20), a2(7, "native"), 2.857, "native"),
+            row("slow", "emulator", stock(70), a2(86, "native"), 0.81, "native"),
+            row("pass", "usb", stock(1600), a2(1450, "stock-adb"), 1.108, "passthrough"),
+        ])
+        h = build.render(d, TPL)
+        self.assertEqual(h.count('class="win '), 1)
+        self.assertEqual(h.count('class="miss '), 1)
+        self.assertIn('class="pass ', h)
+        # a passthrough ratio above 1.1 is still not a speedup
+        self.assertIn("slower", h)
+        self.assertIn("stock adb", h)
+
+    def test_html_is_escaped(self):
+        d = data([row("w", "emulator", stock(1), a2(1, "native"), 1.0, "native",
+                      title="<script>alert(1)</script>", caveats=["a&b <i>"])])
+        h = build.render(d, TPL)
+        self.assertNotIn("<script>", h)
+        self.assertIn("&lt;script&gt;", h)
+        self.assertIn("a&amp;b &lt;i&gt;", h)
+
+    def test_links_are_absolute_github_and_output_is_deterministic(self):
+        d = data([row("w", "emulator", stock(20), a2(7, "native"), 2.0, "native")])
+        h = build.render(d, TPL)
+        self.assertIn("https://github.com/uselflabs/adb2/tree/main/bench/results/adb2/A", h)
+        self.assertIn("https://github.com/uselflabs/adb2/tree/main/bench/results/stock-adb/S", h)
+        self.assertEqual(h, build.render(copy.deepcopy(d), TPL))
+
+    def test_unmeasured_classes_have_no_rows_in_table(self):
+        h = build.render(data([row("w", "emulator", stock(20), a2(7, "native"), 2.0, "native")]), TPL)
+        self.assertNotIn("unmeasured", h)
+
+    def test_backticked_titles_become_code(self):
+        d = data([row("w", "emulator", stock(1), a2(1, "native"), 1.0, "native", title="`shell true` x")])
+        self.assertIn("<code>shell true</code> x", build.render(d, TPL))
+
+    def test_missing_pair_shows_no_ratio_not_a_number(self):
+        d = data([row("w", "usb", stock(20), None, None, None)])
+        h = build.render(d, TPL)
+        self.assertIn("not measured", h)
+
+
+class Check(unittest.TestCase):
+    def setUp(self):
+        self._t = tempfile.TemporaryDirectory()
+        self.addCleanup(self._t.cleanup)
+        t = pathlib.Path(self._t.name)
+        (t / "d.json").write_text(json.dumps(data([row("w", "emulator", stock(20), a2(7, "native"), 2.0, "native")])))
+        (t / "t.html").write_text(TPL)
+        self.args = ["--data", str(t / "d.json"), "--template", str(t / "t.html"), "--out", str(t / "o.html")]
+        self.out = t / "o.html"
+
+    def test_check_fails_on_missing_or_stale_and_passes_after_write(self):
+        self.assertEqual(build.main(self.args + ["--check"]), 1)
+        self.assertEqual(build.main(self.args), 0)
+        self.assertEqual(build.main(self.args + ["--check"]), 0)
+        self.out.write_text(self.out.read_text() + "x")
+        self.assertEqual(build.main(self.args + ["--check"]), 1)
+
+    def test_template_without_marker_is_an_error(self):
+        pathlib.Path(self.args[3]).write_text("<html></html>")
+        with self.assertRaises(ValueError):
+            build.main(self.args)
+
+
+class Repo(unittest.TestCase):
+    def test_committed_page_is_up_to_date_and_small(self):
+        self.assertEqual(build.main(["--check"]), 0)
+        total = sum((ROOT / "site" / f).stat().st_size for f in ("index.html", "style.css"))
+        self.assertLess(total, 80 * 1024)
+
+    def test_no_third_party_or_private_strings(self):
+        html = (ROOT / "site" / "index.html").read_text()
+        for bad in ("http://", "cdn.", "googleapis", "/Users/", "SM-S"):
+            self.assertNotIn(bad, html)
+        import re
+        for u in re.findall(r'(?:src|href)="(https?://[^"]+)"', html):
+            self.assertTrue(u.startswith("https://github.com/uselflabs/adb2"), u)
+
+
+SHOWCASE = json.loads((ROOT / "bench" / "showcase.json").read_text())
+
+
+def attrs(svg, tag="rect"):
+    import re
+    return [dict(re.findall(r'([\w-]+)="([^"]*)"', m)) for m in re.findall(rf"<{tag} ([^>]*data-ms[^>]*)>", svg)]
+
+
+class Charts(unittest.TestCase):
+    def rows(self):
+        return {(r["workload"], r["transport"]): r for c in SHOWCASE["classes"] for r in c["rows"]}
+
+    def test_hero_bars_equal_json_values_and_are_linked(self):
+        svg = build.chart_hero(SHOWCASE)
+        bars = attrs(svg)
+        self.assertEqual(len(bars), 2 * 2 * len(build.HERO))
+        rows = self.rows()
+        for b in bars:
+            r = rows[(b["data-wl"], b["data-t"])]
+            side = r["stock"] if b["data-side"] == "stock" else r["adb2"]
+            self.assertAlmostEqual(float(b["data-ms"]), side["median_ms"], places=2)
+        for d in {r[k]["dir"] for r in rows.values() for k in ("stock", "adb2") if r.get(k)}:
+            pass
+        import re
+        for u in re.findall(r'href="([^"]+)"', svg):
+            self.assertTrue(u.startswith(build.REPO), u)
+            self.assertTrue((ROOT / u[len(build.REPO):]).exists(), u)
+
+    def test_hero_passthrough_is_neutral_and_labelled_via_stock(self):
+        svg = build.chart_hero(SHOWCASE)
+        rows = self.rows()
+        for b in attrs(svg):
+            r = rows[(b["data-wl"], b["data-t"])]
+            if b["data-side"] == "adb2":
+                self.assertEqual("bar-pass" in b["class"], bool(r["adb2"]["passthrough"]), b)
+        self.assertIn("via stock", svg)
+        self.assertIn("log scale", svg)
+        self.assertIn("slower", svg)  # the USB pm list miss is drawn, not hidden
+
+    def test_every_svg_is_accessible_and_responsive(self):
+        for svg in (build.chart_hero(SHOWCASE), build.chart_split(SHOWCASE), build.chart_session(build.load_session(ROOT))):
+            self.assertIn("<title", svg)
+            self.assertIn("<desc", svg)
+            self.assertIn("viewBox=", svg)
+            self.assertNotIn(' width="', svg.split(">")[0])
+
+    def test_no_label_runs_past_the_viewbox(self):
+        import re
+        for svg in (build.chart_hero(SHOWCASE), build.chart_split(SHOWCASE), build.chart_session(build.load_session(ROOT))):
+            vw = float(re.search(r'viewBox="0 0 ([\d.]+)', svg).group(1))
+            for xs, body in re.findall(r'<text x="([\d.]+)"[^>]*text-anchor="start">([^<]*)</text>', svg):
+                self.assertLessEqual(float(xs) + 6.8 * len(body), vw, body)  # ~6.8 px per char at 12.5px
+
+    def test_session_bars_equal_medians_of_the_raw_sample_files(self):
+        import statistics
+        sess = build.load_session(ROOT)
+        base = ROOT / "bench/results/perf-audit-pr24/20261220-2130"
+
+        def med(*names):
+            v = [float(s) for n in names for s in (base / n).read_text().split()]
+            return statistics.median(v)
+
+        want = {
+            "stock": med("usb-probe/stock_shell_getprop_dumpall.ms", "usb-probe/after/stock_shell_getprop_dumpall.ms"),
+            "warm_dump": med("usb-probe-warmall/warmall_serve_shell_v2_getprop_dumpall.ms"),
+            "warm_agent": med("usb-probe-warmall/warmall_serve_getprop_1674_names_one_request.ms"),
+            "cold": med("usb-probe/cold_spawn_to_first_batch_total.ms"),
+            "cold_deploy": med("usb-probe/coldpush_spawn_to_first_batch_total.ms"),
+        }
+        svg = build.chart_session(sess)
+        got = {b["data-key"]: float(b["data-ms"]) for b in attrs(svg)}
+        self.assertEqual(set(got), set(want))
+        for k in want:
+            self.assertAlmostEqual(got[k], want[k], places=2, msg=k)
+        self.assertIn("slower", svg)  # the cold trade-off is visible
+        self.assertIn("linear", svg)
+
+    def test_split_segments_add_up_to_stock(self):
+        svg = build.chart_split(SHOWCASE)
+        rows = self.rows()
+        by = {}
+        for b in attrs(svg):
+            by.setdefault(b["data-t"], {})[b["data-key"]] = float(b["data-ms"])
+        for t, seg in by.items():
+            r = rows[("d_shell_true", t)]
+            self.assertAlmostEqual(seg["kept"], r["adb2"]["median_ms"], places=2)
+            self.assertAlmostEqual(seg["kept"] + seg["saved"], r["stock"]["median_ms"], places=2)
+
+    def test_markers_are_filled_and_page_is_small(self):
+        html = (ROOT / "site" / "index.html").read_text()
+        self.assertNotIn("<!--CHART", html)
+        self.assertEqual(html.count("<svg"), 4)  # three charts and the routing diagram
+        total = sum((ROOT / "site" / f).stat().st_size for f in ("index.html", "style.css"))
+        self.assertLess(total, 80 * 1024)
+
+
+if __name__ == "__main__":
+    unittest.main()

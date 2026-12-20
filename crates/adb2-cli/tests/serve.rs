@@ -1,0 +1,350 @@
+//! `adb2 serve --stdio` as a process, with no adb server behind it (a closed port): the framing,
+//! error and liveness rules that do not need a device.
+
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+
+fn closed_port() -> u16 {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    l.local_addr().unwrap().port()
+}
+
+struct Serve {
+    child: Child,
+    tx: ChildStdin,
+    rx: BufReader<ChildStdout>,
+}
+
+impl Serve {
+    fn start() -> Serve {
+        Serve::start_on(closed_port(), &[])
+    }
+
+    fn start_on(port: u16, env: &[(&str, &std::ffi::OsStr)]) -> Serve {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_adb2"));
+        for (k, v) in env {
+            cmd.env(k, v);
+        }
+        let mut child = cmd
+            .args(["serve", "--stdio"])
+            .env("ANDROID_ADB_SERVER_PORT", port.to_string())
+            .env_remove("ADB_SERVER_SOCKET")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let tx = child.stdin.take().unwrap();
+        let rx = BufReader::new(child.stdout.take().unwrap());
+        Serve { child, tx, rx }
+    }
+
+    fn send(&mut self, bytes: &[u8]) {
+        self.tx.write_all(bytes).unwrap();
+        self.tx.flush().unwrap();
+    }
+
+    fn line(&mut self) -> serde_json::Value {
+        let mut l = String::new();
+        self.rx.read_line(&mut l).unwrap();
+        serde_json::from_str(&l).unwrap_or_else(|e| panic!("bad reply {l:?}: {e}"))
+    }
+}
+
+impl Drop for Serve {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[test]
+fn a_line_that_is_not_utf8_is_a_parse_error_and_the_session_continues() {
+    let mut s = Serve::start();
+    s.send(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n");
+    assert_eq!(s.line()["result"], "pong");
+    s.send(b"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"p\xff\xfe\"}\n");
+    let e = s.line();
+    assert_eq!(e["error"]["code"], -32700);
+    assert!(e["id"].is_null());
+    s.send(b"{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"ping\"}\n");
+    assert_eq!(s.line()["id"], 3, "the session must survive the bad line");
+}
+
+#[test]
+fn devices_with_no_server_is_an_error_not_an_empty_list() {
+    let mut s = Serve::start();
+    s.send(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"devices\"}\n");
+    let r = s.line();
+    assert!(r.get("result").is_none(), "{r}");
+    assert_eq!(r["error"]["code"], -32000);
+    assert!(
+        r["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("unreachable"),
+        "{r}"
+    );
+}
+
+#[test]
+fn notifications_are_not_answered() {
+    let mut s = Serve::start();
+    s.send(b"{\"jsonrpc\":\"2.0\",\"method\":\"ping\"}\n{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"ping\"}\n");
+    assert_eq!(
+        s.line()["id"],
+        7,
+        "first reply must be for the request, not the notification"
+    );
+}
+
+#[test]
+fn a_dead_server_means_timeout_or_error_within_the_deadline() {
+    let mut s = Serve::start();
+    s.send(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"shell\",\"params\":{\"command\":\"true\",\"timeout_ms\":500}}\n");
+    let t = std::time::Instant::now();
+    let r = s.line();
+    assert!(r.get("error").is_some(), "{r}");
+    assert!(t.elapsed() < std::time::Duration::from_secs(8));
+}
+
+// ---- fake adb servers ----------------------------------------------------------------------
+
+use std::io::Read;
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// Accepts connections and never answers.
+fn black_hole() -> u16 {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let mut keep = Vec::new();
+        for c in l.incoming().flatten() {
+            keep.push(c);
+        }
+    });
+    port
+}
+
+fn rpc(id: u32, method: &str, params: serde_json::Value) -> Vec<u8> {
+    let mut l = serde_json::json!({"jsonrpc":"2.0","id":id,"method":method,"params":params})
+        .to_string()
+        .into_bytes();
+    l.push(b'\n');
+    l
+}
+
+#[test]
+fn every_route_honours_timeout_ms_against_a_server_that_never_answers() {
+    let t0 = Instant::now();
+    let mut s = Serve::start_on(black_hole(), &[]);
+    s.send(&rpc(0, "ping", serde_json::json!({})));
+    assert_eq!(s.line()["result"], "pong");
+    assert!(
+        t0.elapsed() < Duration::from_millis(3500),
+        "startup (first device list) must be bounded by ~2 s, took {:?}",
+        t0.elapsed()
+    );
+    let cases = [
+        (
+            "shell",
+            serde_json::json!({"command":"true","timeout_ms":200}),
+        ),
+        (
+            "agent.getprop",
+            serde_json::json!({"name":"ro.x","timeout_ms":200}),
+        ),
+        (
+            "agent.exec",
+            serde_json::json!({"argv":["true"],"timeout_ms":200}),
+        ),
+        ("devices", serde_json::json!({"timeout_ms":200})),
+    ];
+    for (i, (m, p)) in cases.into_iter().enumerate() {
+        let t = Instant::now();
+        s.send(&rpc(i as u32 + 1, m, p));
+        let r = s.line();
+        let took = t.elapsed();
+        assert_eq!(r["error"]["code"], -32001, "{m}: {r}");
+        assert_eq!(r["error"]["data"]["exit_code"], 30, "{m}: {r}");
+        assert!(
+            took >= Duration::from_millis(150) && took < Duration::from_millis(400),
+            "{m} took {took:?}"
+        );
+    }
+}
+
+/// A server speaking protocol version 40 (ours is 41).
+fn stale_server() -> u16 {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for mut c in l.incoming().flatten() {
+            let mut b = [0u8; 64];
+            let _ = c.read(&mut b);
+            let _ = c.write_all(b"OKAY00040028");
+        }
+    });
+    port
+}
+
+#[test]
+fn devices_against_a_stale_server_is_a_typed_error_naming_both_versions() {
+    let mut s = Serve::start_on(stale_server(), &[]);
+    s.send(&rpc(1, "devices", serde_json::json!({})));
+    let r = s.line();
+    assert_eq!(r["error"]["code"], -32002, "{r}");
+    assert_eq!(
+        r["error"]["message"],
+        "adb server version 40 doesn't match this client (41)"
+    );
+}
+
+/// A fake adb server plus a device whose agent is already deployed and then dies mid-EXEC.
+struct Device {
+    port: u16,
+    log: Arc<Mutex<Vec<String>>>,
+    dir: std::path::PathBuf,
+}
+
+fn read_request(s: &mut TcpStream) -> Option<String> {
+    let mut len = [0u8; 4];
+    s.read_exact(&mut len).ok()?;
+    let n = usize::from_str_radix(std::str::from_utf8(&len).ok()?, 16).ok()?;
+    let mut b = vec![0u8; n];
+    s.read_exact(&mut b).ok()?;
+    String::from_utf8(b).ok()
+}
+
+fn dying_agent_device(tag: &str, root: bool) -> Device {
+    use adb2_proto::agent::{encode_hello, encode_magic};
+    use sha2::{Digest, Sha256};
+    let bin = b"pretend this is an ELF".to_vec();
+    let dir = std::env::temp_dir().join(format!("adb2-serve-test-{}-{tag}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("adb2-agent-aarch64-linux-android"), &bin).unwrap();
+    let sha: [u8; 32] = Sha256::digest(&bin).into();
+    let hex: String = sha.iter().map(|b| format!("{b:02x}")).collect();
+    let path = adb2_core::agent::remote_path(&bin);
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let log2 = log.clone();
+    std::thread::spawn(move || {
+        for c in l.incoming().flatten() {
+            let (log, path, hex) = (log2.clone(), path.clone(), hex.clone());
+            std::thread::spawn(move || {
+                let mut s = c;
+                while let Some(req) = read_request(&mut s) {
+                    log.lock().unwrap().push(req.clone());
+                    if req == "host:version" {
+                        let _ = s.write_all(b"OKAY00040029");
+                        return;
+                    } else if req == "host:track-devices" {
+                        let _ = s.write_all(b"OKAY0010fake\tdevice\n\n");
+                        let _ = s.write_all(b"");
+                        let mut b = [0u8; 1];
+                        let _ = s.read(&mut b); // hold open
+                        return;
+                    } else if req.starts_with("host:tport:") {
+                        let _ = s.write_all(b"OKAY\x01\0\0\0\0\0\0\0");
+                    } else if req == "exec:getprop ro.product.cpu.abi" {
+                        let _ = s.write_all(b"OKAY");
+                        let _ = s.write_all(b"arm64-v8a\n");
+                        return;
+                    } else if req.starts_with("exec:id -un; id -u;") {
+                        let _ = s.write_all(b"OKAY");
+                        let uid = if root { 0 } else { 2000 };
+                        let _ = write!(s, "shell\n{uid}\ntools\n{hex}  {path}\n755 shell\n");
+                        return;
+                    } else if req.starts_with("exec:if [") && req.contains(&format!("exec {path};"))
+                    {
+                        let _ = s.write_all(b"OKAY");
+                        if root {
+                            let _ = s.write_all(b"ROOT\n");
+                            return;
+                        }
+                        let mut w = Vec::new();
+                        encode_magic(&mut w);
+                        encode_hello("aarch64-linux-android", sha, &mut w).unwrap();
+                        let _ = s.write_all(&w);
+                        // read the first request, then die without answering
+                        let mut b = [0u8; 4096];
+                        let _ = s.read(&mut b);
+                        return;
+                    } else if req.starts_with("shell,v2") {
+                        // stdout packet "Pixel\n", then the exit packet with code 0
+                        let _ = s.write_all(b"OKAY\x01\x06\0\0\0Pixel\n\x03\x01\0\0\0\0");
+                        return;
+                    } else if req.ends_with("features") {
+                        let _ = s.write_all(b"OKAY000cshell_v2,cmd");
+                        return;
+                    } else {
+                        let _ = s.write_all(b"FAIL0004nope");
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    let _ = SocketAddr::from(([127, 0, 0, 1], port));
+    Device { port, log, dir }
+}
+
+#[test]
+fn an_agent_that_dies_mid_exec_is_an_error_and_the_command_is_never_rerun_through_shell() {
+    let d = dying_agent_device("midexec", false);
+    let mut s = Serve::start_on(d.port, &[("ADB2_AGENT_DIR", d.dir.as_os_str())]);
+    s.send(&rpc(
+        1,
+        "agent.exec",
+        serde_json::json!({"argv":["reboot"],"timeout_ms":5000}),
+    ));
+    let r = s.line();
+    assert!(
+        r.get("result").is_none(),
+        "must not be answered via shell: {r}"
+    );
+    assert_eq!(r["error"]["code"], -32000, "{r}");
+    let log = d.log.lock().unwrap().clone();
+    assert!(
+        !log.iter().any(|q| q.starts_with("shell")),
+        "a command that may have run must not be sent again: {log:?}"
+    );
+    let _ = std::fs::remove_dir_all(&d.dir);
+}
+
+#[test]
+fn on_a_root_adbd_the_agent_is_not_used_and_shell_v2_answers_with_the_reason() {
+    let d = dying_agent_device("root", true);
+    let mut s = Serve::start_on(d.port, &[("ADB2_AGENT_DIR", d.dir.as_os_str())]);
+    for id in 1..=2 {
+        s.send(&rpc(
+            id,
+            "agent.getprop",
+            serde_json::json!({"name":"ro.build.id","timeout_ms":5000}),
+        ));
+        let r = s.line();
+        assert_eq!(
+            r["result"]["via"],
+            "shell-v2",
+            "{r} {:?}",
+            d.log.lock().unwrap()
+        );
+        assert_eq!(r["result"]["value"], "Pixel", "{r}");
+        assert!(
+            r["result"]["fallback_reason"]
+                .as_str()
+                .unwrap()
+                .contains("root"),
+            "{r}"
+        );
+    }
+    let log = d.log.lock().unwrap().clone();
+    // once the device is known to be root, the agent is never tried again
+    let starts = log.iter().filter(|q| q.starts_with("exec:if [")).count();
+    assert!(starts <= 1, "agent started {starts} times: {log:?}");
+    let _ = std::fs::remove_dir_all(&d.dir);
+}

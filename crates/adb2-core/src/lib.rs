@@ -4,4 +4,6 @@
 //! a runtime would only add start-up cost to a path whose budget is ~8 ms (docs/PLAN.md §1).
 //! ADR-0001 still plans an async API for the daemon; it will sit beside this one.
 
+pub mod agent;
+pub mod ops;
 pub mod transport;

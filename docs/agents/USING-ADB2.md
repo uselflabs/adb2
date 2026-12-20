@@ -1,0 +1,168 @@
+# Using adb2 (guide for AI agents)
+
+adb2 is a Rust drop-in for Google's `adb`. It runs a few commands itself (`shell`, `exec-out`, `devices`), runs everything else through the real `adb`, and adds a JSON mode and a warm JSON-RPC session. Read this top to bottom once.
+Authoritative contract: [cli-contract.md](cli-contract.md). Session wire protocol: [../agent-protocol.md](../agent-protocol.md). Status: pre-alpha, build from source (`cargo build --release -p adb2-cli`, binary `target/release/adb2`).
+
+Provenance of the examples below: **real** = copied from the release binary on 2026-12-21 against a private adb server; **shape** = the exact field layout from `crates/adb2-cli/src/rpc.rs` and its unit tests, with placeholder values; **contract** = copied from cli-contract.md, which records real runs. Nothing here is invented output.
+
+## Which entry point
+
+| You want | Use | Why |
+|---|---|---|
+| One command, once | `adb2 --json <cmd>` | One envelope on stdout, typed exit code. |
+| Many calls on one device, or polling | `adb2 serve --stdio` | One warm process: no spawn per call; `devices` is a cache lookup (5 microseconds [M]); property reads go through an on-device agent. |
+| A command adb2 does not implement | the same `adb2 --json <cmd>` | It runs stock adb for you (`via: "stock-adb"`). You never need to choose. |
+| Large or binary output (screenshot, pull) | `adb2 exec-out ... > file`, no `--json` | JSON mode holds output in memory (32 MiB cap by default). |
+| A stream (`logcat`, `track-devices`, `wait-for-*`) | plain mode with your own timeout, or a bounded form | `--json` refuses them (exit 2). |
+
+A cold one-shot `serve` read is slower than stock (0.67x emulator, 0.36x USB [M], [audit](../../bench/results/perf-audit-pr24/AUDIT.md)). Use `serve` only when you will make more than two or three calls.
+
+## Invocation rules (CLI)
+
+1. `--json` is a **global** option and goes before the subcommand: `adb2 --json shell ls`. After the subcommand it belongs to the device command (`adb2 --json shell echo --json` runs `echo --json`).
+2. `ADB2_JSON=1` (exactly `1`) turns JSON mode on for the whole session. It is **ignored when adb2 runs as `adb` or `adb.exe`** (argv[0]), so tools that parse stock text keep working. An explicit `--json` always works. A shell shim named `adb` that execs adb2 under another name is not covered.
+3. Without `--json`, stdout, stderr and exit status are byte-identical to stock adb. Do not parse plain mode as JSON.
+4. Pass `-s <serial>` (or set `ANDROID_SERIAL`) whenever more than one device may be attached; otherwise you get status 11.
+5. Port and server selection follow stock: `ANDROID_ADB_SERVER_PORT`, `ADB_SERVER_SOCKET`. Use a port of your own for isolated work. Stock adb is found via `ADB2_STOCK_ADB`, else the first `adb` on `PATH` that is not adb2.
+6. Nothing is interactive. Do not rely on a prompt.
+
+## The envelope (`schema` 1)
+
+One line on stdout, stderr empty. Read `status` first, then `ok`. Fields: `schema`, `op`, `ok`, `via` (`native` or `stock-adb`; absent when nothing ran), `serial`, `transport_id`, `exit_code` (the command's own code; present only if a command ran), `error {kind, message}`, `truncated`, `status` (adb2's exit code), `duration_ms`, `stdout`, `stderr`, and for `devices` a `devices` list.
+
+**`_b64` rule.** `stdout` and `stderr` are JSON strings when the bytes are valid UTF-8. Otherwise the text field is absent and `stdout_b64` / `stderr_b64` holds standard padded base64 of the exact bytes. Always check for the `_b64` key. The same rule holds in `serve`.
+
+Success, native, with output (contract):
+```
+{"schema":1,"op":"shell","ok":false,"via":"native","serial":"emulator-5574","exit_code":7,"transport_id":1,"stdout":"out\n","stderr":"err\n","status":20,"duration_ms":10}
+```
+(`ok` is false because the device command exited 7; `status` 20 means "ran and failed".)
+
+Device not found (real):
+```
+$ adb2 --json -s nosuch exec-out true
+{"schema":1,"op":"exec-out","ok":false,"via":"native","serial":"nosuch","error":{"kind":"device_not_found","message":"device 'nosuch' not found"},"status":10,"duration_ms":0}
+```
+
+Native `devices` (real; the list comes from the adb server):
+```
+{"schema":1,"op":"devices","ok":true,"via":"native","devices":[{"serial":"emulator-5576","state":"device","info":{}}],"raw":"emulator-5576\tdevice\n","status":0,"duration_ms":0}
+```
+
+Passthrough (real): the stock output is captured in `stdout` / `stderr`, stock's code is `exit_code`.
+```
+$ adb2 --json get-state
+{"schema":1,"op":"get-state","ok":true,"via":"stock-adb","exit_code":0,"stdout":"device\n","stderr":"","status":0,"duration_ms":13}
+```
+If the adb server was not running, stock starts it and its banner lands in `stderr`, and a native op is served by stock that time (`via: "stock-adb"`). The next call is native.
+
+Refused (real). Nothing ran; `via` is absent:
+```
+$ adb2 --json logcat
+{"schema":1,"op":"logcat","ok":false,"error":{"kind":"usage","message":"'logcat' is a logcat that follows the log and does not end on its own, so --json mode refuses it; run it without --json, or use a bounded form (docs/agents/cli-contract.md)"},"status":2,"duration_ms":0}
+```
+
+## Exit codes (JSON mode only; plain mode keeps stock's)
+
+| `status` | `error.kind` | Meaning | What to do |
+|---|---|---|---|
+| 0 | | command exited 0 | |
+| 2 | `usage` | refused, nothing ran | use a bounded form or plain mode |
+| 10 | `no_device`, `device_not_found` | no such device | check `devices`, fix `-s` |
+| 11 | `multiple_devices` | ambiguous | pass `-s` |
+| 12 | `unauthorized` | device has not accepted this host's key | accept on the device |
+| 13 | `offline` | offline, connecting or authorizing | retry later, bounded |
+| 14 | `server`, `protocol`, `stock_adb`, `output_limit` | host-side failure; stream broke; stock adb missing; output over the cap (`truncated: true`) | retry once at most; for big output use plain mode |
+| 20 | none | the command ran and exited non-zero; code in `exit_code` | read `exit_code`, `stderr` |
+| 30 | `timeout` | connect or setup reply took over 5 s | server or device is wedged |
+| 128+n | `interrupted` | adb2 got signal n during a passthrough run | |
+
+A device `exit 255` is still 20. Failures printed by stock in a passthrough run that name a device-selection problem get the same kind and status as a native failure.
+
+## `adb2 serve --stdio`: JSON-RPC 2.0, one request per line
+
+- It must be the **first** argument: `adb2 serve --stdio [-s SERIAL]`. `adb2 -s X serve --stdio` and `adb2 --json serve --stdio` are not recognised and go to stock, which fails (checked live). Server port comes from `ANDROID_ADB_SERVER_PORT` only; the default serial from `-s` or `ANDROID_SERIAL`.
+- Send one JSON object per line on stdin; read one line per reply on stdout (replies arrive in order). A request with no `id` is a notification: it runs, no reply.
+- `serve` has **no stock passthrough**. An unknown method is `-32601`. It has its own `via` values: `agent` or `shell-v2` (the CLI's are `native` / `stock-adb`), and its exit field is `exit`, not `exit_code`.
+- Per request: `params.serial` (else the default, else the only device), `params.timeout_ms` (default 30000), `params.max_output_bytes` (default 8 MiB per stream).
+
+| Method | Params | Result | Route |
+|---|---|---|---|
+| `ping` | none | `"pong"` | host only |
+| `devices` | none | bare array `[{"serial","state"}]` | track-devices cache; direct query if the tracker is down; error, never a stale list |
+| `shell` | `command` | exec result | always shell v2, same as stock, never the agent |
+| `getprop` / `agent.getprop` | `name`, or `names` (array) | `{value,via}` or `{values,via}` | agent, else shell v2 |
+| `agent.exec` | `argv` (non-empty array) | exec result | agent, else shell v2 with each argument quoted as data |
+| `agent.stat` | `path` | `{mode,size,mtime,via}` | agent, else `stat` |
+| `agent.read_file` | `path` | `{text or data_b64, len, via}` | agent (max 1 MiB), else `cat` |
+
+Exec result: `{exit, stdout|stdout_b64, stderr|stderr_b64, stdout_len, stderr_len, truncated, via}`. `exit` is `null` when output went past `max_output_bytes` and adb2 closed the stream (the real code is unknown, the command may have been killed). Arrays of property values use `values` with `null` entries and `values_b64` at the same index for non-UTF-8 values. NUL bytes in any parameter are `-32602`.
+
+`via: "shell-v2"` after you called an `agent.*` method means the agent could not serve it and nothing had run; the reply then carries `fallback_reason` (for example "agent not used: adbd runs as root"). The agent is also skipped on devices without `sha256sum` or `stat`.
+
+Real exchanges (no device needed):
+```
+> {"jsonrpc":"2.0","id":1,"method":"ping"}
+< {"id":1,"jsonrpc":"2.0","result":"pong"}
+> {"jsonrpc":"2.0","id":2,"method":"devices"}
+< {"id":2,"jsonrpc":"2.0","result":[{"serial":"emulator-5576","state":"device"}]}
+> {"jsonrpc":"2.0","id":3,"method":"nope"}
+< {"error":{"code":-32601,"message":"unknown method nope"},"id":3,"jsonrpc":"2.0"}
+> garbage
+< {"error":{"code":-32700,"message":"parse error"},"id":null,"jsonrpc":"2.0"}
+> {"jsonrpc":"2.0","id":4,"method":"agent.getprop","params":{"name":"bad name"}}
+< {"error":{"code":-32602,"message":"bad property name"},"id":4,"jsonrpc":"2.0"}
+> {"jsonrpc":"2.0","id":5,"method":"shell","params":{"serial":"emulator-5554","command":"true","timeout_ms":1500}}
+< {"error":{"code":-32000,"message":"device 'emulator-5554' not found"},"id":5,"jsonrpc":"2.0"}
+```
+A device-backed success from a saved spike run (real, `bench/results/spike-m1m2/emulator-20261220-233443/log.txt`):
+```
+> {"jsonrpc":"2.0","id":1,"method":"agent.getprop","params":{"name":"<property>"}}
+< {"id":1,"jsonrpc":"2.0","result":{"value":"true","via":"agent"}}
+```
+Shapes (from `rpc.rs` tests; values are placeholders):
+```
+shell / agent.exec ok : {"result":{"exit":0,"stdout":"…","stderr":"","stdout_len":N,"stderr_len":0,"truncated":false,"via":"shell-v2"}}
+batch getprop         : {"result":{"values":["a","b"],"via":"agent"}}
+fallback              : {"result":{"value":"…","via":"shell-v2","fallback_reason":"…"}}
+timeout               : {"error":{"code":-32001,"message":"timeout","data":{"exit_code":30,"kind":"timeout","detail":"…"}}}
+stale adb server      : {"error":{"code":-32002,"message":"adb server version N doesn't match this client (M)","data":{"kind":"server_version"}}}
+```
+Error codes: `-32700` parse, `-32600` bad request, `-32601` unknown method, `-32602` bad params, `-32000` device or server failure (message says which), `-32001` deadline passed (`data.exit_code` 30), `-32002` adb server of another protocol version.
+
+**Never twice.** If a request may already have started on the device (a timeout or a broken stream after the command was sent), serve returns the error and does not retry it another way. Retry yourself only if the operation is safe to repeat. Requests that provably did not run fall back to shell v2 and say so.
+
+## Guarantees
+
+- Plain mode is byte-identical to stock adb for what adb2 implements (differential suites with `cmp`, see README). One intended difference: with stdin closed, stock fails and adb2 works ([compat-exceptions.md](compat-exceptions.md)).
+- adb2 never runs a device command a second time through another path.
+- Every wait is bounded, with the gaps under "Known limits".
+- A value that is not UTF-8 is never returned as lossy text.
+
+## Known limits (pre-alpha)
+
+- **No global `--timeout` in the CLI yet** ([#31](https://github.com/uselflabs/adb2/issues/31)). In JSON mode only connecting and the server's setup replies are bounded (5 s, status 30). Once a command is sent, adb2 waits for it like stock. Wrap long commands (`install`, `bugreport`) in your own timeout. `serve` has `timeout_ms` per request.
+- Cold start: a new process that starts the agent is slower than a stock one-shot. First use on a device also deploys the agent (about 77 ms emulator, 493 ms USB [M]).
+- Native commands are `shell`, `exec-out`, `devices`. Everything else is stock speed (about 1.0x [M]).
+- `pm list packages` over USB measured 0.85x (slower than stock) in the saved run; prefer stock timing there until fixed. See the table in `site/index.html` or README.
+- On a device whose adbd runs as root, the agent is not used (requests fall back to shell v2). Hosts: [../hosts.md](../hosts.md).
+- Plan, targets and phases: [../PLAN.md](../PLAN.md). Targets there are [E] estimates, not results.
+
+## Recipes: exists today vs planned
+
+| Task | Today | Planned helper |
+|---|---|---|
+| One property | `adb2 --json shell getprop ro.build.version.sdk`; in a session `agent.getprop` | `adb2 info --json` (many facts in one call) |
+| Many properties | one `getprop` with `names` in `serve` | same |
+| Is a device there | `adb2 --json devices`; in a session `devices` | `adb2 ready --timeout` |
+| Wait for a device or boot | poll `devices` yourself with a deadline; `wait-for-*` is refused under `--json` | `adb2 wait boot/activity/ui/log` |
+| Run a command and read its exit code | `adb2 --json shell <cmd>`: `exit_code`, `stdout`, `stderr` | |
+| Install an APK, start it | `adb2 --json install app.apk`, then `adb2 --json shell am start -n pkg/.Main` (install is a stock passthrough, not time-limited) | `adb2 app run` |
+| Screenshot | `adb2 exec-out screencap -p > shot.png` (plain mode) | `adb2 screenshot`, `shot --wait-frame` |
+| UI hierarchy | `adb2 exec-out uiautomator dump /dev/tty` (about 2 s on the emulator [M]) | `adb2 ui dump/find/tap` |
+| Bounded logcat | `adb2 --json logcat -d -t 200` | `adb2 logcat --pkg X --json` with crash detection |
+| Push or pull | `adb2 push` / `adb2 pull` (stock speed, link-bound) | `adb2 sync` (hash-skip) |
+| Many devices | loop over `-s <serial>` yourself | `-s all` fan-out |
+| Time bound on a command | external `timeout`; `timeout_ms` in `serve` | global `--timeout` ([#31](https://github.com/uselflabs/adb2/issues/31)) |
+
+Anything in the "planned" column does not exist yet. Calling it today is stock's "unknown command" error: it passes through and fails.

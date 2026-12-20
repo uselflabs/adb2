@@ -2,7 +2,7 @@
 
 A fast, agent-friendly reimplementation of Android's `adb`, written in Rust.
 
-> **Status: pre-alpha (phase 0).** There is a benchmark harness, a validated baseline, and a plan. The `adb2` binary does nothing useful yet.
+> **Status: alpha (phase 1 landing, 2026-12-21).** Native `shell`, `exec-out` and `devices`, a typed `--json` contract, and `adb2 serve --stdio` with a resident on-device agent are on `main`; everything else passes through to stock adb. Build from source. See [docs/agents/USING-ADB2.md](docs/agents/USING-ADB2.md) and the roadmap in [docs/PLAN.md](docs/PLAN.md).
 > No speedup is claimed until it has been measured. Every number below comes from a saved run in `bench/results/`.
 
 ## Why
@@ -65,6 +65,11 @@ Stock adb medians are [M] (measured, saved runs). Targets are [E] (estimates fro
 - Excluded: `bench/results/stock-adb-usb/20261220-200425` (A stray adb server on 5037 (auto-started with USB by the audit's emulator launch, later killed by the coordinator at an unrecorded time) may have run concurrently with this USB run; no precheck was recorded.).
 - Excluded: `bench/results/stock-adb-usb/20261220-204430` (A stray adb server on 5037 (auto-started with USB by the audit's emulator launch, later killed by the coordinator at an unrecorded time) may have run concurrently with this USB run; no precheck was recorded.).
 - Excluded: `bench/results/stock-adb-usb/20261220-205508` (A stray adb server on 5037 (auto-started with USB by the audit's emulator launch, later killed by the coordinator at an unrecorded time) may have run concurrently with this USB run; no precheck was recorded.).
+- Differential suite `bench/results/diff-adb2-json-mode/20261220-223856-14037`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
+- Differential suite `bench/results/diff-adb2-json-mode/20261220-225202-46715`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
+- Differential suite `bench/results/diff-adb2-json-mode/20261220-232032-35502`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
+- Differential suite `bench/results/diff-adb2-json-mode/20261220-233948-13739`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
+- Differential suite `bench/results/diff-adb2-json-mode/20261220-234326-24068`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-adb2-mutant/20261220-204358-87425`: 25 PASS, 11 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-adb2-native-b/20261220-193332-63359`: 16 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-adb2-native-execout/20261220-200040-26319`: 30 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
@@ -74,6 +79,16 @@ Stock adb medians are [M] (measured, saved runs). Targets are [E] (estimates fro
 - Differential suite `bench/results/diff-stock-t5/20261220-195856-19089`: 30 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-stock-t5b/20261220-203950-79619`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-stock-t7b/20261220-193330-62931`: 16 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
+- Differential suite `bench/results/diff-stock-t8a/20261220-223840-10679`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
+- Differential suite `bench/results/diff-stock-t8a/20261220-225142-43961`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
+- Differential suite `bench/results/diff-stock-t8a/20261220-232011-32947`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
+- Differential suite `bench/results/diff-stock-t8a/20261220-233930-11706`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
+- Differential suite `bench/results/diff-stock-t8a/20261220-234309-22042`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
+- Differential suite `bench/results/diff-stock-t8b/20261220-223848-11804`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
+- Differential suite `bench/results/diff-stock-t8b/20261220-225152-45507`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
+- Differential suite `bench/results/diff-stock-t8b/20261220-232023-34164`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
+- Differential suite `bench/results/diff-stock-t8b/20261220-233940-12790`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
+- Differential suite `bench/results/diff-stock-t8b/20261220-234317-23052`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 
 [1] adb2 `bench/results/adb2/20261220-205936` vs stock `bench/results/stock-adb/20261220-210014` (`adb version` (host only), emulator, Δ 39 s)
 [2] adb2 `bench/results/adb2-usb/20261220-210416` vs stock `bench/results/stock-adb-usb/20261220-210619` (`adb version` (host only), usb, Δ 123 s)
@@ -109,6 +124,25 @@ What adb2 aims for, in [docs/PLAN.md](docs/PLAN.md):
 - **One-call helpers** for multi-step chores: install-and-launch, UI find/tap, logcat with crash detection, wait-for.
 - **An interface built for AI agents**: `--json` everywhere, stable exit codes, no prompts, and an MCP/stdio server.
 - **Drop-in compatibility**: commands adb2 doesn't implement pass through to stock adb. Google's binary is the behavioural oracle ([ADR-0002](docs/adr/0002-upstream-compatibility.md)).
+
+## Resident agent spike (`adb2 serve --stdio`, `adb2 agent getprop`)
+
+A resident device-side agent plus a warm host session, measured end to end ([M1](bench/results/spike-m1m2/M1-RESULT.md),
+[M2](bench/results/spike-m1m2/M2-RESULT.md), audit in `bench/results/perf-audit-pr24/AUDIT.md`). It is a session feature, not a x100 CLI speedup:
+- Warm session reading every property: 13.9 ms vs 63 ms for a warm shell dump and about 82 ms for a stock `adb shell getprop` process on USB 2.0
+  (4.5-6x); on the emulator 6x vs a stock process and 1.9x vs a warm dump. Per lookup 3-6 microseconds. `devices` from the track-devices cache: 5 microseconds.
+- What the warm number includes: a request line to an already running `serve` with the agent started. It excludes process start, the agent start and
+  deploy, which a stock process pays every time. A new process each time (agent already on the device): 22.3 ms emulator vs 20.7 ms for stock
+  `adb shell getprop`, i.e. slightly slower; on the phone the final code is not measured (the run before the independent file check was 66 ms vs 90 ms; that check
+  adds a parallel round trip of about 150 ms there [E]). A cold first call is therefore not a CLI speedup. The first-ever call on a device also deploys
+  the agent (about 77 ms emulator, 493 ms USB, audit).
+- `shell true` stays at the device's process-start floor (3.5 ms emulator, 35 ms phone): the 2 ms target is met only for in-process agent ops.
+
+## Docs
+
+- [Site source](site/index.html): the human-facing comparison page, generated from `bench/showcase.json` (`python3 -I -B site/build.py`).
+- [Using adb2](docs/agents/USING-ADB2.md): the guide for AI agents (entry points, exit codes, `serve` methods, recipes).
+- [CLI contract](docs/agents/cli-contract.md): the authoritative `--json` envelope and exit codes. Index for LLMs: [llms.txt](llms.txt).
 
 ## Layout
 

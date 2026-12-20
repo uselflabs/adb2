@@ -26,6 +26,8 @@ jobs:
         if: runner.os != 'Windows'
       - run: python3 -I -B bench/showcase.py --check
         if: runner.os != 'Windows'
+      - run: python3 -I -B site/build.py --check
+        if: runner.os != 'Windows'
   android-agent:
     runs-on: ubuntu-latest
     steps:

@@ -1,0 +1,9 @@
+workload / binary: per-round median±stddev (ms); median of the 3 round medians. Emulator TCP, port 5141, 150 runs/round, hyperfine -N -w 20
+('devices', 'main') 2.02±0.20 2.00±0.11 2.02±0.27 -> 2.02 ms
+('devices', 'new') 2.05±0.18 2.07±0.25 2.05±0.16 -> 2.05 ms
+('devices', 'stock') 12.40±0.50 12.45±0.43 12.56±4.11 -> 12.45 ms
+('devices_json', 'new') 2.08±0.17 2.04±0.19 2.07±0.18 -> 2.07 ms
+('shell_true', 'main') 5.86±0.43 5.71±1.04 5.96±0.40 -> 5.86 ms
+('shell_true', 'new') 5.88±0.34 5.73±1.59 5.86±0.37 -> 5.86 ms
+('shell_true', 'stock') 17.11±0.81 16.65±1.62 16.70±0.51 -> 16.70 ms
+('shell_true_json', 'new') 5.85±0.34 5.80±0.33 5.88±0.37 -> 5.85 ms
