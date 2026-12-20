@@ -633,3 +633,55 @@ pub fn help() -> ExitCode {
         0,
     )
 }
+
+/// `--json agent getprop`: the values as an object keyed by name (`values_b64` for any that is not
+/// UTF-8), the route in `via` (`agent`, or `native` when shell v2 answered, with the reason in
+/// `fallback_reason`), and failures as the typed statuses of the contract table.
+pub fn agent_getprop(
+    sp: &Split,
+    selector: &Selector,
+    started: Instant,
+    r: Result<crate::serve::GetpropOk, crate::serve::GetpropErr>,
+) -> ExitCode {
+    let mut out = Out {
+        op: "agent getprop".into(),
+        via: None,
+        fallback_reason: None,
+        serial: serial_of(selector),
+        transport_id: id_of(selector),
+        started,
+    };
+    match r {
+        Err(e) => out.error(e.kind, &e.message),
+        Ok(r) => {
+            out.via = Some(if r.via == "agent" { "agent" } else { "native" });
+            let mut vals: Vec<String> = Vec::new();
+            let mut b64: Vec<String> = Vec::new();
+            let mut seen: Vec<&str> = Vec::new();
+            for (i, n) in r.names.iter().enumerate() {
+                if seen.contains(&n.as_str()) {
+                    continue;
+                }
+                seen.push(n);
+                match r.values.get(i).and_then(|v| v.as_deref()) {
+                    Some(v) => vals.push(format!("{}:{}", json::string(n), json::string(v))),
+                    None => {
+                        vals.push(format!("{}:null", json::string(n)));
+                        if let Some(Some(b)) = r.b64.get(i) {
+                            b64.push(format!("{}:{}", json::string(n), json::string(b)));
+                        }
+                    }
+                }
+            }
+            let mut f: Fields = vec![("values", format!("{{{}}}", vals.join(",")))];
+            if !b64.is_empty() {
+                f.push(("values_b64", format!("{{{}}}", b64.join(","))));
+            }
+            if let Some(why) = &r.fallback_reason {
+                f.push(("fallback_reason", json::string(why)));
+            }
+            let _ = sp;
+            out.emit(true, f, 0)
+        }
+    }
+}

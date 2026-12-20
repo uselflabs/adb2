@@ -255,13 +255,16 @@ fn help_json_is_a_small_stable_schema_versioned_document() {
         ] {
             assert!(c.get(k).is_some(), "{} lacks {k}", c["name"]);
         }
-        if c["route"] != "stock" {
-            assert!(
-                c["evidence"]
-                    .as_str()
-                    .is_some_and(|e| e.starts_with("bench/results/")),
-                "{c}"
-            );
+        if c["route"] != "stock" && c["name"] != "help" {
+            let ev = &c["evidence"];
+            for k in ["emulator", "usb"] {
+                assert!(
+                    ev[k][0]
+                        .as_str()
+                        .is_some_and(|e| e.starts_with("bench/results/")),
+                    "{c}"
+                );
+            }
         }
     }
     assert!(j["exit_codes"].as_array().unwrap().len() >= 6);
@@ -308,4 +311,98 @@ fn serve_answers_rpc_discover_with_the_same_commands() {
     let o = c.wait_with_output().unwrap();
     let r: Value = serde_json::from_slice(&o.stdout).unwrap();
     assert_eq!(r["result"]["commands"], j["commands"]);
+}
+
+// ---- review of #85 ---------------------------------------------------------------------------
+
+#[test]
+fn bad_timeout_or_repeated_options_are_usage_errors_even_for_help() {
+    let s = stock_dir("usage");
+    let (port, _) = counting_server();
+    for args in [
+        vec!["--timeout", "0", "help", "--json"],
+        vec!["--json", "--timeout", "abc", "help"],
+        vec!["--via", "stock", "--via", "native", "devices"],
+        vec!["--timeout", "5", "--timeout", "6", "devices"],
+        vec!["--via=stock", "--via=stock", "devices"],
+    ] {
+        let o = adb2(&args, port, &s.0);
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {o:?}");
+    }
+}
+
+#[test]
+fn agent_getprop_defaults_to_stock_and_the_agent_needs_via_agent() {
+    let s = stock_dir("default");
+    let (port, n) = counting_server();
+    let o = adb2(&["-s", "X", "agent", "getprop", "ro.a"], port, &s.0);
+    assert_eq!(
+        out(&o),
+        "STOCK\narg:-s\narg:X\narg:shell\narg:getprop ro.a\n",
+        "{o:?}"
+    );
+    assert_eq!(n.load(Ordering::SeqCst), 0);
+    let o = adb2(&["--json", "agent", "getprop", "ro.a"], port, &s.0);
+    let j = json(&o);
+    assert_eq!(j["via"], "stock-adb", "{j}");
+    assert!(j["fallback_reason"].is_string());
+    let o = adb2(&["--via", "agent", "agent", "getprop", "ro.a"], port, &s.0);
+    assert!(
+        n.load(Ordering::SeqCst) > 0,
+        "--via agent must try the agent: {o:?}"
+    );
+}
+
+#[test]
+fn the_stock_recipe_refuses_names_it_would_drop_and_keeps_the_ones_init_allows() {
+    let s = stock_dir("names");
+    let (port, _) = counting_server();
+    for bad in ["-x", "a b", "", "a;b", "$(x)"] {
+        let o = adb2(&["agent", "getprop", bad], port, &s.0);
+        assert_eq!(o.status.code(), Some(2), "{bad:?}: {o:?}");
+        let o = adb2(&["--via", "agent", "agent", "getprop", bad], port, &s.0);
+        assert_eq!(o.status.code(), Some(2), "agent path {bad:?}: {o:?}");
+    }
+    let o = adb2(&["agent", "getprop", "persist.a:b@c-d_e.f"], port, &s.0);
+    assert_eq!(
+        out(&o),
+        "STOCK\narg:shell\narg:getprop persist.a:b@c-d_e.f\n",
+        "{o:?}"
+    );
+    use std::os::unix::ffi::OsStrExt;
+    let o = Command::new(env!("CARGO_BIN_EXE_adb2"))
+        .args(["agent", "getprop"])
+        .arg(std::ffi::OsStr::from_bytes(b"a\xffb"))
+        .env("PATH", &s.0)
+        .env("ANDROID_ADB_SERVER_PORT", port.to_string())
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(2), "{o:?}");
+}
+
+#[test]
+fn help_exit_statuses_are_real_contract_statuses() {
+    let (_, j) = help_doc();
+    let real: Vec<u64> = j["exit_codes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["status"].as_u64().unwrap())
+        .collect();
+    for c in j["commands"].as_array().unwrap() {
+        for st in c["exit"].as_array().unwrap() {
+            assert!(
+                real.contains(&st.as_u64().unwrap()),
+                "{}: {st} is not in exit_codes {real:?}",
+                c["name"]
+            );
+        }
+    }
+    let help = j["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "help")
+        .unwrap();
+    assert!(help.get("evidence").is_none(), "help is not a speed route");
 }

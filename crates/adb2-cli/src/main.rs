@@ -21,10 +21,7 @@ fn main() -> ExitCode {
     let argv0 = std::env::args_os().next();
     let mut split = opts::split_json(&args, &|k| std::env::var_os(k), argv0.as_deref());
     apply_env_exemption(&mut split, std::io::stdin().is_terminal());
-    if let (Some(e), true) = (&split.timeout_error, split.is_adb2_only()) {
-        return usage_exit(&split, e);
-    }
-    if let Some(e) = &split.via_error {
+    if let Some(e) = split.via_error.as_ref().or(split.timeout_error.as_ref()) {
         return usage_exit(&split, e);
     }
     let word = split.word().map(str::to_owned);
@@ -56,7 +53,7 @@ fn main() -> ExitCode {
         return json_run::help();
     }
     if !mode.force_stock
-        && let Some(r) = serve::try_run(&split)
+        && let Some(r) = serve::try_run(&split, started)
     {
         return match r {
             Ok(code) => code,

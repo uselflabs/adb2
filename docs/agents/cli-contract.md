@@ -109,9 +109,9 @@ Once the service request is written, adb2 waits for the device command like stoc
 | `native` | native only. No native path (`install`, `shell` forms stock must handle, a server spec adb2 cannot use): usage, status 2, nothing runs. Native attempt fails before anything ran: plain exit 1 with `adb2: --via native: ...`; JSON `server`, status 14. Never stock. |
 | `agent` | `serve`, `agent getprop` only; any other command is usage, status 2 |
 
-A bad or missing value is a usage error in both modes. `serve` and `help` have no stock recipe, so `--via stock` on them is usage too. Envelope shape is unchanged: `via` is still `native` or `stock-adb`.
+A bad, missing or repeated value (`--via`, `--timeout`) is a usage error in both modes, checked before anything (even `help --json`) runs. `agent getprop` (adb2-only) defaults to its stock recipe with `fallback_reason` explaining it; `--via agent` opts in. `serve`'s default per-request deadline comes from the explicit `--timeout` flag only, never from `ADB2_TIMEOUT_MS`. `serve` and `help` have no stock recipe, so `--via stock` on them is usage too. Envelope shape is unchanged: `via` is still `native` or `stock-adb`.
 
-`adb2 help --json` (and `adb2 --json help`) returns an ordinary envelope (`op: "help"`, `via: "native"`) with `help_schema` (1, versions the `commands` layout), `global_options`, `commands` (one row per command, last row `*` = every other adb command: `name`, `summary`, `args`, `route`, `via`, `evidence`, `exit`, `examples`, `stock`, `changes_device`) and `exit_codes`. The whole stdout is at most 8 KiB (a test asserts it). It is the same document `serve` returns for `rpc.discover`.
+`adb2 help --json` (and `adb2 --json help`) returns an ordinary envelope (`op: "help"`, `via: "native"`) with `help_schema` (1, versions the `commands` layout), `global_options`, `commands` (one row per command, last row `*` = every other adb command: `name`, `summary`, `args`, `route`, `via`, `evidence` (`{emulator:[..],usb:[..]}`, absent for stock and `meta` rows), `exit` (statuses from the table above), `examples`, `stock`, `changes_device`) and `exit_codes`. The whole stdout is at most 8 KiB (a test asserts it). It is the same document `serve` returns for `rpc.discover`.
 
 ## `--timeout <ms>` (ticket #31)
 

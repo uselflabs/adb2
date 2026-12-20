@@ -119,11 +119,6 @@ impl Split {
     pub fn word(&self) -> Option<&str> {
         self.args.get(self.command?)?.to_str()
     }
-
-    /// The command is one only adb2 has (`serve`, `agent`): it is never handed to stock.
-    pub fn is_adb2_only(&self) -> bool {
-        self.word().is_some_and(crate::serve::is_adb2_only)
-    }
 }
 
 /// The bytes of an argument; on Windows (UTF-16 internally) the lossy UTF-8 form, which keeps every
@@ -198,6 +193,7 @@ pub fn split_json(
     let mut transport_id: Option<u64> = None;
     let mut timeout: Option<Result<u64, String>> = None;
     let mut via: Result<crate::route::Via, String> = Ok(crate::route::Via::Auto);
+    let mut via_seen = false;
     let mut out: Vec<OsString> = Vec::with_capacity(args.len());
     let mut i = 0;
     while i < args.len() {
@@ -206,6 +202,16 @@ pub fn split_json(
         let takes_next = match b {
             b"--json" => {
                 json = true;
+                i += 1;
+                continue;
+            }
+            b"--timeout" if timeout.is_some() => {
+                timeout = Some(Err("--timeout given twice".into()));
+                i = (i + 2).min(args.len());
+                continue;
+            }
+            _ if b.starts_with(b"--timeout=") && timeout.is_some() => {
+                timeout = Some(Err("--timeout given twice".into()));
                 i += 1;
                 continue;
             }
@@ -221,13 +227,20 @@ pub fn split_json(
                 i += 1;
                 continue;
             }
+            _ if (b == b"--via" || b.starts_with(b"--via=")) && via_seen => {
+                via = Err("--via given twice".into());
+                i = (i + if b == b"--via" { 2 } else { 1 }).min(args.len());
+                continue;
+            }
             b"--via" => {
+                via_seen = true;
                 let v = args.get(i + 1).map(|v| v.to_string_lossy().into_owned());
                 via = crate::route::Via::parse(v.as_deref().unwrap_or(""));
                 i = (i + 2).min(args.len());
                 continue;
             }
             _ if b.starts_with(b"--via=") => {
+                via_seen = true;
                 let v = String::from_utf8_lossy(&b[b"--via=".len()..]).into_owned();
                 via = crate::route::Via::parse(&v);
                 i += 1;
@@ -331,6 +344,8 @@ pub struct Globals<'a> {
     pub stop_on_write_error: bool,
     /// `-a`: stock would make the server listen on all interfaces; meaningless to a client of ours.
     pub listen_all: bool,
+    /// `-s5555` / `-t3`: attached forms, which the native plans leave to stock.
+    pub attached_device: bool,
     /// The subcommand word, if any, and the arguments after it.
     pub command: Option<&'a str>,
     pub rest: &'a [&'a str],
@@ -354,6 +369,7 @@ pub fn parse_globals<'a>(
         (None, None, None);
     let mut stop_on_write_error = false;
     let mut listen_all = false;
+    let mut attached_device = false;
 
     let mut i = 0;
     while i < args.len() {
@@ -370,32 +386,34 @@ pub fn parse_globals<'a>(
                     None => return Err("-L without argument"),
                 }
             }
-            _ if a.starts_with("-s") => {
-                // `-s5555` (attached digit) is stock's own special form: leave it to stock.
-                if a != "-s" {
-                    return Err("attached -s value");
-                }
-                i += 1;
-                match args.get(i) {
-                    Some(v) => serial = Some(v),
-                    None => return Err("-s without argument"),
-                }
-            }
-            _ if a.starts_with("-t") => {
-                if a != "-t" {
-                    return Err("attached -t value");
-                }
-                i += 1;
-                let Some(v) = args.get(i) else {
-                    return Err("-t without argument");
+            _ if a.starts_with("-s") || a.starts_with("-t") => {
+                let is_s = a.starts_with("-s");
+                let v = if a.len() > 2 {
+                    // `-s5555` / `-t3`: stock accepts an attached value only when it starts with
+                    // a digit (commandline.cpp:1592-1612); other native plans leave it to stock
+                    if !a.as_bytes()[2].is_ascii_digit() {
+                        return Err("malformed -s/-t");
+                    }
+                    attached_device = true;
+                    &a[2..]
+                } else {
+                    i += 1;
+                    match args.get(i) {
+                        Some(v) => v,
+                        None => return Err("-s/-t without argument"),
+                    }
                 };
-                if v.is_empty() || !v.bytes().all(|b| b.is_ascii_digit()) {
-                    return Err("bad transport id");
+                if is_s {
+                    serial = Some(v);
+                } else {
+                    if v.is_empty() || !v.bytes().all(|b| b.is_ascii_digit()) {
+                        return Err("bad transport id");
+                    }
+                    let Ok(id) = v.parse::<u64>() else {
+                        return Err("bad transport id");
+                    };
+                    transport_id = id;
                 }
-                let Ok(id) = v.parse::<u64>() else {
-                    return Err("bad transport id");
-                };
-                transport_id = id;
             }
             _ if a.starts_with("-H") => match flag_value(args, &mut i, true) {
                 Some(v) => host = Some(v),
@@ -491,6 +509,7 @@ pub fn parse_globals<'a>(
         selector,
         stop_on_write_error,
         listen_all,
+        attached_device,
         command: args.get(i).copied(),
         rest,
     })
@@ -510,6 +529,9 @@ pub fn plan(args: &[OsString], env: &dyn Fn(&str) -> Option<OsString>) -> Plan {
     };
     if g.listen_all {
         return decline("-a");
+    }
+    if g.attached_device {
+        return decline("attached -s/-t value");
     }
     let Globals {
         server,
@@ -1277,5 +1299,238 @@ mod tests {
             !split(&["--timeout", "9", "shell"], &[("ADB2_TIMEOUT_MS", "250")]).timeout_from_env
         );
         assert!(!split(&["shell"], &[]).timeout_from_env);
+    }
+}
+
+#[cfg(test)]
+mod review_walkers_agree {
+    use super::*;
+    /// Reference model of stock's global-option loop, client/commandline.cpp:1569-1650
+    /// (android-17.0.0_r2). Returns (index of the command word, serial, transport id, -P value), or
+    /// None when stock error_exit()s.
+    type Model = (usize, Option<String>, u64, Option<String>, Option<String>);
+    fn stock(argv: &[&str]) -> Option<Model> {
+        let (mut serial, mut tid, mut port) = (None, 0u64, None);
+        let mut ud: Option<&str> = None;
+        let mut i = 0;
+        while i < argv.len() {
+            let a = argv[i];
+            let rem = argv.len() - i;
+            match a {
+                "-d" | "-e" => ud = Some(a),
+                "server" | "nodaemon" | "fork-server" | "-a" | "--exit-on-write-error" => {}
+                "--reply-fd" | "--one-device" | "-L" => {
+                    if rem < 2 {
+                        return None;
+                    }
+                    i += 1;
+                }
+                _ if a.starts_with("-s") => {
+                    if a.as_bytes().get(2).is_some_and(u8::is_ascii_digit) {
+                        serial = Some(a[2..].to_string());
+                    } else {
+                        if rem < 2 || a.len() != 2 {
+                            return None;
+                        }
+                        serial = Some(argv[i + 1].to_string());
+                        i += 1;
+                    }
+                }
+                _ if a.starts_with("-t") => {
+                    let id = if a.as_bytes().get(2).is_some_and(u8::is_ascii_digit) {
+                        &a[2..]
+                    } else {
+                        if rem < 2 || a.len() != 2 {
+                            return None;
+                        }
+                        i += 1;
+                        argv[i]
+                    };
+                    tid = id.parse().ok()?;
+                }
+                _ if a.starts_with("-H") => {
+                    if a.len() == 2 {
+                        if rem < 2 {
+                            return None;
+                        }
+                        i += 1;
+                    }
+                }
+                _ if a.starts_with("-P") => {
+                    if a.len() == 2 {
+                        if rem < 2 {
+                            return None;
+                        }
+                        i += 1;
+                        port = Some(argv[i].to_string());
+                    } else {
+                        port = Some(a[2..].to_string());
+                    }
+                }
+                _ => break,
+            }
+            i += 1;
+        }
+        Some((i, serial, tid, port, ud.map(String::from)))
+    }
+
+    /// Exhaustive over a vocabulary: every prefix of <= 3 tokens before `serve --stdio`, after
+    /// split_json strips --json/--via/--timeout. Bucket A (the bug class): parse_globals says Ok
+    /// but names another command word, or picks another device/server than stock would.
+    /// Bucket B: parse_globals refuses (usage 2) what stock accepts; counted per reason.
+    #[test]
+    fn parse_globals_matches_stock_where_it_accepts() {
+        let vocab = [
+            "-s",
+            "SER",
+            "-t",
+            "3",
+            "-t3",
+            "-s5555",
+            "-d",
+            "-e",
+            "-a",
+            "-P",
+            "5180",
+            "-P5180",
+            "-L",
+            "tcp:5180",
+            "--one-device",
+            "--reply-fd",
+            "server",
+            "nodaemon",
+            "fork-server",
+            "--exit-on-write-error",
+            "--json",
+            "--via",
+            "stock",
+        ];
+        let n = vocab.len();
+        let (mut a_bucket, mut b_bucket) = (Vec::new(), std::collections::BTreeMap::new());
+        for tail in [&["serve", "--stdio"][..], &["agent", "getprop", "a"][..]] {
+            for len in 0..=3usize {
+                for k in 0..n.pow(len as u32) {
+                    let mut x = k;
+                    let mut argv: Vec<&str> = (0..len)
+                        .map(|_| {
+                            let t = vocab[x % n];
+                            x /= n;
+                            t
+                        })
+                        .collect();
+                    argv.extend(tail);
+                    let os: Vec<OsString> = argv.iter().map(OsString::from).collect();
+                    let sp = split_json(&os, &|_| None, None);
+                    let Some(word) = sp.word() else { continue };
+                    if word != tail[0] {
+                        continue;
+                    }
+                    let strs: Vec<&str> = sp.args.iter().map(|a| a.to_str().unwrap()).collect();
+                    let Some((ci, s_serial, s_tid, s_port, s_ud)) = stock(&strs) else {
+                        continue;
+                    };
+                    if s_port
+                        .as_deref()
+                        .is_some_and(|p| p.parse::<u16>().map_or(true, |p| p == 0))
+                    {
+                        continue;
+                    } // stock error_exit
+                    let lpos: Vec<usize> = (0..ci).filter(|&j| strs[j] == "-L").collect();
+                    if lpos.iter().any(|&j| strs.get(j + 1) != Some(&"tcp:5180")) {
+                        continue;
+                    }
+                    if !lpos.is_empty()
+                        && (s_port.is_some() || strs[..ci].iter().any(|t| t.starts_with("-H")))
+                    {
+                        continue;
+                    } // stock: -L with -P/-H errors
+                    if strs.get(ci) != Some(&word) {
+                        continue;
+                    } // stock itself would not run `word`
+                    match parse_globals(&strs, &|_| None) {
+                        Ok(g) if g.command != Some(word) => {
+                            // serve/agent refuse this (usage 2): never a silent other command
+                            assert!(
+                                strs[..ci].iter().any(|t| [
+                                    "server",
+                                    "nodaemon",
+                                    "fork-server",
+                                    "--one-device",
+                                    "--reply-fd"
+                                ]
+                                .contains(t)),
+                                "{argv:?}"
+                            );
+                        }
+                        Ok(g) => {
+                            let want_sel = if s_tid != 0 {
+                                Selector::TransportId(s_tid)
+                            } else if let Some(s) = &s_serial {
+                                Selector::Serial(s.clone())
+                            } else if s_ud.as_deref() == Some("-d") {
+                                Selector::Usb
+                            } else if s_ud.as_deref() == Some("-e") {
+                                Selector::Local
+                            } else {
+                                Selector::Any
+                            };
+                            let want_port: u16 =
+                                s_port.as_deref().map_or(5037, |p| p.parse().unwrap());
+                            let want_port = if strs[..ci].contains(&"-L") {
+                                5180
+                            } else {
+                                want_port
+                            };
+                            if g.command != Some(word)
+                                || g.selector != want_sel
+                                || g.server.port() != want_port
+                            {
+                                a_bucket.push(format!("{argv:?}: adb2 cmd={:?} sel={:?} port={} | stock sel={want_sel:?} port={want_port}", g.command, g.selector, g.server.port()));
+                            }
+                        }
+                        Err(e) => *b_bucket.entry(e).or_insert(0usize) += 1,
+                    }
+                }
+            }
+        }
+        let modal = |s: &String| {
+            [
+                "server",
+                "nodaemon",
+                "fork-server",
+                "--one-device",
+                "--reply-fd",
+            ]
+            .iter()
+            .any(|t| {
+                s.split(": adb2")
+                    .next()
+                    .unwrap()
+                    .contains(&format!("\"{t}\""))
+            })
+        };
+        eprintln!(
+            "bucket A with a server-mode token or --one-device/--reply-fd: {}; without: {}",
+            a_bucket.iter().filter(|s| modal(s)).count(),
+            a_bucket.iter().filter(|s| !modal(s)).count()
+        );
+        for s in a_bucket.iter().filter(|s| !modal(s)).take(5) {
+            eprintln!("  NON-MODAL: {s}");
+        }
+        eprintln!("bucket B (usage refusals of argv stock accepts): {b_bucket:?}");
+        let mut by_shape = a_bucket.clone();
+        by_shape.sort_by_key(|s| s.len());
+        // refusals of what stock accepts (bucket B) are safe, only silent disagreement fails
+        assert!(
+            a_bucket.is_empty(),
+            "{} argv where adb2 runs another command/device/server than stock, shortest:\n{}",
+            a_bucket.len(),
+            by_shape
+                .iter()
+                .take(8)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
     }
 }
