@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A typical agent task done the stock way, as LeziBook's scripts/qa-emu.sh does it:
+"""A typical agent task done the stock way, as a real consumer's QA script does it:
 open Settings, go to "Network & internet", verify "Airplane mode" is shown and off, report crashes.
 Counts adb processes, wall time, and bytes the agent has to read (tokens ~ bytes/4).
 
@@ -24,7 +24,7 @@ def once():
     run("shell", "am", "force-stop", "com.android.settings")
     run("shell", "am", "start", "-W", "-n", "com.android.settings/.Settings")
     xml = ""
-    for _ in range(10):  # wait until the row is on screen (poll the tree, as qa-emu.sh does)
+    for _ in range(10):  # wait until the row is on screen (poll the tree, as that QA script does)
         xml = tree()
         if 'text="Network &amp; internet"' in xml:
             break

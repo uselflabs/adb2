@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Trial-loop probe: LeziBook's stock recipe (kokoro_bench_matrix.sh shape) vs one device-side call.
+"""Trial-loop probe: a real consumer's stock trial recipe (shape of its benchmark script) vs one device-side call.
 
 The "app" is a stand-in: a detached device process logs the marker D seconds after launch
 (`log -t flutter BENCH {"phase":"done"}`), so both recipes wait for the same event.

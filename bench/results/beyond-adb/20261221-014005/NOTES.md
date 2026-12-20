@@ -1,7 +1,7 @@
 # beyond-adb probes (emulator, stock adb only)
 
 - `trial.ndjson`: `bench/probes/beyond-adb/trial_probe.py <adb> <serial> 4 5`: LeziBook's trial recipe (shape of
-  `app/tool/kokoro_bench_matrix.sh`) vs the same steps as one device-side script (`trial_device.sh`) in one `adb shell`.
+  the consumer's benchmark script) vs the same steps as one device-side script (`trial_device.sh`) in one `adb shell`.
   The "app" is a stand-in that logs the marker 5 s after launch. `detect_lag_ms` is host-side (± one adb call of skew).
   The `detect_ms` inside `device_json` is not used (the device clock read gave one negative value).
 - `agent_loop_stock.ndjson`: `agent_loop_stock.py`: open Settings, tap "Network & internet", verify "Airplane mode" is

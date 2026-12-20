@@ -39,7 +39,7 @@ emulator, 55.7 → 38.2 ms USB [M, PLAN §1 / ADR-0004]; passthrough 0.84–0.91
 | Split APKs | `install-multiple` (1) | helper `install` | #69 | passthrough; planned | [E] | ≤ 0.1k | all |
 | AAB | `bundletool build-apks` + `install-apks` (2+) | helper `install app.aab` | #69 | planned | 1 call [E] | ≤ 0.1k | all |
 | Uninstall / keep data | `adb uninstall [-k]`, `pm uninstall -k` (1) | passthrough; `app reset` | #38 | passthrough | 1.0× | — | all |
-| Launch activity / intent extras | `am start -W -n pkg/.Act --es k v` (1) | native shell; helper `app run --wait-launch` | #38 | done (shell); helper planned | 19.8 → 7.5 ms per call [M] | ≤ 0.1k | all |
+| Launch activity / intent extras | `am start -W -n pkg/.Act --es k v` (1) | native shell; helper `app run --wait-launch` | #38 | done (shell); helper planned | ≈12 ms client overhead saved per call [M, measured on `shell true`; no ratio for `am start` itself] | ≤ 0.1k | all |
 | Deep link | `am start -a VIEW -d URI` (1) | helper `deeplink` | #42 | planned | — | ≤ 0.1k | all |
 | Force-stop / clear | `am force-stop`, `pm clear` (1 each) | native shell; abb_exec in helpers | #38, #57 | done (shell) | `pm` via abb 4.65× per request [M, call-latency] | — | all |
 | Grant / revoke, keep granted after reinstall | `pm grant` per permission; polling every 2 s in some suites | helper `app grant --keep` | #38 | planned | 300–2,500 processes per suite → 1 [C, PLAN §5 #22] | — | all |
@@ -59,7 +59,7 @@ emulator, 55.7 → 38.2 ms USB [M, PLAN §1 / ADR-0004]; passthrough 0.84–0.91
 | Heap dump | `am dumpheap PID file` + `pull` + a tool | helper `heap` (host summary) | #70 | planned | — | ≤ 0.5k summary [E] | N (Java heap), all (native `-n`) |
 | Method profile | `am profile start/stop` + pull | helper `profile`, Perfetto | #70, #66 | planned | — | ≤ 0.5k | N; F via VM service |
 | Bugreport | `adb bugreport f.zip` | passthrough (+ global `--timeout`) | #31 | passthrough | 1.0× | — | all |
-| dumpsys sections | `dumpsys X` (1) | native shell; abb_exec in helpers | #57 | done (shell) | 19.8 → 7.5 ms per call [M] | — | all |
+| dumpsys sections | `dumpsys X` (1) | native shell; abb_exec in helpers | #57 | done (shell) | ≈12 ms client overhead saved per call [M, `shell true`] | — | all |
 | StrictMode / debug flags | `setprop`, developer settings | stock | — | stock-only (rare, one call) | — | — | N |
 
 ## 4. Test
@@ -106,7 +106,7 @@ emulator, 55.7 → 38.2 ms USB [M, PLAN §1 / ADR-0004]; passthrough 0.84–0.91
 | Re-sync an unchanged tree | push everything (`--sync` = timestamps) | `sync` hash-skip | #41 | planned | work avoided [E] | counts | all |
 | Many small files | one push (pipelined, 128 deferred acks [C]) | `sync` tar stream — probe first | #41 | research | unproven [E] | — | all |
 | App sandbox seed (run-as) | N pushes + `run-as cp` + poll | `seed` | #41 | planned | — | — | N, F, R (debuggable) |
-| Databases / SharedPreferences / DataStore | `run-as pkg cat …` + host tools | helper `data` snapshot (host decode) | #70 | planned | — | ≤ 0.5k | N, F plugins, R (debuggable) |
+| Databases / SharedPreferences / DataStore | `run-as pkg cat …` + host tools | helper `data` snapshot; live via the agent in run-as mode (`runas_app.te` allows exec from the app home [C]) | #70 | planned | — | ≤ 0.5k | N, F plugins, R (debuggable) |
 | Backup / restore | `adb backup` (deprecated), `bmgr` | stock | — | stock-only (deprecated path) | — | — | all |
 
 ## 8. System state

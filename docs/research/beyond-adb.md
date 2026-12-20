@@ -47,10 +47,11 @@ vs ≈0.4k.
 ```mermaid
 xychart-beta
     title "adb processes per benchmark trial (LeziBook recipe shape)"
-    x-axis ["stock, 5 s stand-in [M]", "adb2 trial [M stand-in]", "stock, real 2-min trial + 8-min cool [C-derived]", "adb2 trial, real"]
+    x-axis ["stock 5s stand-in", "adb2 5s stand-in", "stock real trial", "adb2 real trial"]
     y-axis "processes" 0 --> 160
     bar [15, 1, 153, 1]
 ```
+Stand-in values [M]; real trial = 2-min run after 8 min of cooling [C-derived from the consumer's script].
 
 ## 1. The agent-first rules (apply to every finalist)
 
@@ -107,7 +108,7 @@ below, next to ADR-0004's.
 | 7 | unified NDJSON device event stream (`watch`) | Android framework (event log) | poll `dumpsys window`, `logcat -d` | **finalist (5)** |
 | 8 | checkpoint/restore + `prep` | Android framework (settings, pm, appops) | ad-hoc script, often never restored | **finalist (6)** |
 | 9 | crash/ANR/tombstone triage bundle | avoiding work (summarise on device) | grep a 1.3 MB logcat | **finalist (4)**, #40 |
-| 10 | device lease across processes and hosts | host/device coordination | LeziBook `scripts/lib/device-lock.sh` (host dir, mkdir) | **finalist (8)** |
+| 10 | device lease across processes and hosts | host/device coordination | a consumer's lock script (host dir, mkdir) | **finalist (8)** |
 | 11 | `doctor` for offline/unauthorized/WSL2 | host environment | folklore | **finalist (9)** |
 | 12 | multi-device fan-out `-s all` | host process model | shell for-loops | already #42 (M7); not re-ranked |
 | 13 | perf sampling (CPU/mem/frame timing) for every app type | Android framework (Perfetto, SurfaceFlinger) / device process model | `dumpsys meminfo/gfxinfo` per sample; gfxinfo is HWUI-only | **finalist (#66, rank 7)**, see §3b |
@@ -124,7 +125,7 @@ each one is cheap to verify against a stock recipe (ADR-0004 §5).
 
 ### 1. `trial` + `wait` (incl. `wait cool`) in one device-side stream — #39, #35
 
-**Problem.** LeziBook's benchmark trial (`app/tool/kokoro_bench_matrix.sh` [C]) runs per variant: force-stop, write
+**Problem.** LeziBook's benchmark trial script [C: its benchmark-matrix script, read 2026-12-21] runs per variant: force-stop, write
 `env.json`, screen off, then `dumpsys battery` every **20 s** until cool (5–12 min), wake, read temp, `logcat -c`,
 launch, then `logcat -d -s flutter | grep` **every second** until the done marker (up to 600 s), read temp, dump the
 log again. Per trial that is 9 fixed calls + 1 per second of run + 1 per 20 s of cooling: a 2-minute run after 8
@@ -178,9 +179,9 @@ on phones → report both sources. **Cost:** M (stock-route script first, agent 
 
 ### 2. `observe`: compact UI + stable ids + diff, element-addressed actions — #37 (+ M3/M4)
 
-**Problem.** An agent "looks" with `uiautomator dump` + `cat` (LeziBook's `scripts/qa-emu.sh` `ui_tree`/`tap_text`
+**Problem.** An agent "looks" with `uiautomator dump` + `cat` (LeziBook's QA script, functions `ui_tree`/`tap_text`
 [C]): 2 processes, ~2 s on the device (PLAN §1 [M]), and ~7k tokens of XML per look. Flutter semantics show up as
-`content-desc` in that dump [C: qa-emu.sh comment and its `tap_text` regex], so the same view works for LeziBook.
+`content-desc` in that dump [C: that script's comment and its `tap_text` regex], so the same view works for LeziBook.
 
 **Measured [M].** The stock agent loop (`agent_loop_stock.py`: open Settings → tap "Network & internet" → verify
 "Airplane mode" is off → check focus and crash buffer): **9 adb processes, 5.8–6.4 s, 109 KB read ≈ 27.3k tokens** (3
@@ -265,7 +266,7 @@ changes it; `adb2 checkpoint save NAME [--settings global,secure,system] [--perm
 NAME` replay the inverse and verify. Per part, what the shell uid can do (no root):
 settings get/put (the Shell package holds WRITE_SECURE_SETTINGS, `frameworks/base/packages/Shell/AndroidManifest.xml:160`
 at android-17.0.0_r2;
-LeziBook's `qa-emu.sh` already runs `settings put secure …` as shell [C]) — yes; runtime permissions `pm grant/revoke` and `cmd appops` —
+LeziBook's QA script already runs `settings put secure …` as shell [C]) — yes; runtime permissions `pm grant/revoke` and `cmd appops` —
 yes; `svc power stayon` — yes; SystemUI demo mode via `settings put global sysui_demo_allowed 1` + broadcast — yes
 [C: `frameworks/base/packages/SystemUI/docs/demo_mode.md` lines 8, 74 at android-17.0.0_r2]; app data — only reset (`pm clear`), restore needs `run-as`
 (debuggable app) or root; device time — root or emulator only [E]; system locale — unverified [E].
@@ -276,12 +277,30 @@ between save and restore → report a conflict, do not overwrite silently. **Cos
 **Kill test:** prep → trial → restore on emulator and phone leaves `settings list global/secure/system` and the
 permission dump byte-identical (`cmp`) to before.
 
-(Rank 7, `perf`, is in §3b.)
+### 7. `perf`: frames, CPU and memory for every app type — new #66
+
+**Problem.** "Did this change make it janky / slower / hotter?" Stock answers per app type differ: `dumpsys gfxinfo
+<pkg> reset` then `framestats` (HWUI only: Views and Compose), `dumpsys meminfo <pkg>` and `top -n 1` per sample, and
+for Flutter the Dart VM service through DevTools. An agent runs 3–5 calls per sample and reads kilobytes of text per
+call (`meminfo` and `gfxinfo` sizes not measured here [E]).
+**Mechanism.** One backend for all app types: the on-device `perfetto` CLI with a small config —
+`android.surfaceflinger.frametimeline` (Android 12+; "SurfaceViews are currently not supported" yet [C:
+perfetto.dev/docs/data-sources/frametimeline]), scheduling, process memory counters, battery/thermal counters — pulled
+and reduced on the host by `trace_processor` (an extra host binary, downloaded once and pinned by hash) to ≤ 1k tokens:
+jank %, frame-time p50/p90/p99, CPU per thread group, memory high-water. Fast path for Views/Compose: `gfxinfo
+framestats`. Flutter add-on: Dart VM service timeline (#70). `trial --trace` reuses it.
+**Correct.** Stock recipe = the `gfxinfo` / `meminfo` / `top` calls (HWUI apps only); on Views/Compose fixtures frame
+counts and jank must agree with `gfxinfo` within 5%. For app types without frame data the result says `frames: null,
+reason`, never zero. **Risks:** trace overhead (measure frame p90 with trace on vs off); traces can hold other apps'
+data (keep them local, summary only by default); FrameTimeline gaps on `SurfaceView` (games). **Cost:** M.
+**Wow:** "jank %, CPU and memory for a 30 s run in one call and ≤ 1k tokens, for native, Compose and Flutter apps
+alike" [E]. **Kill test:** the four fixtures (Settings, a Compose sample, a Flutter profile build, a SurfaceView
+sample) each give frame data or an explicit `null` with a reason; agreement with `gfxinfo` within 5% on the first two.
 
 ### 8. `lease`: one device lock across sessions and hosts — new #64
 
-**Problem.** LeziBook's lock is a directory per serial under `$HOME/.lezibook-devices` (atomic `mkdir`, an `info` file,
-TTL 2 h, stale when the pid is gone) [C: `scripts/lib/device-lock.sh`]. It works on one host. WSL2 and Windows are two
+**Problem.** LeziBook's lock is a directory per serial under the user's home (atomic `mkdir`, an `info` file,
+TTL 2 h, stale when the pid is gone) [C: its device-lock library, read 2026-12-21]. It works on one host. WSL2 and Windows are two
 hosts sharing the same emulators, so a host-side lock does not cover both, and "pid gone" cannot be checked across
 them. A session held a phone ~4 h (#17).
 **Mechanism (options, compared).**
@@ -328,13 +347,16 @@ emulator, two servers) are each diagnosed with the right `kind`.
   (top classes by retained size), `am profile start/stop`, and Perfetto's Java heap/callstack sampling. Verdict:
   **adapt** — `heap` and `profile` helpers first; a JDWP thread-dump/exception-breakpoint client later, only if a
   consumer asks. Flutter: the Dart VM service bridge plays the same role.
-- **Data inspection (debuggable apps).** `run-as <pkg> cat databases/x.db` (Room/SQLite), `shared_prefs/*.xml`,
-  `files/datastore/*.preferences_pb` (DataStore) streamed to the host and decoded there (SQLite library, protobuf).
-  Running adb2-agent *inside* the app domain via run-as is expected to fail: since Android 10 untrusted apps cannot
-  exec files from their home directory [C: Android 10 behaviour change "removed execute permission for app home
-  directory", developer.android.com; not re-verified on 17] and /data/local/tmp is not the app's domain [E]. Verdict:
-  **adapt** — snapshot by `run-as cat`, "live" by polling mtimes; same files serve Flutter plugins (sqflite,
-  shared_preferences).
+- **Data inspection and in-app agent (debuggable apps).** `run-as <pkg> cat databases/x.db` (Room/SQLite),
+  `shared_prefs/*.xml`, `files/datastore/*.preferences_pb` (DataStore) streamed to the host and decoded there (SQLite
+  library, protobuf). Better: SELinux explicitly lets `run-as` exec binaries copied into the app's home and read and
+  ptrace the debuggable app's processes — "The ability to call exec() on files in the apps home directories when using
+  run-as on a debuggable app. Used to run lldb/ndk-gdb/simpleperf" (`allow runas_app app_data_file:file
+  execute_no_trans`, plus `r_dir_file(runas_app, untrusted_app_all)` and `ptrace`) [C:
+  `system/sepolicy/private/runas_app.te:8-17` at android-17.0.0_r2]. So adb2-agent can run **as the app** for
+  debuggable builds: live SQLite/prefs reads, the app's `/proc/<pid>/smaps`, file watching, without root. Not verified
+  on a device in this session [E]. Verdict: **adopt** for debuggable apps (a `run-as` agent mode in #70); release
+  builds keep the shell-uid limits. Same files serve Flutter plugins (sqflite, shared_preferences).
 
 ## 3c. The Gemini list, judged
 
@@ -348,14 +370,14 @@ User asked (2026-12-21) to judge a feature list suggested by another AI under th
 | Reverse tethering (gnirehtet-style) | `adb reverse tcp:…` covers "device reaches a host server"; full tethering needs a VPN app | needs an installed VpnService app and user consent — outside adb2's no-install model | **reject** for adb2 core; `adb reverse` management stays in #42 |
 | Stream multiplexing over one channel (yamux/QUIC) | adb already multiplexes: every stream is `A_OPEN`/`A_WRTE`/`A_CLSE` with local/remote ids on one transport (`adb.h:44-49`) [C] | a second mux inside one adb stream adds framing, not capacity; the resident agent (#56/#59) already multiplexes its own RPCs | **reject** (already have it twice) |
 | SOCKS5/HTTP proxy + network shaping | `settings put global http_proxy host:port` + `adb reverse`; emulator console `network speed/delay` | shaping on a phone without root needs a VPN app [E]; proxy is a 2-call recipe | **adapt, small**: `net proxy on/off` helper with restore (fits #63's checkpoint); shaping emulator-only via `emu` |
-| Telemetry 10–60 Hz from /proc, /sys | `top`/`dumpsys` per sample (a process per sample) | the shell uid could not read `/sys/class/power_supply/battery/temp` or `thermal_zone*/temp` (Permission denied) [M]; other apps' `smaps` need ptrace access (expected denied for shell [E]); `/proc/stat`, `/proc/<pid>/stat` are readable [E] | **adapt**: agent samples what shell may read (`/proc/stat`, per-pid stat/statm, `cmd battery get temp` at low rate) into NDJSON/binary frames; Perfetto (#66) for the rest |
+| Telemetry 10–60 Hz from /proc, /sys | `top`/`dumpsys` per sample (a process per sample) | the shell uid could not read `/sys/class/power_supply/battery/temp` or `thermal_zone*/temp` (Permission denied) [M]; other apps' `smaps` need ptrace access (expected denied for shell [E]; allowed for a debuggable app via the run-as agent [C, `runas_app.te`]); `/proc/stat`, `/proc/<pid>/stat` are readable [E] | **adapt**: agent samples what shell may read (`/proc/stat`, per-pid stat/statm, `cmd battery get temp` at low rate) into NDJSON/binary frames; Perfetto (#66) for the rest |
 | Logcat engine on the binary log (multi-regex, stack grouping, anomalies) | `logcat` text + host grep | the shell uid is in group `log` [M, `id`]; the agent can read `logdr` directly and group stack traces; the token win is the summary (1.35 MB → 1.6 KB [M]) | **adopt** inside #40 (summary/grouping) and #62 (stream); "anomaly detection" = counts vs a baseline, not ML |
 | Frame-time / jank monitor | `dumpsys gfxinfo` text | HWUI-only (§3b) | **adapt** as #66 on Perfetto/SurfaceFlinger |
 | Async orchestrator for 20–50 devices without child processes | shell loops | that is M7 / `-s all` (#42) on tokio over the adb server | **adopt** (already #42) |
 | Direct USB via rusb/nusb | — | only one process may claim a USB interface; the adb server holds it, so a direct client fights stock adb, Android Studio and Flutter (PLAN §3, ADR-0001) | **reject** for now (M9 stays optional, phase 5) |
 | On-device CV (template match, pixel checks, small ONNX) | screencap → host → analyse | the shell uid can capture raw frames (63–69 ms on the emulator, PLAN §1 [M]); pixel checks / "is it black" / region hash on device avoid the 0.6–1.7 s PNG path; ONNX adds MBs to the agent | **adapt**: pixel/region-hash/black-frame checks on device (#36, `wait screen-stable`); ONNX **reject** for core; the main use is games/`SurfaceView` where there is no UI tree |
 | Raw input record/replay (`getevent`/`sendevent`) | `input tap/swipe` | shell is in group `input` [M, `id`]; raw replay is device- and resolution-specific | **adapt later** (M8 record/replay), semantic replay via `observe` ids first |
-| Live SQLite/SharedPreferences inspector via run-as | `run-as pkg cat …` by hand | §3b | **adapt** (snapshot + mtime poll, debuggable apps only) |
+| Live SQLite/SharedPreferences inspector via run-as | `run-as pkg cat …` by hand | `runas_app.te` allows exec from the app home and reading the app's processes [C] (§3b) | **adopt** for debuggable apps: agent in run-as mode (#70) |
 | Custom JDWP client | `adb jdwp`, Android Studio | §3b | **adapt** (heap/profile helpers first) |
 | Single static binary with TUI/Web UI | — | adb2 is already one binary; a TUI/Web UI serves humans, not agents | **reject** for now (the site + JSON are the UI) |
 | Hybrid: Rust agent + tiny .dex via `app_process` over a local socket | — | this is PLAN §3's architecture (adb2-agent + dex helper, M4/M5) | **adopt** (already the plan) |
