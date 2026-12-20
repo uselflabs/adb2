@@ -1,4 +1,4 @@
-# diff-stock: 9 PASS, 0 FAIL, 1 SKIP
+# diff-stock: 10 PASS, 0 FAIL, 0 SKIP
 
 | result | case | detail |
 |---|---|---|
@@ -11,4 +11,4 @@
 | PASS | devices-l | stock rc=0 out=137B err=0B |
 | PASS | bad-serial | stock rc=1 out=0B err=43B |
 | PASS | no-device | stock rc=1 out=0B err=32B |
-| SKIP | multi-device | only 1 device attached |
+| PASS | multi-device | stock rc=1 out=0B err=35B |

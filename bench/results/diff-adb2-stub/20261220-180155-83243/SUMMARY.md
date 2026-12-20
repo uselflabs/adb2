@@ -1,4 +1,4 @@
-# diff-adb2-stub: 0 PASS, 9 FAIL, 1 SKIP
+# diff-adb2-stub: 0 PASS, 10 FAIL, 0 SKIP
 
 | result | case | detail |
 |---|---|---|
@@ -11,4 +11,4 @@
 | FAIL | devices-l | differs in: out err rc (stock rc=0, bin rc=2) |
 | FAIL | bad-serial | differs in: err rc (stock rc=1, bin rc=2) |
 | FAIL | no-device | differs in: err rc (stock rc=1, bin rc=2) |
-| SKIP | multi-device | only 1 device attached |
+| FAIL | multi-device | differs in: err rc (stock rc=1, bin rc=2) |
