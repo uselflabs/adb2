@@ -1,5 +1,5 @@
-:root{color-scheme:light dark;--bg:#fff;--fg:#1a1c20;--mut:#4a5160;--line:#d5d9e0;--card:#f4f6f9;--acc:#0b57d0;--accfg:#fff;--win:#0a6b2d;--miss:#a32020;--pass:#4a5160;--code:#eef1f5}
-@media (prefers-color-scheme:dark){:root{--bg:#0f1115;--fg:#e6e8ec;--mut:#aab0bd;--line:#2c313b;--card:#171a21;--acc:#8ab4ff;--accfg:#0f1115;--win:#6fd58f;--miss:#ff8f8f;--pass:#aab0bd;--code:#1b1f27}}
+:root{color-scheme:light dark;--bstock:#6b7280;--bsaved:#d5d9e0;--bg:#fff;--fg:#1a1c20;--mut:#4a5160;--line:#d5d9e0;--card:#f4f6f9;--acc:#0b57d0;--accfg:#fff;--win:#0a6b2d;--miss:#a32020;--pass:#4a5160;--code:#eef1f5}
+@media (prefers-color-scheme:dark){:root{--bstock:#8b93a3;--bsaved:#3a4150;--bg:#0f1115;--fg:#e6e8ec;--mut:#aab0bd;--line:#2c313b;--card:#171a21;--acc:#8ab4ff;--accfg:#0f1115;--win:#6fd58f;--miss:#ff8f8f;--pass:#aab0bd;--code:#1b1f27}}
 *{box-sizing:border-box}
 html{scroll-behavior:smooth}
 body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
@@ -49,3 +49,18 @@ figcaption{color:var(--mut);font-size:.9rem;max-width:56em}
 footer{padding:22px 20px 40px;color:var(--mut);font-size:.9rem}
 @media (max-width:600px){body{font-size:15px}.top{position:static}}
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+.fig{margin:20px 0}
+.chart{width:100%;height:auto;max-width:700px;display:block}
+.chart text{fill:var(--fg);font:12.5px system-ui,sans-serif}
+.chart .ax,.chart .rl{fill:var(--mut);font-size:11.5px}
+.chart .gt{font-weight:700;font-size:13px}
+.chart .grid{stroke:var(--line);stroke-width:1}
+.chart .bar-stock{fill:var(--bstock)}
+.chart .bar-native{fill:var(--acc)}
+.chart .bar-saved{fill:var(--bsaved)}
+.chart .bar-cold{fill:var(--miss)}
+.chart .bar-pass{fill:none;stroke:var(--mut);stroke-width:1.5;stroke-dasharray:4 2}
+.chart a:hover rect,.chart a:focus rect{stroke:var(--fg);stroke-width:2}
+.chart .t-win{fill:var(--win);font-weight:700}.chart .t-miss{fill:var(--miss);font-weight:700}
+.chart .t-pass,.chart .t-same,.chart .vl{fill:var(--mut)}
+.chart .bl{fill:var(--accfg);font-weight:700;font-size:11.5px}.chart .bl2{fill:var(--fg);font-weight:700;font-size:11.5px}
