@@ -73,6 +73,13 @@ def ratio_cell(r):
     if a.get("passthrough"):
         t = f"{ratio_fmt(rng[0])}\u2013{ratio_fmt(rng[1])}" if rng else ratio_fmt(x)
         return f'<td class="pass num">{e(t)}\u00d7 <span class="via">passthrough, not a speedup</span></td>'
+    if x is None:  # native bimodal workload: a range, judged by its whole span
+        t = f"{ratio_fmt(rng[0])}\u2013{ratio_fmt(rng[1])}\u00d7"
+        if rng[0] >= WIN_AT:
+            return f'<td class="win num">{t} faster</td>'
+        if rng[1] < MISS_AT:
+            return f'<td class="miss num">{t} slower</td>'
+        return f'<td class="same num">{t} about the same</td>'
     if x >= WIN_AT:
         return f'<td class="win num">{ratio_fmt(x)}\u00d7 faster</td>'
     if x < MISS_AT:
@@ -80,7 +87,18 @@ def ratio_cell(r):
     return f'<td class="same num">{ratio_fmt(x)}\u00d7 about the same</td>'
 
 
+GROUP_HEAD = {"emulator": "Emulator (TCP)", "usb": "USB 2.0 phone"}
+
+
+def table_transports(data):
+    """[(id, heading)]: emulator, the primary USB phone, then any further device in showcase order."""
+    ids = [t["id"] for t in data.get("transports", [])] or list(TRANSPORTS)
+    labels = {t["id"]: t["label"] for t in data.get("transports", [])}
+    return [(t, GROUP_HEAD.get(t) or labels.get(t, t)) for t in ids]
+
+
 def render_table(data):
+    tr = table_transports(data)
     groups = {}  # (class id, workload) -> {transport: row}; keeps showcase order
     meta = {}
     for c in data["classes"]:
@@ -91,18 +109,18 @@ def render_table(data):
     out = ['<table class="bench">',
            "<caption>Median wall time per call, stock adb vs adb2 [M]. Each number links to its saved run.</caption>",
            "<thead><tr><th rowspan=\"2\" scope=\"col\">Workload</th>"
-           '<th colspan="3" scope="colgroup">Emulator (TCP)</th><th colspan="3" scope="colgroup">USB 2.0 phone</th></tr>'
-           "<tr>" + "".join('<th scope="col">stock</th><th scope="col">adb2</th><th scope="col">ratio</th>' for _ in TRANSPORTS)
+           + "".join(f'<th colspan="3" scope="colgroup">{e(h)}</th>' for _, h in tr) + "</tr>"
+           "<tr>" + "".join('<th scope="col">stock</th><th scope="col">adb2</th><th scope="col">ratio</th>' for _ in tr)
            + "</tr></thead><tbody>"]
     notes = []
     for k, by_t in groups.items():
         c, title = meta[k]
         cells = []
-        for t in TRANSPORTS:
+        for t, _ in tr:
             r = by_t.get(t)
             cells.append(stock_cell(r) + adb2_cell(r) + ratio_cell(r) if r else '<td class="num na" colspan="3">not measured</td>')
         out.append(f'<tr><th scope="row">{md(title)}<span class="cls"> class {e(c["id"])}</span></th>{"".join(cells)}</tr>')
-        for t in TRANSPORTS:
+        for t, _ in tr:
             r = by_t.get(t)
             for cv in (r or {}).get("caveats", []):
                 notes.append(f"{title} ({t}): {cv}")

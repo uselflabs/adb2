@@ -1,0 +1,84 @@
+Benchmark 1: adb version (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     12.2 ms  ±     0.6 ms      11.2 ms  …    13.3 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb devices (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     12.8 ms  ±     0.6 ms      11.6 ms  …    14.9 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s usb-a04 shell true (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     41.4 ms  ±     1.5 ms      38.3 ms  …    44.8 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s usb-a04 shell getprop ro.product.model (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     59.0 ms  ±     1.5 ms      56.2 ms  …    61.9 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s usb-a04 exec-out true (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     43.8 ms  ±     2.3 ms      41.4 ms  …    54.4 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: bash (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      1.9 ms  ±     0.5 ms       1.6 ms  …     2.8 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: Command took less than 5 ms to complete. Note that the wall-clock measurements might be inaccurate because hyperfine can not calibrate the shell startup time much more precise than this limit. You can try to use the `-N`/`--shell=none` option to disable the shell completely.
+ 
+Benchmark 2: for i in $(seq 50); do adb -s usb-a04 shell getprop ro.product.model >/dev/null; done (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   2957.7 ms  ±    22.9 ms    2925.9 ms  …  2984.6 ms       +155304.4%  (1554.0x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +362.1%  (4.6x more)
+ 
+Benchmark 1: adb -s usb-a04 shell 'for i in $(seq 50); do getprop ro.product.model; done' (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    1.030 s   ±   0.014 s      0.994 s   …   1.044 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s usb-a04 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    3.069 s   ±   0.009 s      3.059 s   …   3.083 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s usb-a04 pull /data/local/tmp/adb2-bench/big.bin bench/results/stock-adb-usb-a04/20261220-234703/pulled.bin (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.066 s   ±   0.256 s      3.779 s   …   4.276 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s usb-a04 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    2.536 s   ±   0.010 s      2.527 s   …   2.553 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: bash (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      1.8 ms  ±     0.5 ms       1.3 ms  …     3.2 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: Command took less than 5 ms to complete. Note that the wall-clock measurements might be inaccurate because hyperfine can not calibrate the shell startup time much more precise than this limit. You can try to use the `-N`/`--shell=none` option to disable the shell completely.
+ 
+Benchmark 2: adb -s usb-a04 exec-out screencap -p > bench/results/stock-adb-usb-a04/20261220-234703/s.png (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    891.0 ms  ±    24.3 ms     835.3 ms  …   912.5 ms        +50584.4%  (506.8x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +363.4%  (4.6x more)
+ 
+Benchmark 1: adb -s usb-a04 shell pm list packages (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    104.9 ms  ±     4.8 ms      96.8 ms  …   111.0 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s usb-a04 exec-out uiautomator dump /dev/tty (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    2.999 s   ±   0.044 s      2.922 s   …   3.028 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s usb-a04 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    108.3 ms  ±     6.9 ms      98.6 ms  …   120.8 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 

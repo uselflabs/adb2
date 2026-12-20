@@ -125,6 +125,48 @@ class Pairing(Base):
         self.assertIsNone(self.row(self.build())["ratio"])
 
 
+class Devices(Base):
+    """One column per physical device, keyed by the result label's device suffix (`-usb`, `-usb-a04`)."""
+
+    def usb(self, device, serial, stock_ms, adb2_ms, link="480 Mb/s", session="S"):
+        suf = "usb" + (f"-{device}" if device else "")
+        kw = dict(serial=serial, transport="USB (usb:1-1)", usb_link=link, session=session)
+        run_dir(self.root, f"stock-adb-{suf}", "a", medians={"d_shell_true": stock_ms}, **kw)
+        run_dir(self.root, f"adb2-{suf}", "b", **{**A2, **kw}, medians={"d_shell_true": adb2_ms})
+
+    def test_each_usb_device_keeps_its_own_column_and_ratio(self):
+        run_dir(self.root, "stock-adb", "e", medians=W)
+        run_dir(self.root, "adb2", "f", **A2, medians={"d_shell_true": 10.0})
+        self.usb("a04", "usb-a04", 100.0, 50.0, session="S-a04")
+        self.usb("", "R5", 40.0, 8.0, session="S-s24")
+        data = self.build()
+        self.assertEqual([t["id"] for t in data["transports"]], ["emulator", "usb", "usb-a04"])
+        self.assertEqual(self.row(data, transport="usb")["ratio"], 5.0)
+        self.assertEqual(self.row(data, transport="usb-a04")["ratio"], 2.0)
+        self.assertEqual(self.row(data, transport="emulator")["ratio"], 2.0)
+
+    def test_labels_s24_unchanged_a04_named_and_in_markdown(self):
+        self.usb("a04", "usb-a04", 100.0, 50.0)
+        self.usb("", "R5", 40.0, 8.0, session="S2")
+        labels = {t["id"]: t["label"] for t in self.build()["transports"]}
+        self.assertEqual(labels, {"usb": "USB 2.0", "usb-a04": "USB (Galaxy A04-class, USB 2.0)"})
+        head = [l for l in self.md().splitlines() if l.startswith("| Class")][0]
+        self.assertIn("Stock, USB 2.0 [M]", head)
+        self.assertIn("Stock, USB (Galaxy A04-class, USB 2.0) [M]", head)
+
+    def test_usb_order_is_stable_whatever_the_directory_order(self):
+        self.usb("zz", "z", 10.0, 5.0)
+        self.usb("a04", "a", 10.0, 5.0, session="S2")
+        self.usb("", "R5", 10.0, 5.0, session="S3")
+        self.assertEqual([t["id"] for t in self.build()["transports"]], ["usb", "usb-a04", "usb-zz"])
+
+    def test_invalid_device_run_is_excluded_not_a_column(self):
+        run_dir(self.root, "stock-adb-usb-a04", "a", serial="usb-a04", transport="USB (usb:1-1)", medians=W, invalid="# bad link")
+        data = self.build()
+        self.assertEqual(data["transports"], [])
+        self.assertEqual([e["reason"] for e in data["excluded"]], ["bad link"])
+
+
 class Roles(Base):
     def test_stock_label_with_adb2_binary_is_refused(self):
         run_dir(self.root, "stock-adb", "a", bins="target/release/adb2", medians={"d_shell_true": 6.0})
