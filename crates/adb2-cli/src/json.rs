@@ -15,6 +15,10 @@ pub enum Kind {
     Timeout,
     Usage,
     StockAdb,
+    /// A signal reached adb2 while a captured stock run was going (exit is 128 + signal).
+    Interrupted,
+    /// Captured output went past the cap (`ADB2_MAX_OUTPUT_BYTES`, default 64 MiB).
+    OutputLimit,
 }
 
 impl Kind {
@@ -30,6 +34,8 @@ impl Kind {
             Kind::Timeout => "timeout",
             Kind::Usage => "usage",
             Kind::StockAdb => "stock_adb",
+            Kind::Interrupted => "interrupted",
+            Kind::OutputLimit => "output_limit",
         }
     }
 
@@ -37,7 +43,8 @@ impl Kind {
     /// (ADR-0003 §3, added 2026-12-20).
     pub fn exit(self) -> u8 {
         match self {
-            Kind::Usage => 2,
+            Kind::Usage | Kind::OutputLimit => 2,
+            Kind::Interrupted => 130,
             Kind::NoDevice | Kind::DeviceNotFound => 10,
             Kind::MultipleDevices => 11,
             Kind::Unauthorized => 12,
@@ -115,6 +122,25 @@ pub fn string(s: &str) -> String {
     out
 }
 
+/// The typed kind of a failed stock run, from the last error line stock printed
+/// (`adb: <msg>` or `error: <msg>`): the same texts, so the same code as a native failure.
+/// `None` for a line that is not one of the device-selection errors.
+pub fn classify_stock_stderr(stderr: &[u8]) -> Option<(Kind, String)> {
+    let text = String::from_utf8_lossy(stderr);
+    text.lines()
+        .rev()
+        .filter_map(|l| {
+            let msg = l
+                .strip_prefix("adb: ")
+                .or_else(|| l.strip_prefix("error: "))?;
+            match classify_fail(msg.as_bytes()) {
+                Kind::Server => None,
+                k => Some((k, msg.to_owned())),
+            }
+        })
+        .next()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,6 +193,8 @@ mod tests {
             (Kind::Server, "server", 14),
             (Kind::Protocol, "protocol", 14),
             (Kind::StockAdb, "stock_adb", 14),
+            (Kind::OutputLimit, "output_limit", 2),
+            (Kind::Interrupted, "interrupted", 130),
         ];
         for (k, name, code) in table {
             assert_eq!((k.name(), k.exit()), (name, code));

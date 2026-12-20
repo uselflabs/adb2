@@ -46,6 +46,12 @@ pub struct ShellRequest {
 pub struct ShellResponse {
     /// The device exit code (255 when the stream ended without one, 141 on a write error).
     pub exit_code: i32,
+    /// An exit packet arrived: `exit_code` is the command's own status. False when the stream was
+    /// cut (device gone, connection reset) and `exit_code` is stock's fallback 255 (or 1 on an
+    /// I/O error); JSON mode reports that as a protocol error, plain mode keeps stock's code.
+    pub exit_seen: bool,
+    /// The run stopped because a write failed (`stop_on_write_error`).
+    pub write_stopped: bool,
     pub transport_id: Option<u64>,
 }
 
@@ -59,12 +65,20 @@ impl Op for Shell {
         let Io { stdin, out, err } = io;
         let stdin: Box<dyn Read + Send> = stdin.unwrap_or_else(|| Box::new(std::io::empty()));
         // An I/O error while pumping ends the session like stock's loop does: exit 1.
-        let exit_code = session
-            .run(stdin, &mut { out }, &mut { err }, req.stop_on_write_error)
-            .unwrap_or(1);
-        Ok(ShellResponse {
-            exit_code,
-            transport_id,
+        let o = session.run_outcome(stdin, &mut { out }, &mut { err }, req.stop_on_write_error);
+        Ok(match o {
+            Ok(o) => ShellResponse {
+                exit_code: o.code,
+                exit_seen: o.exit_seen,
+                write_stopped: o.write_stopped,
+                transport_id,
+            },
+            Err(_) => ShellResponse {
+                exit_code: 1,
+                exit_seen: false,
+                write_stopped: false,
+                transport_id,
+            },
         })
     }
 }
@@ -77,16 +91,31 @@ pub struct ExecOutRequest {
     pub selector: Selector,
     /// The whole `exec:<cmd>` service string.
     pub service: String,
+    /// Stop at the first failed write instead of draining the stream (stock drains).
+    pub stop_on_write_error: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ExecOutResponse {
+    /// The stream ended with a read error (connection reset) instead of a clean EOF; the output
+    /// is then truncated. Stock exits 0 regardless; JSON mode reports it.
+    pub read_error: Option<String>,
+    pub write_failed: bool,
 }
 
 impl Op for ExecOut {
     const NAME: &'static str = "exec-out";
     type Request = ExecOutRequest;
-    type Response = ();
-    fn run(server: &Server, req: &ExecOutRequest, io: Io<'_>) -> Result<(), Error> {
+    type Response = ExecOutResponse;
+    fn run(server: &Server, req: &ExecOutRequest, io: Io<'_>) -> Result<ExecOutResponse, Error> {
         let session = server.open_exec(&req.selector, &req.service)?;
-        let _ = session.copy_to(&mut { io.out });
-        Ok(())
+        let end = session
+            .copy(&mut { io.out }, req.stop_on_write_error)
+            .unwrap_or_default();
+        Ok(ExecOutResponse {
+            read_error: end.read_error.map(|e| e.to_string()),
+            write_failed: end.write_failed,
+        })
     }
 }
 

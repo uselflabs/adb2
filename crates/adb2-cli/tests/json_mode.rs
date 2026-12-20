@@ -609,25 +609,53 @@ fn stock_missing_is_a_typed_error_envelope() {
 }
 
 #[cfg(unix)]
+fn closed_port() -> String {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    l.local_addr().unwrap().port().to_string()
+}
+
+#[cfg(unix)]
 #[test]
 fn unbounded_commands_are_refused_with_usage_and_stock_never_runs() {
     let t = tempdir("refuse");
     fake_stock(&t, 0);
+    let port = closed_port();
     let cases: &[&[&str]] = &[
         &["shell"],
         &["-s", "x", "shell"],
+        // shell with options only is still interactive (commandline.cpp:755, getopt "+e:ntTx")
+        &["shell", "-T"],
+        &["shell", "-x"],
+        &["shell", "-tt"],
+        &["shell", "-n"],
+        &["shell", "-e", "x"],
+        &["shell", "-Tn", "-e", "none"],
+        &["shell", "--"],
         &["logcat"],
         &["logcat", "-v", "time"],
+        &["logcat", "-m", "5"],
+        &["logcat", "--max-count=5"],
+        &["logcat", "-e", "-d"], // -e takes a value: "-d" is the regex
+        &["logcat", "*:S"],
+        &["lolcat"],
+        &["longcat"],
         &["track-devices"],
+        &["track-app"],
+        &["track-jdwp"],
+        &["jdwp"],
         &["wait-for-device"],
         &["-d", "wait-for-usb-recovery"],
-        &["jdwp"],
+        &["mdns", "track-services", "--proto-text"],
+        &["pair", "127.0.0.1:1"], // no code: prompts on stdin (commandline.cpp:1789-1797)
+        &["backup", "-all"],
+        &["restore", "x.ab"],
+        &["raw", "shell:"],
         &["server"],
         &["nodaemon", "server"],
         &["--one-device", "x", "fork-server", "server"],
     ];
     for c in cases {
-        let mut argv = vec!["--json"];
+        let mut argv = vec!["--json", "-P", &port];
         argv.extend(*c);
         let o = adb2(&argv, &[], b"", &t);
         assert_eq!(o.status.code(), Some(2), "{c:?}");
@@ -646,16 +674,31 @@ fn unbounded_commands_are_refused_with_usage_and_stock_never_runs() {
             "{c:?}: {v}"
         );
     }
-    // bounded forms of the same commands are served (by stock here)
-    for c in [
-        &["logcat", "-d"][..],
+    // bounded forms of the same commands are served: stock runs (fake, exit 0), status 0
+    let bounded: &[&[&str]] = &[
+        &["logcat", "-d"],
+        &["logcat", "-dv", "time"],
         &["logcat", "-t", "5"],
+        &["logcat", "-t5"],
+        &["logcat", "--clear"],
+        &["logcat", "-c"],
+        &["logcat", "-g"],
+        &["logcat", "-S"],
+        &["logcat", "-L"],
+        &["logcat", "-b", "main", "-d"],
         &["shell", "ls"],
-    ] {
-        let mut argv = vec!["--json"];
-        argv.extend(c);
-        let o = adb2(&argv, &[("ADB_SERVER_SOCKET", "tcp:5999")], b"", &t);
-        assert_ne!(o.status.code(), Some(2), "{c:?}");
+        &["shell", "-T", "ls"],
+        &["shell", "-e", "x", "ls"],
+        &["shell", "--", "ls"],
+        &["pair", "127.0.0.1:1", "123456"],
+        &["mdns", "services"],
+    ];
+    for c in bounded {
+        let mut argv = vec!["--json", "-P", &port];
+        argv.extend(*c);
+        let o = adb2(&argv, &[], b"", &t);
+        assert_eq!(o.status.code(), Some(0), "{c:?}");
+        assert_eq!(envelope(&o)["via"], "stock-adb", "{c:?}");
     }
 }
 
@@ -675,4 +718,436 @@ fn a_silent_server_is_a_timeout_not_a_hang() {
         (&json!(false), &json!("timeout"), &json!(30))
     );
     drop(f);
+}
+
+// --- stream cut mid-output -------------------------------------------------------------------
+
+#[test]
+fn shell_stream_cut_without_an_exit_packet_is_a_protocol_error_not_a_device_code() {
+    let t = tempdir("cut");
+    let f = Fake::start_v(vec![
+        features(),
+        shell(SVC_ECHO, vec![send(b"\x01\x04\0\0\0a b\n")]),
+    ]);
+    let port = f.addr.port().to_string();
+    let o = adb2(
+        &["--json", "-P", &port, "-s", SERIAL, "shell", "echo", "a b"],
+        &[],
+        b"",
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(14));
+    let v = envelope(&o);
+    assert_eq!(v["error"]["kind"], "protocol", "{v}");
+    assert_eq!(
+        (&v["ok"], &v["status"], &v["stdout"]),
+        (&json!(false), &json!(14), &json!("a b\n"))
+    );
+    assert!(v.get("exit_code").is_none(), "{v}");
+    f.finish();
+    // plain mode keeps stock's 255 (commandline.cpp:298)
+    let f = Fake::start_v(vec![
+        features(),
+        shell(SVC_ECHO, vec![send(b"\x01\x04\0\0\0a b\n")]),
+    ]);
+    let port = f.addr.port().to_string();
+    let o = adb2(
+        &["-P", &port, "-s", SERIAL, "shell", "echo", "a b"],
+        &[],
+        b"",
+        &t,
+    );
+    assert_eq!((o.status.code(), &o.stdout[..]), (Some(255), &b"a b\n"[..]));
+    f.finish();
+}
+
+#[test]
+fn a_real_device_exit_255_stays_a_command_failure() {
+    let t = tempdir("e255");
+    let f = Fake::start_v(vec![
+        features(),
+        shell(SVC_ECHO, vec![send(b"\x03\x01\0\0\0\xff")]),
+    ]);
+    let port = f.addr.port().to_string();
+    let o = adb2(
+        &["--json", "-P", &port, "-s", SERIAL, "shell", "echo", "a b"],
+        &[],
+        b"",
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(20));
+    let v = envelope(&o);
+    assert_eq!((&v["exit_code"], &v["status"]), (&json!(255), &json!(20)));
+    assert!(v.get("error").is_none(), "{v}");
+    f.finish();
+}
+
+#[cfg(unix)]
+#[test]
+fn exec_out_reset_mid_stream_is_a_protocol_error_with_the_partial_output() {
+    let t = tempdir("xreset");
+    let f = Fake::start_v(vec![vec![
+        expect(&EXEC_C2S[..TPORT_LEN]),
+        send(&EXEC_S2C[..12]),
+        expect(&EXEC_C2S[TPORT_LEN..]),
+        send(b"OKAYpartial"),
+        Step::Sleep(100),
+        Step::Reset,
+    ]]);
+    let port = f.addr.port().to_string();
+    let argv = [
+        "-P",
+        &port,
+        "-s",
+        "emulator-5574",
+        "exec-out",
+        "echo",
+        "a b",
+        "c'd",
+    ];
+    let mut j = vec!["--json"];
+    j.extend(argv);
+    let o = adb2(&j, &[], b"", &t);
+    assert_eq!(o.status.code(), Some(14));
+    let v = envelope(&o);
+    assert_eq!(v["error"]["kind"], "protocol", "{v}");
+    assert_eq!(
+        (&v["stdout"], &v["truncated"]),
+        (&json!("partial"), &json!(true))
+    );
+    f.finish();
+}
+
+// --- passthrough: same failure, same code -----------------------------------------------------
+
+#[cfg(unix)]
+fn fake_stock_says(dir: &Path, stderr: &str, code: i32) {
+    let p = dir.join("adb");
+    std::fs::write(dir.join("msg.txt"), format!("{stderr}\n")).unwrap();
+    // shell builtins only: the test PATH holds nothing but this directory
+    std::fs::write(
+        &p,
+        format!(
+            "#!/bin/sh\nwhile IFS= read -r l; do echo \"$l\" >&2; done < \"{}\"\nexit {code}\n",
+            dir.join("msg.txt").display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_passthrough_run_gets_the_typed_status_of_its_error_line() {
+    let unauth = "error: device unauthorized.\nThis adb server's $ADB_VENDOR_KEYS is not set\nTry 'adb kill-server' if that seems wrong.\nOtherwise check for a confirmation dialog on your device.";
+    for (name, stderr, kind, status) in [
+        (
+            "nosuch",
+            "adb: device 'nosuch' not found",
+            "device_not_found",
+            10,
+        ),
+        (
+            "nodev",
+            "error: no devices/emulators found",
+            "no_device",
+            10,
+        ),
+        ("nodev2", "adb: no devices/emulators found", "no_device", 10),
+        (
+            "multi",
+            "adb: more than one device/emulator",
+            "multiple_devices",
+            11,
+        ),
+        ("unauth", unauth, "unauthorized", 12),
+        ("offline", "error: device offline", "offline", 13),
+    ] {
+        let t = tempdir(name);
+        fake_stock_says(&t, stderr, 1);
+        let o = adb2(&["--json", "-s5555", "get-state"], &[], b"", &t);
+        assert_eq!(o.status.code(), Some(status), "{name}");
+        let v = envelope(&o);
+        assert_eq!(v["via"], "stock-adb", "{name}");
+        assert_eq!(v["error"]["kind"], kind, "{name}: {v}");
+        assert_eq!(
+            (&v["exit_code"], &v["status"], &v["ok"]),
+            (&json!(1), &json!(status), &json!(false)),
+            "{name}"
+        );
+        assert_eq!(v["stderr"], format!("{stderr}\n"), "{name}");
+    }
+    // an unrecognised line stays a plain command failure; success is never reclassified
+    for (stderr, code, status) in [
+        ("adb: failed to stat x: No such file", 1, 20),
+        ("adb: device offline", 0, 0),
+    ] {
+        let t = tempdir("other");
+        fake_stock_says(&t, stderr, code);
+        let o = adb2(&["--json", "install", "x"], &[], b"", &t);
+        assert_eq!(o.status.code(), Some(status), "{stderr}");
+        assert!(envelope(&o).get("error").is_none(), "{stderr}");
+    }
+}
+
+// --- ADB2_JSON rule ------------------------------------------------------------------------------
+
+#[cfg(unix)]
+#[test]
+fn adb2_json_is_on_only_for_exactly_1() {
+    for (val, on) in [
+        ("1", true),
+        ("0", false),
+        ("", false),
+        ("true", false),
+        ("yes", false),
+        ("no", false),
+        ("off", false),
+        ("false", false),
+    ] {
+        let t = tempdir("envrule");
+        fake_stock(&t, 9);
+        let o = adb2(&["install", "x"], &[("ADB2_JSON", val)], b"", &t);
+        if on {
+            assert_eq!(o.status.code(), Some(20), "ADB2_JSON={val:?}");
+            assert_eq!(envelope(&o)["via"], "stock-adb");
+        } else {
+            // plain: stock's own bytes and exit status
+            assert_eq!(o.status.code(), Some(9), "ADB2_JSON={val:?}");
+            assert!(
+                String::from_utf8_lossy(&o.stdout).starts_with("STOCK\n"),
+                "ADB2_JSON={val:?}"
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn adb2_json_is_ignored_when_installed_as_adb_but_the_flag_still_works() {
+    let t = tempdir("asadb");
+    let bin = t.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_adb2"), bin.join("adb")).unwrap();
+    let stock = t.join("stock");
+    std::fs::create_dir_all(&stock).unwrap();
+    fake_stock(&stock, 9);
+    let run = |args: &[&str], envs: &[(&str, &str)]| {
+        Command::new(bin.join("adb"))
+            .args(args)
+            .env("PATH", &stock)
+            .env("ADB2_JSON", "1")
+            .envs(envs.iter().copied())
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    };
+    let o = run(&["install", "x"], &[]);
+    assert_eq!(o.status.code(), Some(9));
+    assert!(String::from_utf8_lossy(&o.stdout).starts_with("STOCK\n"));
+    // explicit --json is always honoured
+    let o = run(&["--json", "install", "x"], &[]);
+    assert_eq!(o.status.code(), Some(20));
+    assert_eq!(envelope(&o)["via"], "stock-adb");
+    // also under the name adb.exe's basename logic: any other name honours the variable
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_adb2"), bin.join("adb2x")).unwrap();
+    let o = Command::new(bin.join("adb2x"))
+        .args(["install", "x"])
+        .env("PATH", &stock)
+        .env("ADB2_JSON", "1")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(20));
+}
+
+// --- signals ---------------------------------------------------------------------------------
+
+#[cfg(unix)]
+#[test]
+fn sigterm_to_adb2_is_forwarded_to_the_captured_stock() {
+    let t = tempdir("sig");
+    let marker = t.join("marker");
+    let p = t.join("adb");
+    std::fs::write(
+        &p,
+        format!(
+            "#!/bin/sh\necho started\nsleep 2\ntouch {}\n",
+            marker.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let child = Command::new(env!("CARGO_BIN_EXE_adb2"))
+        .args(["--json", "install", "x"])
+        .env("PATH", format!("{}:/bin:/usr/bin", t.display()))
+        .env_remove("ADB2_JSON")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    // SAFETY: plain kill(2) on the pid of the child this test spawned.
+    unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
+    let o = child.wait_with_output().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(2300));
+    assert!(!marker.exists(), "stock kept running after SIGTERM to adb2");
+    assert_eq!(o.status.code(), Some(143));
+    let v = envelope(&o);
+    assert_eq!(
+        (&v["error"]["kind"], &v["status"]),
+        (&json!("interrupted"), &json!(143))
+    );
+    assert_eq!(v["stdout"], "started\n");
+}
+
+// --- output cap -------------------------------------------------------------------------------
+
+#[cfg(unix)]
+#[test]
+fn captured_output_beyond_the_cap_kills_stock_and_reports_output_limit() {
+    let t = tempdir("cap");
+    let p = t.join("adb");
+    // an endless stream: only the cap and the kill can end this run
+    std::fs::write(
+        &p,
+        "#!/bin/sh\nwhile true; do echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx; done\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let o = adb2(
+        &["--json", "install", "x"],
+        &[("ADB2_MAX_OUTPUT_BYTES", "5000")],
+        b"",
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(2));
+    let v = envelope(&o);
+    assert_eq!(v["error"]["kind"], "output_limit", "{v}");
+    assert_eq!(
+        (&v["truncated"], &v["status"], &v["via"]),
+        (&json!(true), &json!(2), &json!("stock-adb"))
+    );
+    assert!(
+        v.get("stdout").is_none() && v.get("stdout_b64").is_none(),
+        "{v}"
+    );
+}
+
+#[test]
+fn native_output_beyond_the_cap_is_output_limit_too() {
+    let t = tempdir("ncap");
+    let blob: Vec<u8> = (0..200_000u32).map(|i| b'a' + (i % 26) as u8).collect();
+    let f = Fake::start_v(vec![vec![
+        expect(&EXEC_C2S[..TPORT_LEN]),
+        send(&EXEC_S2C[..12]),
+        expect(&EXEC_C2S[TPORT_LEN..]),
+        send(b"OKAY"),
+        send(&blob),
+    ]]);
+    let port = f.addr.port().to_string();
+    let o = adb2(
+        &[
+            "--json",
+            "-P",
+            &port,
+            "-s",
+            "emulator-5574",
+            "exec-out",
+            "echo",
+            "a b",
+            "c'd",
+        ],
+        &[("ADB2_MAX_OUTPUT_BYTES", "1000")],
+        b"",
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(2));
+    let v = envelope(&o);
+    assert_eq!(
+        (&v["error"]["kind"], &v["truncated"], &v["via"]),
+        (&json!("output_limit"), &json!(true), &json!("native"))
+    );
+    f.finish();
+    // shell too
+    let f = Fake::start_v(vec![
+        features(),
+        shell(
+            SVC_ECHO,
+            vec![send(
+                &[&[1u8, 0x40, 0x0d, 0, 0][..], &vec![b'z'; 0x0d40][..]].concat(),
+            )],
+        ),
+    ]);
+    let port = f.addr.port().to_string();
+    let o = adb2(
+        &["--json", "-P", &port, "-s", SERIAL, "shell", "echo", "a b"],
+        &[("ADB2_MAX_OUTPUT_BYTES", "1000")],
+        b"",
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(2));
+    assert_eq!(envelope(&o)["error"]["kind"], "output_limit");
+}
+
+// --- serial on passthrough ---------------------------------------------------------------------
+
+#[cfg(unix)]
+#[test]
+fn passthrough_envelopes_carry_the_requested_serial() {
+    let t = tempdir("pserial");
+    fake_stock(&t, 0);
+    let ser = |args: &[&str], env: &[(&str, &str)]| -> Value {
+        let mut a = vec!["--json"];
+        a.extend(args);
+        envelope(&adb2(&a, env, b"", &t))
+    };
+    assert_eq!(ser(&["-s", "foo", "install", "x"], &[])["serial"], "foo");
+    assert_eq!(ser(&["-s5555", "install", "x"], &[])["serial"], "5555");
+    assert_eq!(
+        ser(&["install", "x"], &[("ANDROID_SERIAL", "envser")])["serial"],
+        "envser"
+    );
+    // stock's rule: -d / -e switch ANDROID_SERIAL off; -s beats it
+    assert!(
+        ser(&["-d", "install", "x"], &[("ANDROID_SERIAL", "envser")])
+            .get("serial")
+            .is_none()
+    );
+    assert_eq!(
+        ser(
+            &["-s", "foo", "install", "x"],
+            &[("ANDROID_SERIAL", "envser")]
+        )["serial"],
+        "foo"
+    );
+    assert!(ser(&["install", "x"], &[]).get("serial").is_none());
+}
+
+// --- non-UTF-8 global option values -------------------------------------------------------------
+
+#[cfg(unix)]
+#[test]
+fn json_is_found_after_a_non_utf8_attached_value() {
+    use std::os::unix::ffi::OsStrExt;
+    let t = tempdir("nonutf");
+    std::fs::write(
+        t.join("adb"),
+        "#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = --json ] && echo HAS_JSON; done\necho argc=$#\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(t.join("adb"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_adb2"))
+        .arg(std::ffi::OsStr::from_bytes(b"-H\xff"))
+        .args(["--json", "install", "x"])
+        .env("PATH", &*t)
+        .env_remove("ADB2_JSON")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let v = envelope(&o);
+    assert_eq!(v["via"], "stock-adb");
+    // -H<ff> install x: three args, none of them --json
+    assert_eq!(v["stdout"], "argc=3\n", "{v}");
 }

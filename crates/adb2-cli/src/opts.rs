@@ -87,7 +87,7 @@ fn flag_value<'a>(args: &'a [&str], i: &mut usize, attached_ok: bool) -> Option<
 /// Result of [`split_json`].
 #[derive(Debug, PartialEq, Eq)]
 pub struct Split {
-    /// JSON mode is on: `--json` among the global options, or `ADB2_JSON` set (ADR-0003 §2).
+    /// JSON mode is on: `--json` among the global options, or `ADB2_JSON=1` (ADR-0003 §2).
     pub json: bool,
     /// The original argv with our `--json` tokens removed: what stock and the planner see.
     pub args: Vec<OsString>,
@@ -95,12 +95,38 @@ pub struct Split {
     pub command: Option<usize>,
     /// `server`, `nodaemon` or `fork-server` was among the global options (they never return).
     pub server_mode: bool,
+    /// The device serial stock would use: `-s <serial>` / `-s<digits>`, else `$ANDROID_SERIAL`
+    /// unless `-d` or `-e` was given (`commandline.cpp:1702-1705`).
+    pub serial: Option<String>,
+}
+
+/// The bytes of an argument; on Windows (UTF-16 internally) the lossy UTF-8 form, which keeps every
+/// ASCII option name and prefix intact.
+fn arg_bytes(a: &OsString) -> std::borrow::Cow<'_, [u8]> {
+    #[cfg(unix)]
+    {
+        std::borrow::Cow::Borrowed(std::os::unix::ffi::OsStrExt::as_bytes(a.as_os_str()))
+    }
+    #[cfg(not(unix))]
+    {
+        std::borrow::Cow::Owned(a.to_string_lossy().into_owned().into_bytes())
+    }
+}
+
+/// True when adb2 was started under the name `adb` / `adb.exe`: it then stands in for stock adb
+/// (Gradle, Flutter, IDEs) and must not let an inherited `ADB2_JSON` change its output.
+fn invoked_as_adb(argv0: Option<&std::ffi::OsStr>) -> bool {
+    let Some(a) = argv0 else { return false };
+    let name = a.to_string_lossy();
+    let base = name.rsplit(['/', '\\']).next().unwrap_or("");
+    base.eq_ignore_ascii_case("adb") || base.eq_ignore_ascii_case("adb.exe")
 }
 
 /// Find JSON mode and the subcommand without disturbing stock's option parsing.
 ///
 /// Walks the global options exactly as stock's loop does (`adb_commandline`, `client/commandline.cpp`
-/// lines 1569-1650 at android-17.0.0_r2, fetched from the tag):
+/// lines 1569-1650 at android-17.0.0_r2, fetched from the tag), comparing bytes so a non-UTF-8
+/// value does not hide a later `--json`:
 /// - modifiers with no value: `server`, `nodaemon`, `fork-server`, `-d`, `-e`, `-a`,
 ///   `--exit-on-write-error`;
 /// - the next token is the value: `--reply-fd`, `--one-device`, `-L`, and `-s`, `-t`, `-H`, `-P`
@@ -110,29 +136,52 @@ pub struct Split {
 ///
 /// `--json` is removed only inside that prefix. The first other token is the subcommand, or an
 /// option stock will reject; everything from it on reaches stock and the device untouched.
-pub fn split_json(args: &[OsString], env: &dyn Fn(&str) -> Option<OsString>) -> Split {
-    let mut json = env("ADB2_JSON").is_some_and(|v| !v.is_empty() && v != "0");
+///
+/// `ADB2_JSON` turns JSON mode on only when it is exactly `1`, and is ignored when `argv0` is
+/// `adb` / `adb.exe` (ADR-0003, note of 2026-12-20); an explicit `--json` always counts.
+pub fn split_json(
+    args: &[OsString],
+    env: &dyn Fn(&str) -> Option<OsString>,
+    argv0: Option<&std::ffi::OsStr>,
+) -> Split {
+    let mut json = !invoked_as_adb(argv0) && env("ADB2_JSON").is_some_and(|v| v == "1");
     let mut server_mode = false;
+    let mut serial: Option<String> = None;
+    let mut usb_local = false;
     let mut out: Vec<OsString> = Vec::with_capacity(args.len());
     let mut i = 0;
     while i < args.len() {
-        let Some(a) = args[i].to_str() else { break };
-        let takes_next = match a {
-            "--json" => {
+        let b = arg_bytes(&args[i]);
+        let b: &[u8] = &b;
+        let takes_next = match b {
+            b"--json" => {
                 json = true;
                 i += 1;
                 continue;
             }
-            "server" | "nodaemon" | "fork-server" => {
+            b"server" | b"nodaemon" | b"fork-server" => {
                 server_mode = true;
                 false
             }
-            "-d" | "-e" | "-a" | "--exit-on-write-error" => false,
-            "--reply-fd" | "--one-device" | "-L" | "-s" | "-t" | "-H" | "-P" => true,
-            _ if a.starts_with("-H") || a.starts_with("-P") => false,
-            _ if (a.starts_with("-s") || a.starts_with("-t"))
-                && a.as_bytes().get(2).is_some_and(u8::is_ascii_digit) =>
+            b"-d" | b"-e" => {
+                usb_local = true;
+                false
+            }
+            b"-a" | b"--exit-on-write-error" => false,
+            b"--reply-fd" | b"--one-device" | b"-L" | b"-t" | b"-H" | b"-P" => true,
+            b"-s" => {
+                if let Some(v) = args.get(i + 1) {
+                    serial = Some(v.to_string_lossy().into_owned());
+                }
+                true
+            }
+            _ if b.starts_with(b"-H") || b.starts_with(b"-P") => false,
+            _ if (b.starts_with(b"-s") || b.starts_with(b"-t"))
+                && b.get(2).is_some_and(u8::is_ascii_digit) =>
             {
+                if b.starts_with(b"-s") {
+                    serial = Some(String::from_utf8_lossy(&b[2..]).into_owned());
+                }
                 false
             }
             _ => break,
@@ -144,6 +193,12 @@ pub fn split_json(args: &[OsString], env: &dyn Fn(&str) -> Option<OsString>) -> 
         }
         i += 1;
     }
+    if serial.is_none()
+        && !usb_local
+        && let Some(v) = env("ANDROID_SERIAL").filter(|v| !v.is_empty())
+    {
+        serial = Some(v.to_string_lossy().into_owned());
+    }
     let command = (i < args.len()).then_some(out.len());
     out.extend(args[i..].iter().cloned());
     Split {
@@ -151,6 +206,7 @@ pub fn split_json(args: &[OsString], env: &dyn Fn(&str) -> Option<OsString>) -> 
         args: out,
         command,
         server_mode,
+        serial,
     }
 }
 
@@ -391,7 +447,7 @@ mod tests {
             .map(|(k, v)| (k.to_string(), OsString::from(v)))
             .collect();
         let a: Vec<OsString> = args.iter().map(OsString::from).collect();
-        split_json(&a, &|k| m.get(k).cloned())
+        split_json(&a, &|k| m.get(k).cloned(), None)
     }
 
     fn strs(s: &Split) -> Vec<&str> {
@@ -469,7 +525,14 @@ mod tests {
 
     #[test]
     fn env_enables_json_mode_without_touching_argv() {
-        for (v, on) in [("1", true), ("true", true), ("", false), ("0", false)] {
+        for (v, on) in [
+            ("1", true),
+            ("true", false),
+            ("yes", false),
+            ("on", false),
+            ("", false),
+            ("0", false),
+        ] {
             let s = split(&["devices"], &[("ADB2_JSON", v)]);
             assert_eq!(s.json, on, "ADB2_JSON={v:?}");
             assert_eq!(strs(&s), ["devices"]);
@@ -504,6 +567,53 @@ mod tests {
             }
         }
         assert!(!split(&["devices"], &[]).server_mode);
+    }
+
+    #[test]
+    fn env_is_ignored_when_invoked_as_adb_but_the_flag_is_not() {
+        let env = |k: &str| (k == "ADB2_JSON").then(|| OsString::from("1"));
+        let a = [OsString::from("devices")];
+        for (argv0, on) in [
+            ("adb", false),
+            ("/usr/bin/adb", false),
+            ("C:\\tools\\ADB.EXE", false),
+            ("adb2", true),
+            ("/x/adb2", true),
+            ("madb", true),
+        ] {
+            let s = split_json(&a, &env, Some(std::ffi::OsStr::new(argv0)));
+            assert_eq!(s.json, on, "{argv0}");
+        }
+        let j = [OsString::from("--json"), OsString::from("devices")];
+        assert!(split_json(&j, &env, Some(std::ffi::OsStr::new("adb"))).json);
+    }
+
+    #[test]
+    fn serial_follows_stocks_rules() {
+        let ser = |args: &[&str], env: &[(&str, &str)]| split(args, env).serial;
+        assert_eq!(ser(&["-s", "a", "shell", "x"], &[]).as_deref(), Some("a"));
+        assert_eq!(ser(&["-s5555", "shell", "x"], &[]).as_deref(), Some("5555"));
+        let e = [("ANDROID_SERIAL", "env")];
+        assert_eq!(ser(&["shell", "x"], &e).as_deref(), Some("env"));
+        assert_eq!(ser(&["-s", "a", "shell"], &e).as_deref(), Some("a"));
+        assert_eq!(ser(&["-d", "shell"], &e), None);
+        assert_eq!(ser(&["-e", "shell"], &e), None);
+        assert_eq!(ser(&["shell"], &[("ANDROID_SERIAL", "")]), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_utf8_option_values_do_not_hide_json() {
+        use std::os::unix::ffi::OsStringExt;
+        let a = [
+            OsString::from_vec(b"-H\xff".to_vec()),
+            OsString::from("--json"),
+            OsString::from("devices"),
+        ];
+        let s = split_json(&a, &|_| None, None);
+        assert!(s.json);
+        assert_eq!(s.args, [a[0].clone(), a[2].clone()]);
+        assert_eq!(s.command, Some(1));
     }
 
     #[test]

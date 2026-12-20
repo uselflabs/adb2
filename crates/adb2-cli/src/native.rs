@@ -75,6 +75,7 @@ fn exec_out(n: NativeExec) -> Option<ExitCode> {
     let req = ExecOutRequest {
         selector: n.selector,
         service: n.service,
+        stop_on_write_error: false,
     };
     let stdout = std::io::stdout();
     let stderr = std::io::stderr();
@@ -84,7 +85,7 @@ fn exec_out(n: NativeExec) -> Option<ExitCode> {
         err: &mut stderr.lock(),
     };
     match ExecOut::run(&Server::new(n.server), &req, io) {
-        Ok(()) => {
+        Ok(_) => {
             via::note("native");
             Some(ExitCode::SUCCESS)
         }

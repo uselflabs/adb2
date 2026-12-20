@@ -4,6 +4,7 @@ mod native;
 mod opts;
 #[cfg(any(unix, windows))]
 mod passthrough;
+mod refuse;
 mod via;
 
 use std::ffi::OsString;
@@ -11,7 +12,8 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
-    let split = opts::split_json(&args, &|k| std::env::var_os(k));
+    let argv0 = std::env::args_os().next();
+    let split = opts::split_json(&args, &|k| std::env::var_os(k), argv0.as_deref());
     if split.json {
         return json_run::run(&split);
     }

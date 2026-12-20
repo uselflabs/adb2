@@ -20,6 +20,12 @@ and stock with no device exits 1. Scripts that do `adb shell …; echo $?` depen
    Output is one versioned envelope (`"schema": 1`) on stdout; `via: "stock-adb"` marks a passthrough run.
 4. The contract is documented in `docs/agents/cli-contract.md`.
 
+## Note, 2026-12-20: when `ADB2_JSON` counts
+`ADB2_JSON` enables JSON mode only when its value is exactly `1`; every other value (empty, `0`, `true`,
+`false`, `yes`, `no`, `on`, `off`) leaves plain mode. It is ignored when adb2 runs under the name `adb` or
+`adb.exe` (argv[0] basename), because adb2 installed as `adb` stands in for stock under Gradle, Flutter and IDEs,
+and an inherited variable must not change the text those tools parse. An explicit `--json` is always honoured.
+
 ## Consequences
 - Drop-in compatibility is testable with `cmp` on stdout, stderr and exit status against stock adb.
 - Agents must opt in to JSON mode to get typed codes; the env var lets them do that once per session.

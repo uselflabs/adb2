@@ -133,28 +133,122 @@ pub struct Captured {
     pub code: i32,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
+    /// The signal adb2 itself received and forwarded to stock, if any.
+    pub signal: Option<i32>,
+    /// More than `cap` bytes came out: stock was killed and the output is not kept.
+    pub over_cap: bool,
 }
 
-/// Run stock with stdout and stderr captured, stdin inherited, same argv and environment as a
-/// plain hand-over. Blocks until stock exits and both pipes close.
-pub fn run_captured(args: &[OsString]) -> Result<Captured, String> {
+/// Read one pipe into a buffer shared with the main thread, counting every byte against `cap`.
+/// Past the cap it kills the child and stops (the buffer is then discarded by the caller).
+fn pump(
+    mut pipe: impl std::io::Read + Send + 'static,
+    buf: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+    total: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    over: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    reaped: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    cap: usize,
+    kill: sys::KillHandle,
+) -> std::thread::JoinHandle<()> {
+    use std::sync::atomic::Ordering::SeqCst;
+    std::thread::spawn(move || {
+        let mut chunk = vec![0u8; 64 * 1024];
+        loop {
+            let n = match pipe.read(&mut chunk) {
+                Ok(0) | Err(_) => return,
+                Ok(n) => n,
+            };
+            if total.fetch_add(n, SeqCst) + n > cap {
+                over.store(true, SeqCst);
+                if !reaped.load(SeqCst) {
+                    sys::kill(kill);
+                }
+                return;
+            }
+            buf.lock().unwrap().extend_from_slice(&chunk[..n]);
+        }
+    })
+}
+
+/// Run stock with stdout and stderr captured (at most `cap` bytes in total), stdin inherited, same
+/// argv and environment as a plain hand-over. Blocks until stock exits and both pipes close.
+/// SIGINT/SIGTERM/SIGHUP (Unix) are forwarded to stock, so it is never orphaned.
+pub fn run_captured(args: &[OsString], cap: usize) -> Result<Captured, String> {
+    use std::process::Stdio;
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
+    };
     let (stock, depth) = prepare()?;
-    let out = std::process::Command::new(&stock)
+    sys::prepare();
+    let mut child = std::process::Command::new(&stock)
         .args(args)
         .env(DEPTH_ENV, depth.to_string())
-        .stdin(std::process::Stdio::inherit())
-        .output()
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|e| format!("cannot run {}: {e}", stock.display()))?;
+    let _guard = sys::track(&child);
+    let kill = sys::kill_handle(&child);
+    let (out_buf, err_buf) = (
+        Arc::new(Mutex::new(Vec::new())),
+        Arc::new(Mutex::new(Vec::new())),
+    );
+    let (total, over) = (
+        Arc::new(AtomicUsize::new(0)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let reaped = Arc::new(AtomicBool::new(false));
+    let readers = [
+        pump(
+            child.stdout.take().unwrap(),
+            out_buf.clone(),
+            total.clone(),
+            over.clone(),
+            reaped.clone(),
+            cap,
+            kill,
+        ),
+        pump(
+            child.stderr.take().unwrap(),
+            err_buf.clone(),
+            total.clone(),
+            over.clone(),
+            reaped.clone(),
+            cap,
+            kill,
+        ),
+    ];
+    let status = child
+        .wait()
+        .map_err(|e| format!("cannot wait for {}: {e}", stock.display()))?;
+    reaped.store(true, SeqCst);
+    let signal = sys::signal_received();
+    if signal.is_some() {
+        // a grandchild may still hold the pipes: do not wait for it past a short grace period
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(300);
+        while !readers.iter().all(|r| r.is_finished()) && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    } else {
+        for r in readers {
+            let _ = r.join();
+        }
+    }
     #[cfg(unix)]
-    let signal = {
+    let sig_exit = {
         use std::os::unix::process::ExitStatusExt;
-        out.status.signal().map(|s| 128 + s)
+        status.signal().map(|s| 128 + s)
     };
     #[cfg(not(unix))]
-    let signal = None;
+    let sig_exit = None;
+    let take = |b: &Arc<Mutex<Vec<u8>>>| std::mem::take(&mut *b.lock().unwrap());
     Ok(Captured {
-        code: out.status.code().or(signal).unwrap_or(255),
-        stdout: out.stdout,
-        stderr: out.stderr,
+        code: status.code().or(sig_exit).unwrap_or(255),
+        stdout: take(&out_buf),
+        stderr: take(&err_buf),
+        signal,
+        over_cap: over.load(SeqCst),
     })
 }

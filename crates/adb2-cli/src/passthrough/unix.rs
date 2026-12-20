@@ -47,3 +47,60 @@ pub fn launch(stock: &Path, args: &[OsString], depth: u32) -> ExitCode {
         .exec();
     fail(format!("cannot exec {}: {err}", stock.display()))
 }
+
+// --- captured runs (JSON mode): forward signals to the child --------------------------------------
+
+use std::sync::atomic::{AtomicI32, Ordering};
+
+static CHILD: AtomicI32 = AtomicI32::new(0);
+static SIGNAL: AtomicI32 = AtomicI32::new(0);
+
+/// Async-signal-safe: an atomic store and `kill(2)`.
+extern "C" fn on_signal(n: libc::c_int) {
+    SIGNAL.store(n, Ordering::SeqCst);
+    let pid = CHILD.load(Ordering::SeqCst);
+    if pid > 0 {
+        // SAFETY: kill(2) is async-signal-safe and takes plain integers.
+        unsafe { libc::kill(pid, n) };
+    }
+}
+
+/// Install the forwarding handlers (before the child is spawned).
+pub fn prepare() {
+    for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+        // SAFETY: `on_signal` is an `extern "C"` function that only does async-signal-safe work.
+        unsafe { libc::signal(sig, on_signal as *const () as libc::sighandler_t) };
+    }
+}
+
+/// Keeps the child registered as the signal target; the registration ends with the process.
+pub struct Guard;
+
+pub fn track(child: &std::process::Child) -> Guard {
+    let pid = child.id() as i32;
+    CHILD.store(pid, Ordering::SeqCst);
+    // a signal that arrived between spawn and now
+    let n = SIGNAL.load(Ordering::SeqCst);
+    if n != 0 {
+        // SAFETY: plain kill(2) on the child we spawned.
+        unsafe { libc::kill(pid, n) };
+    }
+    Guard
+}
+
+/// The signal adb2 received, if any.
+pub fn signal_received() -> Option<i32> {
+    Some(SIGNAL.load(Ordering::SeqCst)).filter(|&n| n != 0)
+}
+
+/// Something a reader thread can use to kill the child.
+pub type KillHandle = i32;
+
+pub fn kill_handle(child: &std::process::Child) -> KillHandle {
+    child.id() as i32
+}
+
+pub fn kill(h: KillHandle) {
+    // SAFETY: plain kill(2); the pid belongs to a child that is not reaped before its readers end.
+    unsafe { libc::kill(h, libc::SIGKILL) };
+}
