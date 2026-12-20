@@ -153,6 +153,7 @@ Each phase ends **green**: tests pass, `bench/run.sh` verification passes, and i
   - Class E' hash-skip via `adb2-agent` (M6). Helpers #2, #3, #6, #7.
 - **Phase 4, UI + screen (M4, M5, M10)**: the dex helper with warm UiAutomation and a MediaCodec stream. Helpers #4, #5, #11–#14.
 - **Phase 5, direct transport (M9, optional)**: our own TCP/USB transport with delayed_ack/burst, re-baselined on a USB phone.
+- **Routing rule (ADR-0004, 2026-12-20)**: every command and helper is faster than stock adb or it uses stock adb; helpers cover every common case, each with its stock recipe, a same-session benchmark and a verified equal result.
 - **Every phase**: run `tools/upstream/watch.sh` at its start, and run the differential suite whenever platform-tools updates (ADR-0002).
 
 ## 7. Risks / open questions
