@@ -101,9 +101,8 @@ fn resolve_stock(me: &Option<sys::FileId>) -> Result<PathBuf, String> {
     }
 }
 
-/// Hand over to stock adb. Unix: replaces this process, only returns on failure. Windows: runs
-/// stock to completion and exits with its code.
-pub fn exec_stock(args: &[OsString]) -> ExitCode {
+/// Locate stock and the next hop count, or the one-line reason adb2 cannot hand over.
+fn prepare() -> Result<(PathBuf, u32), String> {
     let depth = depth();
     if depth >= MAX_DEPTH {
         let hint = if std::env::var_os(STOCK_ENV).is_some() {
@@ -111,13 +110,166 @@ pub fn exec_stock(args: &[OsString]) -> ExitCode {
         } else {
             format!("set ${STOCK_ENV} to the stock adb")
         };
-        return fail(format!(
+        return Err(format!(
             "adb2 re-ran itself {depth} times (a wrapper or a copy of adb2 named adb on PATH?); {hint}"
         ));
     }
     let me = std::env::current_exe().ok().and_then(|p| sys::file_id(&p));
-    match resolve_stock(&me) {
-        Ok(stock) => sys::launch(&stock, args, depth + 1),
+    resolve_stock(&me).map(|stock| (stock, depth + 1))
+}
+
+/// Hand over to stock adb. Unix: replaces this process, only returns on failure. Windows: runs
+/// stock to completion and exits with its code.
+pub fn exec_stock(args: &[OsString]) -> ExitCode {
+    match prepare() {
+        Ok((stock, depth)) => sys::launch(&stock, args, depth),
         Err(msg) => fail(msg),
     }
+}
+
+/// What a captured stock run produced (JSON mode, ADR-0003).
+pub struct Captured {
+    /// Stock's exit status; 128 + signal when it was killed by one (Unix), 255 otherwise unknown.
+    pub code: i32,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+    /// The signal adb2 itself received and forwarded to stock, if any.
+    pub signal: Option<i32>,
+    /// More than `cap` bytes came out: stock was killed and the output is not kept.
+    pub over_cap: bool,
+}
+
+/// Read one pipe into a buffer shared with the main thread, counting every byte against `cap`
+/// (encoded size, see [`weight`]). Past the cap it kills the child, if it is still alive, and
+/// stops. Sends `()` on `done` when it ends.
+#[allow(clippy::too_many_arguments)]
+fn pump(
+    mut pipe: impl std::io::Read + Send + 'static,
+    buf: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+    total: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    over: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    alive: std::sync::Arc<std::sync::Mutex<bool>>,
+    cap: usize,
+    kill: sys::KillHandle,
+    done: std::sync::mpsc::Sender<()>,
+) {
+    use std::sync::atomic::Ordering::SeqCst;
+    std::thread::spawn(move || {
+        let mut chunk = vec![0u8; 64 * 1024];
+        loop {
+            let n = match pipe.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => n,
+            };
+            if total.fetch_add(crate::json::weigh(&chunk[..n]), SeqCst)
+                + crate::json::weigh(&chunk[..n])
+                > cap * 3
+            {
+                over.store(true, SeqCst);
+                // the lock is held across the kill: the main thread clears `alive` (under the
+                // same lock) before it reaps, so the pid is never a recycled one
+                if *alive.lock().unwrap() {
+                    sys::kill(kill);
+                }
+                break;
+            }
+            buf.lock().unwrap().extend_from_slice(&chunk[..n]);
+        }
+        let _ = done.send(());
+    });
+}
+
+/// Run stock with stdout and stderr captured (at most `cap` bytes of encoded output in total),
+/// stdin inherited, same argv and environment as a plain hand-over. Blocks until stock exits and
+/// both pipes close. SIGINT/SIGTERM/SIGHUP (Unix) are forwarded to stock, so it is never orphaned;
+/// a signal that arrives while waiting for the pipes to close (a grandchild holding them) ends the
+/// wait after a short grace period.
+pub fn run_captured(args: &[OsString], cap: usize) -> Result<Captured, String> {
+    use std::process::Stdio;
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
+    };
+    use std::time::{Duration, Instant};
+    let (stock, depth) = prepare()?;
+    sys::prepare();
+    let mut child = std::process::Command::new(&stock)
+        .args(args)
+        .env(DEPTH_ENV, depth.to_string())
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("cannot run {}: {e}", stock.display()))?;
+    let _guard = sys::track(&child);
+    let kill = sys::kill_handle(&child);
+    let (out_buf, err_buf) = (
+        Arc::new(Mutex::new(Vec::new())),
+        Arc::new(Mutex::new(Vec::new())),
+    );
+    let (total, over) = (
+        Arc::new(AtomicUsize::new(0)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let alive = Arc::new(Mutex::new(true));
+    let (tx, rx) = std::sync::mpsc::channel();
+    for (pipe, buf) in [
+        (
+            Box::new(child.stdout.take().unwrap()) as Box<dyn std::io::Read + Send>,
+            &out_buf,
+        ),
+        (Box::new(child.stderr.take().unwrap()), &err_buf),
+    ] {
+        pump(
+            pipe,
+            buf.clone(),
+            total.clone(),
+            over.clone(),
+            alive.clone(),
+            cap,
+            kill,
+            tx.clone(),
+        );
+    }
+    drop(tx);
+    // exit without reaping, then make the pid unreachable for signals and kills, then reap
+    sys::wait_unreaped(&mut child);
+    *alive.lock().unwrap() = false;
+    sys::release();
+    let status = child
+        .wait()
+        .map_err(|e| format!("cannot wait for {}: {e}", stock.display()))?;
+    // wait for both readers; a signal during this wait gets a grace period, not a hang
+    let mut pending = 2;
+    let mut deadline: Option<Instant> = None;
+    while pending > 0 {
+        match rx.recv_timeout(Duration::from_millis(20)) {
+            Ok(()) => pending -= 1,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if sys::signal_received().is_some() {
+                    let d = *deadline.get_or_insert(Instant::now() + Duration::from_millis(200));
+                    if Instant::now() >= d {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    let signal = sys::signal_received();
+    #[cfg(unix)]
+    let sig_exit = {
+        use std::os::unix::process::ExitStatusExt;
+        status.signal().map(|s| 128 + s)
+    };
+    #[cfg(not(unix))]
+    let sig_exit = None;
+    let take = |b: &Arc<Mutex<Vec<u8>>>| std::mem::take(&mut *b.lock().unwrap());
+    Ok(Captured {
+        code: status.code().or(sig_exit).unwrap_or(255),
+        stdout: take(&out_buf),
+        stderr: take(&err_buf),
+        signal,
+        over_cap: over.load(SeqCst),
+    })
 }

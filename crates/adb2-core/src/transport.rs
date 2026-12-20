@@ -340,7 +340,9 @@ impl Server {
                 Ok(0) => break,
                 Ok(n) => got.extend_from_slice(&buf[..n]),
                 // out of time is not "stale": the caller must see a timeout
-                Err(e) if is_timeout(&e) && self.deadline.is_some() => return Err(Error::Io(e)),
+                // (also without a deadline: a silent server is a timeout, JSON mode reports it as such
+                // instead of handing the command to a stock client that would block as long)
+                Err(e) if is_timeout(&e) => return Err(Error::Io(e)),
                 Err(e) => return Err(stale(&e)),
             }
             if !SERVER_VERSION_REPLY.starts_with(&got[..got.len().min(SERVER_VERSION_REPLY.len())])
@@ -458,28 +460,55 @@ impl ExecSession {
     /// chunk. Like stock's `copy_to_file` (`client/commandline.cpp:394-436`): write errors are
     /// ignored and the stream is still drained, and a read error just ends the copy.
     pub fn copy_to(self, out: &mut impl Write) -> std::io::Result<()> {
+        self.copy(out, false).map(|_| ())
+    }
+
+    /// As [`ExecSession::copy_to`], but reports how the copy ended, and with `stop_on_write_error`
+    /// stops at the first write error instead of draining (JSON mode's output cap).
+    pub fn copy(self, out: &mut impl Write, stop_on_write_error: bool) -> std::io::Result<CopyEnd> {
         let Conn {
             mut stream,
             pending,
             ..
         } = self.conn;
         stream.set_read_timeout(None)?;
-        if !pending.is_empty() {
-            let _ = out.write_all(&pending).and_then(|()| out.flush());
+        let mut end = CopyEnd::default();
+        if !pending.is_empty() && out.write_all(&pending).and_then(|()| out.flush()).is_err() {
+            end.write_failed = true;
+            if stop_on_write_error {
+                return Ok(end);
+            }
         }
         let mut buf = vec![0u8; 64 * 1024];
         loop {
             match stream.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => {
-                    let _ = out.write_all(&buf[..n]).and_then(|()| out.flush());
+                    if out.write_all(&buf[..n]).and_then(|()| out.flush()).is_err() {
+                        end.write_failed = true;
+                        if stop_on_write_error {
+                            break;
+                        }
+                    }
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(_) => break,
+                Err(e) => {
+                    end.read_error = Some(e);
+                    break;
+                }
             }
         }
-        Ok(())
+        Ok(end)
     }
+}
+
+/// How [`ExecSession::copy`] ended.
+#[derive(Debug, Default)]
+pub struct CopyEnd {
+    /// The read failed (reset, timeout) instead of reaching a clean EOF.
+    pub read_error: Option<std::io::Error>,
+    /// A write to `out` failed at least once.
+    pub write_failed: bool,
 }
 
 /// An open `shell,v2` service.
@@ -511,11 +540,23 @@ impl ShellSession {
     /// latter, returning 141.
     pub fn run(
         self,
-        mut stdin: impl Read + Send + 'static,
+        stdin: impl Read + Send + 'static,
         out: &mut impl Write,
         err: &mut impl Write,
         stop_on_write_error: bool,
     ) -> std::io::Result<i32> {
+        self.run_outcome(stdin, out, err, stop_on_write_error)
+            .map(|o| o.code)
+    }
+
+    /// As [`ShellSession::run`], but says whether the code came from the device.
+    pub fn run_outcome(
+        self,
+        mut stdin: impl Read + Send + 'static,
+        out: &mut impl Write,
+        err: &mut impl Write,
+        stop_on_write_error: bool,
+    ) -> std::io::Result<ShellOutcome> {
         let ShellSession { conn, deadline, .. } = self;
         let Conn {
             mut stream,
@@ -552,6 +593,8 @@ impl ShellSession {
 
         let mut dec = Decoder::new();
         let mut code = NO_EXIT_PACKET;
+        let mut exit_seen = false;
+        let mut read_failed = false;
         let mut stopped = false;
         let mut handle = |chunk: &[u8]| {
             dec.feed(chunk, |id, data| match id {
@@ -569,6 +612,7 @@ impl ShellSession {
                 shell::ID_EXIT => {
                     if let Some(&b) = data.first() {
                         code = i32::from(b);
+                        exit_seen = true;
                     }
                 }
                 _ => {}
@@ -577,7 +621,12 @@ impl ShellSession {
         };
         if !pending.is_empty() && handle(&pending) {
             let _ = stream.shutdown(Shutdown::Both);
-            return Ok(EXIT_WRITE_ERROR);
+            return Ok(ShellOutcome {
+                code: EXIT_WRITE_ERROR,
+                exit_seen: false,
+                read_failed: false,
+                write_stopped: true,
+            });
         }
         let mut buf = vec![0u8; 64 * 1024];
         loop {
@@ -599,16 +648,43 @@ impl ShellSession {
                     return Err(std::io::ErrorKind::TimedOut.into());
                 }
                 // stock: `Read()` false on error ends the loop (shell_service_protocol.cpp:33-36)
-                Err(_) => break,
+                Err(_) => {
+                    read_failed = true;
+                    break;
+                }
             };
             if handle(&buf[..n]) {
                 let _ = stream.shutdown(Shutdown::Both);
-                return Ok(EXIT_WRITE_ERROR);
+                return Ok(ShellOutcome {
+                    code: EXIT_WRITE_ERROR,
+                    exit_seen: false,
+                    read_failed: false,
+                    write_stopped: true,
+                });
             }
         }
         let _ = stream.shutdown(Shutdown::Both);
-        Ok(code)
+        Ok(ShellOutcome {
+            code,
+            exit_seen,
+            read_failed,
+            write_stopped: false,
+        })
     }
+}
+
+/// How a shell session ended (see [`ShellSession::run_outcome`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShellOutcome {
+    /// The exit code stock would return: the device's, 255 without an exit packet, 141 after a
+    /// stopped write.
+    pub code: i32,
+    /// An exit packet arrived, so `code` is the device command's own status.
+    pub exit_seen: bool,
+    /// The stream ended with a read error rather than a clean EOF.
+    pub read_failed: bool,
+    /// The session was stopped because a write failed (`stop_on_write_error`).
+    pub write_stopped: bool,
 }
 
 /// The byte stream of an open service. Bytes the server sent right behind OKAY are served first.

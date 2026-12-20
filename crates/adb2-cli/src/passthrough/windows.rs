@@ -213,3 +213,48 @@ pub fn launch(stock: &Path, args: &[OsString], depth: u32) -> ExitCode {
         Err(err) => fail(format!("cannot wait for {}: {err}", stock.display())),
     }
 }
+
+// --- captured runs (JSON mode) ------------------------------------------------------------------
+
+/// Same protections as `launch`: Ctrl-C reaches the child (same console) and adb2 outlives it to
+/// report, std handles are not inherited by stock's own children, and a job object kills stock
+/// when adb2 goes away.
+pub fn prepare() {
+    use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
+    // SAFETY: `swallow_ctrl_c` is a valid handler routine for the whole process lifetime.
+    unsafe { SetConsoleCtrlHandler(Some(swallow_ctrl_c), 1) };
+    make_std_handles_noninheritable();
+}
+
+pub struct Guard(#[allow(dead_code)] Option<OwnedHandle>);
+
+pub fn track(child: &std::process::Child) -> Guard {
+    Guard(guard_child(child))
+}
+
+/// Waiting needs no care on Windows: the handle stays valid until the `Child` is dropped, and a
+/// second `Child::wait` returns the cached status.
+pub fn wait_unreaped(child: &mut std::process::Child) {
+    let _ = child.wait();
+}
+
+/// Nothing to release on Windows.
+pub fn release() {}
+
+/// Windows has no signals; a Ctrl-C is swallowed by adb2 and the child's own exit decides.
+pub fn signal_received() -> Option<i32> {
+    None
+}
+
+pub type KillHandle = usize;
+
+pub fn kill_handle(child: &std::process::Child) -> KillHandle {
+    use std::os::windows::io::AsRawHandle;
+    child.as_raw_handle() as usize
+}
+
+pub fn kill(h: KillHandle) {
+    use windows_sys::Win32::System::Threading::TerminateProcess;
+    // SAFETY: the handle belongs to a child that stays open until its readers have finished.
+    unsafe { TerminateProcess(h as _, 1) };
+}

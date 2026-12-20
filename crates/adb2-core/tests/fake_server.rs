@@ -19,6 +19,9 @@ pub enum Step {
     ReadToEof,
     /// The client must send nothing for this many milliseconds.
     ExpectSilence(u64),
+    /// Abort the connection with a TCP RST (the peer's next read fails with ECONNRESET).
+    #[cfg(unix)]
+    Reset,
 }
 
 pub struct Fake {
@@ -100,6 +103,25 @@ impl Fake {
                                     )),
                                 }
                                 s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+                            }
+                            #[cfg(unix)]
+                            Step::Reset => {
+                                use std::os::fd::AsRawFd;
+                                let l = libc::linger {
+                                    l_onoff: 1,
+                                    l_linger: 0,
+                                };
+                                // SAFETY: valid fd, valid linger struct of the stated size.
+                                unsafe {
+                                    libc::setsockopt(
+                                        s.as_raw_fd(),
+                                        libc::SOL_SOCKET,
+                                        libc::SO_LINGER,
+                                        std::ptr::from_ref(&l).cast(),
+                                        std::mem::size_of::<libc::linger>() as libc::socklen_t,
+                                    );
+                                }
+                                return; // dropping the socket sends the RST (no FIN first)
                             }
                             Step::ReadToEof => {
                                 let mut b = [0u8; 256];

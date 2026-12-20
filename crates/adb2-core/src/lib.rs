@@ -5,4 +5,5 @@
 //! ADR-0001 still plans an async API for the daemon; it will sit beside this one.
 
 pub mod agent;
+pub mod ops;
 pub mod transport;

@@ -1,7 +1,10 @@
+mod json;
+mod json_run;
 mod native;
 mod opts;
 #[cfg(any(unix, windows))]
 mod passthrough;
+mod refuse;
 mod rpc;
 mod serve;
 mod via;
@@ -14,11 +17,16 @@ fn main() -> ExitCode {
     if let Some(code) = serve::try_run(&args) {
         return code;
     }
-    if let Some(code) = native::try_run(&args) {
+    let argv0 = std::env::args_os().next();
+    let split = opts::split_json(&args, &|k| std::env::var_os(k), argv0.as_deref());
+    if split.json {
+        return json_run::run(&split);
+    }
+    if let Some(code) = native::try_run(&split.args) {
         return code;
     }
     via::note("stock-adb");
-    fallback(&args)
+    fallback(&split.args)
 }
 
 /// Everything adb2 does not implement natively runs through stock adb (ADR-0002 §2, ADR-0003).

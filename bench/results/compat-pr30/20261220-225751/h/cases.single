@@ -1,0 +1,25 @@
+n-shell "$A" shell echo ok
+n-shell-exit7 "$A" shell 'exit 7'
+n-shell-stdin echo hi | "$A" shell cat
+n-exec "$A" exec-out echo ok
+n-exec-bin "$A" exec-out cat $DEVDIR/r4k | shasum -a 256
+n-devices "$A" devices
+n-devices-l "$A" devices -l
+n-e "$A" -e shell echo ok
+n-d "$A" -d shell echo ok
+n-d-exec "$A" -d exec-out echo ok
+n-e-exec "$A" -e exec-out echo ok
+n-a "$A" -a shell echo ok
+n-d-devices "$A" -d devices
+n-env-serial ANDROID_SERIAL=$S "$A" shell echo ok
+n-env-serial-e ANDROID_SERIAL=$S "$A" -e shell echo ok
+n-t "$A" -t $TID shell echo ok
+n-one-device "$A" --one-device $S shell echo ok
+n-get-state "$A" get-state
+n-get-state-d "$A" -d get-state
+n-get-serialno "$A" get-serialno
+n-json-s "$A" -s --json shell echo ok
+n-json-env0 ADB2_JSON=0 "$A" shell echo ok
+n-json-envempty ADB2_JSON= "$A" exec-out echo ok
+n-shell-echo-json "$A" shell echo --json
+n-exec-echo-json "$A" exec-out echo --json
