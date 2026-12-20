@@ -7,6 +7,7 @@ mod opts;
 mod passthrough;
 mod refuse;
 mod rpc;
+mod selfversion;
 mod serve;
 mod via;
 
@@ -17,10 +18,15 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
     let started = std::time::Instant::now();
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    let argv0 = std::env::args_os().next();
+    if let Some(code) =
+        selfversion::try_run(&args, &|k| std::env::var_os(k), argv0.as_deref(), started)
+    {
+        return code;
+    }
     if let Some(code) = serve::try_run(&args) {
         return code;
     }
-    let argv0 = std::env::args_os().next();
     let mut split = opts::split_json(&args, &|k| std::env::var_os(k), argv0.as_deref());
     apply_env_exemption(&mut split, std::io::stdin().is_terminal());
     let budget = split.timeout_ms.map(|ms| budget::Budget::new(ms, started));

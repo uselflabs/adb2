@@ -348,3 +348,75 @@ fn on_a_root_adbd_the_agent_is_not_used_and_shell_v2_answers_with_the_reason() {
     assert!(starts <= 1, "agent started {starts} times: {log:?}");
     let _ = std::fs::remove_dir_all(&d.dir);
 }
+
+/// Documented install: a folder holding adb2 and the agents, and a symlink to adb2 on PATH.
+/// On macOS `current_exe()` is the symlink path, so the agent must be looked up beside the target.
+#[cfg(unix)]
+fn agent_probed_via(exe: &std::path::Path, d: &Device) -> (bool, serde_json::Value) {
+    let mut child = Command::new(exe)
+        .args(["serve", "--stdio"])
+        .env("ANDROID_ADB_SERVER_PORT", d.port.to_string())
+        .env_remove("ADB_SERVER_SOCKET")
+        .env_remove("ADB2_AGENT_DIR")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let tx = child.stdin.take().unwrap();
+    let rx = BufReader::new(child.stdout.take().unwrap());
+    let mut s = Serve { child, tx, rx };
+    s.send(&rpc(
+        1,
+        "agent.getprop",
+        serde_json::json!({"name":"ro.build.id","timeout_ms":5000}),
+    ));
+    let r = s.line();
+    let probed = d
+        .log
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|q| q.starts_with("exec:id -un"));
+    (probed, r)
+}
+
+#[cfg(unix)]
+#[test]
+fn agent_is_found_beside_the_real_binary_when_run_through_a_symlink() {
+    let d = dying_agent_device("symlink", true);
+    let real = d.dir.join("adb2");
+    std::fs::copy(env!("CARGO_BIN_EXE_adb2"), &real).unwrap();
+    let (direct, _) = agent_probed_via(&real, &d);
+    assert!(direct, "control: found when run from its own folder");
+    d.log.lock().unwrap().clear();
+    let bin = d.dir.with_extension("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let link = bin.join("adb2");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let (via_link, r) = agent_probed_via(&link, &d);
+    let _ = std::fs::remove_dir_all(&bin);
+    assert!(via_link, "agent not found through the symlink: {r}");
+    let _ = std::fs::remove_dir_all(&d.dir);
+}
+
+#[test]
+fn a_missing_agent_file_says_which_file_and_where() {
+    let d = dying_agent_device("missing", true);
+    let empty = d.dir.with_extension("empty");
+    std::fs::create_dir_all(&empty).unwrap();
+    let mut s = Serve::start_on(d.port, &[("ADB2_AGENT_DIR", empty.as_os_str())]);
+    s.send(&rpc(
+        1,
+        "agent.getprop",
+        serde_json::json!({"name":"ro.build.id","timeout_ms":5000}),
+    ));
+    let r = s.line();
+    let why = r["result"]["fallback_reason"].as_str().unwrap_or_default();
+    assert!(
+        why.contains("adb2-agent-<triple>") && why.contains(empty.to_str().unwrap()),
+        "{r}"
+    );
+    let _ = std::fs::remove_dir_all(&empty);
+    let _ = std::fs::remove_dir_all(&d.dir);
+}
