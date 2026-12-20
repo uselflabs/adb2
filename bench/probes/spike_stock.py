@@ -27,6 +27,10 @@ def save(name, ms):
     open(f"{out}/{name}_{tag}.ms", "w").write("".join(f"{x:.3f}\n" for x in ms))
 
 
+if tag == "verify":  # one more stock loop, right after adb2's read, to tell volatile props from wrong ones
+    open(f"{out}/B_verify.out", "wb").write(run(["for n in " + " ".join(names[:1000]) + "; do getprop $n; done"])[1])
+    sys.exit(0)
+
 a = [run(["getprop", "ro.product.model"])[0] for _ in range(50)]
 save("A", a)
 loop = "for n in " + " ".join(names[:1000]) + "; do getprop $n; done"

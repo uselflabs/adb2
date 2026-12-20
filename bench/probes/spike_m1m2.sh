@@ -58,9 +58,26 @@ python3 -I bench/probes/spike_stock.py "$OUT/names1000.txt" "$OUT" before | tee 
 
 # correctness: the 1000 values the agent returns through serve, concatenated, equal stock's shell loop output
 "$E2E" "$ADB2" dump "$OUT/names1000.txt" "$OUT/values_adb2.out"
-if cmp "$OUT/values_adb2.out" "$OUT/B_before.out"; then
-  echo "verify: $(wc -l < "$OUT/names1000.txt") property values from adb2 (via agent) are byte-identical to stock (cmp)" | tee -a "$OUT/log.txt"
-else echo "VERIFY FAILED" | tee -a "$OUT/log.txt"; exit 1; fi
+python3 -I bench/probes/spike_stock.py "$OUT/names1000.txt" "$OUT" verify
+# A value may legitimately change between reads (cache_key.* counters, telephony state): adb2's
+# line must equal stock's line from before or from right after; lines where stock itself moved
+# are counted and listed.
+python3 -I - "$OUT" <<'PY' | tee -a "$OUT/log.txt"
+import sys
+d = sys.argv[1]
+rd = lambda f: open(f"{d}/{f}", "rb").read().split(b"\n")
+a, b, c = rd("values_adb2.out"), rd("B_before.out"), rd("B_verify.out")
+assert len(a) == len(b) == len(c), (len(a), len(b), len(c))
+names = open(f"{d}/names1000.txt").read().split()
+bad = [i for i in range(len(a)) if a[i] != b[i] and a[i] != c[i]]
+moved = [i for i in range(len(a)) if b[i] != c[i]]
+print(f"verify: {len(names)} property values, adb2 (via agent) vs stock loop before and after: "
+      f"{len(a) - len(bad)} lines equal, {len(bad)} unexplained differences; {len(moved)} lines moved in stock itself between its own two reads")
+open(f"{d}/verify_moved.txt", "w").write("".join(f"line {i + 1}\n" for i in moved))
+if bad:
+    print("VERIFY FAILED at lines", [i + 1 for i in bad][:20])
+    sys.exit(1)
+PY
 
 "$E2E" "$ADB2" "$OUT/m" "$OUT/names1000.txt" | tee -a "$OUT/log.txt"
 python3 -I bench/probes/spike_stock.py "$OUT/names1000.txt" "$OUT" after | tee -a "$OUT/log.txt"
