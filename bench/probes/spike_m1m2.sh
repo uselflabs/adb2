@@ -68,34 +68,37 @@ python3 -I bench/probes/spike_stock.py "$OUT/names1000.txt" "$OUT" before | tee 
 # correctness: the 1000 values the agent returns through serve, concatenated, equal stock's shell loop output
 "$E2E" "$ADB2" dump "$OUT/names1000.txt" "$VALDIR/values_adb2.out"
 python3 -I bench/probes/spike_stock.py "$OUT/names1000.txt" "$OUT" verify
-# A value may legitimately change between reads (cache_key.* counters, telephony state): adb2's
-# line must equal stock's line from before or from right after; lines where stock itself moved
-# are counted and listed.
-python3 -I - "$OUT" "$VALDIR" <<'PY' | tee -a "$OUT/log.txt"
+
+"$E2E" "$ADB2" "$OUT/m" "$OUT/names1000.txt" | tee -a "$OUT/log.txt"
+python3 -I bench/probes/spike_stock.py "$OUT/names1000.txt" "$OUT" after | tee -a "$OUT/log.txt"
+# Correctness verdict (needs B_before, B_verify and B_after, so it runs here). A value may
+# legitimately change between reads (cache_key.* counters, telephony state): such lines are the
+# ones where stock's own reads differ, and are counted.
+vrc=0
+python3 -I - "$OUT" "$VALDIR" <<'PY' | tee -a "$OUT/log.txt" || vrc=1
 import sys
 d, v = sys.argv[1], sys.argv[2]
 rd = lambda f: open(f"{v}/{f}", "rb").read().split(b"\n")
-a, b, c = rd("values_adb2.out"), rd("B_before.out"), rd("B_verify.out")
-assert len(a) == len(b) == len(c), (len(a), len(b), len(c))
+a, b, c, e = rd("values_adb2.out"), rd("B_before.out"), rd("B_verify.out"), rd("B_after.out")
+assert len(a) == len(b) == len(c) == len(e), (len(a), len(b), len(c), len(e))
 names = open(f"{d}/names1000.txt").read().split()
-moved = [i for i in range(len(a)) if b[i] != c[i]]
-# a line that moved between stock's own two reads is volatile: it cannot be compared, but is listed
-bad = [i for i in range(len(a)) if a[i] != b[i] and a[i] != c[i] and b[i] == c[i]]
-print(f"verify: {len(names)} property values, adb2 (via agent) vs stock loop before and after: "
-      f"{len(a) - len(bad) - len(moved)} lines compared equal or matched one of the two stock reads, {len(bad)} unexplained differences, {len(moved)} volatile lines (stock itself changed between its two reads)")
+# a line where stock's own three reads (before, right after adb2's read, end of run) differ is
+# volatile (cache_key.* counters, telephony state): it cannot be compared. Every other line must be
+# equal to adb2's.
+moved = [i for i in range(len(a)) if not (b[i] == c[i] == e[i])]
+bad = [i for i in range(len(a)) if i not in moved and a[i] != b[i]]
+print(f"verify: {len(names)} property values, adb2 (via agent) vs stock loop before, right after and at the end: "
+      f"{len(a) - len(bad) - len(moved)} lines compared equal to stock, {len(bad)} unexplained differences, {len(moved)} volatile lines (stock itself changed between its three reads)")
 open(f"{v}/verify_moved.txt", "w").write("".join(f"line {i + 1}\n" for i in moved))
 if bad:
     print("VERIFY FAILED at lines", [i + 1 for i in bad][:20])
     sys.exit(1)
 PY
-
-"$E2E" "$ADB2" "$OUT/m" "$OUT/names1000.txt" | tee -a "$OUT/log.txt"
-python3 -I bench/probes/spike_stock.py "$OUT/names1000.txt" "$OUT" after | tee -a "$OUT/log.txt"
 if [ "$PHYSICAL" = 1 ]; then
   { echo "Property values of this physical device are not published (privacy). Hashes and line counts of what the run produced:";
     for f in "$VALDIR"/*.out "$VALDIR"/verify_moved.txt; do echo "$(basename "$f") sha256=$(shasum -a 256 "$f" | cut -d' ' -f1) lines=$(wc -l < "$f" | tr -d ' ')"; done; } > "$OUT/VALUES-REDACTED.txt"
 fi
-rc=0; python3 -I bench/probes/spike_summary.py "$OUT" > "$OUT/SUMMARY.md" || rc=$?
+rc=$vrc; python3 -I bench/probes/spike_summary.py "$OUT" > "$OUT/SUMMARY.md" || rc=$?
 # the serial is as private as the values on a physical device
 if [ "$PHYSICAL" = 1 ]; then
   for f in "$OUT"/env.txt "$OUT"/log.txt "$OUT"/SUMMARY.md; do sed -i.bak "s/$SERIAL/<serial redacted>/g" "$f"; rm -f "$f.bak"; done
