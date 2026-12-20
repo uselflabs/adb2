@@ -76,6 +76,7 @@ pub struct Server {
 }
 
 /// One connection plus bytes already read past the last decoded reply.
+#[derive(Debug)]
 struct Conn {
     stream: TcpStream,
     pending: Vec<u8>,
@@ -175,9 +176,41 @@ impl Server {
         if gate_on_features && !smart::has_feature(&self.features(sel)?, FEATURE_SHELL_V2) {
             return Err(Error::Unsupported(FEATURE_SHELL_V2.into()));
         }
+        let (c, transport_id) = self.open_service(sel, &shell::shell_service(term, command))?;
+        Ok(ShellSession {
+            conn: c,
+            transport_id,
+        })
+    }
+
+    /// Open `exec:` (the raw service behind `adb exec-out`): `host:tport:` then `service`, which
+    /// is the whole `exec:<cmd>` string. Stock sends no feature query for it: a non-`host`
+    /// service gets the `tport` switch from `_adb_connect` (`client/adb_client.cpp:171-181`), then
+    /// the request (`client/commandline.cpp:1823-1824`), and nothing is ever written to the
+    /// device afterwards (`exec-out` copies only device to stdout, `:1830-1834`).
+    pub fn open_exec(&self, sel: &Selector, service: &str) -> Result<ExecSession, Error> {
+        let (conn, _) = self.open_service(sel, service)?;
+        Ok(ExecSession { conn })
+    }
+
+    /// `host:devices` / `host:devices-l` on its own connection (`adb_query_command`,
+    /// `client/commandline.cpp:1491-1499`). Returns the reply text exactly as the server sent it.
+    /// The query is read-only, so any failure is safe to retry elsewhere.
+    pub fn devices(&self, long: bool) -> Result<Vec<u8>, Error> {
         let mut c = Conn::connect(self.addr)?;
-        let (service, reads_id) = smart::switch_service(sel);
-        c.send_request(&service)?;
+        c.send_request(smart::devices_service(long))?;
+        c.expect_okay()?;
+        let mut d = LenDecoder::new();
+        c.wait(|b| d.feed(b))
+    }
+
+    /// `host:tport:` (or `host:transport-id:`), then `service`. Everything up to the service
+    /// request is a failure that ran nothing; from the request on adbd may already have forked
+    /// the command (see [`Error::ServiceRequested`]).
+    fn open_service(&self, sel: &Selector, service: &str) -> Result<(Conn, Option<u64>), Error> {
+        let mut c = Conn::connect(self.addr)?;
+        let (switch, reads_id) = smart::switch_service(sel);
+        c.send_request(&switch)?;
         let mut d = TportDecoder::new(reads_id);
         let transport_id = match c.wait(|b| d.feed(b))? {
             TportReply::Okay(id) => id,
@@ -190,13 +223,43 @@ impl Server {
         // blocking `adb_status` (adb_client.cpp:134-153), and report failures as ServiceRequested.
         c.stream.set_read_timeout(None)?;
         let started = |e: Error| Error::ServiceRequested(Box::new(e));
-        c.send_request(&shell::shell_service(term, command))
-            .map_err(started)?;
+        c.send_request(service).map_err(started)?;
         c.expect_okay().map_err(started)?;
-        Ok(ShellSession {
-            conn: c,
-            transport_id,
-        })
+        Ok((c, transport_id))
+    }
+}
+
+/// An open `exec:` service: the device's stdout as a raw byte stream, no framing, no exit code.
+#[derive(Debug)]
+pub struct ExecSession {
+    conn: Conn,
+}
+
+impl ExecSession {
+    /// Copy everything the device sends to `out` until it closes the stream, flushing after each
+    /// chunk. Like stock's `copy_to_file` (`client/commandline.cpp:394-436`): write errors are
+    /// ignored and the stream is still drained, and a read error just ends the copy.
+    pub fn copy_to(self, out: &mut impl Write) -> std::io::Result<()> {
+        let Conn {
+            mut stream,
+            pending,
+        } = self.conn;
+        stream.set_read_timeout(None)?;
+        if !pending.is_empty() {
+            let _ = out.write_all(&pending).and_then(|()| out.flush());
+        }
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            match stream.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    let _ = out.write_all(&buf[..n]).and_then(|()| out.flush());
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+        }
+        Ok(())
     }
 }
 

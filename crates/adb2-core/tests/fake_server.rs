@@ -17,6 +17,8 @@ pub enum Step {
     Sleep(u64),
     /// Wait until the client closes its write side or the socket, reading and ignoring bytes.
     ReadToEof,
+    /// The client must send nothing for this many milliseconds.
+    ExpectSilence(u64),
 }
 
 pub struct Fake {
@@ -82,6 +84,23 @@ impl Fake {
                                 }
                             }
                             Step::Sleep(ms) => std::thread::sleep(Duration::from_millis(ms)),
+                            Step::ExpectSilence(ms) => {
+                                s.set_read_timeout(Some(Duration::from_millis(ms))).unwrap();
+                                let mut b = [0u8; 256];
+                                match s.read(&mut b) {
+                                    Err(ref err)
+                                        if matches!(
+                                            err.kind(),
+                                            std::io::ErrorKind::WouldBlock
+                                                | std::io::ErrorKind::TimedOut
+                                        ) => {}
+                                    Ok(0) => {}
+                                    other => e.lock().unwrap().push(format!(
+                                        "conn{i}: client sent {other:?} during silence"
+                                    )),
+                                }
+                                s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+                            }
                             Step::ReadToEof => {
                                 let mut b = [0u8; 256];
                                 while matches!(s.read(&mut b), Ok(n) if n > 0) {}

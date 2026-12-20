@@ -255,6 +255,77 @@ pub fn has_feature(list: &[u8], feature: &str) -> bool {
     list.split(|&b| b == b',').any(|f| f == feature.as_bytes())
 }
 
+/// `host:devices` / `host:devices-l` (`client/commandline.cpp:1750-1766`: `"host:%s%s"` with
+/// argv[0] = `devices` and `-l` as the list option, which is why the long form is `devices-l`).
+pub fn devices_service(long: bool) -> &'static str {
+    if long {
+        "host:devices-l"
+    } else {
+        "host:devices"
+    }
+}
+
+/// One line of a `host:devices` / `host:devices-l` reply.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceEntry {
+    pub serial: String,
+    pub state: String,
+    /// Unprefixed word of the long form (the USB device path, for example `usb:1-1`).
+    pub devpath: Option<String>,
+    pub product: Option<String>,
+    pub model: Option<String>,
+    pub device: Option<String>,
+    pub transport_id: Option<u64>,
+}
+
+const NO_SERIAL: &str = "(no serial number)";
+
+/// Parse the server's device list (`append_transport`, `transport.cpp:1478-1505` at
+/// android-17.0.0_r2). Short form: `serial\tstate`. Long form: `%-22s %s` then optional devpath,
+/// `product:`, `model:`, `device:` and always ` transport_id:<n>`. Blank lines are skipped.
+pub fn parse_devices(text: &str) -> Vec<DeviceEntry> {
+    let mut out = Vec::new();
+    for line in text.lines().filter(|l| !l.trim().is_empty()) {
+        let entry = |serial: &str, state: &str| DeviceEntry {
+            serial: serial.to_owned(),
+            state: state.to_owned(),
+            devpath: None,
+            product: None,
+            model: None,
+            device: None,
+            transport_id: None,
+        };
+        if let Some((serial, state)) = line.split_once('\t') {
+            out.push(entry(serial, state.trim()));
+            continue;
+        }
+        let (serial, rest) = match line.strip_prefix(NO_SERIAL) {
+            Some(r) => (NO_SERIAL, r),
+            None => match line.split_once(' ') {
+                Some((s, r)) => (s, r),
+                None => (line, ""),
+            },
+        };
+        let mut words = rest.split_whitespace();
+        let mut e = entry(serial, words.next().unwrap_or(""));
+        for w in words {
+            if let Some(v) = w.strip_prefix("product:") {
+                e.product = Some(v.to_owned());
+            } else if let Some(v) = w.strip_prefix("model:") {
+                e.model = Some(v.to_owned());
+            } else if let Some(v) = w.strip_prefix("device:") {
+                e.device = Some(v.to_owned());
+            } else if let Some(v) = w.strip_prefix("transport_id:") {
+                e.transport_id = v.parse().ok();
+            } else if e.devpath.is_none() {
+                e.devpath = Some(w.to_owned());
+            }
+        }
+        out.push(e);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -426,5 +497,84 @@ mod tests {
         assert!(!has_feature(l, "shell"));
         assert!(!has_feature(l, "sendrecv_v2"));
         assert!(!has_feature(b"", "shell_v2"));
+    }
+
+    // captures c (`adb devices`) and d (`adb devices -l`), bench/probes/captures/{c,d}/conn2.*
+    const DEVICES_C2S: &[u8] = include_bytes!("../../../bench/probes/captures/c/conn2.c2s");
+    const DEVICES_S2C: &[u8] = include_bytes!("../../../bench/probes/captures/c/conn2.s2c");
+    const DEVICES_L_C2S: &[u8] = include_bytes!("../../../bench/probes/captures/d/conn2.c2s");
+    const DEVICES_L_S2C: &[u8] = include_bytes!("../../../bench/probes/captures/d/conn2.s2c");
+
+    #[test]
+    fn devices_services_match_the_captures() {
+        assert_eq!(enc(devices_service(false)), DEVICES_C2S);
+        assert_eq!(enc(devices_service(true)), DEVICES_L_C2S);
+    }
+
+    fn payload(capture: &[u8]) -> String {
+        // OKAY + {len:04x} + text
+        let mut d = LenDecoder::new();
+        let (_, m) = d.feed(&capture[4..]).unwrap();
+        String::from_utf8(m.unwrap()).unwrap()
+    }
+
+    #[test]
+    fn parses_short_listing_capture() {
+        let l = parse_devices(&payload(DEVICES_S2C));
+        assert_eq!(l.len(), 2);
+        assert_eq!(l[0].serial, "emulator-5568");
+        assert_eq!(l[0].state, "device");
+        assert_eq!(l[1].serial, "emulator-5574");
+        assert_eq!(l[1].transport_id, None);
+        assert_eq!(l[1].product, None);
+    }
+
+    #[test]
+    fn parses_long_listing_capture() {
+        let l = parse_devices(&payload(DEVICES_L_S2C));
+        assert_eq!(l.len(), 2);
+        assert_eq!(
+            l[1],
+            DeviceEntry {
+                serial: "emulator-5574".into(),
+                state: "device".into(),
+                devpath: None,
+                product: Some("sdk_gphone64_arm64".into()),
+                model: Some("sdk_gphone64_arm64".into()),
+                device: Some("emu64a".into()),
+                transport_id: Some(2),
+            }
+        );
+        assert_eq!(l[0].transport_id, Some(1));
+    }
+
+    #[test]
+    fn long_listing_variants() {
+        // transport.cpp:1478-1505 (`%-22s %s`, optional devpath/product/model/device, id last)
+        let t = "0123456789ABCDEF       unauthorized usb:1-1 transport_id:3\n\
+                 (no serial number)     offline transport_id:4\n\
+                 192.168.1.5:5555       device product:p model:Pixel_9 device:d transport_id:12\n";
+        let l = parse_devices(t);
+        assert_eq!(l.len(), 3);
+        assert_eq!(l[0].serial, "0123456789ABCDEF");
+        assert_eq!(l[0].state, "unauthorized");
+        assert_eq!(l[0].devpath.as_deref(), Some("usb:1-1"));
+        assert_eq!(l[0].transport_id, Some(3));
+        assert_eq!(l[1].serial, "(no serial number)");
+        assert_eq!(l[1].state, "offline");
+        assert_eq!(l[1].transport_id, Some(4));
+        assert_eq!(l[2].serial, "192.168.1.5:5555");
+        assert_eq!(l[2].model.as_deref(), Some("Pixel_9"));
+        assert_eq!(l[2].transport_id, Some(12));
+    }
+
+    #[test]
+    fn short_listing_variants_and_empty() {
+        // transport.cpp:1483-1487 (`serial\tstate`)
+        let l = parse_devices("(no serial number)\toffline\nabc\tdevice\n");
+        assert_eq!(l[0].serial, "(no serial number)");
+        assert_eq!(l[0].state, "offline");
+        assert_eq!(l[1].serial, "abc");
+        assert!(parse_devices("").is_empty());
     }
 }

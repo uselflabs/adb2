@@ -1007,6 +1007,41 @@
   ],
   "runs": [
     {
+      "dir": "bench/results/adb2-native-execout/20261220-200428",
+      "label": "adb2-native-execout",
+      "role": "adb2",
+      "serial": "emulator-5574 (emulator TCP) port: 5141, ADB_USB=0; session t5-1797771868 for stock-a, adb2, stock-b (run in that order)",
+      "transport": "emulator TCP",
+      "session": null,
+      "boot_id": null,
+      "date": "2026-12-20T13:04:28+00:00",
+      "caveats": [
+        "loadavg unknown",
+        "verification not recorded"
+      ],
+      "notes": "",
+      "verify_log_sha256": null,
+      "na": {},
+      "via": {},
+      "workloads": []
+    },
+    {
+      "dir": "bench/results/adb2-native-execout-verify/20261220-200238",
+      "label": "adb2-native-execout-verify",
+      "role": "adb2",
+      "serial": "emulator-5574",
+      "transport": "emulator TCP",
+      "session": "t5-verify",
+      "boot_id": "9b521c49-51d0-4757-a536-626a4c7399bc",
+      "date": "2026-12-20T13:02:40+00:00",
+      "caveats": [],
+      "notes": "",
+      "verify_log_sha256": "e53b28b2d0e14fb2c5328f3f994c5a267306e85db8d692764549268fefc66365",
+      "na": {},
+      "via": {},
+      "workloads": []
+    },
+    {
       "dir": "bench/results/adb2-native-shell/20261220-191033",
       "label": "adb2-native-shell",
       "role": "adb2",
@@ -1179,6 +1214,14 @@
       "SKIP": 0
     },
     {
+      "dir": "bench/results/diff-adb2-native-execout/20261220-200040-26319",
+      "label": "diff-adb2-native-execout",
+      "PASS": 30,
+      "FAIL": 0,
+      "INVALID": 0,
+      "SKIP": 0
+    },
+    {
       "dir": "bench/results/diff-adb2-passthrough/20261220-182452-24896",
       "label": "diff-adb2-passthrough",
       "PASS": 10,
@@ -1190,6 +1233,14 @@
       "dir": "bench/results/diff-stock/20261220-182309-15561",
       "label": "diff-stock",
       "PASS": 10,
+      "FAIL": 0,
+      "INVALID": 0,
+      "SKIP": 0
+    },
+    {
+      "dir": "bench/results/diff-stock-t5/20261220-195856-19089",
+      "label": "diff-stock-t5",
+      "PASS": 30,
       "FAIL": 0,
       "INVALID": 0,
       "SKIP": 0

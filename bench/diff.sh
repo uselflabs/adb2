@@ -24,13 +24,20 @@
 #   DIFF_ALLOW_SKIP=1  without it any SKIP makes the run exit 3 (a skipped case hides regressions).
 #   DIFF_CONSOLE_PORT  emulator console port (default: from DIFF_SERIAL emulator-N). The multi-device
 #                    case forces a 2nd transport with `adb connect 127.0.0.1:<console+1>`, disconnected at exit.
-# For a non-stock binary the native-eligible cases (shell*, sockenv/lflag/pflag/tflag) must also log
+#   DIFF_FAKE_PORT / DIFF_DOWN_PORT  optional (default EMPTY+1 / EMPTY+2, must be 5130-5199 and unused):
+#                    a failing fake server (bench/probes/fake_adb_server.py) for the unauthorized/offline
+#                    error texts, and a port with no server for "devices starts the server" (stock
+#                    banner). Servers started on DOWN_PORT are killed at exit.
+# For a non-stock binary the native-eligible cases (shell*, exec-out*, devices*, sockenv/lflag/pflag/tflag) must also log
 # `native` via ADB2_VIA_LOG, so serving them by falling back to stock is a FAIL, not a PASS.
 # Every case has a STOCK ORACLE (expected rc/output of stock itself); if stock does not behave as
 # expected (device vanished, wrong server) the case is INVALID and counts as a failure, so two binaries
 # failing identically can never be a PASS.
 # Cases: shell true | exit 7 | stderr | stdin pipe (real pipe) | binary exec-out of a fixed fixture |
 #        devices | devices -l | bad serial | no device | multiple devices |
+#        exec-out: quoting, 3 MiB, stdin ignored (`read -t 1` with a pipe on stdin), screencap PNG header (first
+#        33 bytes), bad serial / no device / multiple devices / unauthorized / offline (rc 255) | devices on an
+#        empty server, `devices -x` (usage, stock's text), `devices` with the server down (banner) |
 #        multi-arg quoting (`shell echo 'a b'`) | 3 MiB output | server selection via ADB_SERVER_SOCKET,
 #        -L, -P (each run with ANDROID_ADB_SERVER_PORT pointing at the EMPTY server, so a binary that
 #        picks the wrong precedence sees no device) | -t <transport id>.
@@ -92,6 +99,8 @@ cleanup() {
   ANDROID_ADB_SERVER_PORT=$PORT tmo 15 "$STOCK" -s "$S" shell "rm -rf $DEV" >/dev/null 2>&1
   [ "$STARTED_EMPTY" = 1 ] && ANDROID_ADB_SERVER_PORT=$EMPTY tmo 15 "$STOCK" kill-server >/dev/null 2>&1
   [ "$STARTED_MAIN" = 1 ] && ANDROID_ADB_SERVER_PORT=$PORT tmo 15 "$STOCK" kill-server >/dev/null 2>&1
+  [ -n "${FAKE_PID:-}" ] && kill "$FAKE_PID" >/dev/null 2>&1
+  [ -n "${DOWN:-}" ] && ! [ "$DOWN" = "$PORT" ] && listening "$DOWN" && ANDROID_ADB_SERVER_PORT=$DOWN tmo 15 "$STOCK" kill-server >/dev/null 2>&1
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -109,6 +118,17 @@ ANDROID_ADB_SERVER_PORT=$EMPTY ADB_USB=0 ADB_LOCAL_TRANSPORT_MAX_PORT=5554 ADB_M
 STARTED_EMPTY=1
 count_devices() { # PORTFN -> number of attached devices; fails if `devices` fails
   local o; o=$("$@" devices) || return 1; printf '%s\n' "$o" | awk 'NR>1 && $2=="device"{n++} END{print n+0}'; }
+FAKE=${DIFF_FAKE_PORT:-$((EMPTY+1))}; DOWN=${DIFF_DOWN_PORT:-$((EMPTY+2))}
+for p in "$FAKE" "$DOWN"; do
+  [[ $p =~ ^[0-9]+$ ]] && [ "$p" -ge 5130 ] && [ "$p" -le 5199 ] || usage "fake/down port '$p' outside 5130-5199"
+  [ "$p" -ne "$PORT" ] && [ "$p" -ne "$EMPTY" ] || usage "fake/down port $p collides with DIFF_PORT/DIFF_EMPTY_PORT"
+  listening "$p" && usage "something already listens on $p; refusing"
+done
+[ "$FAKE" -ne "$DOWN" ] || usage "DIFF_FAKE_PORT must differ from DIFF_DOWN_PORT"
+FAKE_PID=""
+python3 bench/probes/fake_adb_server.py "$FAKE" >/dev/null 2>&1 & FAKE_PID=$!
+for _ in $(seq 1 50); do listening "$FAKE" && break; sleep 0.1; done
+listening "$FAKE" || die "fake adb server did not start on $FAKE"
 EMPTY_N=$(count_devices E) || die "devices on $EMPTY failed"
 [ "$EMPTY_N" = 0 ] || die "server on $EMPTY is not empty ($EMPTY_N devices)"
 # A transport left by a previously killed run would fake the multi-device case.
@@ -130,15 +150,16 @@ sha() { shasum -a 256 "$(command -v "$1")" | cut -d' ' -f1; }
   echo "serial: $S port: $PORT empty-port: $EMPTY usb: ${DIFF_USB:-0}"
   echo "fixture sha256: $FIX_SHA"; } > "$OUT/env.txt"
 
-# XENV: optional "NAME=value" added to the environment of both runs of the next case (reset by run_case).
-XENV=
+# XENV: optional space separated "NAME=value" words added to the environment of both runs of the next case
+# (reset by run_case). CMPHEAD: compare only the first N bytes of stdout (screencap output is not stable).
+XENV=; CMPHEAD=
 # capture DIR PORT STDINMODE BIN ARGS... : writes DIR/{out,err,rc}. STDINMODE: null | pipe-hi.
 capture() {
   local d=$1 port=$2 in=$3 bin=$4; shift 4
   if [ "$in" = pipe-hi ]; then
-    printf 'hi\n' | ( [ -z "$XENV" ] || export "$XENV"; export ADB2_VIA_LOG="$d/via"; ANDROID_ADB_SERVER_PORT=$port tmo 60 "$bin" "$@" > "$d/out" 2> "$d/err" )
+    printf 'hi\n' | ( [ -z "$XENV" ] || export $XENV; export ADB2_VIA_LOG="$d/via"; ANDROID_ADB_SERVER_PORT=$port tmo 60 "$bin" "$@" > "$d/out" 2> "$d/err" )
   else
-    ( [ -z "$XENV" ] || export "$XENV"; export ADB2_VIA_LOG="$d/via"; ANDROID_ADB_SERVER_PORT=$port tmo 60 "$bin" "$@" < /dev/null > "$d/out" 2> "$d/err" )
+    ( [ -z "$XENV" ] || export $XENV; export ADB2_VIA_LOG="$d/via"; ANDROID_ADB_SERVER_PORT=$port tmo 60 "$bin" "$@" < /dev/null > "$d/out" 2> "$d/err" )
   fi
   echo $? > "$d/rc"
 }
@@ -147,7 +168,8 @@ capture() {
 oracle() {
   local n=$1 d=$2 rc; rc=$(cat "$d/rc")
   local want=0
-  case $n in shell-exit7) want=7;; bad-serial|no-device|multi-device) want=1;; esac
+  case $n in shell-exit7) want=7;; bad-serial|no-device|multi-device|devices-badusage|shell-unauth|shell-offline) want=1;;
+    exec-out-nosuch|exec-out-nodevice|exec-out-multi|exec-out-unauth|exec-out-offline) want=255;; esac
   [ "$rc" = "$want" ] || { echo "stock rc=$rc want $want"; return 1; }
   case $n in
     shell-stderr) cmp -s "$d/err" <(printf 'x\n') || { echo "stock stderr not exactly x\\n"; return 1; };;
@@ -157,6 +179,18 @@ oracle() {
     sockenv-shell|lflag-shell|pflag-shell|tflag-shell) cmp -s "$d/out" <(printf 'ok\n') || { echo "stock stdout not exactly ok\\n"; return 1; };;
     exec-out-binary) cmp -s "$d/out" "$FIXF" || { echo "stock stdout is not the fixture"; return 1; };;
     devices|devices-l) grep -q "^$S[[:space:]]" "$d/out" || { echo "stock list lacks $S"; return 1; };;
+    devices-empty) cmp -s "$d/out" <(printf 'List of devices attached\n\n') || { echo "stock output is not header + blank line"; return 1; };;
+    devices-badusage) grep -q "adb devices \[-l\]" "$d/err" || { echo "stock stderr lacks usage"; return 1; };;
+    devices-down) grep -q "daemon not running" "$d/err" || { echo "stock stderr lacks the daemon banner"; return 1; };;
+    exec-out-3mb) cmp -s "$d/out" "$FIX3" || { echo "stock stdout is not the 3 MiB fixture"; return 1; };;
+    exec-out-quote) cmp -s "$d/out" <(printf "a b c'd \$HOME\n") || { echo "stock stdout not exactly the quoted words"; return 1; };;
+    exec-out-stdin) cmp -s "$d/out" <(printf 'got=\n') || { echo "stock stdout not exactly got= (stdin must not reach the device)"; return 1; };;
+    exec-out-png) [ "$(head -c 8 "$d/out" | xxd -p)" = 89504e470d0a1a0a ] || { echo "stock stdout lacks the PNG signature"; return 1; };;
+    exec-out-nosuch|shell-nosuch) grep -q "not found" "$d/err" || { echo "stock stderr lacks 'not found'"; return 1; };;
+    exec-out-nodevice) grep -q "no devices/emulators found" "$d/err" || { echo "stock stderr lacks 'no devices/emulators found'"; return 1; };;
+    exec-out-multi) grep -q "more than one" "$d/err" || { echo "stock stderr lacks 'more than one'"; return 1; };;
+    exec-out-unauth|shell-unauth) grep -q "^error: device unauthorized\.\|^adb: device unauthorized\." "$d/err" || { echo "stock stderr lacks 'device unauthorized.'"; return 1; };;
+    exec-out-offline|shell-offline) grep -q "device offline" "$d/err" || { echo "stock stderr lacks 'device offline'"; return 1; };;
     bad-serial) grep -q "not found" "$d/err" || { echo "stock stderr lacks 'not found'"; return 1; };;
     no-device) grep -q "no devices/emulators found" "$d/err" || { echo "stock stderr lacks 'no devices/emulators found'"; return 1; };;
     multi-device) grep -q "more than one" "$d/err" || { echo "stock stderr lacks 'more than one'"; return 1; };;
@@ -173,12 +207,16 @@ run_case() {
   capture "$d/a" "$port" "$in" "$BIN" "$@"
   capture "$d/s" "$port" "$in" "$STOCK" "$@"
   local bad="" why status
-  for f in out err rc; do cmp -s "$d/a/$f" "$d/s/$f" || bad="$bad $f"; done
+  for f in out err rc; do
+    if [ "$f" = out ] && [ -n "$CMPHEAD" ]; then
+      cmp -s <(head -c "$CMPHEAD" "$d/a/out") <(head -c "$CMPHEAD" "$d/s/out") || bad="$bad out(first ${CMPHEAD}B)"
+    else cmp -s "$d/a/$f" "$d/s/$f" || bad="$bad $f"; fi
+  done
   if [ "$(cat "$d/a/rc")" = 142 ] || [ "$(cat "$d/s/rc")" = 142 ]; then bad="$bad TIMEOUT(rc142)"; fi
   # Native-eligible cases must be served by adb2 itself: a wrong server or device choice would
   # otherwise fall back to stock and still produce identical bytes. Stock ignores ADB2_VIA_LOG.
   if [ "$BIN" != "$STOCK" ]; then
-    case $name in shell-true|shell-exit7|shell-stderr|shell-stdin-pipe|shell-multiarg|shell-3mb|sockenv-shell|lflag-shell|pflag-shell|tflag-shell)
+    case $name in shell-true|shell-exit7|shell-stderr|shell-stdin-pipe|shell-multiarg|shell-3mb|sockenv-shell|lflag-shell|pflag-shell|tflag-shell|exec-out-*|devices|devices-l|devices-empty)
       [ "$(cat "$d/a/via" 2>/dev/null)" = native ] || bad="$bad NOT-NATIVE(via=$(tr '\n' ',' < "$d/a/via" 2>/dev/null))";;
     esac
   fi
@@ -191,7 +229,7 @@ run_case() {
     mkdir -p "$OUT/$name"; cp -R "$d/a" "$OUT/$name/bin"; cp -R "$d/s" "$OUT/$name/stock"
     printf '%s\n' "$@" > "$OUT/$name/argv"; FAILS=$((FAILS+1))
   fi
-  XENV=
+  XENV=; CMPHEAD=
 }
 skip() { printf 'SKIP\t%s\t%s\n' "$1" "$2" >> "$OUT/results.tsv"; }
 
@@ -201,6 +239,10 @@ run_case shell-exit7      "$PORT" $N -s "$S" shell 'exit 7'
 run_case shell-stderr     "$PORT" $N -s "$S" shell 'echo x >&2'
 run_case shell-stdin-pipe "$PORT" pipe-hi -s "$S" shell cat
 run_case exec-out-binary  "$PORT" $N -s "$S" exec-out cat $DEV/fixture.bin
+run_case exec-out-3mb     "$PORT" $N -s "$S" exec-out cat $DEV/fixture3m.bin
+run_case exec-out-quote   "$PORT" $N -s "$S" exec-out echo 'a b' "c'd" '$HOME'
+run_case exec-out-stdin   "$PORT" pipe-hi -s "$S" exec-out 'read -t 1 x; echo got=$x'
+CMPHEAD=33 run_case exec-out-png "$PORT" $N -s "$S" exec-out screencap -p
 run_case shell-multiarg   "$PORT" $N -s "$S" shell echo 'a b'
 run_case shell-3mb        "$PORT" $N -s "$S" shell cat $DEV/fixture3m.bin
 XENV=ADB_SERVER_SOCKET=tcp:127.0.0.1:$PORT
@@ -214,6 +256,34 @@ run_case devices          "$PORT" $N devices
 run_case devices-l        "$PORT" $N devices -l
 run_case bad-serial       "$PORT" $N -s no-such-serial-xyz shell true
 run_case no-device        "$EMPTY" $N shell true
+run_case devices-empty    "$EMPTY" $N devices
+run_case devices-badusage "$PORT" $N devices -x
+run_case exec-out-nosuch  "$PORT" $N -s no-such-serial-xyz exec-out true
+run_case exec-out-nodevice "$EMPTY" $N exec-out true
+run_case exec-out-unauth  "$FAKE" $N -s unauth-dev exec-out true
+run_case exec-out-offline "$FAKE" $N -s offline-dev exec-out true
+run_case shell-unauth     "$FAKE" $N -s unauth-dev shell true
+run_case shell-offline    "$FAKE" $N -s offline-dev shell true
+# `devices` with no server: stock starts one and prints its banner; adb2 must hand over and match.
+# Each side gets a down server (killed in between); servers hide USB/emulators/mDNS like the empty one.
+down_case() {
+  local d="$WORK/devices-down"; mkdir -p "$d/a" "$d/s"
+  local dxe="ADB_USB=0 ADB_LOCAL_TRANSPORT_MAX_PORT=5554 ADB_MDNS=0"
+  ANDROID_ADB_SERVER_PORT=$DOWN tmo 15 "$STOCK" kill-server >/dev/null 2>&1
+  XENV=$dxe capture "$d/a" "$DOWN" $N "$BIN" devices
+  ANDROID_ADB_SERVER_PORT=$DOWN tmo 15 "$STOCK" kill-server >/dev/null 2>&1
+  XENV=$dxe capture "$d/s" "$DOWN" $N "$STOCK" devices
+  ANDROID_ADB_SERVER_PORT=$DOWN tmo 15 "$STOCK" kill-server >/dev/null 2>&1
+  local bad="" why status
+  for f in out err rc; do cmp -s "$d/a/$f" "$d/s/$f" || bad="$bad $f"; done
+  if [ "$BIN" != "$STOCK" ] && [ "$(cat "$d/a/via" 2>/dev/null)" != stock-adb ]; then
+    bad="$bad WRONG-VIA(want stock-adb, got $(tr '\n' ',' < "$d/a/via" 2>/dev/null))"; fi
+  if ! why=$(oracle devices-down "$d/s"); then status=INVALID; bad="$bad ORACLE($why)"
+  elif [ -n "$bad" ]; then status=FAIL; else status=PASS; fi
+  if [ "$status" = PASS ]; then printf 'PASS\tdevices-down\tstock rc=%s out=%sB err=%sB\n' "$(cat "$d/s/rc")" "$(wc -c < "$d/s/out" | tr -d ' ')" "$(wc -c < "$d/s/err" | tr -d ' ')" >> "$OUT/results.tsv"
+  else printf '%s\tdevices-down\tdiffers in:%s\n' "$status" "$bad" >> "$OUT/results.tsv"; mkdir -p "$OUT/devices-down"; cp -R "$d/a" "$OUT/devices-down/bin"; cp -R "$d/s" "$OUT/devices-down/stock"; FAILS=$((FAILS+1)); fi
+}
+down_case
 NDEV=$(count_devices R) || NDEV=0
 if [ "$NDEV" -le 1 ] && [[ $CONSOLE =~ ^[0-9]+$ ]]; then
   # Same emulator over a second transport: `adb connect` to its adb port (console+1). Success is the
@@ -224,7 +294,9 @@ if [ "$NDEV" -le 1 ] && [[ $CONSOLE =~ ^[0-9]+$ ]]; then
 fi
 if [ "$NDEV" -gt 1 ]; then
   run_case multi-device   "$PORT" $N shell true
+  run_case exec-out-multi "$PORT" $N exec-out true
 else
+  skip exec-out-multi "only $NDEV device attached and forcing a second transport failed"
   skip multi-device "only $NDEV device attached and forcing a second transport failed"
 fi
 
