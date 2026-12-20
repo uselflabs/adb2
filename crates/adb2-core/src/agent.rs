@@ -193,6 +193,9 @@ pub fn device_abi(
     Ok(String::from_utf8_lossy(&out).trim().to_string())
 }
 
+/// Tried first by [`AgentSession::open`]: nearly every phone and Apple-silicon emulator is arm64.
+const LIKELY_TRIPLE: &str = "aarch64-linux-android";
+
 pub fn rust_triple_for_abi(abi: &str) -> Option<&'static str> {
     match abi {
         "arm64-v8a" => Some("aarch64-linux-android"),
@@ -229,26 +232,27 @@ impl AgentSession {
         bin_for: &dyn Fn(&str) -> Option<Vec<u8>>,
         deadline: Deadline,
     ) -> Result<Self, AgentError> {
+        // Fast path with no device round trip before the agent itself: run the content-addressed file
+        // of the likeliest ABI and let HELLO prove it is the right binary (the agent reports the hash
+        // of its own running inode). This skips the `getprop ro.product.cpu.abi` shell (a full
+        // process start on the device: ~17 ms emulator) and the sha256sum+stat+id check (120-140 ms
+        // on USB 2.0). Anything other than success sends us to the full flow below.
+        if let Some(bin) = bin_for(LIKELY_TRIPLE) {
+            let path = remote_path(&bin);
+            match Self::start(server, sel, &path, Some(sha256(&bin)), deadline) {
+                Ok(s) => return Ok(s),
+                // not deployed, another ABI, wrong content, bad HELLO: take the slow, checked path
+                Err(AgentError::Protocol(_) | AgentError::Io(_)) => {}
+                Err(e) => return Err(e),
+            }
+        }
         let abi = device_abi(server, sel, deadline)?;
         let triple = rust_triple_for_abi(&abi).ok_or_else(|| AgentError::NoBinary(abi.clone()))?;
         let bin = bin_for(triple).ok_or_else(|| AgentError::NoBinary(abi.clone()))?;
-        let want = sha256(&bin);
-        let path = remote_path(&bin);
-        // Fast path: run the content-addressed file and let HELLO prove it is the right binary (the
-        // agent reports the hash of its own running inode). That saves the sha256sum+stat+id round
-        // trip (120-140 ms on USB 2.0) on every start after the first.
-        match Self::start(server, sel, &path, Some(want), deadline) {
-            Ok(s) => Ok(s),
-            // Absent, not executable, truncated, wrong content, or a bad HELLO: push once, verify
-            // the file, and start again. Timeouts and server errors are not retried.
-            Err(AgentError::Protocol(_) | AgentError::Io(_)) => {
-                let (path, pushed) = deploy(server, sel, &bin, deadline)?;
-                let mut s = Self::start(server, sel, &path, Some(want), deadline)?;
-                s.pushed = pushed;
-                Ok(s)
-            }
-            Err(e) => Err(e),
-        }
+        let (path, pushed) = deploy(server, sel, &bin, deadline)?;
+        let mut s = Self::start(server, sel, &path, Some(sha256(&bin)), deadline)?;
+        s.pushed = pushed;
+        Ok(s)
     }
 
     /// Start an already deployed agent and check its HELLO: protocol version and, when

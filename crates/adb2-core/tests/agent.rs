@@ -34,6 +34,8 @@ struct Device {
     silent_agent: Mutex<bool>,
     /// like raw_start, but only for the first start attempt
     raw_start_once: Mutex<Option<Vec<u8>>>,
+    /// what `getprop ro.product.cpu.abi` says (default arm64-v8a)
+    abi: Mutex<Option<String>>,
 }
 
 fn sha(b: &[u8]) -> [u8; 32] {
@@ -88,7 +90,13 @@ fn serve_service(dev: &Arc<Device>, svc: &str, mut s: TcpStream) {
     let cmd = svc.strip_prefix("exec:").unwrap();
     s.write_all(b"OKAY").unwrap();
     if cmd == "getprop ro.product.cpu.abi" {
-        s.write_all(b"arm64-v8a\n").unwrap();
+        let abi = dev
+            .abi
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or("arm64-v8a".into());
+        writeln!(s, "{abi}").unwrap();
     } else if let Some(path) = cmd.strip_prefix("sha256sum ") {
         let path = path.split_whitespace().next().unwrap();
         let fs = dev.fs.lock().unwrap();
@@ -294,8 +302,24 @@ fn a_warm_open_runs_the_file_without_any_verification_round_trip() {
             .any(|c| c.contains("sha256sum") || c.contains("head -c")),
         "HELLO is the proof: {log:?}"
     );
-    // exactly: abi lookup, then the agent itself
-    assert_eq!(log.len(), 2, "{log:?}");
+    // exactly one thing happens on the device: the agent itself (no abi lookup either)
+    assert_eq!(log.len(), 1, "{log:?}");
+}
+
+#[test]
+fn a_device_of_another_abi_falls_back_to_the_checked_path_and_gets_its_own_binary() {
+    let f = start();
+    *f.dev.abi.lock().unwrap() = Some("x86_64".into());
+    let by_triple = |t: &str| Some(format!("elf for {t}").into_bytes());
+    let s = AgentSession::open(&Server::new(f.addr), &sel(), &by_triple, dl()).unwrap();
+    assert!(s.pushed);
+    let want = remote_path(b"elf for x86_64-linux-android");
+    assert_eq!(s.path, want);
+    let log = f.dev.log.lock().unwrap().clone();
+    assert!(
+        log.iter().any(|c| c == "exec:getprop ro.product.cpu.abi"),
+        "{log:?}"
+    );
 }
 
 #[test]
