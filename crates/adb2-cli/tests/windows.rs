@@ -303,3 +303,190 @@ fn bad_stock_env_value_is_named_in_the_message() {
         err(&o)
     );
 }
+
+#[test]
+fn exit_code_is_the_full_32_bit_status() {
+    let d = tempdir("ntstatus");
+    fake_adb(&d);
+    // STATUS_CONTROL_C_EXIT, what a Ctrl-C-killed child reports.
+    let o = run(
+        &["shell", "true"],
+        d.to_str().unwrap(),
+        &[("FAKE_EXIT", "-1073741510")],
+    );
+    assert_eq!(o.status.code(), Some(-1073741510));
+}
+
+#[test]
+fn empty_path_entry_is_not_the_cwd() {
+    let path_dir = tempdir("emptypath-path");
+    fake_adb(&path_dir);
+    let cwd = tempdir("emptypath-cwd");
+    std::fs::write(cwd.join("adb.cmd"), "@echo cwd-fake\r\n").unwrap();
+    let mut c = Command::new(adb2_bin());
+    c.args(["shell", "true"]).current_dir(&*cwd);
+    let path = format!("{};", path_dir.display());
+    let o = run_cmd(c, &path, &[]);
+    assert!(
+        out(&o).starts_with(&format!("{}\n", tag(&path_dir))),
+        "{}{}",
+        out(&o),
+        err(&o)
+    );
+}
+
+#[test]
+fn directory_named_adb_exe_on_path_is_skipped() {
+    let d1 = tempdir("dir-a");
+    std::fs::create_dir(d1.join("adb.exe")).unwrap();
+    let d2 = tempdir("dir-b");
+    fake_adb(&d2);
+    let path = format!("{};{}", d1.display(), d2.display());
+    let o = run(&["shell", "true"], &path, &[]);
+    assert!(
+        out(&o).starts_with(&format!("{}\n", tag(&d2))),
+        "{}",
+        err(&o)
+    );
+}
+
+#[test]
+fn extension_outside_the_supported_set_is_skipped() {
+    // .vbs cannot be started by CreateProcess, even when PATHEXT lists it.
+    let d1 = tempdir("ext-a");
+    std::fs::write(d1.join("adb.vbs"), "WScript.Echo \"x\"").unwrap();
+    let d2 = tempdir("ext-b");
+    fake_adb(&d2);
+    let path = format!("{};{}", d1.display(), d2.display());
+    let o = run(
+        &["shell", "true"],
+        &path,
+        &[("PATHEXT", ".COM;.EXE;.BAT;.CMD;.VBS")],
+    );
+    assert!(
+        out(&o).starts_with(&format!("{}\n", tag(&d2))),
+        "{}",
+        err(&o)
+    );
+    let o = run(
+        &["shell", "true"],
+        &path,
+        &[
+            ("PATHEXT", ".COM;.EXE;.BAT;.CMD;.VBS"),
+            ("ADB2_STOCK_ADB", d1.join("adb.vbs").to_str().unwrap()),
+        ],
+    );
+    assert_eq!(o.status.code(), Some(1));
+    assert!(err(&o).contains("is not an executable file"), "{}", err(&o));
+}
+
+#[test]
+fn self_found_through_different_spellings_is_refused() {
+    let d = tempdir("spell");
+    let me = d.join("adb.exe");
+    std::fs::copy(adb2_bin(), &me).unwrap();
+    let up = me.to_str().unwrap().to_uppercase();
+    let dotted = format!("{}\\.\\adb.exe", d.display());
+    let hard = d.join("hard.exe");
+    std::fs::hard_link(&me, &hard).unwrap();
+    for value in [up, dotted, hard.to_str().unwrap().to_string()] {
+        let o = run(
+            &["shell", "true"],
+            "C:\\nonexistent",
+            &[("ADB2_STOCK_ADB", &value)],
+        );
+        assert!(
+            err(&o).contains("points at adb2 itself"),
+            "{value}: {}",
+            err(&o)
+        );
+    }
+}
+
+fn pid_alive(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
+    use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject};
+    const SYNCHRONIZE: u32 = 0x0010_0000;
+    // SAFETY: plain Win32 calls on a handle we open and close here.
+    unsafe {
+        let h = OpenProcess(SYNCHRONIZE, 0, pid);
+        if h.is_null() {
+            return false;
+        }
+        let alive = WaitForSingleObject(h, 0) == WAIT_TIMEOUT;
+        CloseHandle(h);
+        alive
+    }
+}
+
+/// Start adb2 with a fake stock that holds stdout for 60 s; return adb2 and a reader of its stdout.
+fn spawn_holding(
+    dir: &Path,
+    envs: &[(&str, &str)],
+) -> (
+    std::process::Child,
+    std::io::BufReader<std::process::ChildStdout>,
+) {
+    use std::io::BufRead;
+    let mut c = Command::new(adb2_bin());
+    c.arg("shell")
+        .env("PATH", dir)
+        .env_remove("ADB2_STOCK_ADB")
+        .env_remove("ADB2_PASSTHROUGH_DEPTH")
+        .env("FAKE_SLEEP", "60")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    for (k, v) in envs {
+        c.env(k, v);
+    }
+    let mut child = c.spawn().unwrap();
+    let mut r = std::io::BufReader::new(child.stdout.take().unwrap());
+    let mut first = String::new();
+    r.read_line(&mut first).unwrap(); // stock is up once it printed its tag
+    assert!(first.contains("adb2-test"), "{first}");
+    (child, r)
+}
+
+/// Read to EOF on another thread; true if EOF came within 10 s.
+fn eof_within_10s(mut r: impl std::io::Read + Send + 'static) -> bool {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut sink = Vec::new();
+        let _ = r.read_to_end(&mut sink);
+        let _ = tx.send(());
+    });
+    rx.recv_timeout(Duration::from_secs(10)).is_ok()
+}
+
+#[test]
+fn killing_adb2_does_not_orphan_stock_holding_the_callers_pipe() {
+    let d = tempdir("kill");
+    fake_adb(&d);
+    let (mut adb2, r) = spawn_holding(&d, &[]);
+    adb2.kill().unwrap();
+    let _ = adb2.wait();
+    assert!(
+        eof_within_10s(r),
+        "stock adb outlived adb2 and kept the caller's stdout open"
+    );
+}
+
+#[test]
+fn detached_grandchild_survives_adb2_being_killed() {
+    // Stock starts its server detached; a kill-on-close job must not take that server with it.
+    let d = tempdir("detach");
+    fake_adb(&d);
+    let (mut adb2, mut r) = spawn_holding(&d, &[("FAKE_DETACH", "1")]);
+    let mut line = String::new();
+    std::io::BufRead::read_line(&mut r, &mut line).unwrap();
+    let pid: u32 = line.trim().strip_prefix("child:").unwrap().parse().unwrap();
+    adb2.kill().unwrap();
+    let _ = adb2.wait();
+    assert!(eof_within_10s(r));
+    let alive = pid_alive(pid);
+    let _ = Command::new("taskkill")
+        .args(["/F", "/PID", &pid.to_string()])
+        .output();
+    assert!(alive, "detached grandchild was killed with adb2");
+}
