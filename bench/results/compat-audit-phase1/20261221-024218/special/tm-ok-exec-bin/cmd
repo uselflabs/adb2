@@ -1,0 +1,2 @@
+"$A2" --timeout 60000 -s $S exec-out "head -c 3000 /dev/zero; printf \"\\r\\n\\0\\377\""
+adb -s $S exec-out "head -c 3000 /dev/zero; printf \"\\r\\n\\0\\377\""

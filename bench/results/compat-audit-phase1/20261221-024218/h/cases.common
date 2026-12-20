@@ -1,0 +1,185 @@
+# ---- quoting
+q-echo-2sp "$A" $SS shell echo "a  b"
+q-home-sq "$A" $SS shell 'echo $HOME'
+q-home-esc "$A" $SS shell echo \$HOME
+q-semi-in-arg "$A" $SS shell 'echo a;echo b'
+q-semi-sep-arg "$A" $SS shell echo a\;echo b
+q-and-in-arg "$A" $SS shell 'false && echo y; true && echo z'
+q-and-sep-args "$A" $SS shell echo a '&&' echo b
+q-pipe-in-arg "$A" $SS shell 'echo abc | tr a-z A-Z'
+q-pipe-sep-args "$A" $SS shell echo abc '|' tr a-z A-Z
+q-glob-bin "$A" $SS shell echo /system/b*
+q-glob-star "$A" $SS shell echo '*'
+q-glob-qmark "$A" $SS shell 'echo /system/bi?'
+q-squote-in-dq "$A" $SS shell "echo 'x y'"
+q-apostrophe "$A" $SS shell echo "it's"
+q-dquote-arg "$A" $SS shell echo 'say "hi"'
+q-backslash "$A" $SS shell echo 'a\\b\nc'
+q-newline-cmd "$A" $SS shell $'echo a\necho b'
+q-newline-arg "$A" $SS shell echo $'a\nb'
+q-unicode "$A" $SS shell echo tệp-ü
+q-unicode-emoji "$A" $SS shell echo 'ünï 日本語 🙂'
+q-empty-arg "$A" $SS shell echo ''
+q-two-empty "$A" $SS shell echo '' ''
+q-only-empty-arg "$A" $SS shell ''
+q-spaces-only "$A" $SS shell '   '
+q-leading-space "$A" $SS shell '  echo x'
+q-trailing-sp-args "$A" $SS shell echo 'a ' ' b'
+q-dollar-cmdsub "$A" $SS shell 'echo $(echo nested)'
+q-backtick "$A" $SS shell 'echo `echo bt`'
+q-redirect-arg "$A" $SS shell 'echo hi > /dev/null; echo ok'
+q-tilde "$A" $SS shell echo '~'
+q-dash-args "$A" $SS shell echo -n x
+q-dash-e "$A" $SS shell echo -e 'a\tb'
+q-long-100k "$A" $SS shell "echo $L100 | wc -c"
+q-long-100k-args "$A" $SS shell echo $L100 | wc -c
+q-nonutf8 "$A" $SS shell echo $'\xff\xfe'
+q-nonutf8-cmd "$A" $SS shell $'echo \xc3\x28 ok'
+q-nul-via-printf "$A" $SS shell 'printf "a\0b" | od -c'
+# ---- output
+o-rand50-wc "$A" $SS shell head -c 52428800 /dev/urandom | wc -c
+o-file50-sha "$A" $SS shell cat $DEVDIR/r50 | shasum -a 256 ; cat $T/r50.sha
+o-yes-50mb "$A" $SS shell 'yes abcdefghij | head -c 52428800' | shasum -a 256
+o-crlf-nul "$A" $SS shell 'printf "a\r\nb\0c\r\n\n\r\r"'
+o-crlf-echo "$A" $SS shell 'echo; echo "x\r"; printf "\r\n\r\n"'
+o-binary-4k "$A" $SS shell cat $DEVDIR/r4k
+o-binary-4k-exec "$A" $SS exec-out cat $DEVDIR/r4k
+o-empty "$A" $SS shell 'true'
+o-no-trailing-nl "$A" $SS shell 'printf abc'
+o-stderr-big-interleave "$A" $SS shell 'i=0; while [ $i -lt 20000 ]; do echo out$i; echo err$i >&2; i=$((i+1)); done'
+o-stderr-3mb "$A" $SS shell 'yes e | head -c 3000000 >&2'
+o-stdout-stderr-order "$A" $SS shell 'echo a; echo b >&2; echo c' 2>&1
+o-exit0 "$A" $SS shell 'exit 0'
+o-exit1 "$A" $SS shell 'exit 1'
+o-exit255 "$A" $SS shell 'exit 255'
+o-exit256 "$A" $SS shell 'exit 256'
+o-exit300 "$A" $SS shell 'exit 300'
+o-exit-neg "$A" $SS shell 'exit -1'
+o-kill9 "$A" $SS shell 'kill -9 $$'
+o-kill-term "$A" $SS shell 'kill -TERM $$'
+o-kill-segv "$A" $SS shell 'kill -SEGV $$'
+o-kill-9-out "$A" $SS shell 'echo before; kill -9 $$' 
+o-sleep3 "$A" $SS shell sleep 3
+o-notfound "$A" $SS shell nonexistent_cmd_xyz
+o-notfound-path "$A" $SS shell /nonexistent/x
+o-notexec "$A" $SS shell /system/etc/hosts
+o-cd-missing "$A" $SS shell 'cd /nonexistent'
+o-false "$A" $SS shell false
+o-id "$A" $SS shell id
+o-tty-test "$A" $SS shell 'test -t 0 && echo tty0; test -t 1 && echo tty1; test -t 2 && echo tty2; echo done'
+o-tty-cmd "$A" $SS shell tty
+o-term TERM=xterm-256color "$A" $SS shell 'echo TERM=$TERM'
+o-term-unset env -u TERM "$A" $SS shell 'echo TERM=$TERM'
+o-env-lang "$A" $SS shell 'echo $0 $SHELL $PATH'
+o-cmdline "$A" $SS shell 'cat /proc/$$/cmdline | tr "\0" "|"; echo'
+o-ppid-cmd "$A" $SS shell 'cat /proc/$PPID/cmdline | tr "\0" "|"; echo'
+o-stdout-closed "$A" $SS shell echo hi >&-
+o-stdout-full "$A" $SS shell echo hi > /dev/full
+o-stderr-closed "$A" $SS shell 'echo hi; echo e >&2' 2>&-
+o-stdout-is-file "$A" $SS shell cat $DEVDIR/r4k > $T/o4k; shasum -a 256 < $T/o4k
+# ---- stdin
+i-nul printf 'a\0b' | "$A" $SS shell cat | od -c
+i-nul-raw printf 'a\0b' | "$A" $SS shell cat
+i-10mb cat $T/in10m | "$A" $SS shell cat | shasum -a 256; shasum -a 256 < $T/in10m
+i-10mb-file "$A" $SS shell cat < $T/in10m | shasum -a 256
+i-devnull "$A" $SS shell 'cat; echo done' < /dev/null
+i-read-line echo hi | "$A" $SS shell 'read x; echo got $x'
+i-late (sleep 1; echo late) | "$A" $SS shell cat
+i-nostdin-consume echo ignored | "$A" $SS shell true
+i-pipe-exit echo data | "$A" $SS shell 'cat >/dev/null; exit 5'
+i-wc echo hello | "$A" $SS shell wc -c
+i-eof-then-more (printf abc; sleep 1) | "$A" $SS shell 'cat; echo EOF'
+i-tty script -q /dev/null "$A" $SS shell echo hi | od -c
+i-tty-exit script -q /dev/null "$A" $SS shell 'exit 3' | od -c ; echo rc=${PIPESTATUS[0]}
+# ---- options
+p-env-serial ANDROID_SERIAL=$S "$A" shell echo ok
+p-env-serial-bad ANDROID_SERIAL=nosuch "$A" shell echo ok
+p-s-and-env ANDROID_SERIAL=nosuch "$A" -s $S shell echo ok
+p-t-id "$A" -t $TID shell echo ok
+p-t-attached "$A" -t$TID shell echo ok
+p-t-bad "$A" -t 99999 shell echo ok
+p-e-flag "$A" -e shell echo ok
+p-d-flag "$A" -d shell echo ok
+p-ed-both "$A" -e -d shell echo ok
+p-H-P "$A" -s $S -H 127.0.0.1 -P $P shell echo ok
+p-H-P-wrongport ANDROID_ADB_SERVER_PORT=$EMPTY "$A" -s $S -H 127.0.0.1 -P $P shell echo ok
+p-L "$A" -s $S -L tcp:127.0.0.1:$P shell echo ok
+p-L-empty-env ANDROID_ADB_SERVER_PORT=$EMPTY "$A" -s $S -L tcp:127.0.0.1:$P shell echo ok
+p-L-short ANDROID_ADB_SERVER_PORT=$EMPTY "$A" -s $S -L tcp:$P shell echo ok
+p-sockenv ANDROID_ADB_SERVER_PORT=$EMPTY ADB_SERVER_SOCKET=tcp:127.0.0.1:$P "$A" -s $S shell echo ok
+p-sockenv-short ANDROID_ADB_SERVER_PORT=$EMPTY ADB_SERVER_SOCKET=tcp:$P "$A" -s $S shell echo ok
+p-sockenv-and-P ANDROID_ADB_SERVER_PORT=$EMPTY ADB_SERVER_SOCKET=tcp:$EMPTY "$A" -s $S -P $P shell echo ok
+p-addr-env ANDROID_ADB_SERVER_ADDRESS=127.0.0.1 "$A" -s $S shell echo ok
+p-s-attached "$A" -s$S shell echo ok
+p-s-eq "$A" -s=$S shell echo ok
+p-P-attached "$A" -s $S -P$P shell echo ok
+p-P-attached-wrong ANDROID_ADB_SERVER_PORT=$EMPTY "$A" -s $S -P$P shell echo ok
+p-H-attached "$A" -s $S -H127.0.0.1 -P$P shell echo ok
+p-L-attached "$A" -s $S -Ltcp:127.0.0.1:$P shell echo ok
+p-after-shell-n "$A" $SS shell -n true
+p-after-shell-n-stdin echo hi | "$A" $SS shell -n 'cat; echo done'
+p-after-shell-T "$A" $SS shell -T true
+p-after-shell-T-exit "$A" $SS shell -T 'exit 7'
+p-after-shell-T-stderr "$A" $SS shell -T 'echo o; echo e >&2'
+p-after-shell-x "$A" $SS shell -x true
+p-after-shell-x-exit "$A" $SS shell -x 'exit 7'
+p-after-shell-x-stderr "$A" $SS shell -x 'echo o; echo e >&2'
+p-after-shell-t "$A" $SS shell -t true
+p-after-shell-tt "$A" $SS shell -tt true
+p-after-shell-nT "$A" $SS shell -nT 'echo x'
+p-after-shell-e "$A" $SS shell -e '~' true
+p-after-shell-e-missing "$A" $SS shell -e
+p-after-shell-bad "$A" $SS shell -Z true
+p-after-shell-a "$A" $SS shell -a true
+p-after-shell-dd "$A" $SS shell -- true
+p-after-shell-dd-opt "$A" $SS shell -- -n
+p-after-shell-dd-echo "$A" $SS shell -- echo -n x
+p-after-shell-opt-then-dd "$A" $SS shell -n -- echo ok
+p-after-shell-dash-cmd "$A" $SS shell -
+p-cmd-first-then-opt "$A" $SS shell echo -n
+p-before-dd "$A" -s $S -- shell echo ok
+p-json-pre-shell-true "$A" --json $SS shell true
+p-json-pre-shell-echo "$A" --json $SS shell echo hi
+p-json-pre-shell-exit "$A" --json $SS shell 'exit 7'
+p-json-after "$A" $SS shell --json true
+p-json-after-sub "$A" $SS --json shell echo hi
+p-help-shell "$A" $SS shell --help
+p-ver "$A" --version
+p-global-d-s "$A" -d -s $S shell echo ok
+p-dashdash-s "$A" shell -s $S echo ok
+p-shell-s-after "$A" shell echo ok -s $S
+p-case-Shell "$A" $SS Shell echo ok
+p-sh-alias "$A" $SS sh -c true
+p-shell-longname "$A" $SS shell echo "$(printf 'x%.0s' 1 2 3)"
+# ---- errors
+e-bad-serial "$A" -s nosuch shell true
+e-empty-serial "$A" -s '' shell true
+e-bad-serial-emu "$A" -s emulator-5576 shell true
+e-bad-serial-tcp "$A" -s 127.0.0.1:1 shell true
+e-no-device ANDROID_ADB_SERVER_PORT=$EMPTY "$A" shell true
+e-no-device-s ANDROID_ADB_SERVER_PORT=$EMPTY "$A" -s $S shell true
+e-no-device-exit ANDROID_ADB_SERVER_PORT=$EMPTY "$A" shell 'exit 7'
+e-no-device-e ANDROID_ADB_SERVER_PORT=$EMPTY "$A" -e shell true
+e-no-device-d ANDROID_ADB_SERVER_PORT=$EMPTY "$A" -d shell true
+e-no-device-t ANDROID_ADB_SERVER_PORT=$EMPTY "$A" -t 1 shell true
+e-no-device-stdin echo x | ANDROID_ADB_SERVER_PORT=$EMPTY "$A" shell cat
+e-server-down-5162 ANDROID_ADB_SERVER_PORT=5162 ADB_USB=0 ADB_LOCAL_TRANSPORT_MAX_PORT=5554 ADB_MDNS=0 "$A" shell true; ANDROID_ADB_SERVER_PORT=5162 adb kill-server
+e-server-down-5162-s ANDROID_ADB_SERVER_PORT=5162 ADB_USB=0 ADB_LOCAL_TRANSPORT_MAX_PORT=5554 ADB_MDNS=0 "$A" -s $S shell true; ANDROID_ADB_SERVER_PORT=5162 adb kill-server
+e-server-down-P ADB_USB=0 ADB_LOCAL_TRANSPORT_MAX_PORT=5554 ADB_MDNS=0 "$A" -P 5162 shell echo hi; ANDROID_ADB_SERVER_PORT=5162 adb kill-server
+e-server-down-H-remote "$A" -H 127.0.0.1 -P 5163 shell true
+e-server-down-L "$A" -L tcp:127.0.0.1:5163 shell true
+e-server-down-H-unresolvable "$A" -H no.such.host.invalid -P $P shell true
+e-bad-port "$A" -P abc shell true
+e-bad-port-range "$A" -P 99999 shell true
+e-bad-L "$A" -L foo shell true
+e-missing-optarg "$A" -s
+e-unknown-global "$A" -Z shell true
+e-no-subcmd "$A" $SS
+# ---- SIGPIPE
+slow:s-yes-head "$A" $SS shell yes | head -1; echo "rc=${PIPESTATUS[0]}" >&2
+s-yes-head-after-wait sleep 2; "$A" $SS shell 'ps -A | grep -c "[ ]yes$"'
+slow:s-yes-head-3 "$A" $SS shell yes | head -3 | wc -l; echo "rc=${PIPESTATUS[0]}" >&2
+s-yes-head-after-wait2 sleep 2; "$A" $SS shell 'ps -A | grep -c "[ ]yes$"'
+slow:s-cat-urandom-head "$A" $SS shell 'cat /dev/urandom' | head -c 10 | wc -c; echo "rc=${PIPESTATUS[0]}" >&2
+slow:s-timeout-yes "$A" $SS shell yes > /dev/null
+s-after-timeout-leak sleep 2; "$A" $SS shell 'ps -A | grep -c "[ ]yes$"'

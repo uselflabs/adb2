@@ -1,0 +1,2 @@
+"$A2" --via auto -s $S shell "echo o; echo e >&2; exit 4"
+adb -s $S shell "echo o; echo e >&2; exit 4"

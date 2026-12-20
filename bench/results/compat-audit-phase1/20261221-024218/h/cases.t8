@@ -1,0 +1,261 @@
+# ---- tokens named --json in plain positions
+j-shell-echo "$A" $SS shell echo --json
+j-shell-echo2 "$A" $SS shell echo a --json b
+j-shell-dd-json "$A" $SS shell -- --json
+j-s-json-serial "$A" -s --json shell true
+j-s-json-serial-exec "$A" -s --json exec-out true
+j-s-json-serial-dev "$A" -s --json devices
+j-exec-echo "$A" $SS exec-out echo --json
+j-exec-echo-only "$A" $SS exec-out --json
+j-shell-only "$A" $SS shell --json
+j-devices-after "$A" devices --json
+j-devices-l-after "$A" devices -l --json
+j-env0-devices ADB2_JSON=0 "$A" devices
+j-envempty-devices ADB2_JSON= "$A" devices
+j-env0-shell ADB2_JSON=0 "$A" $SS shell echo hi
+j-envempty-shell ADB2_JSON= "$A" $SS shell echo hi
+j-after-version "$A" version --json
+j-after-getstate "$A" $SS get-state --json
+j-after-getserial "$A" $SS get-serialno --json
+j-P-json "$A" -P --json $SS shell true
+j-H-json "$A" -H --json $SS shell true
+j-t-json "$A" -t --json shell true
+j-L-json "$A" -L --json $SS shell true
+j-reply-fd-json "$A" --reply-fd --json $SS shell true
+j-one-device-json "$A" --one-device --json $SS shell true
+j-s-dashdash "$A" -s -- shell true
+j-unknown-json-first "$A" --jsonx $SS shell true
+j-json-like-prefix "$A" -json $SS shell true
+# ---- devices
+d-plain "$A" devices
+d-l "$A" devices -l
+d-with-s "$A" $SS devices
+d-with-s-l "$A" $SS devices -l
+d-s-bad "$A" -s nosuch devices
+d-s-empty "$A" -s '' devices
+d-d "$A" -d devices
+d-e "$A" -e devices
+d-a "$A" -a devices
+d-t "$A" -t $TID devices
+d-t-bad "$A" -t 99999 devices
+d-t-abc "$A" -t abc devices
+d-ed "$A" -e -d devices -l
+d-extra-x "$A" devices -x
+d-extra-l-l "$A" devices -l -l
+d-extra-word "$A" devices foo
+d-extra-L "$A" devices -L
+d-empty-arg "$A" devices ''
+d-dd "$A" -- devices
+d-dd-after "$A" devices --
+d-case "$A" Devices
+d-H-P "$A" -H 127.0.0.1 -P $P devices
+d-H-P-l "$A" -H 127.0.0.1 -P $P devices -l
+d-H-P-wrongport ANDROID_ADB_SERVER_PORT=$EMPTY "$A" -H 127.0.0.1 -P $P devices
+d-P-att ANDROID_ADB_SERVER_PORT=$EMPTY "$A" -P$P devices
+d-H-att ANDROID_ADB_SERVER_PORT=$EMPTY "$A" -H127.0.0.1 -P$P devices
+d-H-localhost "$A" -H localhost -P $P devices
+d-P-repeat ANDROID_ADB_SERVER_PORT=$EMPTY "$A" -P $EMPTY -P $P devices
+d-P-repeat2 "$A" -P $P -P $EMPTY devices
+d-L "$A" -L tcp:127.0.0.1:$P devices
+d-L-empty-env ANDROID_ADB_SERVER_PORT=$EMPTY "$A" -L tcp:127.0.0.1:$P devices -l
+d-L-short ANDROID_ADB_SERVER_PORT=$EMPTY "$A" -L tcp:$P devices
+d-L-repeat ANDROID_ADB_SERVER_PORT=$EMPTY "$A" -L tcp:$EMPTY -L tcp:$P devices
+d-L-and-P "$A" -L tcp:$P -P $P devices
+d-L-bad "$A" -L foo devices
+d-L-ipv6 "$A" -L tcp:[::1]:$P devices
+d-sockenv ANDROID_ADB_SERVER_PORT=$EMPTY ADB_SERVER_SOCKET=tcp:127.0.0.1:$P "$A" devices -l
+d-sockenv-bad ADB_SERVER_SOCKET=foo "$A" devices
+d-sockenv-P ANDROID_ADB_SERVER_PORT=$EMPTY ADB_SERVER_SOCKET=tcp:$EMPTY "$A" -P $P devices
+d-addr-env ANDROID_ADB_SERVER_ADDRESS=127.0.0.1 "$A" devices
+d-addr-env-bad ANDROID_ADB_SERVER_ADDRESS=no.such.invalid "$A" devices
+d-port-env-bad ANDROID_ADB_SERVER_PORT=abc "$A" devices
+d-port-env-empty ANDROID_ADB_SERVER_PORT= "$A" -P $P devices
+d-serial-env ANDROID_SERIAL=nosuch "$A" devices
+d-bad-port "$A" -P abc devices
+d-bad-port-range "$A" -P 99999 devices
+d-P-zero "$A" -P 0 devices
+d-exit-on-write ANDROID_ADB_SERVER_PORT=$P "$A" --exit-on-write-error devices
+d-one-device "$A" --one-device $S devices
+d-one-device-missing "$A" --one-device
+d-unknown-global "$A" -Z devices
+d-empty-server ANDROID_ADB_SERVER_PORT=$EMPTY "$A" devices
+d-empty-server-l ANDROID_ADB_SERVER_PORT=$EMPTY "$A" devices -l
+d-empty-server-x ANDROID_ADB_SERVER_PORT=$EMPTY "$A" devices -x
+d-down ANDROID_ADB_SERVER_PORT=5160 ADB_USB=0 ADB_LOCAL_TRANSPORT_MAX_PORT=5554 ADB_MDNS=0 "$A" devices; ANDROID_ADB_SERVER_PORT=5160 adb kill-server
+d-down-l ANDROID_ADB_SERVER_PORT=5160 ADB_USB=0 ADB_LOCAL_TRANSPORT_MAX_PORT=5554 ADB_MDNS=0 "$A" devices -l; ANDROID_ADB_SERVER_PORT=5160 adb kill-server
+d-down-remote "$A" -H 127.0.0.1 -P 5161 devices
+d-pipe-head "$A" devices -l | head -c 20; echo "rc=${PIPESTATUS[0]}" >&2
+d-closed-stdout "$A" devices >&-
+d-full "$A" devices > /dev/full
+d-fake-listing ANDROID_ADB_SERVER_PORT=5158 "$A" devices
+d-fake-listing-l ANDROID_ADB_SERVER_PORT=5158 "$A" devices -l
+d-stale ANDROID_ADB_SERVER_PORT=5159 ADB_USB=0 ADB_LOCAL_TRANSPORT_MAX_PORT=5554 ADB_MDNS=0 bash -c 'python3 $FAKEPY 5159 stale & fp=$!; sleep 0.7; "$A" devices; rc=$?; kill $fp 2>/dev/null; adb -P 5159 kill-server >/dev/null 2>&1; exit $rc'
+d-stale-l ANDROID_ADB_SERVER_PORT=5159 ADB_USB=0 ADB_LOCAL_TRANSPORT_MAX_PORT=5554 ADB_MDNS=0 bash -c 'python3 $FAKEPY 5159 stale & fp=$!; sleep 0.7; "$A" devices -l; rc=$?; kill $fp 2>/dev/null; adb -P 5159 kill-server >/dev/null 2>&1; exit $rc'
+# ---- exec-out
+x-echo "$A" $SS exec-out echo hi
+x-echo-2sp "$A" $SS exec-out echo "a  b"
+x-quoting-sep "$A" $SS exec-out echo a '&&' echo b
+x-semi "$A" $SS exec-out 'echo a;echo b'
+x-home "$A" $SS exec-out 'echo $HOME'
+x-glob "$A" $SS exec-out echo '*'
+x-unicode "$A" $SS exec-out echo 'ünï 日本語 🙂'
+x-nonutf8 "$A" $SS exec-out echo $'\xff\xfe'
+x-empty-arg "$A" $SS exec-out echo ''
+x-no-args "$A" $SS exec-out
+x-only-empty "$A" $SS exec-out ''
+x-newline "$A" $SS exec-out $'echo a\necho b'
+x-dash-n "$A" $SS exec-out echo -n x
+x-dash-cmd "$A" $SS exec-out -n
+x-dd "$A" $SS exec-out -- echo x
+x-crlf-nul "$A" $SS exec-out 'printf "a\r\nb\0c\r\n\n\r\r"'
+x-binary-4k "$A" $SS exec-out cat $DEVDIR/r4k | shasum -a 256
+x-binary-4k-cmp "$A" $SS exec-out cat $DEVDIR/r4k
+x-rand50-wc "$A" $SS exec-out head -c 52428800 /dev/urandom | wc -c
+x-file50-sha "$A" $SS exec-out cat $DEVDIR/r50 | shasum -a 256 ; cat $T/r50.sha
+x-yes-50mb "$A" $SS exec-out 'yes abcdefghij | head -c 52428800' | shasum -a 256
+x-empty "$A" $SS exec-out true
+x-exit7 "$A" $SS exec-out 'exit 7'
+x-exit7-out "$A" $SS exec-out 'echo before; exit 7'
+x-notfound "$A" $SS exec-out nonexistent_cmd_xyz
+x-stderr "$A" $SS exec-out 'echo o; echo e >&2'
+x-kill9 "$A" $SS exec-out 'echo before; kill -9 $$'
+x-stdin-pipe echo ignored | "$A" $SS exec-out 'read -t 1 x; echo got=$x'
+slow:x-stdin-cat echo piped | "$A" $SS exec-out cat
+slow:x-stdin-10mb cat $T/in10m | "$A" $SS exec-out cat | shasum -a 256; shasum -a 256 < $T/in10m
+slow:x-stdin-devnull "$A" $SS exec-out 'cat; echo done' < /dev/null
+slow:x-stdin-nul printf 'a\0b' | "$A" $SS exec-out cat | od -c
+x-screencap-hdr "$A" $SS exec-out screencap -p | head -c 33 | od -c
+x-tty script -q /dev/null "$A" $SS exec-out echo hi | od -c
+x-stdout-closed "$A" $SS exec-out echo hi >&-
+x-stdout-full "$A" $SS exec-out echo hi > /dev/full
+slow:x-yes-head "$A" $SS exec-out yes | head -1; echo "rc=${PIPESTATUS[0]}" >&2
+x-yes-head-after sleep 2; "$A" $SS shell 'ps -A | grep -c "[ ]yes$"'
+x-exit-on-write "$A" --exit-on-write-error $SS exec-out echo hi
+x-env-serial ANDROID_SERIAL=$S "$A" exec-out echo ok
+x-env-serial-bad ANDROID_SERIAL=nosuch "$A" exec-out echo ok
+x-s-and-env ANDROID_SERIAL=nosuch "$A" -s $S exec-out echo ok
+x-t "$A" -t $TID exec-out echo ok
+x-t-att "$A" -t$TID exec-out echo ok
+x-t-bad "$A" -t 99999 exec-out echo ok
+x-t-zero "$A" -t 0 $SS exec-out echo ok
+x-t-and-s "$A" -t $TID -s nosuch exec-out echo ok
+x-s-att "$A" -s$S exec-out echo ok
+x-s-digits "$A" -s5555 exec-out echo ok
+x-s-eq "$A" -s=$S exec-out echo ok
+x-e "$A" -e exec-out echo ok
+x-d "$A" -d exec-out echo ok
+x-a "$A" -a $SS exec-out echo ok
+x-H-P "$A" $SS -H 127.0.0.1 -P $P exec-out echo ok
+x-H-P-wrong ANDROID_ADB_SERVER_PORT=$EMPTY "$A" $SS -H 127.0.0.1 -P $P exec-out echo ok
+x-L ANDROID_ADB_SERVER_PORT=$EMPTY "$A" $SS -L tcp:127.0.0.1:$P exec-out echo ok
+x-sockenv ANDROID_ADB_SERVER_PORT=$EMPTY ADB_SERVER_SOCKET=tcp:$P "$A" $SS exec-out echo ok
+x-addr-env ANDROID_ADB_SERVER_ADDRESS=127.0.0.1 "$A" $SS exec-out echo ok
+x-s-repeat "$A" -s nosuch -s $S exec-out echo ok
+x-s-repeat2 "$A" -s $S -s nosuch exec-out echo ok
+x-d-e "$A" -d -e exec-out echo ok
+x-one-device "$A" --one-device $S $SS exec-out echo ok
+x-bad-serial "$A" -s nosuch exec-out echo ok
+x-empty-serial "$A" -s '' exec-out echo ok
+x-no-device ANDROID_ADB_SERVER_PORT=$EMPTY "$A" exec-out echo ok
+x-no-device-s ANDROID_ADB_SERVER_PORT=$EMPTY "$A" $SS exec-out echo ok
+x-multi "$A" exec-out echo ok
+x-multi-e "$A" -e exec-out echo ok
+x-server-down ANDROID_ADB_SERVER_PORT=5160 ADB_USB=0 ADB_LOCAL_TRANSPORT_MAX_PORT=5554 ADB_MDNS=0 "$A" $SS exec-out echo ok; ANDROID_ADB_SERVER_PORT=5160 adb kill-server
+x-unauth ANDROID_ADB_SERVER_PORT=5158 "$A" -s unauth-dev exec-out true
+x-offline ANDROID_ADB_SERVER_PORT=5158 "$A" -s offline-dev exec-out true
+x-connecting ANDROID_ADB_SERVER_PORT=5158 "$A" -s connecting-dev exec-out true
+x-authorizing ANDROID_ADB_SERVER_PORT=5158 "$A" -s authorizing-dev exec-out true
+x-stale ANDROID_ADB_SERVER_PORT=5159 ADB_USB=0 ADB_LOCAL_TRANSPORT_MAX_PORT=5554 ADB_MDNS=0 bash -c 'python3 $FAKEPY 5159 stale & fp=$!; sleep 0.7; "$A" exec-out true; rc=$?; kill $fp 2>/dev/null; adb -P 5159 kill-server >/dev/null 2>&1; exit $rc'
+# ---- shell extra (fake server / stale / more option forms)
+s-unauth ANDROID_ADB_SERVER_PORT=5158 "$A" -s unauth-dev shell true
+s-offline ANDROID_ADB_SERVER_PORT=5158 "$A" -s offline-dev shell true
+s-connecting ANDROID_ADB_SERVER_PORT=5158 "$A" -s connecting-dev shell true
+s-authorizing ANDROID_ADB_SERVER_PORT=5158 "$A" -s authorizing-dev shell true
+s-unauth-stdin echo x | ANDROID_ADB_SERVER_PORT=5158 "$A" -s unauth-dev shell cat
+s-stale ANDROID_ADB_SERVER_PORT=5159 ADB_USB=0 ADB_LOCAL_TRANSPORT_MAX_PORT=5554 ADB_MDNS=0 bash -c 'python3 $FAKEPY 5159 stale & fp=$!; sleep 0.7; "$A" shell true; rc=$?; kill $fp 2>/dev/null; adb -P 5159 kill-server >/dev/null 2>&1; exit $rc'
+s-a "$A" -a $SS shell echo ok
+s-a-first "$A" $SS -a shell echo ok
+s-exit-on-write "$A" --exit-on-write-error $SS shell echo ok
+slow:s-exit-on-write-yes-head "$A" --exit-on-write-error $SS shell yes | head -1
+s-one-device "$A" --one-device $S $SS shell echo ok
+s-one-device-last "$A" $SS --one-device
+s-reply-fd "$A" --reply-fd 1 $SS shell echo ok
+s-s-repeat "$A" -s nosuch -s $S shell echo ok
+s-s-repeat2 "$A" -s $S -s nosuch shell echo ok
+s-d-e-d "$A" -d -e -d shell echo ok
+s-t-and-s "$A" -t $TID -s nosuch shell echo ok
+s-t-zero "$A" -t 0 $SS shell echo ok
+s-t-neg "$A" -t -1 $SS shell echo ok
+s-t-empty "$A" -t '' $SS shell echo ok
+s-s-digits "$A" -s5555 shell echo ok
+s-t-digits-att "$A" -t99999 shell echo ok
+s-t-alpha-att "$A" -tabc shell echo ok
+s-sfoo "$A" -sfoo shell echo ok
+s-Lx "$A" -Lx shell echo ok
+s-H-empty "$A" -H '' -P $P $SS shell echo ok
+s-P-zero "$A" -P 0 $SS shell echo ok
+s-P-space "$A" -P ' 5153' $SS shell echo ok
+s-P-plus "$A" -P +$P $SS shell echo ok
+s-P-leading0 ANDROID_ADB_SERVER_PORT=$EMPTY "$A" -P 0$P $SS shell echo ok
+s-H-localhost ANDROID_ADB_SERVER_PORT=$EMPTY "$A" -H localhost -P $P $SS shell echo ok
+s-H-ipv6 ANDROID_ADB_SERVER_PORT=$EMPTY "$A" -H ::1 -P $P $SS shell echo ok
+s-L-ipv6 ANDROID_ADB_SERVER_PORT=$EMPTY "$A" -L tcp:[::1]:$P $SS shell echo ok
+s-L-localhost ANDROID_ADB_SERVER_PORT=$EMPTY "$A" -L tcp:localhost:$P $SS shell echo ok
+s-L-local ANDROID_ADB_SERVER_PORT=$EMPTY "$A" -L local:/nonexistent $SS shell echo ok
+s-L-and-H "$A" -L tcp:$P -H 127.0.0.1 $SS shell echo ok
+s-L-repeat ANDROID_ADB_SERVER_PORT=$EMPTY "$A" -L tcp:$EMPTY -L tcp:$P $SS shell echo ok
+s-sockenv-bad ADB_SERVER_SOCKET=foo "$A" $SS shell echo ok
+s-sockenv-and-H ANDROID_ADB_SERVER_PORT=$EMPTY ADB_SERVER_SOCKET=tcp:$EMPTY "$A" -H 127.0.0.1 -P $P $SS shell echo ok
+s-port-env-bad ANDROID_ADB_SERVER_PORT=abc "$A" $SS shell echo ok
+s-port-env-empty ANDROID_ADB_SERVER_PORT= "$A" -P $P $SS shell echo ok
+s-port-env-zero ANDROID_ADB_SERVER_PORT=0 "$A" -P $P $SS shell echo ok
+s-addr-env-bad ANDROID_ADB_SERVER_ADDRESS=no.such.invalid "$A" $SS shell echo ok
+s-addr-env-and-H ANDROID_ADB_SERVER_ADDRESS=no.such.invalid "$A" -H 127.0.0.1 $SS shell echo ok
+s-serial-env-empty ANDROID_SERIAL= "$A" shell echo ok
+s-serial-env-and-e ANDROID_SERIAL=nosuch "$A" -e shell echo ok
+s-serial-env-and-t ANDROID_SERIAL=nosuch "$A" -t $TID shell echo ok
+s-option-order-1 "$A" -a -e $SS -H 127.0.0.1 -P $P shell echo ok
+s-option-order-2 "$A" -P$P -H127.0.0.1 -e $SS shell echo ok
+s-nonutf8-serial "$A" -s $'\xff' shell true
+s-unicode-serial "$A" -s 'tệp' shell true
+s-nonutf8-cmd-exec "$A" $SS exec-out $'echo \xc3\x28 ok'
+s-after-cmd-opts-exec "$A" $SS exec-out -s $S echo ok
+# ---- passthrough
+t-version "$A" version
+t-version-flag "$A" --version
+t-version-s "$A" $SS version
+t-help "$A" help
+t-nocmd "$A"
+t-unknown-cmd "$A" frobnicate
+t-get-state "$A" $SS get-state
+t-get-state-bad "$A" -s nosuch get-state
+t-get-serialno "$A" $SS get-serialno
+t-get-devpath "$A" $SS get-devpath
+t-forward-list "$A" forward --list
+t-forward-add-list "$A" $SS forward tcp:5391 tcp:5392; "$A" forward --list; "$A" $SS forward --remove tcp:5391
+t-reverse-list "$A" $SS reverse --list
+t-start-server "$A" start-server
+t-is-emulator "$A" $SS shell getprop ro.kernel.qemu
+t-root-no "$A" $SS shell getprop ro.build.version.sdk
+t-push-small echo hello-small > $T/small.txt; "$A" $SS push $T/small.txt $DEVDIR/small.txt; "$A" $SS shell cat $DEVDIR/small.txt
+t-pull-small "$A" $SS shell "echo pulled > $DEVDIR/pull.txt"; rm -f $T/pull.out; "$A" $SS pull $DEVDIR/pull.txt $T/pull.out; cat $T/pull.out
+t-pull-missing "$A" $SS pull $DEVDIR/none $T/none.out
+t-push-missing "$A" $SS push $T/none-local $DEVDIR/x
+t-pull-4k "$A" $SS pull $DEVDIR/r4k $T/p4k.out; shasum -a 256 < $T/p4k.out; "$A" $SS shell sha256sum $DEVDIR/r4k
+t-push-unicode echo u > "$T/tệp.txt"; "$A" $SS push "$T/tệp.txt" "$DEVDIR/tệp.txt"; "$A" $SS shell ls $DEVDIR/tệp.txt
+slow:t-logcat-d "$A" $SS logcat -d -t 5 | head -c 0; echo rc=${PIPESTATUS[0]}
+t-logcat-d-wc "$A" $SS logcat -d -b crash | wc -c
+t-install-missing "$A" $SS install /nonexistent.apk
+t-install-simple "$A" $SS install -r ~/Library/Android/sdk/extras/google/webdriver/SimpleApp/bin/SimpleApp.apk
+t-uninstall-none "$A" $SS uninstall com.nonexistent.pkg
+t-install-after-json "$A" $SS install -r --json /nonexistent.apk
+t-pm-list "$A" $SS shell pm path android
+t-wait-for-device "$A" $SS wait-for-device shell echo up
+t-disconnect-none "$A" disconnect 127.0.0.1:9
+t-bugreport-usage "$A" $SS bugreport /nonexistent-dir/x
+t-shell-in-passthru-s-eq "$A" -s=$S get-state
+t-passthru-json-before-nothing "$A" $SS get-state
+t-passthru-exit "$A" $SS shell 'exit 7'
+t-passthru-stdin-sync echo hi | "$A" $SS shell cat
+t-passthru-bad-shell-flag "$A" $SS shell -Z
+t-usage-install "$A" install

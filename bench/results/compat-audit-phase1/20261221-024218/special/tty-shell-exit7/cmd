@@ -1,0 +1,2 @@
+perl -e "alarm 30; exec @ARGV" script -q /dev/null "$A2" -s $S shell 'echo a; echo b >&2; exit 7'
+perl -e "alarm 30; exec @ARGV" script -q /dev/null adb -s $S shell 'echo a; echo b >&2; exit 7'

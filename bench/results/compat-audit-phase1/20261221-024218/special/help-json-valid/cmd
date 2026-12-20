@@ -1,0 +1,1 @@
+"$A2" help --json | python3 -I -c "import json,sys; d=json.load(sys.stdin); assert d[\"op\"]==\"help\" and d[\"commands\"] and d[\"exit_codes\"]; print(\"OK\")"
