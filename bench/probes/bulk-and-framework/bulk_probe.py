@@ -18,14 +18,14 @@ def req(s, q):
     if s.recv(4, socket.MSG_WAITALL) != b"OKAY":
         n = int(s.recv(4, socket.MSG_WAITALL), 16); raise RuntimeError(s.recv(n).decode())
 def open_svc(svc):
-    s = socket.create_connection(("127.0.0.1", PORT)); s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    s = socket.create_connection(("127.0.0.1", PORT), timeout=120); s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
     req(s, f"host:tport:serial:{SERIAL}"); s.recv(8, socket.MSG_WAITALL); req(s, svc); return s
 def read_all(s):
     out = bytearray()
     while (c := s.recv(1 << 20)): out += c
     s.close(); return bytes(out)
 def sh(cmd): return read_all(open_svc(f"exec:{cmd}"))
-def adb(*a): return subprocess.run(["adb", "-s", SERIAL, *a], capture_output=True, env=ENV, check=True).stdout
+def adb(*a): return subprocess.run(["adb", "-s", SERIAL, *a], capture_output=True, env=ENV, check=True, timeout=300).stdout
 
 # ---------- fixtures ----------
 SMALL = os.path.join(FIX, "small")
@@ -76,6 +76,47 @@ def r_tar_exec(dst):
     out = read_all(s)
     if not out.endswith(b"ok\n"): raise RuntimeError(out)
 
+def shell_v2_stdin(cmd, payload, chunk=65536):
+    """shell,v2 with stdin: shell_protocol.h ids 0 stdin, 4 close-stdin; returns (stdout, exit)."""
+    s = open_svc(f"shell,v2,raw:{cmd}")
+    for i in range(0, len(payload), chunk):
+        c = payload[i:i+chunk]; s.sendall(b"\0" + struct.pack("<I", len(c)) + c)
+    s.sendall(b"\4" + struct.pack("<I", 0))
+    buf = read_all(s); out = bytearray(); code = None; i = 0
+    while i + 5 <= len(buf):
+        pid, ln = buf[i], struct.unpack_from("<I", buf, i + 1)[0]
+        if pid == 1: out += buf[i+5:i+5+ln]
+        elif pid == 3: code = buf[i+5]
+        i += 5 + ln
+    return bytes(out), code
+def r_tar_shell_v2(dst):  # same tar stream, but over shell,v2 (socketpair, CLOSE_STDIN gives tar its EOF)
+    out, code = shell_v2_stdin(f"mkdir -p {dst} && tar -xf - -C {dst} -o", TAR)
+    if code != 0: raise RuntimeError(out)
+
+# ---------- routes: raw single-stream transfer (which adbd service moves bytes fastest?) ----------
+def sync_recv(path):
+    s = open_svc("sync:"); b = path.encode(); s.sendall(b"RECV" + struct.pack("<I", len(b)) + b); out = bytearray()
+    while True:
+        hdr = s.recv(8, socket.MSG_WAITALL); ln = struct.unpack("<I", hdr[4:])[0]
+        if hdr[:4] == b"DATA": out += s.recv(ln, socket.MSG_WAITALL)
+        elif hdr[:4] == b"DONE": break
+        else: raise RuntimeError(hdr + s.recv(ln, socket.MSG_WAITALL))
+    s.sendall(b"QUIT" + b"\0" * 4); s.close(); return bytes(out)
+def sync_send(path, data, mtime=1700000000):
+    s = open_svc("sync:"); spec = f"{path},{0o100644}".encode(); s.sendall(b"SEND" + struct.pack("<I", len(spec)) + spec)
+    for i in range(0, len(data), 65536):  # SYNC_DATA_MAX (file_sync_protocol.h)
+        c = data[i:i+65536]; s.sendall(b"DATA" + struct.pack("<I", len(c)) + c)
+    s.sendall(b"DONE" + struct.pack("<I", mtime)); hdr = s.recv(8, socket.MSG_WAITALL)
+    if hdr[:4] != b"OKAY": raise RuntimeError(hdr)
+    s.sendall(b"QUIT" + b"\0" * 4); s.close()
+def shell_v2_out(cmd):
+    buf = read_all(open_svc(f"shell,v2,raw:{cmd}")); out = bytearray(); i = 0
+    while i + 5 <= len(buf):
+        pid, ln = buf[i], struct.unpack_from("<I", buf, i + 1)[0]
+        if pid == 1: out += buf[i+5:i+5+ln]
+        i += 5 + ln
+    return bytes(out)
+
 # ---------- routes: skip unchanged ----------
 def r_stock_push_sync(dst):  # dst is the parent: `push small parent/` targets parent/small (cp semantics)
     p = subprocess.run(["adb", "-s", SERIAL, "push", "--sync", SMALL, dst.rsplit("/", 1)[0] + "/"], capture_output=True, env=ENV, check=True)
@@ -104,7 +145,8 @@ os.makedirs(OUT, exist_ok=True); report = {}
 sh(f"rm -rf {DEV}; mkdir -p {DEV}")
 if "small" in WHICH or "skip" in WHICH:
     make_small(); TAR = tar_bytes(); want = tree_digest_host(SMALL)
-    routes = [("stock adb push", r_stock_push), ("raw sync v1 pipelined", r_sync_pipelined), ("tar over exec:", r_tar_exec)]
+    routes = [("stock adb push", r_stock_push), ("raw sync v1 pipelined", r_sync_pipelined), ("tar over exec:", r_tar_exec),
+              ("tar over shell,v2 stdin", r_tar_shell_v2)]
     ver = {}
     for n, fn in routes:
         d = f"{DEV}/v_{abs(hash(n))}"; sh(f"rm -rf {d}"); fn(d); ver[n] = {"digest_ok": tree_digest_dev(d) == want, "meta": tree_meta_dev(d)}
@@ -122,6 +164,50 @@ if "skip" in WHICH:
     routes = [("stock adb push --sync", r_stock_push_sync), ("exec: size+mtime listing", r_list_meta), ("exec: md5sum listing", r_list_md5)]
     for n, fn in routes: fn(d)  # each raises unless it concludes "all 1000 unchanged"
     report["skip"] = run_interleaved(routes, lambda n: d); print(json.dumps(report["skip"], indent=1))
+if "stream" in WHICH:
+    src = os.path.join(FIX, "rand100.bin"); data = open(src, "rb").read(); md5 = hashlib.md5(data).hexdigest()
+    dst = f"{DEV}/stream.bin"; adb("push", "-Z", src, dst); pulled = os.path.join(OUT, "pulled.tmp")
+    def chk(b):
+        if hashlib.md5(b).hexdigest() != md5: raise RuntimeError("pull bytes differ")
+    def dev_ok():
+        if sh(f"md5sum {dst}").split()[0].decode() != md5: raise RuntimeError("push bytes differ")
+    pulls = [
+      ("pull: stock adb pull -Z", lambda _d: (adb("pull", "-Z", dst, pulled), chk(open(pulled, "rb").read()))),
+      ("pull: raw sync RECV v1", lambda _d: chk(sync_recv(dst))),
+      ("pull: raw exec:cat (= exec-out)", lambda _d: chk(read_all(open_svc(f"exec:cat {dst}")))),
+      ("pull: raw shell,v2:cat", lambda _d: chk(shell_v2_out(f"cat {dst}"))),
+    ]
+    pushes = [
+      ("push: stock adb push -Z", lambda _d: (adb("push", "-Z", src, dst), dev_ok())),
+      ("push: raw sync SEND v1", lambda _d: (sync_send(dst, data), dev_ok())),
+      ("push: raw shell,v2 stdin > file", lambda _d: (shell_v2_stdin(f"cat > {dst}", data), dev_ok())),
+      ("push: raw exec: stdin (head -c) > file", lambda _d: (read_all(_exec_push(dst, data)), dev_ok())),
+    ]
+    def _exec_push(d, b):
+        s = open_svc(f"exec:head -c {len(b)} > {d}"); s.sendall(b); return s
+    for n, fn in pulls + pushes: fn(None)  # verify: each raises on mismatched bytes
+    # timed bodies move the bytes only; content was verified above and the push target is re-checked at the end
+    raw_pulls = [
+      ("pull: stock adb pull -Z", lambda _d: adb("pull", "-Z", dst, pulled)),
+      ("pull: raw sync RECV v1", lambda _d: sync_recv(dst)),
+      ("pull: raw exec:cat (= exec-out)", lambda _d: read_all(open_svc(f"exec:cat {dst}"))),
+      ("pull: raw shell,v2:cat", lambda _d: shell_v2_out(f"cat {dst}")),
+    ]
+    tp = run_interleaved(raw_pulls, lambda n: None)
+    tpush = {}
+    for n, fn in pushes: tpush[n] = []
+    for _ in range(ROUNDS):
+        for n, _f in pushes:
+            t = time.perf_counter()
+            if "stock" in n: adb("push", "-Z", src, dst)
+            elif "sync" in n: sync_send(dst, data)
+            elif "shell,v2" in n: shell_v2_stdin(f"cat > {dst}", data)
+            else: read_all(_exec_push(dst, data))
+            tpush[n].append((time.perf_counter() - t) * 1000)
+    tp.update({n: {"median_ms": round(statistics.median(v), 1), "min_ms": round(min(v), 1), "mean_ms": round(statistics.mean(v), 1),
+                   "stdev_ms": round(statistics.stdev(v), 1) if len(v) > 1 else 0, "n": len(v)} for n, v in tpush.items()})
+    dev_ok(); report["stream"] = tp; print(json.dumps(tp, indent=1))
+    os.path.exists(pulled) and os.remove(pulled)
 if "big" in WHICH:
     payloads = [p for p in ("rand100.bin", "apk100.bin", "text.bin") if os.path.exists(os.path.join(FIX, p))]
     modes = [("-Z", ["-Z"]), ("default", []), ("lz4", ["-z", "lz4"]), ("zstd", ["-z", "zstd"])]

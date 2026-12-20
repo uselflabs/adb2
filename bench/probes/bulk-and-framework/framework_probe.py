@@ -21,7 +21,7 @@ def req(s, q):
     if s.recv(4, socket.MSG_WAITALL) != b"OKAY":
         n = int(s.recv(4, socket.MSG_WAITALL), 16); raise RuntimeError(s.recv(n).decode())
 def open_svc(svc):
-    s = socket.create_connection(("127.0.0.1", PORT)); s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    s = socket.create_connection(("127.0.0.1", PORT), timeout=60); s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
     req(s, f"host:tport:serial:{SERIAL}"); s.recv(8, socket.MSG_WAITALL); req(s, svc); return s
 def read_all(s):
     out = bytearray()
@@ -39,7 +39,7 @@ def shell_v2(cmd): return demux(read_all(open_svc(f"shell,v2,raw:{cmd}")))
 def abb_exec(args): return read_all(open_svc("abb_exec:" + "\0".join(args))), None, None  # stdout only
 def abb(args): return demux(read_all(open_svc("abb:" + "\0".join(args))))
 def stock(cmd):
-    p = subprocess.run(["adb", "-s", SERIAL, "shell", cmd], capture_output=True, env=ENV)
+    p = subprocess.run(["adb", "-s", SERIAL, "shell", cmd], capture_output=True, env=ENV, timeout=60)
     return p.stdout, p.stderr, p.returncode
 
 SET = "com.android.settings/.Settings"
@@ -67,9 +67,16 @@ CASES = [
      lambda: read_all(open_svc("abb_exec:activity\0force-stop\0com.android.settings")),
      lambda v: poll(lambda: any(b"com.android.settings" in l for l in focus()))),
   ("input keyevent HOME (leaves Settings)", "input keyevent 3", ["input", "keyevent", "3"], None,
-     lambda: read_all(open_svc(f"abb_exec:activity\0start\0-W\0-n\0{SET}")),
+     lambda: shell_v2(f"am start -W -n {SET}"),
      lambda v: poll(lambda: not any(b"com.android.settings" in l for l in focus()))),
-  ("input tap", "input tap 1 1", ["input", "tap", "1", "1"], None, None, None),
+  ("input tap (no-op at 1,1)", "input tap 1 1", ["input", "tap", "1", "1"], None, None, None),
+  # Landing check: (393,719) is the "Network & internet" row of a freshly started Settings on the
+  # Pixel_10_b AVD (uiautomator bounds [221,665][566,722]); the tap must move focus to a sub-page.
+  ("input tap (lands on Settings row)", "input tap 393 719", ["input", "tap", "393", "719"], None,
+     lambda: (read_all(open_svc("abb_exec:activity\0force-stop\0com.android.settings")),
+              shell_v2(f"am start -W -n {SET}"),
+              poll(lambda: any(l.rstrip().endswith(b".Settings}") for l in focus())), time.sleep(1.5)),  # rows laid out
+     lambda v: poll(lambda: any(b"com.android.settings/" in l and not l.rstrip().endswith(b".Settings}") for l in focus()))),
   ("wm size", "wm size", ["window", "size"], None, None, None),
   ("dumpsys battery", "dumpsys battery", None, None, None, None),
 ]
@@ -111,20 +118,25 @@ for name, cmd, args, how, prep, effect in CASES:
         if not ok: print(f"VERIFY FAIL {name} / {rname}: got={got!r:.160} want={want!r:.160} eff={eff}", file=sys.stderr)
         if ok and (rname != "exec:" or not args): routes.append((name, rname, fn, prep))
 
-times = {(c, r): [] for c, r, _, _ in routes}
-for _ in range(ROUNDS):
+times = {(c, r): [] for c, r, _, _ in routes}; failures = []
+for rnd in range(ROUNDS):
+    print(f"round {rnd + 1}/{ROUNDS} load={os.getloadavg()[0]:.2f}", file=sys.stderr, flush=True)
     for c, r, fn, prep in routes:
         if prep: prep()
-        v = uniq(); t = time.perf_counter(); fn(v); times[(c, r)].append((time.perf_counter() - t) * 1000)
+        v = uniq(); t = time.perf_counter()
+        try: fn(v)
+        except (TimeoutError, subprocess.TimeoutExpired) as e:  # recorded, never silently dropped
+            failures.append({"case": c, "route": r, "error": repr(e)}); print("TIMEOUT", c, r, file=sys.stderr); continue
+        times[(c, r)].append((time.perf_counter() - t) * 1000)
 res = [{"case": c, "route": r, "median_ms": round(statistics.median(ts), 2), "min_ms": round(min(ts), 2),
-        "mean_ms": round(statistics.mean(ts), 2), "stdev_ms": round(statistics.stdev(ts), 2), "n": len(ts)}
+        "mean_ms": round(statistics.mean(ts), 2), "stdev_ms": round(statistics.stdev(ts), 2) if len(ts) > 1 else 0, "n": len(ts)}
        for (c, r), ts in times.items()]
-json.dump({"verify": verify, "results": res}, open(f"{OUT}/framework.json", "w"), indent=1)
+json.dump({"verify": verify, "results": res, "timeouts": failures}, open(f"{OUT}/framework.json", "w"), indent=1)
 base, v2 = {}, {}
 print("| case | route | median ms | min | mean ± sd | vs stock | vs shell,v2 |\n|---|---|---:|---:|---:|---:|---:|")
 for x in res:
     if x["route"] == "stock adb shell": base[x["case"]] = x["median_ms"]
-    if x["route"].startswith("shell,v2"): v2[x["case"]] = x["median_ms"]
+    if x["route"] == "shell,v2 (resident client)": v2[x["case"]] = x["median_ms"]
 for x in res:
     b, s = base.get(x["case"]), v2.get(x["case"])
     print(f"| {x['case']} | {x['route']} | {x['median_ms']} | {x['min_ms']} | {x['mean_ms']} ± {x['stdev_ms']} | "

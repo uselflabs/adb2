@@ -1,0 +1,112 @@
+small verify: {'stock adb push': {'content_same': True, 'mode_mtime_same_as_stock': True}, 'raw sync v1 pipelined': {'content_same': True, 'mode_mtime_same_as_stock': True}, 'tar over exec:': {'content_same': True, 'mode_mtime_same_as_stock': True}, 'tar over shell,v2 stdin': {'content_same': True, 'mode_mtime_same_as_stock': True}}
+{
+ "stock adb push": {
+  "median_ms": 200.4,
+  "min_ms": 193.0,
+  "mean_ms": 208.5,
+  "stdev_ms": 27.6,
+  "n": 15
+ },
+ "raw sync v1 pipelined": {
+  "median_ms": 184.3,
+  "min_ms": 179.5,
+  "mean_ms": 199.6,
+  "stdev_ms": 37.8,
+  "n": 15
+ },
+ "tar over exec:": {
+  "median_ms": 244.0,
+  "min_ms": 209.6,
+  "mean_ms": 243.3,
+  "stdev_ms": 14.3,
+  "n": 15
+ },
+ "tar over shell,v2 stdin": {
+  "median_ms": 33.0,
+  "min_ms": 30.8,
+  "mean_ms": 34.7,
+  "stdev_ms": 3.7,
+  "n": 15
+ }
+}
+{
+ "stock adb push --sync": {
+  "median_ms": 25.5,
+  "min_ms": 24.8,
+  "mean_ms": 25.7,
+  "stdev_ms": 0.7,
+  "n": 15
+ },
+ "exec: size+mtime listing": {
+  "median_ms": 13.2,
+  "min_ms": 11.7,
+  "mean_ms": 13.3,
+  "stdev_ms": 1.2,
+  "n": 15
+ },
+ "exec: md5sum listing": {
+  "median_ms": 23.0,
+  "min_ms": 18.9,
+  "mean_ms": 24.2,
+  "stdev_ms": 7.0,
+  "n": 15
+ }
+}
+{
+ "pull: stock adb pull -Z": {
+  "median_ms": 471.9,
+  "min_ms": 404.0,
+  "mean_ms": 481.3,
+  "stdev_ms": 50.1,
+  "n": 15
+ },
+ "pull: raw sync RECV v1": {
+  "median_ms": 481.7,
+  "min_ms": 418.3,
+  "mean_ms": 481.7,
+  "stdev_ms": 39.5,
+  "n": 15
+ },
+ "pull: raw exec:cat (= exec-out)": {
+  "median_ms": 4532.9,
+  "min_ms": 4209.4,
+  "mean_ms": 4645.6,
+  "stdev_ms": 333.0,
+  "n": 15
+ },
+ "pull: raw shell,v2:cat": {
+  "median_ms": 703.6,
+  "min_ms": 611.3,
+  "mean_ms": 711.9,
+  "stdev_ms": 59.8,
+  "n": 15
+ },
+ "push: stock adb push -Z": {
+  "median_ms": 200.5,
+  "min_ms": 185.3,
+  "mean_ms": 215.3,
+  "stdev_ms": 31.9,
+  "n": 15
+ },
+ "push: raw sync SEND v1": {
+  "median_ms": 191.6,
+  "min_ms": 175.7,
+  "mean_ms": 204.0,
+  "stdev_ms": 33.7,
+  "n": 15
+ },
+ "push: raw shell,v2 stdin > file": {
+  "median_ms": 292.7,
+  "min_ms": 267.4,
+  "mean_ms": 305.1,
+  "stdev_ms": 40.9,
+  "n": 15
+ },
+ "push: raw exec: stdin (head -c) > file": {
+  "median_ms": 3997.6,
+  "min_ms": 3816.9,
+  "mean_ms": 4196.3,
+  "stdev_ms": 436.0,
+  "n": 15
+ }
+}

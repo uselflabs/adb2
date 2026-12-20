@@ -9,7 +9,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd); P="$ROOT/bench/probes/bulk-and-framework"
 FIX="$ROOT/bench/fixtures/bulk-and-framework"; mkdir -p "$FIX"
 TS=$(date +%Y%m%d-%H%M%S); OUT="$ROOT/bench/results/bulk-and-framework/$TS"; mkdir -p "$OUT"
-WHICH=${WHICH:-framework,small,skip,big,ratios}
+WHICH=${WHICH:-framework,small,skip,stream,big,ratios}
 transport=$([[ $SERIAL == emulator-* ]] && echo emulator-tcp || echo usb-phone)
 {
   echo "date=$(date -u +%FT%TZ)"; echo "transport=$transport"
@@ -35,7 +35,7 @@ for c in pm am settings input wm; do echo "== /system/bin/$c"; adb -s "$SERIAL" 
 [[ $WHICH == *ratios* ]] && "$P/compress_ratio.sh" "$FIX" > "$OUT/compress-ratios.md" || true
 [[ $WHICH == *framework* ]] && python3 -I -u "$P/framework_probe.py" "$SERIAL" "$ANDROID_ADB_SERVER_PORT" "${ROUNDS:-20}" "$OUT" | tee "$OUT/framework.md"
 echo "loadavg_after_framework=$(sysctl -n vm.loadavg)" >> "$OUT/env.txt"
-B=$(echo "$WHICH" | tr ',' '\n' | grep -E '^(small|skip)$' | paste -sd, - || true)
+B=$(echo "$WHICH" | tr ',' '\n' | grep -E "^(small|skip|stream)$" | paste -sd, - || true)
 [ -n "$B" ] && python3 -I -u "$P/bulk_probe.py" "$SERIAL" "$ANDROID_ADB_SERVER_PORT" "${ROUNDS:-20}" "$FIX" "$OUT/small" "$B" | tee "$OUT/small.txt"
 echo "loadavg_after_small=$(sysctl -n vm.loadavg)" >> "$OUT/env.txt"
 [[ $WHICH == *big* ]] && python3 -I -u "$P/bulk_probe.py" "$SERIAL" "$ANDROID_ADB_SERVER_PORT" "${BIG_ROUNDS:-3}" "$FIX" "$OUT/big" big | tee "$OUT/big.txt"
