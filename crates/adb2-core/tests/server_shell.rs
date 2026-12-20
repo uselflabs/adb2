@@ -53,9 +53,9 @@ fn run(f: &Fake, stdin: &[u8]) -> Result<(i32, Vec<u8>, Vec<u8>), Error> {
 fn okay_path_streams_stdout_stderr_and_exit_code() {
     let f = Fake::start(vec![
         feature_conn(),
-        shell_conn(vec![
-            send(b"\x01\x04\0\0\0out\n\x02\x04\0\0\0err\n\x03\x01\0\0\0\x07"),
-        ]),
+        shell_conn(vec![send(
+            b"\x01\x04\0\0\0out\n\x02\x04\0\0\0err\n\x03\x01\0\0\0\x07",
+        )]),
     ]);
     let (code, out, err) = run(&f, b"").unwrap();
     assert_eq!((code, out, err), (7, b"out\n".to_vec(), b"err\n".to_vec()));
@@ -67,10 +67,7 @@ fn fail_with_message_on_device_selection() {
     // capture b/conn5.s2c
     let f = Fake::start(vec![
         feature_conn(),
-        vec![
-            expect(TPORT_REQ),
-            send(b"FAIL0017device 'nope' not found"),
-        ],
+        vec![expect(TPORT_REQ), send(b"FAIL0017device 'nope' not found")],
     ]);
     match run(&f, b"") {
         Err(Error::Fail(m)) => assert_eq!(m, "device 'nope' not found"),
@@ -246,9 +243,9 @@ impl std::io::Write for Broken {
 fn broken_stdout_script() -> Vec<Vec<Step>> {
     vec![
         feature_conn(),
-        shell_conn(vec![
-            send(b"\x01\x02\0\0\0a\n\x01\x02\0\0\0b\n\x03\x01\0\0\0\x00"),
-        ]),
+        shell_conn(vec![send(
+            b"\x01\x02\0\0\0a\n\x01\x02\0\0\0b\n\x03\x01\0\0\0\x00",
+        )]),
     ]
 }
 
@@ -256,7 +253,9 @@ fn broken_stdout_script() -> Vec<Vec<Step>> {
 fn write_errors_are_ignored_like_stock_by_default() {
     // client/commandline.h:62 SendTo: `returnErrors ? okay : true`
     let f = Fake::start(broken_stdout_script());
-    let sess = Server::new(f.addr).open_shell(&sel(), None, "true").unwrap();
+    let sess = Server::new(f.addr)
+        .open_shell(&sel(), None, "true")
+        .unwrap();
     let code = sess
         .run(Cursor::new(vec![]), &mut Broken, &mut Vec::new(), false)
         .unwrap();
@@ -268,7 +267,9 @@ fn write_errors_are_ignored_like_stock_by_default() {
 fn write_errors_stop_with_141_when_asked() {
     // client/commandline.cpp:307-309: SIGPIPE + 128
     let f = Fake::start(broken_stdout_script());
-    let sess = Server::new(f.addr).open_shell(&sel(), None, "true").unwrap();
+    let sess = Server::new(f.addr)
+        .open_shell(&sel(), None, "true")
+        .unwrap();
     let code = sess
         .run(Cursor::new(vec![]), &mut Broken, &mut Vec::new(), true)
         .unwrap();

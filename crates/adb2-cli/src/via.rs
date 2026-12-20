@@ -8,7 +8,11 @@ pub fn note(kind: &str) {
     let Some(path) = std::env::var_os("ADB2_VIA_LOG") else {
         return;
     };
-    if let Ok(mut f) = std::fs::OpenOptions::new().append(true).create(true).open(path) {
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(path)
+    {
         let _ = f.write_all(format!("{kind}\n").as_bytes());
     }
 }

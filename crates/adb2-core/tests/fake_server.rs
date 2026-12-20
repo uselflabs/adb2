@@ -44,7 +44,9 @@ impl Fake {
                             std::thread::sleep(Duration::from_millis(2))
                         }
                         Err(_) => {
-                            e2.lock().unwrap().push(format!("conn{i}: client never connected"));
+                            e2.lock()
+                                .unwrap()
+                                .push(format!("conn{i}: client never connected"));
                             return;
                         }
                     }

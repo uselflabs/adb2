@@ -1,0 +1,30 @@
+Benchmark 1: adb -s emulator-5572 shell true (100 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     18.8 ms  ±     1.0 ms      16.8 ms  …    23.7 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s emulator-5572 shell getprop ro.product.model (100 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     21.3 ms  ±     0.9 ms      19.5 ms  …    25.1 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: target/release/adb2 -s emulator-5572 shell true (100 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      6.1 ms  ±     0.5 ms       5.3 ms  …     8.9 ms
+  Memory         1.9 MiB ±     0.0 MiB      1.8 MiB …     1.9 MiB
+ 
+Benchmark 1: target/release/adb2 -s emulator-5572 shell getprop ro.product.model (100 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      8.2 ms  ±     0.5 ms       7.3 ms  …    10.1 ms
+  Memory         1.9 MiB ±     0.0 MiB      1.8 MiB …     1.9 MiB
+ 
+Benchmark 1: adb -s emulator-5572 shell true (100 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     19.0 ms  ±     0.7 ms      17.6 ms  …    21.3 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s emulator-5572 shell getprop ro.product.model (100 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     20.9 ms  ±     0.6 ms      19.6 ms  …    22.4 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 

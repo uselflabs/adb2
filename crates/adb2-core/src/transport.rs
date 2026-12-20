@@ -167,7 +167,9 @@ impl Server {
         let mut d = TportDecoder::new(reads_id);
         let transport_id = match c.wait(|b| d.feed(b))? {
             TportReply::Okay(id) => id,
-            TportReply::Fail(m) => return Err(Error::Fail(String::from_utf8_lossy(&m).into_owned())),
+            TportReply::Fail(m) => {
+                return Err(Error::Fail(String::from_utf8_lossy(&m).into_owned()));
+            }
         };
         c.send_request(&shell::shell_service(term, command))?;
         c.expect_okay()?;

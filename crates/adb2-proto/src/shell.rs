@@ -178,7 +178,11 @@ mod tests {
         wire.extend(std::iter::repeat_n(b'a', 258));
         wire.extend_from_slice(b"\x03\x01\0\0\0\x00");
         let (v, _) = collect(&[&wire]);
-        let total: usize = v.iter().filter(|(i, _)| *i == ID_STDOUT).map(|(_, d)| d.len()).sum();
+        let total: usize = v
+            .iter()
+            .filter(|(i, _)| *i == ID_STDOUT)
+            .map(|(_, d)| d.len())
+            .sum();
         assert_eq!(total, 258);
         assert_eq!(v.last().unwrap(), &(ID_EXIT, vec![0]));
     }
@@ -209,7 +213,10 @@ mod tests {
     fn service_string_matches_capture() {
         // capture conn3.c2s (TERM=xterm) and conn13.c2s (TERM=xterm-256color); without TERM
         // (`env -u TERM`, capture a/conn3.c2s)
-        assert_eq!(shell_service(Some("xterm"), "true"), "shell,v2,TERM=xterm,raw:true");
+        assert_eq!(
+            shell_service(Some("xterm"), "true"),
+            "shell,v2,TERM=xterm,raw:true"
+        );
         assert_eq!(
             shell_service(None, "echo out; echo err >&2; exit 7"),
             "shell,v2,raw:echo out; echo err >&2; exit 7"

@@ -97,7 +97,9 @@ fn runs_natively_and_returns_device_exit_code_with_split_streams() {
         features(),
         shell(
             SVC_ECHO,
-            vec![send(b"\x01\x04\0\0\0a b\n\x02\x04\0\0\0err\n\x03\x01\0\0\0\x07")],
+            vec![send(
+                b"\x01\x04\0\0\0a b\n\x02\x04\0\0\0err\n\x03\x01\0\0\0\x07",
+            )],
         ),
     ]);
     let port = f.addr.port().to_string();
@@ -131,7 +133,12 @@ fn stdin_is_forwarded() {
         ],
     ]);
     let port = f.addr.port().to_string();
-    let o = adb2(&["-P", &port, "-s", "emulator-5572", "shell", "cat"], &[], b"hi\n", &t);
+    let o = adb2(
+        &["-P", &port, "-s", "emulator-5572", "shell", "cat"],
+        &[],
+        b"hi\n",
+        &t,
+    );
     assert_eq!((o.status.code(), &o.stdout[..]), (Some(0), &b"hi\n"[..]));
     f.finish();
 }
@@ -200,7 +207,11 @@ fn unsupported_server_spec_and_shell_flags_go_to_stock_without_connecting() {
 #[test]
 fn server_selection_env_and_flags_reach_the_fake() {
     for (name, args, envs) in [
-        ("sock-env", vec![], vec![("ADB_SERVER_SOCKET", "tcp:127.0.0.1:{p}")]),
+        (
+            "sock-env",
+            vec![],
+            vec![("ADB_SERVER_SOCKET", "tcp:127.0.0.1:{p}")],
+        ),
         ("L", vec!["-L", "tcp:{p}"], vec![]),
         ("port-env", vec![], vec![("ANDROID_ADB_SERVER_PORT", "{p}")]),
         (
@@ -223,7 +234,8 @@ fn server_selection_env_and_flags_reach_the_fake() {
             .map(|(k, v)| (k.to_string(), v.replace("{p}", &p)))
             .collect();
         let argv_ref: Vec<&str> = argv.iter().map(String::as_str).collect();
-        let env_ref: Vec<(&str, &str)> = envs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        let env_ref: Vec<(&str, &str)> =
+            envs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         let o = adb2(&argv_ref, &env_ref, b"", &t);
         assert_eq!(
             (name, o.status.code(), &o.stdout[..]),
@@ -242,7 +254,12 @@ fn stream_cut_without_exit_packet_exits_255() {
         shell(SVC_ECHO, vec![send(b"\x01\x04\0\0\0a b\n")]),
     ]);
     let port = f.addr.port().to_string();
-    let o = adb2(&["-P", &port, "-s", "emulator-5572", "shell", "echo", "a b"], &[], b"", &t);
+    let o = adb2(
+        &["-P", &port, "-s", "emulator-5572", "shell", "echo", "a b"],
+        &[],
+        b"",
+        &t,
+    );
     assert_eq!((o.status.code(), &o.stdout[..]), (Some(255), &b"a b\n"[..]));
     f.finish();
 }
@@ -279,7 +296,10 @@ fn via_log_says_stock_adb_for_passthrough_and_for_a_declined_native_attempt() {
     let envs = [("ADB2_VIA_LOG", log.to_str().unwrap())];
     adb2(&["-P", &port, "-s", "x", "shell", "true"], &envs, b"", &t);
     adb2(&["push", "a", "b"], &envs, b"", &t);
-    assert_eq!(std::fs::read_to_string(&log).unwrap(), "stock-adb\nstock-adb\n");
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap(),
+        "stock-adb\nstock-adb\n"
+    );
 }
 
 #[test]
@@ -287,6 +307,9 @@ fn without_via_log_nothing_extra_is_written() {
     let t = tempdir("via3");
     fake_stock(&t);
     let o = adb2(&["push", "a", "b"], &[], b"", &t);
-    assert_eq!(String::from_utf8_lossy(&o.stdout), "STOCK\narg:push\narg:a\narg:b\n");
+    assert_eq!(
+        String::from_utf8_lossy(&o.stdout),
+        "STOCK\narg:push\narg:a\narg:b\n"
+    );
     assert!(!t.join("via.log").exists());
 }

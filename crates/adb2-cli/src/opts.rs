@@ -306,7 +306,10 @@ mod tests {
         assert_eq!(native(&["-d", "shell", "x"], &[]).selector, Selector::Usb);
         assert_eq!(native(&["-e", "shell", "x"], &[]).selector, Selector::Local);
         // the later of -d/-e wins (plain assignment, commandline.cpp:1618-1621)
-        assert_eq!(native(&["-d", "-e", "shell", "x"], &[]).selector, Selector::Local);
+        assert_eq!(
+            native(&["-d", "-e", "shell", "x"], &[]).selector,
+            Selector::Local
+        );
         assert_eq!(
             native(&["-t", "7", "shell", "x"], &[]).selector,
             Selector::TransportId(7)
@@ -335,7 +338,10 @@ mod tests {
             Selector::Serial("cli".into())
         );
         assert_eq!(native(&["-d", "shell", "x"], &env).selector, Selector::Usb);
-        assert_eq!(native(&["-e", "shell", "x"], &env).selector, Selector::Local);
+        assert_eq!(
+            native(&["-e", "shell", "x"], &env).selector,
+            Selector::Local
+        );
         declined(&["shell", "x"], &[("ANDROID_SERIAL", "")]);
     }
 
@@ -349,37 +355,85 @@ mod tests {
             a.extend(sh);
             native(&a, env).server
         };
-        assert_eq!(with(&[], &[("ANDROID_ADB_SERVER_PORT", "5144")]), addr("127.0.0.1:5144"));
         assert_eq!(
-            with(&[], &[("ADB_SERVER_SOCKET", "tcp:127.0.0.1:5145"), ("ANDROID_ADB_SERVER_PORT", "5144")]),
+            with(&[], &[("ANDROID_ADB_SERVER_PORT", "5144")]),
+            addr("127.0.0.1:5144")
+        );
+        assert_eq!(
+            with(
+                &[],
+                &[
+                    ("ADB_SERVER_SOCKET", "tcp:127.0.0.1:5145"),
+                    ("ANDROID_ADB_SERVER_PORT", "5144")
+                ]
+            ),
             addr("127.0.0.1:5145")
         );
-        assert_eq!(with(&[], &[("ADB_SERVER_SOCKET", "tcp:5145")]), addr("127.0.0.1:5145"));
         assert_eq!(
-            with(&["-L", "tcp:5146"], &[("ADB_SERVER_SOCKET", "tcp:5145"), ("ANDROID_ADB_SERVER_PORT", "5144")]),
+            with(&[], &[("ADB_SERVER_SOCKET", "tcp:5145")]),
+            addr("127.0.0.1:5145")
+        );
+        assert_eq!(
+            with(
+                &["-L", "tcp:5146"],
+                &[
+                    ("ADB_SERVER_SOCKET", "tcp:5145"),
+                    ("ANDROID_ADB_SERVER_PORT", "5144")
+                ]
+            ),
             addr("127.0.0.1:5146")
         );
         // -P ignores ADB_SERVER_SOCKET and keeps the env address
         assert_eq!(
-            with(&["-P", "5147"], &[("ADB_SERVER_SOCKET", "tcp:5145"), ("ANDROID_ADB_SERVER_PORT", "5144")]),
+            with(
+                &["-P", "5147"],
+                &[
+                    ("ADB_SERVER_SOCKET", "tcp:5145"),
+                    ("ANDROID_ADB_SERVER_PORT", "5144")
+                ]
+            ),
             addr("127.0.0.1:5147")
         );
         assert_eq!(with(&["-P5147"], &[]), addr("127.0.0.1:5147"));
-        assert_eq!(with(&["-H", "127.0.0.1"], &[("ANDROID_ADB_SERVER_PORT", "5144")]), addr("127.0.0.1:5144"));
-        assert_eq!(with(&["-Hlocalhost", "-P", "5148"], &[]), addr("127.0.0.1:5148"));
         assert_eq!(
-            with(&[], &[("ANDROID_ADB_SERVER_ADDRESS", "127.0.0.1"), ("ANDROID_ADB_SERVER_PORT", "5144")]),
+            with(&["-H", "127.0.0.1"], &[("ANDROID_ADB_SERVER_PORT", "5144")]),
+            addr("127.0.0.1:5144")
+        );
+        assert_eq!(
+            with(&["-Hlocalhost", "-P", "5148"], &[]),
+            addr("127.0.0.1:5148")
+        );
+        assert_eq!(
+            with(
+                &[],
+                &[
+                    ("ANDROID_ADB_SERVER_ADDRESS", "127.0.0.1"),
+                    ("ANDROID_ADB_SERVER_PORT", "5144")
+                ]
+            ),
             addr("127.0.0.1:5144")
         );
         // -H beats the address env; the port env still applies
         assert_eq!(
-            with(&["-H", "127.0.0.1"], &[("ANDROID_ADB_SERVER_ADDRESS", "10.0.0.9"), ("ANDROID_ADB_SERVER_PORT", "5144")]),
+            with(
+                &["-H", "127.0.0.1"],
+                &[
+                    ("ANDROID_ADB_SERVER_ADDRESS", "10.0.0.9"),
+                    ("ANDROID_ADB_SERVER_PORT", "5144")
+                ]
+            ),
             addr("127.0.0.1:5144")
         );
         // empty port env means default (`strlen(server_port_str) > 0`, :1668)
-        assert_eq!(with(&[], &[("ANDROID_ADB_SERVER_PORT", "")]), addr("127.0.0.1:5037"));
+        assert_eq!(
+            with(&[], &[("ANDROID_ADB_SERVER_PORT", "")]),
+            addr("127.0.0.1:5037")
+        );
         // IPv4 and bracketed IPv6 literals
-        assert_eq!(with(&["-L", "tcp:10.1.2.3:5555"], &[]), addr("10.1.2.3:5555"));
+        assert_eq!(
+            with(&["-L", "tcp:10.1.2.3:5555"], &[]),
+            addr("10.1.2.3:5555")
+        );
         assert_eq!(with(&["-L", "tcp:[::1]:5037"], &[]), addr("[::1]:5037"));
     }
 
@@ -450,7 +504,10 @@ mod tests {
     #[test]
     fn transport_id_zero_means_unset() {
         // `if (__adb_transport_id)` (adb_client.cpp:83): 0 falls through to the other selectors
-        assert_eq!(native(&["-t", "0", "shell", "x"], &[]).selector, Selector::Any);
+        assert_eq!(
+            native(&["-t", "0", "shell", "x"], &[]).selector,
+            Selector::Any
+        );
     }
 
     #[test]
@@ -458,7 +515,10 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::ffi::OsStringExt;
-            let a = vec![OsString::from("shell"), OsString::from_vec(vec![0xff, 0xfe])];
+            let a = vec![
+                OsString::from("shell"),
+                OsString::from_vec(vec![0xff, 0xfe]),
+            ];
             assert!(matches!(plan(&a, &|_| None), Plan::Decline(_)));
         }
     }

@@ -28,7 +28,10 @@
 # expected (device vanished, wrong server) the case is INVALID and counts as a failure, so two binaries
 # failing identically can never be a PASS.
 # Cases: shell true | exit 7 | stderr | stdin pipe (real pipe) | binary exec-out of a fixed fixture |
-#        devices | devices -l | bad serial | no device | multiple devices.
+#        devices | devices -l | bad serial | no device | multiple devices |
+#        multi-arg quoting (`shell echo 'a b'`) | 3 MiB output | server selection via ADB_SERVER_SOCKET,
+#        -L, -P (each run with ANDROID_ADB_SERVER_PORT pointing at the EMPTY server, so a binary that
+#        picks the wrong precedence sees no device) | -t <transport id>.
 # The fixture is created once (bench/fixtures/diff-4096.bin, gitignored) and pushed once per run.
 # Result: bench/results/diff-<LABEL>/<timestamp>-<pid>/{results.tsv,SUMMARY.md,env.txt,<case>/ for non-PASS}
 # Exit: 0 all PASS | 1 any FAIL/INVALID | 2 usage | 3 SKIP present | 4 setup failure.
@@ -68,11 +71,12 @@ else usage "need lsof or nc to prove port ownership"; fi
 listening "$EMPTY" && usage "something already listens on $EMPTY; refusing (would kill a server we did not start)"
 
 OUT=bench/results/diff-$LABEL/$(date +%Y%m%d-%H%M%S)-$$
-FIX=bench/fixtures; FIXF=$FIX/diff-4096.bin
+FIX=bench/fixtures; FIXF=$FIX/diff-4096.bin; FIX3=$FIX/diff-3m.bin
 DEV=/data/local/tmp/adb2-diff
 WORK=$(mktemp -d)
 mkdir -p "$OUT" "$FIX"
 [ -f "$FIXF" ] || head -c 4096 /dev/urandom > "$FIXF"
+[ -f "$FIX3" ] || head -c 3145728 /dev/urandom > "$FIX3"
 CONSOLE=${DIFF_CONSOLE_PORT:-${S#emulator-}}
 STARTED_EMPTY=0; STARTED_MAIN=0; CONNECTED=""
 
@@ -112,6 +116,8 @@ R devices 2>/dev/null | awk -v s="$S" '$1==s && $2=="device"{f=1} END{exit !f}' 
 
 R -s "$S" shell "rm -rf $DEV; mkdir -p $DEV" >/dev/null || die "device dir setup failed"
 R -s "$S" push "$FIXF" $DEV/fixture.bin >/dev/null 2>&1 || die "fixture push failed"
+R -s "$S" push "$FIX3" $DEV/fixture3m.bin >/dev/null 2>&1 || die "3 MiB fixture push failed"
+[ "$(R -s "$S" shell "sha256sum $DEV/fixture3m.bin" | cut -d' ' -f1)" = "$(shasum -a 256 "$FIX3" | cut -d' ' -f1)" ] || die "3 MiB fixture hash mismatch on device"
 FIX_SHA=$(shasum -a 256 "$FIXF" | cut -d' ' -f1)
 [ "$(R -s "$S" shell "sha256sum $DEV/fixture.bin" | cut -d' ' -f1)" = "$FIX_SHA" ] || die "fixture hash mismatch on device"
 
@@ -122,13 +128,15 @@ sha() { shasum -a 256 "$(command -v "$1")" | cut -d' ' -f1; }
   echo "serial: $S port: $PORT empty-port: $EMPTY usb: ${DIFF_USB:-0}"
   echo "fixture sha256: $FIX_SHA"; } > "$OUT/env.txt"
 
+# XENV: optional "NAME=value" added to the environment of both runs of the next case (reset by run_case).
+XENV=
 # capture DIR PORT STDINMODE BIN ARGS... : writes DIR/{out,err,rc}. STDINMODE: null | pipe-hi.
 capture() {
   local d=$1 port=$2 in=$3 bin=$4; shift 4
   if [ "$in" = pipe-hi ]; then
-    printf 'hi\n' | ANDROID_ADB_SERVER_PORT=$port tmo 60 "$bin" "$@" > "$d/out" 2> "$d/err"
+    printf 'hi\n' | ( [ -z "$XENV" ] || export "$XENV"; ANDROID_ADB_SERVER_PORT=$port tmo 60 "$bin" "$@" > "$d/out" 2> "$d/err" )
   else
-    ANDROID_ADB_SERVER_PORT=$port tmo 60 "$bin" "$@" < /dev/null > "$d/out" 2> "$d/err"
+    ( [ -z "$XENV" ] || export "$XENV"; ANDROID_ADB_SERVER_PORT=$port tmo 60 "$bin" "$@" < /dev/null > "$d/out" 2> "$d/err" )
   fi
   echo $? > "$d/rc"
 }
@@ -142,6 +150,9 @@ oracle() {
   case $n in
     shell-stderr) cmp -s "$d/err" <(printf 'x\n') || { echo "stock stderr not exactly x\\n"; return 1; };;
     shell-stdin-pipe) cmp -s "$d/out" <(printf 'hi\n') || { echo "stock stdout not exactly hi\\n"; return 1; };;
+    shell-multiarg) cmp -s "$d/out" <(printf 'a b\n') || { echo "stock stdout not exactly 'a b\\n'"; return 1; };;
+    shell-3mb) cmp -s "$d/out" "$FIX3" || { echo "stock stdout is not the 3 MiB fixture"; return 1; };;
+    sockenv-shell|lflag-shell|pflag-shell|tflag-shell) cmp -s "$d/out" <(printf 'ok\n') || { echo "stock stdout not exactly ok\\n"; return 1; };;
     exec-out-binary) cmp -s "$d/out" "$FIXF" || { echo "stock stdout is not the fixture"; return 1; };;
     devices|devices-l) grep -q "^$S[[:space:]]" "$d/out" || { echo "stock list lacks $S"; return 1; };;
     bad-serial) grep -q "not found" "$d/err" || { echo "stock stderr lacks 'not found'"; return 1; };;
@@ -171,6 +182,7 @@ run_case() {
     mkdir -p "$OUT/$name"; cp -R "$d/a" "$OUT/$name/bin"; cp -R "$d/s" "$OUT/$name/stock"
     printf '%s\n' "$@" > "$OUT/$name/argv"; FAILS=$((FAILS+1))
   fi
+  XENV=
 }
 skip() { printf 'SKIP\t%s\t%s\n' "$1" "$2" >> "$OUT/results.tsv"; }
 
@@ -180,6 +192,15 @@ run_case shell-exit7      "$PORT" $N -s "$S" shell 'exit 7'
 run_case shell-stderr     "$PORT" $N -s "$S" shell 'echo x >&2'
 run_case shell-stdin-pipe "$PORT" pipe-hi -s "$S" shell cat
 run_case exec-out-binary  "$PORT" $N -s "$S" exec-out cat $DEV/fixture.bin
+run_case shell-multiarg   "$PORT" $N -s "$S" shell echo 'a b'
+run_case shell-3mb        "$PORT" $N -s "$S" shell cat $DEV/fixture3m.bin
+XENV=ADB_SERVER_SOCKET=tcp:127.0.0.1:$PORT
+run_case sockenv-shell    "$EMPTY" $N -s "$S" shell echo ok
+run_case lflag-shell      "$EMPTY" $N -L tcp:$PORT -s "$S" shell echo ok
+run_case pflag-shell      "$EMPTY" $N -P $PORT -s "$S" shell echo ok
+TID=$(R -s "$S" transport-id 2>/dev/null)
+if [[ $TID =~ ^[0-9]+$ ]]; then run_case tflag-shell "$PORT" $N -t "$TID" shell echo ok
+else skip tflag-shell "could not get a transport id from stock"; fi
 run_case devices          "$PORT" $N devices
 run_case devices-l        "$PORT" $N devices -l
 run_case bad-serial       "$PORT" $N -s no-such-serial-xyz shell true

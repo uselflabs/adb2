@@ -57,7 +57,10 @@ fn run_cmd(mut c: Command, path: &str, envs: &[(&str, &str)]) -> Output {
         .env_remove("ADB2_PASSTHROUGH_DEPTH")
         // these tests are about passthrough: an unsupported socket spec keeps the native shell
         // path from ever touching a real adb server
-        .env("ADB_SERVER_SOCKET", "localfilesystem:/adb2-test-no-such-socket")
+        .env(
+            "ADB_SERVER_SOCKET",
+            "localfilesystem:/adb2-test-no-such-socket",
+        )
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

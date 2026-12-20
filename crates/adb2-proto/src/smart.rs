@@ -243,14 +243,16 @@ impl TportDecoder {
         if self.have < 8 {
             return Ok((used, None));
         }
-        Ok((used, Some(TportReply::Okay(Some(u64::from_le_bytes(self.id))))))
+        Ok((
+            used,
+            Some(TportReply::Okay(Some(u64::from_le_bytes(self.id)))),
+        ))
     }
 }
 
 /// `true` if the comma-separated feature list (reply of `…:features`) names `feature`.
 pub fn has_feature(list: &[u8], feature: &str) -> bool {
-    list.split(|&b| b == b',')
-        .any(|f| f == feature.as_bytes())
+    list.split(|&b| b == b',').any(|f| f == feature.as_bytes())
 }
 
 #[cfg(test)]
@@ -347,10 +349,7 @@ mod tests {
         let mut d = ReplyDecoder::new();
         assert_eq!(d.feed(b"WHAT"), Err(ReplyError::BadStatus(*b"WHAT")));
         let mut d = ReplyDecoder::new();
-        assert_eq!(
-            d.feed(b"FAILzzzz"),
-            Err(ReplyError::BadLength(*b"zzzz"))
-        );
+        assert_eq!(d.feed(b"FAILzzzz"), Err(ReplyError::BadLength(*b"zzzz")));
     }
 
     #[test]

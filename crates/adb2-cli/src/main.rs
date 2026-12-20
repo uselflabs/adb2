@@ -1,8 +1,8 @@
 mod native;
 mod opts;
-mod via;
 #[cfg(unix)]
 mod passthrough;
+mod via;
 
 use std::ffi::OsString;
 use std::process::ExitCode;
