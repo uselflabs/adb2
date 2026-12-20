@@ -22,6 +22,10 @@ pub const ERR_TIMEOUT: i64 = -32001;
 const EXIT_TIMEOUT: i64 = 30;
 /// Default per-request deadline (`params.timeout_ms` overrides).
 pub const DEFAULT_TIMEOUT_MS: u64 = 30_000;
+/// Default cap on inline output per stream (`params.max_output_bytes` overrides).
+pub const DEFAULT_MAX_OUTPUT: usize = 8 * 1024 * 1024;
+/// Server-defined: the adb server's protocol version is not this client's.
+pub const ERR_SERVER_VERSION: i64 = -32002;
 
 pub struct OpErr {
     pub msg: String,
@@ -29,19 +33,25 @@ pub struct OpErr {
     pub may_have_run: bool,
     /// The deadline passed.
     pub timeout: bool,
+    /// The adb server speaks another protocol version than this client; `msg` says which.
+    pub stale: bool,
 }
 
 pub struct ExecResult {
     pub code: i32,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
+    /// Output beyond the cap was dropped.
     pub truncated: bool,
+    /// The stream was closed at the cap, so `code` is not the command's exit code (reported as
+    /// null). Closing the stream may kill the remote command.
+    pub stopped: bool,
 }
 
 pub trait Ops {
     /// JSON array text of `{"serial":..,"state":..}`: the track-devices cache while the tracker
     /// is healthy, otherwise a direct query, otherwise an error (never a stale answer).
-    fn devices_json(&mut self) -> Result<Arc<str>, OpErr>;
+    fn devices_json(&mut self, dl: Deadline) -> Result<Arc<str>, OpErr>;
     fn agent_getprop(
         &mut self,
         serial: Option<&str>,
@@ -59,6 +69,7 @@ pub trait Ops {
         &mut self,
         serial: Option<&str>,
         argv: &[String],
+        max_output: usize,
         dl: Deadline,
     ) -> Result<ExecResult, OpErr>;
     fn agent_stat(
@@ -73,10 +84,12 @@ pub trait Ops {
         path: &str,
         dl: Deadline,
     ) -> Result<Vec<u8>, OpErr>;
+    /// Output beyond `max_output` bytes per stream is dropped and the stream closed.
     fn shell_v2(
         &mut self,
         serial: Option<&str>,
         command: &str,
+        max_output: usize,
         dl: Deadline,
     ) -> Result<ExecResult, OpErr>;
 }
@@ -133,6 +146,13 @@ fn param_str<'a>(p: &'a Value, key: &str) -> Result<&'a str, RpcErr> {
 }
 
 fn dev_err(e: OpErr) -> RpcErr {
+    if e.stale {
+        return RpcErr {
+            code: ERR_SERVER_VERSION,
+            msg: e.msg,
+            data: Some(serde_json::json!({"kind": "server_version"})),
+        };
+    }
     if e.timeout {
         return RpcErr {
             code: ERR_TIMEOUT,
@@ -146,22 +166,126 @@ fn dev_err(e: OpErr) -> RpcErr {
 }
 
 fn exec_json(r: ExecResult, via: &str) -> Value {
-    serde_json::json!({
-        "exit": r.code,
-        "stdout": lossy(&r.stdout),
-        "stderr": lossy(&r.stderr),
-        "truncated": r.truncated,
-        "via": via,
-    })
+    let mut o = serde_json::Map::new();
+    o.insert(
+        "exit".into(),
+        if r.stopped {
+            Value::Null
+        } else {
+            Value::from(r.code)
+        },
+    );
+    put_bytes(&mut o, "stdout", &r.stdout);
+    put_bytes(&mut o, "stderr", &r.stderr);
+    o.insert("stdout_len".into(), Value::from(r.stdout.len()));
+    o.insert("stderr_len".into(), Value::from(r.stderr.len()));
+    o.insert("truncated".into(), Value::from(r.truncated));
+    o.insert("via".into(), Value::from(via));
+    Value::Object(o)
+}
+
+/// RFC 4648 base64 (standard alphabet, padded).
+pub fn base64(b: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut o = String::with_capacity(b.len().div_ceil(3) * 4);
+    for c in b.chunks(3) {
+        let n = (u32::from(c[0]) << 16)
+            | (u32::from(*c.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*c.get(2).unwrap_or(&0));
+        o.push(T[(n >> 18) as usize & 63] as char);
+        o.push(T[(n >> 12) as usize & 63] as char);
+        o.push(if c.len() > 1 {
+            T[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        o.push(if c.len() > 2 {
+            T[n as usize & 63] as char
+        } else {
+            '='
+        });
+    }
+    o
+}
+
+/// `bytes` under `key` when it is valid UTF-8, else base64 under `<key>_b64`: never a lossy copy,
+/// so the caller can always recover the exact bytes.
+fn put_bytes(obj: &mut serde_json::Map<String, Value>, key: &str, bytes: &[u8]) {
+    match std::str::from_utf8(bytes) {
+        Ok(t) => obj.insert(key.into(), Value::from(t)),
+        Err(_) => obj.insert(format!("{key}_b64"), Value::from(base64(bytes))),
+    };
+}
+
+fn value_json(v: &[u8], via: &str) -> Value {
+    let mut o = serde_json::Map::new();
+    put_bytes(&mut o, "value", v);
+    o.insert("via".into(), Value::from(via));
+    Value::Object(o)
+}
+
+/// `values`: strings, null where the value is not UTF-8; those are base64 at the same index of
+/// `values_b64` (present only if any).
+fn values_json(v: &[Vec<u8>], via: &str) -> Value {
+    let mut texts = Vec::new();
+    let mut b64 = Vec::new();
+    for x in v {
+        match std::str::from_utf8(x) {
+            Ok(t) => {
+                texts.push(Value::from(t));
+                b64.push(Value::Null);
+            }
+            Err(_) => {
+                texts.push(Value::Null);
+                b64.push(Value::from(base64(x)));
+            }
+        }
+    }
+    let mut o = serde_json::json!({"values": texts, "via": via});
+    if b64.iter().any(|x| !x.is_null()) {
+        o["values_b64"] = Value::Array(b64);
+    }
+    o
+}
+
+/// File contents: `text` when UTF-8, else `data_b64`; `len` is always the byte count.
+fn read_json(v: &[u8], via: &str) -> Value {
+    let mut o = serde_json::Map::new();
+    match std::str::from_utf8(v) {
+        Ok(t) => o.insert("text".into(), Value::from(t)),
+        Err(_) => o.insert("data_b64".into(), Value::from(base64(v))),
+    };
+    o.insert("len".into(), Value::from(v.len()));
+    o.insert("via".into(), Value::from(via));
+    Value::Object(o)
+}
+
+fn no_nul(s: &str, what: &str) -> Result<(), RpcErr> {
+    if s.contains('\0') {
+        return Err(rerr(
+            ERR_INVALID_PARAMS,
+            format!("{what} must not contain NUL"),
+        ));
+    }
+    Ok(())
+}
+
+fn max_output(params: &Value) -> usize {
+    params
+        .get("max_output_bytes")
+        .and_then(Value::as_u64)
+        .map_or(DEFAULT_MAX_OUTPUT, |n| {
+            usize::try_from(n).unwrap_or(usize::MAX)
+        })
 }
 
 /// Try the agent; `None` means "fall back" (the agent could not serve it and nothing ran).
 fn agent_or_fallback<T>(r: Result<T, OpErr>) -> Result<Option<T>, RpcErr> {
     match r {
         Ok(v) => Ok(Some(v)),
-        // A timeout or a possibly-started command is final: retrying elsewhere could run it twice
+        // A timeout, a stale server or a possibly-started command is final: retrying elsewhere could run it twice
         // or double the caller's wait.
-        Err(e) if e.may_have_run || e.timeout => Err(dev_err(e)),
+        Err(e) if e.may_have_run || e.timeout || e.stale => Err(dev_err(e)),
         Err(_) => Ok(None),
     }
 }
@@ -173,9 +297,8 @@ fn valid_prop(name: &str) -> Result<(), RpcErr> {
     Ok(())
 }
 
-fn strip_nl(v: &[u8]) -> String {
-    let v = lossy(v);
-    v.strip_suffix('\n').unwrap_or(&v).to_string()
+fn strip_nl(v: &[u8]) -> Vec<u8> {
+    v.strip_suffix(b"\n").unwrap_or(v).to_vec()
 }
 
 fn getprop_via_shell(
@@ -183,9 +306,9 @@ fn getprop_via_shell(
     serial: Option<&str>,
     name: &str,
     dl: Deadline,
-) -> Result<String, RpcErr> {
+) -> Result<Vec<u8>, RpcErr> {
     let r = ops
-        .shell_v2(serial, &format!("getprop {name}"), dl)
+        .shell_v2(serial, &format!("getprop {name}"), DEFAULT_MAX_OUTPUT, dl)
         .map_err(dev_err)?;
     Ok(strip_nl(&r.stdout))
 }
@@ -200,7 +323,7 @@ fn dispatch(
     match method {
         "ping" => Ok(Value::from("pong")),
         "devices" => {
-            let devices = ops.devices_json().map_err(dev_err)?;
+            let devices = ops.devices_json(dl).map_err(dev_err)?;
             serde_json::from_str(&devices).map_err(|e| rerr(ERR_DEVICE, e.to_string()))
         }
         "getprop" | "agent.getprop" => {
@@ -212,27 +335,28 @@ fn dispatch(
                     .ok_or_else(|| rerr(ERR_INVALID_PARAMS, "names must be strings"))?;
                 names.iter().try_for_each(|n| valid_prop(n))?;
                 if let Some(v) = agent_or_fallback(ops.agent_getprop_many(serial, &names, dl))? {
-                    let values: Vec<String> = v.iter().map(|x| lossy(x)).collect();
-                    return Ok(serde_json::json!({"values": values, "via": "agent"}));
+                    return Ok(values_json(&v, "agent"));
                 }
                 let mut values = Vec::new();
                 for n in &names {
                     values.push(getprop_via_shell(ops, serial, n, dl)?);
                 }
-                return Ok(serde_json::json!({"values": values, "via": "shell-v2"}));
+                return Ok(values_json(&values, "shell-v2"));
             }
             let name = param_str(params, "name")?;
             valid_prop(name)?;
             if let Some(v) = agent_or_fallback(ops.agent_getprop(serial, name, dl))? {
-                return Ok(serde_json::json!({"value": lossy(&v), "via": "agent"}));
+                return Ok(value_json(&v, "agent"));
             }
             let value = getprop_via_shell(ops, serial, name, dl)?;
-            Ok(serde_json::json!({"value": value, "via": "shell-v2"}))
+            Ok(value_json(&value, "shell-v2"))
         }
         "shell" => {
             let c = param_str(params, "command")?;
+            no_nul(c, "params.command")?;
             Ok(exec_json(
-                ops.shell_v2(serial, c, dl).map_err(dev_err)?,
+                ops.shell_v2(serial, c, max_output(params), dl)
+                    .map_err(dev_err)?,
                 "shell-v2",
             ))
         }
@@ -252,20 +376,24 @@ fn dispatch(
                     "params.argv must be a non-empty string array",
                 )
             })?;
-            if let Some(r) = agent_or_fallback(ops.agent_exec(serial, &argv, dl))? {
+            argv.iter()
+                .try_for_each(|a| no_nul(a, "params.argv elements"))?;
+            let cap = max_output(params);
+            if let Some(r) = agent_or_fallback(ops.agent_exec(serial, &argv, cap, dl))? {
                 return Ok(exec_json(r, "agent"));
             }
             // Same quoting as stock's `escape_arg` for every element: an argv element is data,
             // never shell syntax.
             let command: Vec<String> = argv.iter().map(|a| escape_arg(a)).collect();
             Ok(exec_json(
-                ops.shell_v2(serial, &command.join(" "), dl)
+                ops.shell_v2(serial, &command.join(" "), cap, dl)
                     .map_err(dev_err)?,
                 "shell-v2",
             ))
         }
         "agent.stat" => {
             let path = param_str(params, "path")?;
+            no_nul(path, "params.path")?;
             if let Some((mode, size, mtime)) = agent_or_fallback(ops.agent_stat(serial, path, dl))?
             {
                 return Ok(
@@ -276,6 +404,7 @@ fn dispatch(
                 .shell_v2(
                     serial,
                     &format!("stat -c '%f %s %Y' {}", escape_arg(path)),
+                    DEFAULT_MAX_OUTPUT,
                     dl,
                 )
                 .map_err(dev_err)?;
@@ -293,18 +422,22 @@ fn dispatch(
         }
         "agent.read_file" => {
             let path = param_str(params, "path")?;
+            no_nul(path, "params.path")?;
             if let Some(v) = agent_or_fallback(ops.agent_read_file(serial, path, dl))? {
-                return Ok(serde_json::json!({"text": lossy(&v), "len": v.len(), "via": "agent"}));
+                return Ok(read_json(&v, "agent"));
             }
             let r = ops
-                .shell_v2(serial, &format!("cat {}", escape_arg(path)), dl)
+                .shell_v2(
+                    serial,
+                    &format!("cat {}", escape_arg(path)),
+                    DEFAULT_MAX_OUTPUT,
+                    dl,
+                )
                 .map_err(dev_err)?;
             if r.code != 0 {
                 return Err(rerr(ERR_DEVICE, lossy(&r.stderr).trim().to_string()));
             }
-            Ok(
-                serde_json::json!({"text": lossy(&r.stdout), "len": r.stdout.len(), "via": "shell-v2"}),
-            )
+            Ok(read_json(&r.stdout, "shell-v2"))
         }
         m => Err(rerr(ERR_METHOD_NOT_FOUND, format!("unknown method {m}"))),
     }
@@ -346,6 +479,11 @@ mod tests {
         budget: Option<Duration>,
         timeout: bool,
         devices_err: bool,
+        /// Replaces the fake output of exec/shell/read_file/getprop when set.
+        bytes: Option<Vec<u8>>,
+        stopped: bool,
+        stale: bool,
+        last_max: usize,
     }
 
     fn nr() -> OpErr {
@@ -353,16 +491,26 @@ mod tests {
             msg: "no agent".into(),
             may_have_run: false,
             timeout: false,
+            stale: false,
         }
     }
 
     impl Ops for Fake {
-        fn devices_json(&mut self) -> Result<Arc<str>, OpErr> {
+        fn devices_json(&mut self, _d: Deadline) -> Result<Arc<str>, OpErr> {
+            if self.stale {
+                return Err(OpErr {
+                    msg: "adb server version 40 doesn't match this client (41)".into(),
+                    may_have_run: false,
+                    timeout: false,
+                    stale: true,
+                });
+            }
             if self.devices_err {
                 return Err(OpErr {
                     msg: "adb server unreachable".into(),
                     may_have_run: false,
                     timeout: false,
+                    stale: false,
                 });
             }
             Ok(Arc::from(
@@ -382,10 +530,11 @@ mod tests {
                     msg: "timed out".into(),
                     may_have_run: false,
                     timeout: true,
+                    stale: false,
                 });
             }
             if self.agent_ok {
-                Ok(b"Pixel".to_vec())
+                Ok(self.bytes.clone().unwrap_or(b"Pixel".to_vec()))
             } else {
                 Err(nr())
             }
@@ -399,7 +548,10 @@ mod tests {
             self.calls
                 .push(format!("agent_getprop_many {}", names.len()));
             if self.agent_ok {
-                Ok(names.iter().map(|n| n.clone().into_bytes()).collect())
+                Ok(names
+                    .iter()
+                    .map(|n| self.bytes.clone().unwrap_or(n.clone().into_bytes()))
+                    .collect())
             } else {
                 Err(nr())
             }
@@ -408,15 +560,18 @@ mod tests {
             &mut self,
             _s: Option<&str>,
             argv: &[String],
+            _m: usize,
             _d: Deadline,
         ) -> Result<ExecResult, OpErr> {
             self.calls.push(format!("agent_exec {argv:?}"));
+            self.last_max = _m;
             if self.agent_ok {
                 Ok(ExecResult {
                     code: 0,
-                    stdout: b"o".to_vec(),
+                    stdout: self.bytes.clone().unwrap_or(b"o".to_vec()),
                     stderr: vec![],
                     truncated: false,
+                    stopped: false,
                 })
             } else {
                 Err(nr())
@@ -443,7 +598,7 @@ mod tests {
         ) -> Result<Vec<u8>, OpErr> {
             self.calls.push(format!("agent_read_file {path}"));
             if self.agent_ok {
-                Ok(b"data".to_vec())
+                Ok(self.bytes.clone().unwrap_or(b"data".to_vec()))
             } else {
                 Err(nr())
             }
@@ -452,14 +607,17 @@ mod tests {
             &mut self,
             _s: Option<&str>,
             command: &str,
+            _m: usize,
             _d: Deadline,
         ) -> Result<ExecResult, OpErr> {
             self.calls.push(format!("shell_v2 {command}"));
+            self.last_max = _m;
             Ok(ExecResult {
                 code: 0,
-                stdout: b"Pixel\n".to_vec(),
+                stdout: self.bytes.clone().unwrap_or(b"Pixel\n".to_vec()),
                 stderr: b"w".to_vec(),
-                truncated: false,
+                truncated: self.stopped,
+                stopped: self.stopped,
             })
         }
     }
@@ -605,7 +763,7 @@ mod tests {
     fn exec_failure_after_start_is_not_retried() {
         struct Dies(Vec<String>);
         impl Ops for Dies {
-            fn devices_json(&mut self) -> Result<Arc<str>, OpErr> {
+            fn devices_json(&mut self, _d: Deadline) -> Result<Arc<str>, OpErr> {
                 Ok(Arc::from("[]"))
             }
             fn agent_getprop(
@@ -628,12 +786,14 @@ mod tests {
                 &mut self,
                 _: Option<&str>,
                 _: &[String],
+                _: usize,
                 _: Deadline,
             ) -> Result<ExecResult, OpErr> {
                 Err(OpErr {
                     msg: "stream closed".into(),
                     may_have_run: true,
                     timeout: false,
+                    stale: false,
                 })
             }
             fn agent_stat(
@@ -656,6 +816,7 @@ mod tests {
                 &mut self,
                 _: Option<&str>,
                 c: &str,
+                _: usize,
                 _: Deadline,
             ) -> Result<ExecResult, OpErr> {
                 self.0.push(c.into());
@@ -729,6 +890,117 @@ mod tests {
         assert_eq!(
             f.calls.iter().filter(|c| c.starts_with("shell_v2")).count(),
             0
+        );
+    }
+
+    #[test]
+    fn nul_in_any_argument_is_invalid_params_and_nothing_runs() {
+        for req in [
+            r#"{"jsonrpc":"2.0","id":1,"method":"shell","params":{"command":"echo a\u0000b"}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":"agent.exec","params":{"argv":["echo","a\u0000b"]}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":"agent.stat","params":{"path":"/a\u0000b"}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":"agent.read_file","params":{"path":"/a\u0000b"}}"#,
+        ] {
+            let mut f = fake(true);
+            let r = call(&mut f, req);
+            assert_eq!(r["error"]["code"], ERR_INVALID_PARAMS, "{req}");
+            assert!(f.calls.is_empty(), "{req}: {:?}", f.calls);
+        }
+    }
+
+    #[test]
+    fn output_that_is_not_utf8_comes_back_as_base64_never_lossy() {
+        let raw = vec![0xff, 0xfe, b'a'];
+        let mut f = Fake {
+            bytes: Some(raw.clone()),
+            ..fake(true)
+        };
+        let r = call(
+            &mut f,
+            r#"{"jsonrpc":"2.0","id":1,"method":"shell","params":{"command":"x"}}"#,
+        );
+        assert_eq!(r["result"]["stdout_b64"], "//5h");
+        assert!(r["result"].get("stdout").is_none());
+        assert_eq!(r["result"]["stdout_len"], 3);
+        assert_eq!(r["result"]["stderr"], "w");
+        let r = call(
+            &mut f,
+            r#"{"jsonrpc":"2.0","id":1,"method":"agent.read_file","params":{"path":"/x"}}"#,
+        );
+        assert_eq!(r["result"]["data_b64"], "//5h");
+        assert_eq!(r["result"]["len"], 3);
+        assert!(r["result"].get("text").is_none());
+        let r = call(
+            &mut f,
+            r#"{"jsonrpc":"2.0","id":1,"method":"agent.getprop","params":{"name":"x"}}"#,
+        );
+        assert_eq!(r["result"]["value_b64"], "//5h");
+        let r = call(
+            &mut f,
+            r#"{"jsonrpc":"2.0","id":1,"method":"agent.getprop","params":{"names":["x","y"]}}"#,
+        );
+        assert_eq!(r["result"]["values"], serde_json::json!([null, null]));
+        assert_eq!(
+            r["result"]["values_b64"],
+            serde_json::json!(["//5h", "//5h"])
+        );
+    }
+
+    #[test]
+    fn base64_matches_rfc4648_vectors() {
+        for (i, o) in [
+            ("", ""),
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foo", "Zm9v"),
+            ("foob", "Zm9vYg=="),
+            ("fooba", "Zm9vYmE="),
+            ("foobar", "Zm9vYmFy"),
+        ] {
+            assert_eq!(base64(i.as_bytes()), o);
+        }
+    }
+
+    #[test]
+    fn output_cap_is_passed_down_and_a_stopped_stream_has_no_exit_code() {
+        let mut f = fake(true);
+        call(
+            &mut f,
+            r#"{"jsonrpc":"2.0","id":1,"method":"shell","params":{"command":"x"}}"#,
+        );
+        assert_eq!(f.last_max, 8 * 1024 * 1024);
+        let r = call(
+            &mut f,
+            r#"{"jsonrpc":"2.0","id":1,"method":"shell","params":{"command":"x","max_output_bytes":100}}"#,
+        );
+        assert_eq!(f.last_max, 100);
+        assert_eq!(r["result"]["exit"], 0);
+        assert_eq!(r["result"]["truncated"], false);
+        f.stopped = true;
+        let r = call(
+            &mut f,
+            r#"{"jsonrpc":"2.0","id":1,"method":"shell","params":{"command":"x"}}"#,
+        );
+        assert_eq!(r["result"]["truncated"], true);
+        assert!(r["result"]["exit"].is_null(), "{r}");
+        call(
+            &mut f,
+            r#"{"jsonrpc":"2.0","id":1,"method":"agent.exec","params":{"argv":["x"],"max_output_bytes":7}}"#,
+        );
+        assert_eq!(f.last_max, 7);
+    }
+
+    #[test]
+    fn a_stale_server_is_its_own_error_code() {
+        let mut f = Fake {
+            stale: true,
+            ..fake(true)
+        };
+        let r = call(&mut f, r#"{"jsonrpc":"2.0","id":2,"method":"devices"}"#);
+        assert_eq!(r["error"]["code"], ERR_SERVER_VERSION);
+        assert_eq!(
+            r["error"]["message"],
+            "adb server version 40 doesn't match this client (41)"
         );
     }
 

@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
+use std::os::unix::process::ExitStatusExt;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::sync_channel;
 
@@ -59,7 +60,40 @@ mod props {
     }
 }
 
-pub struct Sys;
+/// The real backend. The executable's hash is taken once, from the running inode.
+pub struct Sys {
+    sha: Result<[u8; 32], String>,
+}
+
+impl Sys {
+    pub fn new() -> Sys {
+        Sys { sha: hash_self() }
+    }
+}
+
+impl Default for Sys {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Hash what is executing, not what the path points at now: on Linux and Android
+/// `/proc/self/exe` opens the running inode even after a newer deploy replaced the file (reading
+/// the path through `current_exe()` then fails with "(deleted)"). Elsewhere, fall back to the path.
+fn hash_self() -> Result<[u8; 32], String> {
+    let mut f = std::fs::File::open("/proc/self/exe")
+        .or_else(|_| std::fs::File::open(std::env::current_exe()?))
+        .map_err(|e| e.to_string())?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = f.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            return Ok(h.finalize().into());
+        }
+        h.update(&buf[..n]);
+    }
+}
 
 /// Read `r` in chunks of at most MAX_CHUNK and send them; the bounded channel is what stops a fast
 /// child from outrunning a slow client (the reader blocks, the pipe fills, the child blocks).
@@ -88,13 +122,8 @@ impl Backend for Sys {
         }
     }
 
-    fn sha256(&self) -> [u8; 32] {
-        // Hash what is actually executing (not the path we were told): the client compares it with
-        // the binary it deployed.
-        std::env::current_exe()
-            .and_then(std::fs::read)
-            .map(|b| Sha256::digest(&b).into())
-            .unwrap_or([0; 32])
+    fn sha256(&self) -> Result<[u8; 32], String> {
+        self.sha.clone()
     }
 
     fn getprop(&mut self, name: &str) -> Result<Vec<u8>, String> {
@@ -132,7 +161,11 @@ impl Backend for Sys {
         }
         let _ = (t1.join(), t2.join());
         let status = child.wait().map_err(|e| ExecFail::Spawn(e.to_string()))?;
-        Ok(status.code().unwrap_or(-1))
+        // Like a shell: 128 + the signal number when the child was killed by a signal.
+        Ok(status
+            .code()
+            .or_else(|| status.signal().map(|n| 128 + n))
+            .unwrap_or(-1))
     }
 
     fn stat(&mut self, path: &str) -> Result<(u32, u64, i64), String> {

@@ -21,8 +21,9 @@ pub enum ExecFail {
 /// OS access. Errors are messages for an ERR response.
 pub trait Backend {
     fn abi(&self) -> &str;
-    /// SHA-256 of the running executable, reported in HELLO.
-    fn sha256(&self) -> [u8; 32];
+    /// SHA-256 of the running executable, reported in HELLO. An error is reported to the client
+    /// instead (never a made-up hash).
+    fn sha256(&self) -> Result<[u8; 32], String>;
     fn getprop(&mut self, name: &str) -> Result<Vec<u8>, String>;
     /// Run `argv`, delivering output in chunks of at most [`MAX_CHUNK`] bytes; returns the exit code.
     fn exec(&mut self, argv: &[Vec<u8>], sink: &mut Sink<'_>) -> Result<i32, ExecFail>;
@@ -74,8 +75,20 @@ pub fn serve<R: Read, W: Write>(mut r: R, mut w: W, b: &mut dyn Backend) -> std:
         io_err: None,
     };
     encode_magic(&mut out.buf);
-    encode_hello(b.abi(), b.sha256(), &mut out.buf)
-        .map_err(|e| std::io::Error::other(format!("{e:?}")))?;
+    match b.sha256() {
+        Ok(sha) => encode_hello(b.abi(), sha, &mut out.buf)
+            .map_err(|e| std::io::Error::other(format!("{e:?}")))?,
+        Err(m) => {
+            // Cannot prove which binary this is: say so and stop.
+            out.reply(
+                STATUS_ERR,
+                0,
+                format!("cannot hash own executable: {m}").as_bytes(),
+            );
+            out.flush()?;
+            return Err(std::io::Error::other(m));
+        }
+    }
     out.flush()?;
     let mut dec = FrameDecoder::new();
     let mut buf = vec![0u8; 64 * 1024];
@@ -186,8 +199,8 @@ mod tests {
         fn abi(&self) -> &str {
             "fake"
         }
-        fn sha256(&self) -> [u8; 32] {
-            [7; 32]
+        fn sha256(&self) -> Result<[u8; 32], String> {
+            Ok([7; 32])
         }
         fn getprop(&mut self, name: &str) -> Result<Vec<u8>, String> {
             Ok(match name {
@@ -284,6 +297,40 @@ mod tests {
     }
 
     #[test]
+    fn a_backend_that_cannot_hash_itself_sends_an_error_not_a_hello() {
+        struct NoHash;
+        impl Backend for NoHash {
+            fn abi(&self) -> &str {
+                "x"
+            }
+            fn sha256(&self) -> Result<[u8; 32], String> {
+                Err("boom".into())
+            }
+            fn getprop(&mut self, _: &str) -> Result<Vec<u8>, String> {
+                unreachable!()
+            }
+            fn exec(&mut self, _: &[Vec<u8>], _: &mut Sink<'_>) -> Result<i32, ExecFail> {
+                unreachable!()
+            }
+            fn stat(&mut self, _: &str) -> Result<(u32, u64, i64), String> {
+                unreachable!()
+            }
+            fn read_file(&mut self, _: &str) -> Result<Vec<u8>, String> {
+                unreachable!()
+            }
+        }
+        let mut out = Vec::new();
+        assert!(serve(&req(OP_ECHO, 1, b"x")[..], &mut out, &mut NoHash).is_err());
+        let mut frames = Vec::new();
+        FrameDecoder::expecting_magic()
+            .feed(&out, |f| frames.push(f))
+            .unwrap();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].kind, STATUS_ERR);
+        assert!(String::from_utf8_lossy(&frames[0].payload).contains("boom"));
+    }
+
+    #[test]
     fn exec_that_cannot_start_is_one_err_frame() {
         let mut argv = Vec::new();
         encode_argv(&["missing"], &mut argv);
@@ -360,7 +407,7 @@ mod tests {
                 total: 0,
                 cut_after: None,
             };
-            serve(&input[..], &mut m, &mut Sys).unwrap();
+            serve(&input[..], &mut m, &mut Sys::new()).unwrap();
             // 200 MB of output, no single write above one chunk plus its frame header
             assert!(m.total >= 200_000_000);
             assert!(m.max_write <= MAX_CHUNK + 9, "max write {}", m.max_write);
@@ -376,7 +423,7 @@ mod tests {
                 total: 0,
                 cut_after: Some(1 << 20),
             };
-            let r = serve(&input[..], &mut m, &mut Sys);
+            let r = serve(&input[..], &mut m, &mut Sys::new());
             assert!(r.is_err(), "serve must stop, not run `yes` forever");
         }
 
@@ -386,7 +433,7 @@ mod tests {
             encode_argv(&["sh", "-c", "echo out; echo err >&2; exit 3"], &mut argv);
             let input = req(OP_EXEC, 9, &argv);
             let mut out = Vec::new();
-            serve(&input[..], &mut out, &mut Sys).unwrap();
+            serve(&input[..], &mut out, &mut Sys::new()).unwrap();
             let mut frames = Vec::new();
             FrameDecoder::expecting_magic()
                 .feed(&out, |f| frames.push(f))
@@ -409,12 +456,95 @@ mod tests {
             );
         }
 
+        /// Child half of the unlink tests: not a test unless ADB2_SHA_CHILD is set.
+        #[test]
+        fn sha_child() {
+            let Ok(mode) = std::env::var("ADB2_SHA_CHILD") else {
+                return;
+            };
+            let exe = std::env::current_exe().unwrap();
+            let hash_now = || {
+                Sys::new()
+                    .sha256()
+                    .map(|h| h.iter().map(|b| format!("{b:02x}")).collect::<String>())
+            };
+            let out = if mode == "eager" {
+                let sys = Sys::new();
+                std::fs::remove_file(&exe).unwrap();
+                sys.sha256()
+                    .map(|h| h.iter().map(|b| format!("{b:02x}")).collect::<String>())
+            } else {
+                std::fs::remove_file(&exe).unwrap();
+                hash_now()
+            };
+            println!("SHA:{out:?}");
+        }
+
+        /// Run a copy of this test binary as `mode`, which deletes its own file, and return what
+        /// its hash call reported plus the real hash of the copy.
+        fn unlinked_child(mode: &str) -> (String, String) {
+            use sha2::{Digest, Sha256};
+            let dir = std::env::temp_dir().join(format!("adb2-sha-{}-{mode}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let copy = dir.join("agent-test-copy");
+            std::fs::copy(std::env::current_exe().unwrap(), &copy).unwrap();
+            let want: String = Sha256::digest(std::fs::read(&copy).unwrap())
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            let o = std::process::Command::new(&copy)
+                .args(["--exact", "tests::sys::sha_child", "--nocapture"])
+                .env("ADB2_SHA_CHILD", mode)
+                .output()
+                .unwrap();
+            let _ = std::fs::remove_dir_all(&dir);
+            let text = String::from_utf8_lossy(&o.stdout).into_owned();
+            let line = text
+                .lines()
+                .find(|l| l.starts_with("SHA:"))
+                .unwrap_or_else(|| {
+                    panic!("no SHA line: {text} {}", String::from_utf8_lossy(&o.stderr))
+                })
+                .to_string();
+            (line, want)
+        }
+
+        #[test]
+        fn hello_sha_is_right_when_the_exe_is_unlinked_after_start() {
+            let (got, want) = unlinked_child("eager");
+            assert_eq!(got, format!("SHA:Ok({want:?})"));
+        }
+
+        /// A later deploy replaced the file before this process hashed itself: on Linux and Android
+        /// /proc/self/exe is the running inode, not a path that now reads "(deleted)".
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        #[test]
+        fn hello_sha_is_right_when_the_exe_is_unlinked_before_hashing() {
+            let (got, want) = unlinked_child("late");
+            assert_eq!(got, format!("SHA:Ok({want:?})"));
+        }
+
+        #[test]
+        fn a_child_killed_by_a_signal_reports_128_plus_the_signal_like_the_shell() {
+            let mut argv = Vec::new();
+            encode_argv(&["sh", "-c", "kill -9 $$"], &mut argv);
+            let input = req(OP_EXEC, 1, &argv);
+            let mut out = Vec::new();
+            serve(&input[..], &mut out, &mut Sys::new()).unwrap();
+            let mut frames = Vec::new();
+            FrameDecoder::expecting_magic()
+                .feed(&out, |f| frames.push(f))
+                .unwrap();
+            let last = frames.last().unwrap();
+            assert_eq!(parse_exit(&last.payload).unwrap(), 137);
+        }
+
         #[test]
         fn hello_carries_the_sha256_of_the_running_executable() {
             use sha2::{Digest, Sha256};
             let exe = std::fs::read(std::env::current_exe().unwrap()).unwrap();
             let want: [u8; 32] = Sha256::digest(&exe).into();
-            assert_eq!(Sys.sha256(), want);
+            assert_eq!(Sys::new().sha256().unwrap(), want);
         }
     }
 }

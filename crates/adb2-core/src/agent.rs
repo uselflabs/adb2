@@ -47,7 +47,7 @@ impl std::error::Error for AgentError {}
 impl From<Error> for AgentError {
     fn from(e: Error) -> Self {
         match e {
-            Error::Io(io) | Error::Connect(io) if is_timeout(&io) => AgentError::Timeout,
+            e if e.is_timeout() => AgentError::Timeout,
             e => AgentError::Transport(e),
         }
     }
@@ -82,7 +82,9 @@ pub fn exec_capture(
     stdin: Option<&[u8]>,
     deadline: Deadline,
 ) -> Result<Vec<u8>, AgentError> {
-    let mut s = server.open_raw(sel, &format!("exec:{cmd}"), SETUP_IO)?;
+    let mut s = server
+        .with_deadline(deadline)
+        .open_raw(sel, &format!("exec:{cmd}"), SETUP_IO)?;
     s.set_deadline(Some(deadline));
     if let Some(b) = stdin {
         s.write_all(b)?;
@@ -156,6 +158,17 @@ pub fn deploy(
     if verified(server, sel, &path, &hash, deadline)? {
         return Ok((path, false));
     }
+    // A deploy cut off by its deadline can leave a temp file behind (SIGHUP stops the shell before
+    // its `|| rm -f`). Sweep old ones, never a young one: a concurrent deploy is still writing it.
+    exec_capture(
+        server,
+        sel,
+        &format!(
+            "find {REMOTE_DIR} -maxdepth 1 -name 'adb2-agent-*.part.*' -mmin +10 -exec rm -f {{}} + 2>/dev/null; true"
+        ),
+        None,
+        deadline,
+    )?;
     let part = format!("{path}.part.{}", unique_suffix());
     let cmd = format!(
         "head -c {} > {part} && chmod 755 {part} && mv {part} {path} || rm -f {part}",
@@ -235,7 +248,10 @@ impl AgentSession {
         expect_sha: Option<[u8; 32]>,
         deadline: Deadline,
     ) -> Result<Self, AgentError> {
-        let mut io = server.open_raw(sel, &format!("exec:{path}"), SETUP_IO)?;
+        let mut io =
+            server
+                .with_deadline(deadline)
+                .open_raw(sel, &format!("exec:{path}"), SETUP_IO)?;
         io.set_deadline(Some(deadline));
         let mut s = AgentSession {
             io,
@@ -247,6 +263,12 @@ impl AgentSession {
             pushed: false,
         };
         let hello = s.recv()?;
+        if hello.kind == STATUS_ERR {
+            return Err(AgentError::Protocol(format!(
+                "agent failed to start: {}",
+                String::from_utf8_lossy(&hello.payload)
+            )));
+        }
         if hello.kind != KIND_HELLO {
             return Err(AgentError::Protocol("first frame is not HELLO".into()));
         }

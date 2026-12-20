@@ -6,7 +6,7 @@
 
 use crate::rpc::{self, ExecResult, OpErr, Ops};
 use adb2_core::agent::{AgentError, AgentSession};
-use adb2_core::transport::{Deadline, Server};
+use adb2_core::transport::{Deadline, Error, Server};
 use adb2_proto::smart::Selector;
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -20,8 +20,6 @@ use std::time::{Duration, Instant};
 const AGENT_RETRY: Duration = Duration::from_secs(3);
 const FIRST_LIST_TIMEOUT: Duration = Duration::from_secs(2);
 const DEVICES_FALLBACK_TIMEOUT: Duration = Duration::from_secs(2);
-/// Per-stream cap on what `agent.exec` returns inline (the rest is read and dropped).
-const MAX_EXEC_OUTPUT: usize = 8 * 1024 * 1024;
 
 struct Settings {
     server: SocketAddr,
@@ -85,6 +83,40 @@ fn op_err(e: &AgentError, may_have_run: bool) -> OpErr {
         msg: e.to_string(),
         may_have_run,
         timeout: matches!(e, AgentError::Timeout),
+        stale: matches!(e, AgentError::Transport(Error::StaleServer(_))),
+    }
+}
+
+/// A transport failure from the host side. Out of time is a timeout, a version mismatch is stale.
+fn transport_err(e: &Error, may_have_run: bool) -> OpErr {
+    OpErr {
+        msg: e.to_string(),
+        may_have_run,
+        timeout: e.is_timeout(),
+        stale: matches!(e, Error::StaleServer(_)),
+    }
+}
+
+/// Collects up to `max` bytes. The first byte over the cap is refused with an error, which ends
+/// the shell session (`stop_on_write_error`) and closes the stream.
+struct Capped {
+    buf: Vec<u8>,
+    max: usize,
+    over: bool,
+}
+
+impl Write for Capped {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        let room = self.max - self.buf.len();
+        self.buf.extend_from_slice(&data[..data.len().min(room)]);
+        if data.len() > room {
+            self.over = true;
+            return Err(std::io::Error::other("output cap reached"));
+        }
+        Ok(data.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }
 
@@ -93,12 +125,17 @@ impl Live {
         let server = Server::new(s.server);
         // First list synchronously (bounded), so the very first `devices` is already right; then
         // a thread keeps it current and flips the state to Down the moment the tracker breaks.
-        let first = server.track_devices().and_then(|mut t| {
-            t.set_timeout(Some(FIRST_LIST_TIMEOUT))?;
-            let l = t.next_list()?;
-            t.set_timeout(None)?;
-            Ok((t, l))
-        });
+        // The whole of it (version check, connect, request, first list) shares one deadline.
+        let setup = Deadline::after(FIRST_LIST_TIMEOUT);
+        let first = server
+            .with_deadline(setup)
+            .track_devices()
+            .and_then(|mut t| {
+                t.set_timeout(Some(setup.remaining()?))?;
+                let l = t.next_list()?;
+                t.set_timeout(None)?;
+                Ok((t, l))
+            });
         let (state, mut tracker) = match first {
             Ok((t, l)) => (DevState::Fresh(devices_to_json(&l)), Some(t)),
             Err(e) => (DevState::Down(e.to_string()), None),
@@ -162,6 +199,7 @@ impl Live {
                     msg: "agent unavailable for this device (recent failure)".into(),
                     may_have_run: false,
                     timeout: false,
+                    stale: false,
                 });
             }
             self.broken.remove(&key);
@@ -189,6 +227,7 @@ impl Live {
                 msg,
                 may_have_run: false,
                 timeout: false,
+                stale: false,
             }),
             Err(e) => {
                 // Out of step (timeout, closed stream, bad frame): drop it. A timeout is not the
@@ -204,19 +243,25 @@ impl Live {
 }
 
 impl Ops for Live {
-    fn devices_json(&mut self) -> Result<Arc<str>, OpErr> {
+    fn devices_json(&mut self, dl: Deadline) -> Result<Arc<str>, OpErr> {
         let why = match &*self.devices.lock().unwrap() {
             DevState::Fresh(j) => return Ok(j.clone()),
             DevState::Down(why) => why.clone(),
         };
         // The tracker is down: ask the server directly rather than answer from a stale cache.
-        match self.server.devices_timeout(DEVICES_FALLBACK_TIMEOUT) {
+        match self
+            .server
+            .with_deadline(dl)
+            .devices_timeout(DEVICES_FALLBACK_TIMEOUT)
+        {
             Ok(l) => Ok(devices_to_json(&l)),
-            Err(e) => Err(OpErr {
-                msg: format!("adb server unreachable: {e} (tracker: {why})"),
-                may_have_run: false,
-                timeout: false,
-            }),
+            Err(e) => {
+                let mut o = transport_err(&e, false);
+                if !o.stale && !o.timeout {
+                    o.msg = format!("adb server unreachable: {e} (tracker: {why})");
+                }
+                Err(o)
+            }
         }
     }
 
@@ -243,15 +288,18 @@ impl Ops for Live {
         &mut self,
         serial: Option<&str>,
         argv: &[String],
+        max_output: usize,
         dl: Deadline,
     ) -> Result<ExecResult, OpErr> {
         let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-        self.with_agent(serial, dl, false, |s| s.exec(&refs, MAX_EXEC_OUTPUT))
+        self.with_agent(serial, dl, false, |s| s.exec(&refs, max_output))
             .map(|o| ExecResult {
                 code: o.code,
                 stdout: o.stdout,
                 stderr: o.stderr,
                 truncated: o.truncated,
+                // the agent drains the stream past the cap: the exit code is the command's own
+                stopped: false,
             })
     }
 
@@ -277,31 +325,43 @@ impl Ops for Live {
         &mut self,
         serial: Option<&str>,
         command: &str,
+        max_output: usize,
         dl: Deadline,
     ) -> Result<ExecResult, OpErr> {
         let (_, sel) = self.selector(serial);
         let session = self
             .server
+            .with_deadline(dl)
             .open_shell(&sel, None, command)
-            .map_err(|e| OpErr {
-                msg: e.to_string(),
-                may_have_run: e.command_may_have_started(),
-                timeout: false,
-            })?;
-        let (mut out, mut err) = (Vec::new(), Vec::new());
+            .map_err(|e| transport_err(&e, e.command_may_have_started()))?;
+        let mut out = Capped {
+            buf: Vec::new(),
+            max: max_output,
+            over: false,
+        };
+        let mut err = Capped {
+            buf: Vec::new(),
+            max: max_output,
+            over: false,
+        };
+        // stop_on_write_error: past the cap the stream is closed (which may kill the remote
+        // command) instead of buffering without bound.
         let code = session
             .with_deadline(dl)
-            .run(std::io::empty(), &mut out, &mut err, false)
+            .run(std::io::empty(), &mut out, &mut err, true)
             .map_err(|e| OpErr {
                 msg: e.to_string(),
                 may_have_run: true,
-                timeout: e.kind() == std::io::ErrorKind::TimedOut,
+                timeout: adb2_core::transport::is_timeout(&e),
+                stale: false,
             })?;
+        let stopped = out.over || err.over;
         Ok(ExecResult {
             code,
-            stdout: out,
-            stderr: err,
-            truncated: false,
+            stdout: out.buf,
+            stderr: err.buf,
+            truncated: stopped,
+            stopped,
         })
     }
 }
@@ -377,5 +437,32 @@ pub fn try_run(args: &[OsString]) -> Option<ExitCode> {
             Some(agent_getprop(&settings(&a), &names))
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capped_keeps_exactly_the_cap_then_refuses_so_the_stream_is_closed() {
+        let mut c = Capped {
+            buf: Vec::new(),
+            max: 4,
+            over: false,
+        };
+        assert_eq!(c.write(b"ab").unwrap(), 2);
+        assert_eq!(c.write(b"cd").unwrap(), 2);
+        assert!(!c.over, "exactly at the cap is not over it");
+        assert!(c.write(b"e").is_err());
+        assert!(c.over);
+        assert_eq!(c.buf, b"abcd");
+        let mut c = Capped {
+            buf: Vec::new(),
+            max: 3,
+            over: false,
+        };
+        assert!(c.write(b"abcdef").is_err());
+        assert_eq!(c.buf, b"abc");
     }
 }

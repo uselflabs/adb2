@@ -17,9 +17,17 @@ struct Serve {
 
 impl Serve {
     fn start() -> Serve {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_adb2"))
+        Serve::start_on(closed_port(), &[])
+    }
+
+    fn start_on(port: u16, env: &[(&str, &std::ffi::OsStr)]) -> Serve {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_adb2"));
+        for (k, v) in env {
+            cmd.env(k, v);
+        }
+        let mut child = cmd
             .args(["serve", "--stdio"])
-            .env("ANDROID_ADB_SERVER_PORT", closed_port().to_string())
+            .env("ANDROID_ADB_SERVER_PORT", port.to_string())
             .env_remove("ADB_SERVER_SOCKET")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -98,4 +106,199 @@ fn a_dead_server_means_timeout_or_error_within_the_deadline() {
     let r = s.line();
     assert!(r.get("error").is_some(), "{r}");
     assert!(t.elapsed() < std::time::Duration::from_secs(8));
+}
+
+// ---- fake adb servers ----------------------------------------------------------------------
+
+use std::io::Read;
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// Accepts connections and never answers.
+fn black_hole() -> u16 {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let mut keep = Vec::new();
+        for c in l.incoming().flatten() {
+            keep.push(c);
+        }
+    });
+    port
+}
+
+fn rpc(id: u32, method: &str, params: serde_json::Value) -> Vec<u8> {
+    let mut l = serde_json::json!({"jsonrpc":"2.0","id":id,"method":method,"params":params})
+        .to_string()
+        .into_bytes();
+    l.push(b'\n');
+    l
+}
+
+#[test]
+fn every_route_honours_timeout_ms_against_a_server_that_never_answers() {
+    let t0 = Instant::now();
+    let mut s = Serve::start_on(black_hole(), &[]);
+    s.send(&rpc(0, "ping", serde_json::json!({})));
+    assert_eq!(s.line()["result"], "pong");
+    assert!(
+        t0.elapsed() < Duration::from_millis(3500),
+        "startup (first device list) must be bounded by ~2 s, took {:?}",
+        t0.elapsed()
+    );
+    let cases = [
+        (
+            "shell",
+            serde_json::json!({"command":"true","timeout_ms":200}),
+        ),
+        (
+            "agent.getprop",
+            serde_json::json!({"name":"ro.x","timeout_ms":200}),
+        ),
+        (
+            "agent.exec",
+            serde_json::json!({"argv":["true"],"timeout_ms":200}),
+        ),
+        ("devices", serde_json::json!({"timeout_ms":200})),
+    ];
+    for (i, (m, p)) in cases.into_iter().enumerate() {
+        let t = Instant::now();
+        s.send(&rpc(i as u32 + 1, m, p));
+        let r = s.line();
+        let took = t.elapsed();
+        assert_eq!(r["error"]["code"], -32001, "{m}: {r}");
+        assert_eq!(r["error"]["data"]["exit_code"], 30, "{m}: {r}");
+        assert!(took < Duration::from_millis(500), "{m} took {took:?}");
+    }
+}
+
+/// A server speaking protocol version 40 (ours is 41).
+fn stale_server() -> u16 {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for mut c in l.incoming().flatten() {
+            let mut b = [0u8; 64];
+            let _ = c.read(&mut b);
+            let _ = c.write_all(b"OKAY00040028");
+        }
+    });
+    port
+}
+
+#[test]
+fn devices_against_a_stale_server_is_a_typed_error_naming_both_versions() {
+    let mut s = Serve::start_on(stale_server(), &[]);
+    s.send(&rpc(1, "devices", serde_json::json!({})));
+    let r = s.line();
+    assert_eq!(r["error"]["code"], -32002, "{r}");
+    assert_eq!(
+        r["error"]["message"],
+        "adb server version 40 doesn't match this client (41)"
+    );
+}
+
+/// A fake adb server plus a device whose agent is already deployed and then dies mid-EXEC.
+struct Device {
+    port: u16,
+    log: Arc<Mutex<Vec<String>>>,
+    dir: std::path::PathBuf,
+}
+
+fn read_request(s: &mut TcpStream) -> Option<String> {
+    let mut len = [0u8; 4];
+    s.read_exact(&mut len).ok()?;
+    let n = usize::from_str_radix(std::str::from_utf8(&len).ok()?, 16).ok()?;
+    let mut b = vec![0u8; n];
+    s.read_exact(&mut b).ok()?;
+    String::from_utf8(b).ok()
+}
+
+fn dying_agent_device(tag: &str) -> Device {
+    use adb2_proto::agent::{encode_hello, encode_magic};
+    use sha2::{Digest, Sha256};
+    let bin = b"pretend this is an ELF".to_vec();
+    let dir = std::env::temp_dir().join(format!("adb2-serve-test-{}-{tag}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("adb2-agent-aarch64-linux-android"), &bin).unwrap();
+    let sha: [u8; 32] = Sha256::digest(&bin).into();
+    let hex: String = sha.iter().map(|b| format!("{b:02x}")).collect();
+    let path = adb2_core::agent::remote_path(&bin);
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let log2 = log.clone();
+    std::thread::spawn(move || {
+        for c in l.incoming().flatten() {
+            let (log, path, hex) = (log2.clone(), path.clone(), hex.clone());
+            std::thread::spawn(move || {
+                let mut s = c;
+                while let Some(req) = read_request(&mut s) {
+                    log.lock().unwrap().push(req.clone());
+                    if req == "host:version" {
+                        let _ = s.write_all(b"OKAY00040029");
+                        return;
+                    } else if req == "host:track-devices" {
+                        let _ = s.write_all(b"OKAY0010fake\tdevice\n\n");
+                        let _ = s.write_all(b"");
+                        let mut b = [0u8; 1];
+                        let _ = s.read(&mut b); // hold open
+                        return;
+                    } else if req.starts_with("host:tport:") {
+                        let _ = s.write_all(b"OKAY\x01\0\0\0\0\0\0\0");
+                    } else if req == "exec:getprop ro.product.cpu.abi" {
+                        let _ = s.write_all(b"OKAY");
+                        let _ = s.write_all(b"arm64-v8a\n");
+                        return;
+                    } else if req.starts_with("exec:sha256sum ") {
+                        let _ = s.write_all(b"OKAY");
+                        let _ = write!(s, "{hex}  {path}\n755 shell\nshell\n");
+                        return;
+                    } else if req == format!("exec:{path}") {
+                        let _ = s.write_all(b"OKAY");
+                        let mut w = Vec::new();
+                        encode_magic(&mut w);
+                        encode_hello("aarch64-linux-android", sha, &mut w).unwrap();
+                        let _ = s.write_all(&w);
+                        // read the first request, then die without answering
+                        let mut b = [0u8; 4096];
+                        let _ = s.read(&mut b);
+                        return;
+                    } else if req.ends_with("features") {
+                        let _ = s.write_all(b"OKAY000cshell_v2,cmd");
+                        return;
+                    } else {
+                        let _ = s.write_all(b"FAIL0004nope");
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    let _ = SocketAddr::from(([127, 0, 0, 1], port));
+    Device { port, log, dir }
+}
+
+#[test]
+fn an_agent_that_dies_mid_exec_is_an_error_and_the_command_is_never_rerun_through_shell() {
+    let d = dying_agent_device("midexec");
+    let mut s = Serve::start_on(d.port, &[("ADB2_AGENT_DIR", d.dir.as_os_str())]);
+    s.send(&rpc(
+        1,
+        "agent.exec",
+        serde_json::json!({"argv":["reboot"],"timeout_ms":5000}),
+    ));
+    let r = s.line();
+    assert!(
+        r.get("result").is_none(),
+        "must not be answered via shell: {r}"
+    );
+    assert_eq!(r["error"]["code"], -32000, "{r}");
+    let log = d.log.lock().unwrap().clone();
+    assert!(
+        !log.iter().any(|q| q.starts_with("shell")),
+        "a command that may have run must not be sent again: {log:?}"
+    );
+    let _ = std::fs::remove_dir_all(&d.dir);
 }

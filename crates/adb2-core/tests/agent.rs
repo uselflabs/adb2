@@ -46,8 +46,8 @@ impl Backend for Be {
     fn abi(&self) -> &str {
         "aarch64-linux-android"
     }
-    fn sha256(&self) -> [u8; 32] {
-        self.0
+    fn sha256(&self) -> Result<[u8; 32], String> {
+        Ok(self.0)
     }
     fn getprop(&mut self, n: &str) -> Result<Vec<u8>, String> {
         Ok(format!("val-{n}").into_bytes())
@@ -100,6 +100,8 @@ fn serve_service(dev: &Arc<Device>, svc: &str, mut s: TcpStream) {
             );
         }
         s.write_all(b"shell\n").unwrap();
+    } else if cmd.starts_with("find ") {
+        // stale-part sweep: the fake keeps no timestamps, so it only records the request
     } else if cmd.starts_with("head -c ") {
         // head -c N > PART && chmod 755 PART && mv PART PATH || rm -f PART
         let t: Vec<&str> = cmd.split_whitespace().collect();
@@ -229,6 +231,34 @@ fn first_open_pushes_then_reuses_the_verified_file() {
 }
 
 #[test]
+fn a_push_first_sweeps_stale_part_files_and_a_reuse_does_not() {
+    let f = start();
+    let srv = Server::new(f.addr);
+    drop(AgentSession::open(&srv, &sel(), &bin_for, dl()).unwrap());
+    let log = f.dev.log.lock().unwrap().clone();
+    let find = log
+        .iter()
+        .position(|c| {
+            c.contains("find /data/local/tmp")
+                && c.contains("adb2-agent-*.part.*")
+                && c.contains("-mmin +10")
+        })
+        .unwrap_or_else(|| panic!("no sweep in {log:?}"));
+    let push = log.iter().position(|c| c.contains("head -c")).unwrap();
+    assert!(find < push, "sweep must precede the push: {log:?}");
+    drop(AgentSession::open(&srv, &sel(), &bin_for, dl()).unwrap());
+    let n = f
+        .dev
+        .log
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|c| c.contains("find "))
+        .count();
+    assert_eq!(n, 1, "a verified reuse must not sweep");
+}
+
+#[test]
 fn a_file_with_the_right_name_but_wrong_content_is_replaced() {
     let f = start();
     f.dev.fs.lock().unwrap().insert(
@@ -338,6 +368,20 @@ fn shell_error_text_instead_of_an_agent_is_reported_as_text() {
         "{m}"
     );
     assert!(!m.contains("BadLength"), "{m}");
+}
+
+#[test]
+fn an_agent_that_cannot_hash_itself_is_reported_with_its_message() {
+    let f = start();
+    let mut raw = Vec::new();
+    encode_magic(&mut raw);
+    encode_frame(STATUS_ERR, 0, b"cannot hash own executable: boom", &mut raw).unwrap();
+    *f.dev.raw_start.lock().unwrap() = Some(raw);
+    let e = AgentSession::open(&Server::new(f.addr), &sel(), &bin_for, dl())
+        .err()
+        .unwrap();
+    let m = e.to_string();
+    assert!(m.contains("failed to start") && m.contains("boom"), "{m}");
 }
 
 #[test]

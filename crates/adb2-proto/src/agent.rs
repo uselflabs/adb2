@@ -494,6 +494,34 @@ mod tests {
     }
 
     #[test]
+    fn every_decoder_checks_its_counts_and_lengths() {
+        // count says 4 billion, nothing follows (must not pre-allocate either)
+        assert!(decode_names(&u32::MAX.to_le_bytes()).is_err());
+        // one entry promised, none present
+        assert!(decode_names(&hex("01000000")).is_err());
+        // two promised, room for one empty string only (count must not exceed bytes left / 4)
+        assert!(decode_names(&hex("02000000 00000000")).is_err());
+        assert_eq!(
+            decode_names(&hex("01000000 00000000")).unwrap(),
+            vec![Vec::<u8>::new()]
+        );
+        // a length of u32::MAX
+        assert!(decode_names(&hex("01000000 ffffffff")).is_err());
+        assert!(decode_argv(&u32::MAX.to_le_bytes()).is_err());
+        assert!(decode_argv(&hex("01000000")).is_err());
+        assert!(decode_argv(&hex("00")).is_err());
+        // fixed-size payloads: one byte short and one byte long are both refused
+        assert!(parse_hello(&[0u8; 33]).is_err());
+        assert!(parse_hello(&[0u8; 34]).is_ok());
+        assert!(parse_stat(&[0u8; 19]).is_err());
+        assert!(parse_stat(&[0u8; 21]).is_err());
+        assert!(parse_stat(&[0u8; 20]).is_ok());
+        assert!(parse_exit(&[0u8; 3]).is_err());
+        assert!(parse_exit(&[0u8; 5]).is_err());
+        assert!(parse_exit(&[0u8; 4]).is_ok());
+    }
+
+    #[test]
     fn stat_response() {
         let mut p = Vec::new();
         encode_stat(0o100644, 5, -2, &mut p);
