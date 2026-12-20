@@ -13,7 +13,8 @@ Provenance of the examples below: **real** = copied from the release binary on 2
 | Many calls on one device, or polling | `adb2 serve --stdio` | One warm process: no spawn per call; `devices` is a cache lookup (5 microseconds [M]); property reads go through an on-device agent. |
 | A command adb2 does not implement | the same `adb2 --json <cmd>` | It runs stock adb for you (`via: "stock-adb"`). You never need to choose. |
 | Large or binary output (screenshot, pull) | `adb2 exec-out ... > file`, no `--json` | JSON mode holds output in memory (32 MiB cap by default). |
-| A stream (`logcat`, `track-devices`, `wait-for-*`) | plain mode with your own timeout, or a bounded form | `--json` refuses them (exit 2). |
+| A stream (`logcat`, `track-devices`, `wait-for-*`) | plain mode with `--timeout <ms>` (exit 124 when it runs out), or a bounded form | `--json` refuses them (exit 2), also with `--timeout`. |
+| Any command that might hang (`install`, `shell` on a wedged device) | `adb2 --timeout <ms> [--json] <cmd>` | Bounds the whole run; JSON: kind `timeout`, status 30, partial output kept. See below. |
 
 A cold one-shot `serve` read is slower than stock (0.67x emulator, 0.36x USB [M], [audit](../../bench/results/perf-audit-pr24/AUDIT.md)). Use `serve` only when you will make more than two or three calls.
 
@@ -74,7 +75,7 @@ $ adb2 --json logcat
 | 13 | `offline` | offline, connecting or authorizing | retry later, bounded |
 | 14 | `server`, `protocol`, `stock_adb`, `output_limit` | host-side failure; stream broke; stock adb missing; output over the cap (`truncated: true`) | retry once at most; for big output use plain mode |
 | 20 | none | the command ran and exited non-zero; code in `exit_code` | read `exit_code`, `stderr` |
-| 30 | `timeout` | connect or setup reply took over 5 s | server or device is wedged |
+| 30 | `timeout` | `--timeout <ms>` ran out (`message`: `timed out after <ms> ms`; partial `stdout`/`stderr` kept, `truncated: true`), or connect / a setup reply took over 5 s | the command may still be running on the device: check before repeating it |
 | 128+n | `interrupted` | adb2 got signal n during a passthrough run | |
 
 A device `exit 255` is still 20. Failures printed by stock in a passthrough run that name a device-selection problem get the same kind and status as a native failure.
@@ -141,7 +142,7 @@ Error codes: `-32700` parse, `-32600` bad request, `-32601` unknown method, `-32
 
 ## Known limits (pre-alpha)
 
-- **No global `--timeout` in the CLI yet** ([#31](https://github.com/uselflabs/adb2/issues/31)). In JSON mode only connecting and the server's setup replies are bounded (5 s, status 30). Once a command is sent, adb2 waits for it like stock. Wrap long commands (`install`, `bugreport`) in your own timeout. `serve` has `timeout_ms` per request.
+- **`--timeout <ms>` bounds adb2's side, not the device's.** It is a global option before the subcommand (`adb2 --timeout 5000 shell ...`, or `ADB2_TIMEOUT_MS=5000`, ignored under the name `adb` and for interactive or unbounded plans such as `shell` on a terminal, following `logcat` or `track-devices`; piped `shell` and `wait-for-*` are bounded by it), 1 to 4294967295 ms, counted from process start over the whole run: setup, the stream, a stock run. When it runs out adb2 closes the stream (or stops stock: SIGTERM, a kill 500 ms later) and stops waiting. A command already started on the device is not cancelled and may still be running; adb2 never retries it through stock. JSON mode: kind `timeout`, status 30, partial output kept. Plain mode: `adb2: timed out after <ms> ms` on stderr, exit 124 (a plain-mode addition only when you pass the flag, [compat-exceptions.md](compat-exceptions.md) section 2). Without the flag nothing changes: once a command is sent adb2 waits like stock. With the flag, a plain run that goes to stock is a child process instead of a replaced one (stock's exit status, or its fatal signal, is passed on). A wedged-device latch (fail fast after one timeout) is not built yet ([#47](https://github.com/uselflabs/adb2/issues/47)); `--json` with `--timeout` for stream commands is [#48](https://github.com/uselflabs/adb2/issues/48).
 - Cold start: a new process that starts the agent is slower than a stock one-shot. First use on a device also deploys the agent (about 77 ms emulator, 493 ms USB [M]).
 - Native commands are `shell`, `exec-out`, `devices`. Everything else is stock speed (about 1.0x [M]).
 - `pm list packages` over USB measured 0.85x (slower than stock) in the saved run; prefer stock timing there until fixed. See the table in `site/index.html` or README.
@@ -165,7 +166,7 @@ The full per-workflow matrix (status, route, ticket, app types) is [../COVERAGE.
 | Bounded logcat | `adb2 --json logcat -d -t 200` | `adb2 logcat --pkg X --json` with crash detection |
 | Push or pull | `adb2 push` / `adb2 pull` (stock speed, link-bound) | `adb2 sync` (hash-skip) |
 | Many devices | loop over `-s <serial>` yourself | `-s all` fan-out |
-| Time bound on a command | external `timeout`; `timeout_ms` in `serve` | global `--timeout` ([#31](https://github.com/uselflabs/adb2/issues/31)) |
+| Time bound on a command | `adb2 --timeout <ms>`; `timeout_ms` in `serve` | wedged-device latch ([#47](https://github.com/uselflabs/adb2/issues/47)) |
 | Benchmark trial (stop, push config, launch, wait for a log marker, temps) | a loop of 15+ adb calls polling `logcat -d` | `adb2 trial` ([#39](https://github.com/uselflabs/adb2/issues/39)), `wait cool` ([#35](https://github.com/uselflabs/adb2/issues/35)) |
 | Look at the screen cheaply | `uiautomator dump` XML (~7k tokens per screen) | `adb2 observe` compact view with ids and diff ([#37](https://github.com/uselflabs/adb2/issues/37)) |
 | Know when the app crashes or the screen changes | poll `dumpsys window` / `logcat -d` | `adb2 watch` ([#62](https://github.com/uselflabs/adb2/issues/62)) |

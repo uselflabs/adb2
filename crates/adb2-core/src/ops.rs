@@ -74,7 +74,9 @@ impl Op for Shell {
                 transport_id,
             },
             // a deadline ran out: a timeout, not a command result (`Error::is_timeout`)
-            Err(e) if is_timeout(&e) => return Err(Error::Io(e)),
+            Err(e) if is_timeout(&e) => {
+                return Err(Error::ServiceRequested(Box::new(Error::Io(e))));
+            }
             Err(_) => ShellResponse {
                 exit_code: 1,
                 exit_seen: false,
@@ -111,9 +113,12 @@ impl Op for ExecOut {
     type Response = ExecOutResponse;
     fn run(server: &Server, req: &ExecOutRequest, io: Io<'_>) -> Result<ExecOutResponse, Error> {
         let session = server.open_exec(&req.selector, &req.service)?;
-        let end = session
-            .copy(&mut { io.out }, req.stop_on_write_error)
-            .unwrap_or_default();
+        let end = match session.copy(&mut { io.out }, req.stop_on_write_error) {
+            Ok(end) => end,
+            // a deadline that ran out (`Error::is_timeout`) or any other failure of the copy:
+            // never a clean end (silent truncation)
+            Err(e) => return Err(Error::ServiceRequested(Box::new(Error::Io(e)))),
+        };
         Ok(ExecOutResponse {
             read_error: end.read_error.map(|e| e.to_string()),
             write_failed: end.write_failed,

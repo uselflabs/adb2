@@ -100,6 +100,14 @@ pub struct Split {
     pub serial: Option<String>,
     /// `-t <id>` / `-t<id>`: stock selects by transport id before anything else.
     pub transport_id: Option<u64>,
+    /// `--timeout <ms>` / `--timeout=<ms>` among the global options, or `ADB2_TIMEOUT_MS`: the
+    /// bound on the whole run (adb2-only, never reaches stock).
+    pub timeout_ms: Option<u64>,
+    /// `timeout_ms` came from `ADB2_TIMEOUT_MS`, not the flag: it must not cut an interactive or
+    /// unbounded plan (`shell` on a tty, `logcat`, `server nodaemon`); only the flag does.
+    pub timeout_from_env: bool,
+    /// The timeout value was missing, not a number, zero or too large: a usage error.
+    pub timeout_error: Option<String>,
 }
 
 /// The bytes of an argument; on Windows (UTF-16 internally) the lossy UTF-8 form, which keeps every
@@ -124,6 +132,24 @@ fn invoked_as_adb(argv0: Option<&std::ffi::OsStr>) -> bool {
     base.eq_ignore_ascii_case("adb") || base.eq_ignore_ascii_case("adb.exe")
 }
 
+/// The longest `--timeout` adb2 accepts (about 49 days): keeps `Instant + Duration` far from overflow.
+const MAX_TIMEOUT_MS: u64 = u32::MAX as u64;
+
+/// A `--timeout` / `ADB2_TIMEOUT_MS` value: whole milliseconds, 1 to [`MAX_TIMEOUT_MS`]. Zero is an
+/// error (it would mean "already expired", or be mistaken for "no limit").
+fn parse_timeout(v: &str, what: &str) -> Result<u64, String> {
+    let bad = || {
+        format!("{what} takes a whole number of milliseconds from 1 to {MAX_TIMEOUT_MS}, got '{v}'")
+    };
+    if v.is_empty() || !v.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(bad());
+    }
+    match v.parse::<u64>() {
+        Ok(n) if (1..=MAX_TIMEOUT_MS).contains(&n) => Ok(n),
+        _ => Err(bad()),
+    }
+}
+
 /// Find JSON mode and the subcommand without disturbing stock's option parsing.
 ///
 /// Walks the global options exactly as stock's loop does (`adb_commandline`, `client/commandline.cpp`
@@ -139,6 +165,9 @@ fn invoked_as_adb(argv0: Option<&std::ffi::OsStr>) -> bool {
 /// `--json` is removed only inside that prefix. The first other token is the subcommand, or an
 /// option stock will reject; everything from it on reaches stock and the device untouched.
 ///
+/// `--timeout <ms>` / `--timeout=<ms>` is adb2's own global option, found and removed like `--json`;
+/// `ADB2_TIMEOUT_MS` is its environment form (the flag wins), ignored under the name `adb`.
+///
 /// `ADB2_JSON` turns JSON mode on only when it is exactly `1`, and is ignored when `argv0` is
 /// `adb` / `adb.exe` (ADR-0003, note of 2026-12-20); an explicit `--json` always counts.
 pub fn split_json(
@@ -151,6 +180,7 @@ pub fn split_json(
     let mut serial: Option<String> = None;
     let mut usb_local = false;
     let mut transport_id: Option<u64> = None;
+    let mut timeout: Option<Result<u64, String>> = None;
     let mut out: Vec<OsString> = Vec::with_capacity(args.len());
     let mut i = 0;
     while i < args.len() {
@@ -159,6 +189,18 @@ pub fn split_json(
         let takes_next = match b {
             b"--json" => {
                 json = true;
+                i += 1;
+                continue;
+            }
+            b"--timeout" => {
+                let v = args.get(i + 1).map(|v| v.to_string_lossy().into_owned());
+                timeout = Some(parse_timeout(v.as_deref().unwrap_or(""), "--timeout"));
+                i = (i + 2).min(args.len());
+                continue;
+            }
+            _ if b.starts_with(b"--timeout=") => {
+                let v = String::from_utf8_lossy(&b[b"--timeout=".len()..]).into_owned();
+                timeout = Some(parse_timeout(&v, "--timeout"));
                 i += 1;
                 continue;
             }
@@ -213,6 +255,20 @@ pub fn split_json(
     {
         serial = Some(v.to_string_lossy().into_owned());
     }
+    let mut env_timeout_used = false;
+    if timeout.is_none()
+        && !invoked_as_adb(argv0)
+        && let Some(v) = env("ADB2_TIMEOUT_MS").filter(|v| !v.is_empty())
+    {
+        timeout = Some(parse_timeout(&v.to_string_lossy(), "ADB2_TIMEOUT_MS"));
+        env_timeout_used = true;
+    }
+    let timeout_from_env = env_timeout_used;
+    let (timeout_ms, timeout_error) = match timeout {
+        Some(Ok(ms)) => (Some(ms), None),
+        Some(Err(e)) => (None, Some(e)),
+        None => (None, None),
+    };
     let command = (i < args.len()).then_some(out.len());
     out.extend(args[i..].iter().cloned());
     Split {
@@ -222,6 +278,9 @@ pub fn split_json(
         server_mode,
         serial,
         transport_id,
+        timeout_ms,
+        timeout_error,
+        timeout_from_env,
     }
 }
 
@@ -983,5 +1042,95 @@ mod tests {
     fn overlong_command_declines() {
         let long = "x".repeat(0x10000);
         declined(&["shell", &long], &[]);
+    }
+
+    #[test]
+    fn timeout_is_found_stripped_and_never_reaches_stock() {
+        for (args, want) in [
+            (vec!["--timeout", "500", "shell", "true"], 500),
+            (vec!["--timeout=500", "shell", "true"], 500),
+            (
+                vec!["-s", "x", "--timeout", "500", "--json", "shell", "true"],
+                500,
+            ),
+        ] {
+            let s = split(&args, &[]);
+            assert_eq!(s.timeout_ms, Some(want), "{args:?}");
+            assert_eq!(s.timeout_error, None);
+            assert!(
+                !strs(&s)
+                    .iter()
+                    .any(|a| a.starts_with("--timeout") || *a == "500")
+            );
+            assert_eq!(strs(&s).last(), Some(&"true"));
+        }
+        // after the subcommand it is the command's own argument
+        let s = split(&["shell", "ls", "--timeout", "5"], &[]);
+        assert_eq!(s.timeout_ms, None);
+        assert_eq!(strs(&s), ["shell", "ls", "--timeout", "5"]);
+        // as the value of -s it is a serial
+        let s = split(&["-s", "--timeout", "shell", "true"], &[]);
+        assert_eq!(s.timeout_ms, None);
+        assert_eq!(s.serial.as_deref(), Some("--timeout"));
+    }
+
+    #[test]
+    fn a_bad_timeout_value_is_a_usage_error_not_silently_unbounded() {
+        for args in [
+            vec!["--timeout", "shell", "true"],
+            vec!["--timeout=abc", "shell", "true"],
+            vec!["--timeout", "0", "shell", "true"],
+            vec!["--timeout="],
+            vec!["--timeout"],
+            vec!["--timeout", "-5", "shell"],
+            vec!["--timeout", "99999999999999999999", "shell"],
+            vec!["--timeout", "99999999999", "shell"],
+        ] {
+            let s = split(&args, &[]);
+            assert_eq!(s.timeout_ms, None, "{args:?}");
+            assert!(s.timeout_error.is_some(), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn adb2_timeout_ms_is_the_env_form_and_the_flag_wins() {
+        assert_eq!(
+            split(&["shell"], &[("ADB2_TIMEOUT_MS", "250")]).timeout_ms,
+            Some(250)
+        );
+        let s = split(&["--timeout", "9", "shell"], &[("ADB2_TIMEOUT_MS", "250")]);
+        assert_eq!(s.timeout_ms, Some(9));
+        // a bad env value is as loud as a bad flag
+        assert!(
+            split(&["shell"], &[("ADB2_TIMEOUT_MS", "x")])
+                .timeout_error
+                .is_some()
+        );
+        // empty counts as unset
+        let s = split(&["shell"], &[("ADB2_TIMEOUT_MS", "")]);
+        assert_eq!((s.timeout_ms, s.timeout_error), (None, None));
+    }
+
+    #[test]
+    fn adb2_timeout_ms_is_ignored_when_installed_as_adb() {
+        let a: Vec<OsString> = vec!["shell".into()];
+        let env = |k: &str| (k == "ADB2_TIMEOUT_MS").then(|| OsString::from("250"));
+        let s = split_json(&a, &env, Some(std::ffi::OsStr::new("/usr/bin/adb")));
+        assert_eq!(s.timeout_ms, None);
+        // the flag still works there
+        let a: Vec<OsString> = vec!["--timeout=7".into(), "shell".into()];
+        assert_eq!(
+            split_json(&a, &env, Some(std::ffi::OsStr::new("adb"))).timeout_ms,
+            Some(7)
+        );
+    }
+
+    #[test]
+    fn the_env_timeout_is_marked_as_such() {
+        assert!(split(&["shell"], &[("ADB2_TIMEOUT_MS", "250")]).timeout_from_env);
+        assert!(
+            !split(&["--timeout", "9", "shell"], &[("ADB2_TIMEOUT_MS", "250")]).timeout_from_env
+        );
+        assert!(!split(&["shell"], &[]).timeout_from_env);
     }
 }

@@ -52,6 +52,53 @@ pub fn launch(stock: &Path, args: &[OsString], depth: u32) -> ExitCode {
 
 use std::sync::atomic::{AtomicI32, Ordering};
 
+/// Every signal whose default action ends the process, except SIGPIPE (the Rust runtime ignores
+/// it) and SIGIO on macOS (discarded there): each is forwarded to stock, so none of them orphans
+/// it. SIGKILL and SIGSTOP cannot be caught.
+fn forwarded() -> Vec<libc::c_int> {
+    #[allow(unused_mut)]
+    let mut v = vec![
+        libc::SIGINT,
+        libc::SIGTERM,
+        libc::SIGHUP,
+        libc::SIGQUIT,
+        libc::SIGUSR1,
+        libc::SIGUSR2,
+        libc::SIGALRM,
+        libc::SIGVTALRM,
+        libc::SIGPROF,
+        libc::SIGXCPU,
+        libc::SIGXFSZ,
+    ];
+    #[cfg(target_os = "macos")]
+    v.push(libc::SIGEMT);
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    v.extend([libc::SIGIO, libc::SIGPWR, libc::SIGSTKFLT]);
+    v
+}
+
+/// Signals whose default action dumps core or raises a crash report: a stock that dies of one is
+/// not re-raised on adb2 (a second report under adb2's name); adb2 exits 128 + n instead.
+fn is_core_signal(n: libc::c_int) -> bool {
+    #[cfg(target_os = "macos")]
+    if n == libc::SIGEMT {
+        return true;
+    }
+    [
+        libc::SIGQUIT,
+        libc::SIGILL,
+        libc::SIGTRAP,
+        libc::SIGABRT,
+        libc::SIGFPE,
+        libc::SIGBUS,
+        libc::SIGSEGV,
+        libc::SIGSYS,
+        libc::SIGXCPU,
+        libc::SIGXFSZ,
+    ]
+    .contains(&n)
+}
+
 static CHILD: AtomicI32 = AtomicI32::new(0);
 static SIGNAL: AtomicI32 = AtomicI32::new(0);
 
@@ -69,7 +116,7 @@ extern "C" fn on_signal(n: libc::c_int) {
 /// entry stays ignored, as for stock and for plain mode: `nohup adb2 --json ...` must survive
 /// SIGHUP (the child inherits the ignore too).
 pub fn prepare() {
-    for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+    for sig in forwarded() {
         // SAFETY: querying the current disposition (null new action) and installing `on_signal`,
         // an `extern "C"` function that only does async-signal-safe work.
         unsafe {
@@ -110,8 +157,8 @@ pub fn wait_unreaped(child: &mut std::process::Child) {
     loop {
         // SAFETY: `info` is plain data the call fills; P_PID with a live child pid; WNOWAIT leaves
         // the zombie for `Child::wait`.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
         let r = unsafe {
-            let mut info: libc::siginfo_t = std::mem::zeroed();
             libc::waitid(
                 libc::P_PID,
                 child.id() as libc::id_t,
@@ -119,6 +166,20 @@ pub fn wait_unreaped(child: &mut std::process::Child) {
                 libc::WEXITED | libc::WNOWAIT,
             )
         };
+        // macOS reports CLD_STOPPED / CLD_CONTINUED even without WSTOPPED / WCONTINUED
+        if r == 0 && matches!(info.si_code, libc::CLD_STOPPED | libc::CLD_CONTINUED) {
+            // consume that stop / continue report (it does not reap), then wait on
+            let mut x: libc::siginfo_t = unsafe { std::mem::zeroed() };
+            unsafe {
+                libc::waitid(
+                    libc::P_PID,
+                    child.id() as libc::id_t,
+                    &mut x,
+                    libc::WSTOPPED | libc::WCONTINUED | libc::WNOHANG,
+                )
+            };
+            continue;
+        }
         if r == 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
             return;
         }
@@ -133,7 +194,7 @@ pub fn release() {
         let mut set: libc::sigset_t = std::mem::zeroed();
         let mut old: libc::sigset_t = std::mem::zeroed();
         libc::sigemptyset(&mut set);
-        for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+        for sig in forwarded() {
             libc::sigaddset(&mut set, sig);
         }
         libc::pthread_sigmask(libc::SIG_BLOCK, &set, &mut old);
@@ -152,4 +213,95 @@ pub fn kill_handle(child: &std::process::Child) -> KillHandle {
 pub fn kill(h: KillHandle) {
     // SAFETY: plain kill(2); the pid belongs to a child that is not reaped before its readers end.
     unsafe { libc::kill(h, libc::SIGKILL) };
+}
+
+/// Ask the child to stop (a timeout): SIGTERM, which a child may handle or ignore.
+pub fn terminate(h: KillHandle) {
+    // SAFETY: plain kill(2); the pid belongs to a child that is not reaped while its watchdog runs.
+    unsafe { libc::kill(h, libc::SIGTERM) };
+}
+
+/// Our own end after a bounded plain run: stock's exit code, or the same fatal signal (so the
+/// parent shell sees what `exec` would have shown). A signal that dumps core is not re-raised
+/// (no second core dump or crash report): it becomes the shell's 128 + signal.
+pub fn exit_like(s: &std::process::ExitStatus) -> ExitCode {
+    use std::os::unix::process::ExitStatusExt;
+    if let Some(n) = s.signal() {
+        if !s.core_dumped() && !is_core_signal(n) {
+            // SAFETY: restore the default action for `n`, unblock it, and raise it on ourselves;
+            // plain libc calls on integers and a zeroed sigset_t.
+            unsafe {
+                libc::signal(n, libc::SIG_DFL);
+                let mut set: libc::sigset_t = std::mem::zeroed();
+                libc::sigemptyset(&mut set);
+                libc::sigaddset(&mut set, n);
+                libc::pthread_sigmask(libc::SIG_UNBLOCK, &set, std::ptr::null_mut());
+                libc::raise(n);
+            }
+        }
+        return ExitCode::from((128 + n) as u8);
+    }
+    ExitCode::from(s.code().unwrap_or(255) as u8)
+}
+
+/// The terminal settings of stdin, if it is a terminal.
+pub struct Tty(Option<libc::termios>);
+
+/// Nothing to restore.
+pub fn no_tty() -> Tty {
+    Tty(None)
+}
+
+pub fn save_tty() -> Tty {
+    // SAFETY: tcgetattr into zeroed storage on fd 0; it fails with ENOTTY when stdin is no tty.
+    unsafe {
+        let mut t: libc::termios = std::mem::zeroed();
+        Tty((libc::tcgetattr(0, &mut t) == 0).then_some(t))
+    }
+}
+
+impl Tty {
+    /// Put the saved settings back after stock was stopped mid-session (it restores only on a
+    /// normal exit). Only if it is ours to do:
+    ///
+    /// - adb2 is in the terminal's foreground process group (a background job leaves the terminal
+    ///   to whatever is in the foreground), and
+    /// - the terminal is in exactly the state stock's `stdin_raw_init` leaves it in
+    ///   (`cfmakeraw`, VMIN 1, VTIME 0; `commandline.cpp:277-289`), so a terminal that anyone else
+    ///   changed is not touched.
+    ///
+    /// SIGTTOU is not ignored: in the foreground it cannot arise.
+    pub fn restore(&self) {
+        let Some(saved) = &self.0 else { return };
+        // SAFETY: tcgetpgrp / getpgrp take no pointers; tcgetattr fills zeroed storage and
+        // tcsetattr reads a termios we own, both on fd 0.
+        unsafe {
+            if libc::tcgetpgrp(0) != libc::getpgrp() {
+                return;
+            }
+            let mut now: libc::termios = std::mem::zeroed();
+            if libc::tcgetattr(0, &mut now) != 0 || !termios_eq(&now, &stock_raw(saved)) {
+                return;
+            }
+            libc::tcsetattr(0, libc::TCSAFLUSH, saved);
+        }
+    }
+}
+
+/// The settings stock's `stdin_raw_init` derives from `saved`.
+fn stock_raw(saved: &libc::termios) -> libc::termios {
+    let mut t = *saved;
+    // SAFETY: cfmakeraw only edits the struct it is given.
+    unsafe { libc::cfmakeraw(&mut t) };
+    t.c_cc[libc::VTIME] = 0;
+    t.c_cc[libc::VMIN] = 1;
+    t
+}
+
+fn termios_eq(a: &libc::termios, b: &libc::termios) -> bool {
+    a.c_iflag == b.c_iflag
+        && a.c_oflag == b.c_oflag
+        && a.c_cflag == b.c_cflag
+        && a.c_lflag == b.c_lflag
+        && a.c_cc == b.c_cc
 }

@@ -258,3 +258,30 @@ pub fn kill(h: KillHandle) {
     // SAFETY: the handle belongs to a child that stays open until its readers have finished.
     unsafe { TerminateProcess(h as _, 1) };
 }
+
+/// Windows has no gentler stop: the process is terminated. The job object of `track` is created
+/// with SILENT_BREAKAWAY_OK, so a child that stock starts detached (its server) is NOT taken down
+/// with it; only children that stayed in the job die when the guard drops.
+pub fn terminate(h: KillHandle) {
+    kill(h);
+}
+
+/// Stock's exit code, as `launch` reports it.
+pub fn exit_like(s: &std::process::ExitStatus) -> ExitCode {
+    std::process::exit(s.code().unwrap_or(1))
+}
+
+/// No terminal state to save on Windows (the console mode is the child's own).
+pub struct Tty;
+
+pub fn save_tty() -> Tty {
+    Tty
+}
+
+pub fn no_tty() -> Tty {
+    Tty
+}
+
+impl Tty {
+    pub fn restore(&self) {}
+}

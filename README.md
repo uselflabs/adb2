@@ -84,6 +84,10 @@ Stock adb medians are [M] (measured, saved runs). Targets are [E] (estimates fro
 - Differential suite `bench/results/diff-adb2-native-execout/20261220-200040-26319`: 30 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-adb2-native-execout-b/20261220-204149-81837`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-adb2-passthrough/20261220-182452-24896`: 10 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
+- Differential suite `bench/results/diff-adb2-t31/20261221-001415-15649`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
+- Differential suite `bench/results/diff-adb2-t31-rv/20261221-010801-78280`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
+- Differential suite `bench/results/diff-adb2-t31-rv-with-timeout/20261221-010845-79463`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
+- Differential suite `bench/results/diff-adb2-t31-with-timeout/20261221-001400-14359`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-stock/20261220-182309-15561`: 10 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-stock-t5/20261220-195856-19089`: 30 PASS, 0 FAIL, 0 INVALID, 0 SKIP.
 - Differential suite `bench/results/diff-stock-t5b/20261220-203950-79619`: 36 PASS, 0 FAIL, 0 INVALID, 0 SKIP.

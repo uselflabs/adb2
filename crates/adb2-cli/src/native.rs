@@ -11,6 +11,7 @@
 //! so a FAIL from `host:tport:` is printed natively too. `devices` is a read-only query: only the
 //! server's own FAIL is reported here, everything else may still go to stock.
 
+use crate::budget::{Budget, EXIT_TIMEOUT};
 use crate::opts::{self, NativeDevices, NativeExec, NativeShell, Plan};
 use crate::via;
 use adb2_core::ops::{
@@ -21,13 +22,35 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::process::ExitCode;
 
-pub fn try_run(args: &[OsString]) -> Option<ExitCode> {
+pub fn try_run(args: &[OsString], budget: Option<Budget>) -> Option<ExitCode> {
     match opts::plan(args, &|k| std::env::var_os(k)) {
-        Plan::Shell(n) => shell(n),
-        Plan::ExecOut(n) => exec_out(n),
-        Plan::Devices(n) => devices(n),
+        Plan::Shell(n) => shell(n, budget),
+        Plan::ExecOut(n) => exec_out(n, budget),
+        Plan::Devices(n) => devices(n, budget),
         Plan::Decline(_) => None,
     }
+}
+
+/// The server, with every wait bounded by the whole-run budget when `--timeout` was given.
+fn server(addr: std::net::SocketAddr, budget: Option<Budget>) -> Server {
+    let s = Server::new(addr);
+    match budget {
+        Some(b) => s.with_deadline(b.deadline()),
+        None => s,
+    }
+}
+
+/// `--timeout` ran out: `adb2: timed out after <ms> ms`, exit 124 (GNU `timeout`). Only for a
+/// timeout the budget caused: after the service request any timeout is ours (the command may be
+/// running, stock must not run it again); before it, only once the budget is spent, so a 5 s setup
+/// timeout inside a longer budget still hands over to stock, which then gets what is left.
+fn timed_out(e: &Error, budget: Option<Budget>) -> Option<ExitCode> {
+    let b = budget?;
+    if !e.is_timeout() || !(e.command_may_have_started() || b.expired()) {
+        return None;
+    }
+    let _ = writeln!(std::io::stderr(), "adb2: {}", b.message());
+    Some(ExitCode::from(EXIT_TIMEOUT))
 }
 
 /// `error: <msg>` on stderr, the message as raw bytes, ignoring a closed stderr (`eprintln!`
@@ -39,7 +62,7 @@ fn error_line(e: &Error) {
     let _ = std::io::stderr().write_all(&line);
 }
 
-fn shell(n: NativeShell) -> Option<ExitCode> {
+fn shell(n: NativeShell, budget: Option<Budget>) -> Option<ExitCode> {
     let req = ShellRequest {
         selector: n.selector,
         term: std::env::var("TERM").ok(),
@@ -53,10 +76,14 @@ fn shell(n: NativeShell) -> Option<ExitCode> {
         out: &mut stdout.lock(),
         err: &mut stderr.lock(),
     };
-    match Shell::run(&Server::new(n.server), &req, io) {
+    match Shell::run(&server(n.server, budget), &req, io) {
         Ok(r) => {
             via::note("native");
             Some(ExitCode::from(r.exit_code as u8))
+        }
+        Err(e) if timed_out(&e, budget).is_some() => {
+            via::note("native");
+            Some(ExitCode::from(EXIT_TIMEOUT))
         }
         Err(e) if e.command_may_have_started() => {
             via::note("native");
@@ -71,7 +98,7 @@ fn shell(n: NativeShell) -> Option<ExitCode> {
 /// A failure of the device selection (`FAIL` to `host:tport:`) is also stock's `error: <msg>`,
 /// exit 255 (`return -1`, commandline.cpp:1824-1828), so it is printed here rather than handed
 /// over; only failures that carry no such message (server down, odd replies) go to stock.
-fn exec_out(n: NativeExec) -> Option<ExitCode> {
+fn exec_out(n: NativeExec, budget: Option<Budget>) -> Option<ExitCode> {
     let req = ExecOutRequest {
         selector: n.selector,
         service: n.service,
@@ -84,10 +111,14 @@ fn exec_out(n: NativeExec) -> Option<ExitCode> {
         out: &mut stdout.lock(),
         err: &mut stderr.lock(),
     };
-    match ExecOut::run(&Server::new(n.server), &req, io) {
+    match ExecOut::run(&server(n.server, budget), &req, io) {
         Ok(_) => {
             via::note("native");
             Some(ExitCode::SUCCESS)
+        }
+        Err(e) if timed_out(&e, budget).is_some() => {
+            via::note("native");
+            Some(ExitCode::from(EXIT_TIMEOUT))
         }
         Err(e @ (Error::Fail(_) | Error::ServiceRequested(_))) => {
             via::note("native");
@@ -101,7 +132,7 @@ fn exec_out(n: NativeExec) -> Option<ExitCode> {
 /// `devices [-l]`: stock prints the header, then `<reply>\n`; on a server error the header is
 /// already out and it prints `error: <msg>`, exit 1 (commandline.cpp:1765, :1491-1499). The query
 /// is read-only, so every failure except the server's own FAIL is left to stock.
-fn devices(n: NativeDevices) -> Option<ExitCode> {
+fn devices(n: NativeDevices, budget: Option<Budget>) -> Option<ExitCode> {
     const HEADER: &[u8] = b"List of devices attached\n";
     let stdout = std::io::stdout();
     let stderr = std::io::stderr();
@@ -110,7 +141,15 @@ fn devices(n: NativeDevices) -> Option<ExitCode> {
         out: &mut stdout.lock(),
         err: &mut stderr.lock(),
     };
-    match Devices::run(&Server::new(n.server), &DevicesRequest { long: n.long }, io) {
+    match Devices::run(
+        &server(n.server, budget),
+        &DevicesRequest { long: n.long },
+        io,
+    ) {
+        Err(e) if timed_out(&e, budget).is_some() => {
+            via::note("native");
+            Some(ExitCode::from(EXIT_TIMEOUT))
+        }
         Ok(r) => {
             via::note("native");
             let mut out = Vec::with_capacity(HEADER.len() + r.raw.len() + 1);

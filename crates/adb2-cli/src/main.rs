@@ -1,3 +1,4 @@
+mod budget;
 mod json;
 mod json_run;
 mod native;
@@ -10,23 +11,37 @@ mod serve;
 mod via;
 
 use std::ffi::OsString;
+use std::io::{IsTerminal, Write};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    let started = std::time::Instant::now();
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     if let Some(code) = serve::try_run(&args) {
         return code;
     }
     let argv0 = std::env::args_os().next();
-    let split = opts::split_json(&args, &|k| std::env::var_os(k), argv0.as_deref());
+    let mut split = opts::split_json(&args, &|k| std::env::var_os(k), argv0.as_deref());
+    apply_env_exemption(&mut split, std::io::stdin().is_terminal());
+    let budget = split.timeout_ms.map(|ms| budget::Budget::new(ms, started));
     if split.json {
-        return json_run::run(&split);
+        return json_run::run(&split, budget);
     }
-    if let Some(code) = native::try_run(&split.args) {
+    if let Some(e) = &split.timeout_error {
+        // a closed or broken stderr must not turn the usage error into a panic (`eprintln!` would)
+        let _ = writeln!(std::io::stderr(), "adb2: {e}");
+        return ExitCode::from(2);
+    }
+    if let Some(code) = native::try_run(&split.args, budget) {
         return code;
     }
     via::note("stock-adb");
-    fallback(&split.args)
+    match budget {
+        // stock gets what is left of the budget; without --timeout the process is replaced
+        #[cfg(any(unix, windows))]
+        Some(b) => passthrough::run_bounded(&split.args, b, plan_raws_tty(&split)),
+        _ => fallback(&split.args),
+    }
 }
 
 /// Everything adb2 does not implement natively runs through stock adb (ADR-0002 §2, ADR-0003).
@@ -38,6 +53,80 @@ fn fallback(args: &[OsString]) -> ExitCode {
 /// Other hosts have no passthrough.
 #[cfg(not(any(unix, windows)))]
 fn fallback(_args: &[OsString]) -> ExitCode {
-    eprintln!("adb2: passthrough is not supported on this platform");
+    let _ = writeln!(
+        std::io::stderr(),
+        "adb2: passthrough is not supported on this platform"
+    );
     ExitCode::from(1)
+}
+
+/// Plain mode only: `ADB2_TIMEOUT_MS` must not cut `shell` on a tty, a following `logcat`,
+/// `server nodaemon`... (only the explicit flag does), and a bad value there is as irrelevant as a
+/// good one. Under `--json` it always applies: the call has to end in one envelope, and a stream
+/// or an interactive session is refused there anyway.
+fn apply_env_exemption(split: &mut opts::Split, stdin_tty: bool) {
+    if split.timeout_from_env && !split.json && env_timeout_exempt(split, stdin_tty) {
+        split.timeout_ms = None;
+        split.timeout_error = None;
+    }
+}
+
+/// Stock puts the local terminal in raw mode for this plan (an interactive `shell`).
+#[cfg(any(unix, windows))]
+fn plan_raws_tty(split: &opts::Split) -> bool {
+    let Some(i) = split.command else { return false };
+    if split.args[i] != "shell" {
+        return false;
+    }
+    let rest: Vec<String> = split.args[i + 1..]
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    refuse::shell_puts_tty_raw(&rest, std::io::stdin().is_terminal())
+}
+
+/// Whether `ADB2_TIMEOUT_MS` must leave this plan alone (see `refuse::env_timeout_exempt`).
+fn env_timeout_exempt(split: &opts::Split, stdin_tty: bool) -> bool {
+    if split.server_mode {
+        return true;
+    }
+    let Some(i) = split.command else { return false };
+    let word = split.args[i].to_string_lossy();
+    let rest: Vec<String> = split.args[i + 1..]
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    refuse::env_timeout_exempt(&word, &rest, stdin_tty)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn split(args: &[&str], env: &str) -> opts::Split {
+        let a: Vec<OsString> = args.iter().map(OsString::from).collect();
+        let env = env.to_string();
+        opts::split_json(
+            &a,
+            &move |k| (k == "ADB2_TIMEOUT_MS").then(|| OsString::from(&env)),
+            None,
+        )
+    }
+
+    #[test]
+    fn the_env_exemption_is_plain_mode_only() {
+        // plain: a pty shell on a terminal is exempt, good or bad value
+        for env in ["500", "abc"] {
+            let mut s = split(&["shell", "-t", "top"], env);
+            apply_env_exemption(&mut s, true);
+            assert_eq!((s.timeout_ms, s.timeout_error), (None, None), "{env}");
+        }
+        // --json: the budget (or the usage error) stays
+        let mut s = split(&["--json", "shell", "-t", "top"], "500");
+        apply_env_exemption(&mut s, true);
+        assert_eq!(s.timeout_ms, Some(500));
+        let mut s = split(&["--json", "shell", "-t", "top"], "abc");
+        apply_env_exemption(&mut s, true);
+        assert!(s.timeout_error.is_some());
+    }
 }

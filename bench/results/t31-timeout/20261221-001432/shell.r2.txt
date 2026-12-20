@@ -1,0 +1,20 @@
+Benchmark 1: stock (80 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     20.1 ms  ±     4.5 ms      16.2 ms  …    34.7 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: main (80 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      9.5 ms  ±     4.8 ms       5.7 ms  …    22.7 ms           -52.8%  (2.1x faster)
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -80.1%  (5.0x less)
+ 
+Benchmark 3: branch (80 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      7.6 ms  ±     3.4 ms       5.7 ms  …    21.1 ms           -62.3%  (2.7x faster)
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -79.7%  (4.9x less)
+ 
+Benchmark 4: branch+timeout (80 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      6.7 ms  ±     0.9 ms       5.6 ms  …    11.9 ms           -66.8%  (3.0x faster)
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -79.7%  (4.9x less)
+ 
