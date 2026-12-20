@@ -29,11 +29,17 @@ R="$STOCK -s $S"
 case $S in emulator-*) TRANSPORT="emulator TCP";; *) TRANSPORT="other (name it)";; esac
 $R get-state >/dev/null 2>&1 || { echo "device $S not on server port $PORT" >&2; exit 2; }
 dirty=$(git status --porcelain | { grep -v '^?? bench/results/' || true; } | wc -l | tr -d ' ')
+# Privacy: only a device that says it is an emulator keeps its serial and property values in the
+# result dir (fail closed: anything else, or a failed query, is physical).
+qemu=$($R shell 'getprop ro.kernel.qemu; getprop ro.boot.qemu' </dev/null 2>/dev/null | tr -d '\r' | grep -c '^1$' || true)
+if [ "${qemu:-0}" -ge 1 ]; then PHYSICAL=0; else PHYSICAL=1; export AGENT_LOOP_REDACT=1; fi
 { echo "date: $(date -u +%FT%TZ)"; echo "session: ${ADB_BENCH_SESSION:-${CLAUDE_SESSION:-unset}}"
-  echo "serial: $S  server_port: $PORT  transport: $TRANSPORT"
+  if [ $PHYSICAL = 1 ]; then echo "serial: <redacted>  server_port: $PORT  transport: physical (name it: USB 2/3, wifi)"
+  else echo "serial: $S  server_port: $PORT  transport: $TRANSPORT"; fi
   echo "boot_id(device): $($R shell cat /proc/sys/kernel/random/boot_id | tr -d '\r')"
   echo "boot_id(host): $(sysctl -n kern.bootsessionuuid 2>/dev/null || cat /proc/sys/kernel/random/boot_id)"
-  echo "device: $($R shell getprop ro.product.model | tr -d '\r') / android $($R shell getprop ro.build.version.release | tr -d '\r') / $($R shell getprop ro.product.cpu.abi | tr -d '\r')"
+  if [ $PHYSICAL = 1 ]; then echo "device: physical / $($R shell getprop ro.product.cpu.abi | tr -d '\r')"
+  else echo "device: $($R shell getprop ro.product.model | tr -d '\r') / android $($R shell getprop ro.build.version.release | tr -d '\r') / $($R shell getprop ro.product.cpu.abi | tr -d '\r')"; fi
   echo "device uptime: $($R shell cat /proc/uptime | tr -d '\r')"
   echo "host: $(sysctl -n machdep.cpu.brand_string 2>/dev/null), loadavg(at start) $(sysctl -n vm.loadavg 2>/dev/null)"
   echo "git branch: $(git rev-parse --abbrev-ref HEAD)"; echo "git HEAD: $(git rev-parse HEAD)  (tracked files modified: $dirty)"
@@ -56,5 +62,9 @@ $DRV run "$OUT" settings "${SETTINGS_REPEATS:-12}" $VARIANTS || exit 5
 $DRV run "$OUT" trial "${TRIAL_REPEATS:-8}" $VARIANTS || exit 5
 # loadavg at the end, for the record
 echo "loadavg(at end): $(sysctl -n vm.loadavg 2>/dev/null)" >> "$OUT/env.txt"
-python3 -I bench/agent-loop/summarize.py "$OUT" > "$OUT/tables.md" && cat "$OUT/tables.md"
+python3 -I bench/agent-loop/summarize.py "$OUT" > "$OUT/tables.md"; src=$?
+cat "$OUT/tables.md"
+# a physical device's verify dir and logs must not carry its serial
+[ $PHYSICAL = 1 ] && grep -rl "$S" "$OUT" 2>/dev/null && { echo "serial found in result dir: scrub before committing" >&2; exit 6; }
 echo "$OUT"
+exit $src

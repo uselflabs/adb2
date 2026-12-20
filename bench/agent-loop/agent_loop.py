@@ -33,12 +33,11 @@ import sys
 import tempfile
 import time
 
-SERIAL = os.environ["ADB_BENCH_SERIAL"]
-PORT = os.environ["ANDROID_ADB_SERVER_PORT"]
+SERIAL = os.environ.get("ADB_BENCH_SERIAL", "")
+PORT = os.environ.get("ANDROID_ADB_SERVER_PORT", "")
 STOCK = os.environ.get("ADB_BIN", "adb")
 ADB2 = os.environ.get("ADB2_BIN", "target/release/adb2")
-if PORT == "5037":
-    sys.exit("refusing to run on shared port 5037")
+REDACT = bool(os.environ.get("AGENT_LOOP_REDACT"))  # physical device: keep no property values
 POLL_S = 0.2  # host-side sleep between polls: identical in every variant
 POLL_TIMEOUT_S = 25
 SETTINGS = "com.android.settings"
@@ -278,11 +277,16 @@ class Run:
         return out
 
     def poll(self, name, cmd_fn, pred):
-        """Poll until pred(output) is true. Returns the last output; records the poll count."""
+        """Poll until pred(output) is true. Returns the last output; records the poll count, the
+        wall time of every poll call and the processes the polls spawned (a poll is not a step:
+        its count depends on how fast the device is, so it is reported separately)."""
         t0 = time.time()
         n = 0
         while True:
+            p0, t = self.b.procs, now()
             out = cmd_fn()
+            self.facts.setdefault("poll_ns", []).append(now() - t)
+            self.facts["poll_procs"] = self.facts.get("poll_procs", 0) + self.b.procs - p0
             n += 1
             if pred(out):
                 self.facts[name + "_polls"] = n
@@ -317,17 +321,32 @@ INFO_PROPS = ["ro.product.model", "ro.product.manufacturer", "ro.build.version.r
 
 
 # ----------------------------------------------------------------------------- flows
-def setup(stock):
-    """Untimed, identical for every variant, always via stock adb: known starting state."""
+def setup(stock, flow, ctx=None):
+    """Untimed, identical for every variant, always via stock adb: known starting state. The trial
+    flow starts from a RUNNING Settings (its pid is recorded) with a logcat buffer that already holds
+    one marker line, so a no-op force-stop / logcat -c / am start is detected."""
     stock.sh(f"am force-stop {SETTINGS}; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; "
              f"input keyevent KEYCODE_HOME; mkdir -p {DEVDIR}; rm -f {DEVDIR}/*")
     deadline = time.time() + 15
     while time.time() < deadline:  # wait for the launcher to hold focus: no race with the next run
         f = focus_of(stock.sh("dumpsys window | grep mCurrentFocus")[0])
-        if f and "Settings" not in f and "nexuslauncher" in f:
-            return
+        if f and "Settings" not in f:
+            if ctx is not None:
+                ctx.setdefault("home", f)  # whatever holds focus on HOME here: the run must end on it
+            break
         time.sleep(0.2)
-    raise Fail("setup: launcher never took focus")
+    else:
+        raise Fail("setup: the home screen never took focus")
+    if flow == "trial":
+        stock.sh(f"logcat -c; am start -n {SETTINGS_ACT}")
+        deadline = time.time() + 15
+        while time.time() < deadline:
+            pid = stock.sh(f"pidof {SETTINGS}")[0].decode().strip()
+            if pid and MARKER.encode() in stock.logcat(["-d", "-s", TAG])[0]:
+                ctx["pid_before"] = pid
+                return
+            time.sleep(0.2)
+        raise Fail("setup: Settings did not start")
 
 
 def settings_flow(b, ctx):
@@ -338,7 +357,7 @@ def settings_flow(b, ctx):
         raise Fail(f"{SERIAL} not in devices: {devs}")
     info_raw = r.step("info (10 reads)", lambda: b.many(_info_reqs(b)))
     info = _parse_info(b, info_raw)
-    r.facts["info"] = info
+    r.facts["info"] = {"redacted": True} if REDACT else info
     r.step("launch Settings", lambda: _launch(r, b))
     foc1 = r.facts["focus_launch"]
     shot1 = r.step("screenshot #1", lambda: b.exec_out(["screencap", "-p"])[0])
@@ -375,8 +394,8 @@ def settings_flow(b, ctx):
         raise Fail("screenshots too small or identical")
     if "Settings" not in foc1 or foc2 == foc1:
         raise Fail(f"focus did not move: {foc1} -> {foc2}")
-    if "nexuslauncher" not in (focus_of(homeout) or ""):
-        raise Fail("not back on the launcher: " + str(focus_of(homeout)))
+    if focus_of(homeout) != ctx["home"]:
+        raise Fail(f"not back on the home screen: {focus_of(homeout)} != {ctx['home']}")
     if ctx.get("ref_info") is not None and _stable(info) != ctx["ref_info"]:
         raise Fail(f"info differs from stock: {_stable(info)} vs {ctx['ref_info']}")
     r.facts["focus_next"] = foc2
@@ -427,6 +446,21 @@ def _launch(r, b):
     r.facts["focus_launch"] = focus_of(out)
 
 
+def check_trial_effects(pid_before, pid_after, collected):
+    """A variant whose force-stop, logcat -c or am start did nothing must not pass: the app must be
+    a NEW process, and since logcat -c ran after the app was already up once (setup), exactly one
+    `Displayed` line may be in the buffer."""
+    if not pid_before:
+        raise Fail("setup: Settings was not running before the trial")
+    if not pid_after:
+        raise Fail("app not running after the trial")
+    if pid_after == pid_before:
+        raise Fail(f"same pid {pid_before} before and after: force-stop/am start did nothing")
+    n = collected.count(MARKER.encode())
+    if n != 1:
+        raise Fail(f"{n} marker lines in the collected logcat, expected exactly 1 (logcat -c did nothing, or the app never started)")
+
+
 CONFIG_BYTES = (b'{"trial":1,"warmup":3,"iterations":20,"note":"fixture config"}\n' * 32)
 
 
@@ -462,11 +496,13 @@ def trial_flow(b, ctx):
     r.step("pull result file", lambda: b.pull(f"{DEVDIR}/result.txt", local_res))
     r.step("after: battery + thermal", snap("after"))
     # ---- verification (outside timing)
+    pid_after = Cli(STOCK_PATH, "stock").sh(f"pidof {SETTINGS}")[0].decode().strip()
     dev_sha = b.sh(f"sha256sum {DEVDIR}/config.json")[0].decode().split()[0]
     if dev_sha != cfg_sha:
         raise Fail("pushed config differs on device")
-    if MARKER.encode() not in collected or MARKER.encode() not in last:
-        raise Fail("marker missing from logcat")
+    check_trial_effects(ctx.get("pid_before"), pid_after, collected)
+    if MARKER.encode() not in last:
+        raise Fail("marker missing from the polled logcat")
     pulled = open(local_res, "rb").read()
     if MARKER.encode() not in pulled:
         raise Fail("pulled result lacks the marker")
@@ -513,6 +549,8 @@ def make_backend(v):
 
 def main():
     global STOCK_PATH
+    if PORT in ("", "5037") or not SERIAL:
+        sys.exit("refusing to run: need ANDROID_ADB_SERVER_PORT (not 5037) and ADB_BENCH_SERIAL")
     STOCK_PATH = subprocess.run(["bash", "-c", f"command -v {STOCK}"], capture_output=True, text=True).stdout.strip()
     _, outdir, flow, repeats, variants = sys.argv[1:6]
     verify_only = "--verify-only" in sys.argv
@@ -528,8 +566,8 @@ def main():
     # reference values from stock (info), and the display size
     out = stock.sh("wm size")[0].decode()
     ctx["size"] = tuple(int(x) for x in re.search(r"(\d+)x(\d+)", out).groups())
+    setup(stock, "settings", ctx)  # records ctx["home"] for both flows
     if flow == "settings":
-        setup(stock)
         ctx["ref_info"] = _stable(_parse_info(stock, stock.many(_info_reqs(stock))))
     warm = None
     if "warm" in variants:
@@ -544,7 +582,7 @@ def main():
         rot = order[rnd % len(order):] + order[:rnd % len(order)]  # rotate: no variant always first
         for v in rot:
             load = wait_host()
-            setup(stock)
+            setup(stock, flow, ctx)
             b = warm if v == "warm" else make_backend(v)
             rec = {"flow": flow, "variant": v, "round": rnd - (0 if verify_only else 1), "load": load}
             t = now()
@@ -572,7 +610,7 @@ def main():
                 raise SystemExit(f"verification failed for {v}: {rec['error']}")
     if warm:
         warm.close()
-    setup(stock)
+    stock.sh(f"am force-stop {SETTINGS}; input keyevent KEYCODE_HOME; rm -rf {DEVDIR}")
 
 
 STOCK_PATH = ""
