@@ -1,0 +1,12 @@
+verify ok stock_shell_getprop
+verify ok adb2_shell_getprop
+verify ok adb2_agent_cold_today
+verify ok exec_getprop
+verify ok exec_tiny_binary
+verify ok exec_real_agent_nocheck
+verify ok resident_abstract
+verify ok resident_abstract_noauth
+verify ok resident_tcp
+verify ok hostd_unix
+verify ok adb2_agent_cold_today routed via: agent
+verify ok miss_then_start
