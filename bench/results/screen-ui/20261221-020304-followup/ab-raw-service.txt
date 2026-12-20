@@ -1,0 +1,9 @@
+candidate                     median_ms      min      max ratio_vs_execout_raw
+execout_raw                       472.0    452.9    481.9            1.00x
+shellT_raw                        133.4    129.2    138.4            3.55x
+execout_png                       577.0    569.2    580.9            0.82x
+shellT_png                        540.6    536.2    557.3            0.86x
+shellT_zstd1                      125.7    118.9    132.2            3.79x
+execout_zstd1                     187.0    182.5    193.1            2.53x
+load1 min/median/max: 4.1/4.2/4.2
+shell -T raw bytes == exec-out raw bytes
