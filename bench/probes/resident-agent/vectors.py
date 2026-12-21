@@ -18,3 +18,11 @@ print("resp1",x(f2+H(k2,struct.pack("<Q",1),f2)))
 # rfc4231 case 2
 print("rfc2",x(H(b"Jefe",b"what do ya want for nothing?")))
 print("rfc1",x(H(b"\x0b"*20,b"Hi There")))
+
+# ---- ui helper frames (adb2-proto `ui`, android/ui-helper): same handshake, ops 0x20/0x21 ----
+print("--- ui helper")
+u0=frame(0x20,1,struct.pack("<I",1000)); print("ui_req_dump", x(u0+H(k1,struct.pack("<Q",0),u0)))
+u1=frame(0x21,2,b""); print("ui_req_release", x(u1+H(k1,struct.pack("<Q",1),u1)))
+r0=frame(0,1,b"<?xml version='1.0'?><hierarchy rotation=\"0\"/>"); print("ui_resp_ok", x(r0+H(k2,struct.pack("<Q",0),r0)))
+r1=frame(1,2,b"no_root\nthe active window has no root node"); print("ui_resp_err", x(r1+H(k2,struct.pack("<Q",1),r1)))
+print("ui_name", "adb2-ui-"+H(secret,b"adb2-ui-name").hex()[:16])
