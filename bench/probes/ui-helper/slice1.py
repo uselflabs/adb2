@@ -25,6 +25,10 @@ from client import Conn  # noqa: E402  (the independent Python client of the wir
 
 serial, adb2, out = sys.argv[1], sys.argv[2], sys.argv[3]
 timed = len(sys.argv) > 4 and sys.argv[4] == "timed"
+here = os.path.dirname(os.path.abspath(__file__))
+head = subprocess.run(["git", "-C", here, "rev-parse", "HEAD"], capture_output=True).stdout.decode().strip()
+# taken before OUTDIR exists, so the run dir itself never counts as a change
+dirty = subprocess.run(["git", "-C", here, "status", "--porcelain"], capture_output=True).stdout.decode().strip()
 os.makedirs(out, exist_ok=True)
 import shutil, tempfile
 state_dir = tempfile.mkdtemp(prefix="adb2-ui-probe-state-")
@@ -107,8 +111,6 @@ def verdict(name, good):
     say(f"  -> {name}: {'PASS' if good else 'FAIL'}")
 
 
-head = subprocess.run(["git", "-C", os.path.dirname(os.path.abspath(__file__)), "rev-parse", "HEAD"], capture_output=True).stdout.decode().strip()
-dirty = subprocess.run(["git", "-C", os.path.dirname(os.path.abspath(__file__)), "status", "--porcelain"], capture_output=True).stdout.decode().strip()
 say("head", head, "tree", "dirty" if dirty else "clean", "| load1", os.getloadavg()[0], "serial", serial)
 release()
 screens = [
@@ -299,9 +301,11 @@ verdict("full helper: busy on agent and release, auto falls back, never squatted
 
 say("== a foreign UiAutomation owner (stock `uiautomator events`, started here) is left alone")
 release()
-sh("rm -f /data/local/tmp/slice1-ev.pid; (timeout 60 uiautomator events >/dev/null 2>&1 & echo $! > /data/local/tmp/slice1-ev.pid)")
+# no `timeout` wrapper: killing the wrapper orphans the owner, which then holds the slot for the
+# rest of the run. /system/bin/uiautomator execs app_process, so $! is the owner itself.
+ev = sh("nohup uiautomator events >/dev/null 2>&1 & echo $!")
+atexit.register(lambda: sh(f"kill {ev} 2>/dev/null"))
 time.sleep(3)
-ev = sh("cat /data/local/tmp/slice1-ev.pid")
 alive = lambda: sh(f"kill -0 {ev} 2>/dev/null && echo yes || echo no")
 def kind(args):
     p, _ = a2("--json", *args)
@@ -312,8 +316,12 @@ def kind(args):
     return (v.get("error", {}).get("kind"), v.get("status"), v.get("via"))
 ka, ku, al = kind(["--via", "agent", "ui", "dump"]), kind(["ui", "dump"]), alive()
 say("  --via agent:", ka, "| auto:", ku, "| owner alive:", al)
-sh(f"kill {ev}; rm -f /data/local/tmp/slice1-ev.pid")
-time.sleep(1.5)
+sh(f"kill {ev}")
+for _ in range(50):
+    if alive() == "no":
+        break
+    time.sleep(0.1)
+time.sleep(1)
 p, _ = a2("--json", "ui", "dump")
 say("  after the owner is gone: dump rc", p.returncode, "helper", json.loads(p.stdout).get("helper"))
 verdict("foreign owner: ui_slot_busy on agent and auto, owner alive", ka[0] == "ui_slot_busy" and ku[0] == "ui_slot_busy" and al == "yes" and p.returncode == 0)
