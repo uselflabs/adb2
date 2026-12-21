@@ -121,10 +121,16 @@ const EXPECTED_INFO: &str = r#"{
 // ---- the stock recipe (default route) ----
 
 #[test]
-fn info_default_runs_the_stock_recipe_one_call_per_command() {
+fn info_via_stock_runs_the_stock_recipe_one_call_per_command() {
     let t = tempdir("a");
     stock_stub(&t, "");
-    let o = adb2(&["-P", "5999", "-s", "emu-1", "--json", "info"], &t, &[]);
+    let o = adb2(
+        &[
+            "-P", "5999", "-s", "emu-1", "--via", "stock", "--json", "info",
+        ],
+        &t,
+        &[],
+    );
     assert_eq!(
         o.status.code(),
         Some(0),
@@ -135,12 +141,7 @@ fn info_default_runs_the_stock_recipe_one_call_per_command() {
     assert_eq!(v["op"], "info");
     assert_eq!(v["ok"], true);
     assert_eq!(v["via"], "stock-adb");
-    assert!(
-        v["fallback_reason"]
-            .as_str()
-            .unwrap()
-            .contains("stock recipe")
-    );
+    assert!(v.get("fallback_reason").is_none());
     assert_eq!(v["serial"], "emu-1");
     assert_eq!(v["status"], 0);
     assert_eq!(
@@ -158,7 +159,7 @@ fn info_default_runs_the_stock_recipe_one_call_per_command() {
 fn info_plain_mode_prints_key_value_lines() {
     let t = tempdir("b");
     stock_stub(&t, "");
-    let o = adb2(&["-s", "emu-1", "info"], &t, &[]);
+    let o = adb2(&["-s", "emu-1", "--via", "stock", "info"], &t, &[]);
     let out = String::from_utf8(o.stdout).unwrap();
     assert!(
         out.starts_with("model: sdk_gphone64_arm64\nsdk: 37\n"),
@@ -194,7 +195,7 @@ fn stock_device_selection_failure_is_typed() {
     let p = t.join("adb");
     std::fs::write(&p, "#!/bin/sh\necho 'error: device offline' >&2\nexit 1\n").unwrap();
     std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let o = adb2(&["--json", "info"], &t, &[]);
+    let o = adb2(&["--via", "stock", "--json", "info"], &t, &[]);
     assert_eq!(o.status.code(), Some(13));
     let v = env_json(&o);
     assert_eq!(v["error"]["kind"], "offline");
@@ -208,7 +209,7 @@ fn a_failed_command_leaves_its_field_null_not_the_envelope_failed() {
     // everything fails on the device: exit 1, no output, no adb-level message
     std::fs::write(&p, "#!/bin/sh\nexit 1\n").unwrap();
     std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let o = adb2(&["--json", "info"], &t, &[]);
+    let o = adb2(&["--via", "stock", "--json", "info"], &t, &[]);
     assert_eq!(o.status.code(), Some(0));
     let v = env_json(&o);
     assert_eq!(v["ok"], true);
@@ -232,7 +233,11 @@ fn timeout_stops_the_recipe_with_status_30() {
     std::fs::write(&p, "#!/bin/sh\nPATH=/usr/bin:/bin\nsleep 5\n").unwrap();
     std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
     let started = std::time::Instant::now();
-    let o = adb2(&["--timeout", "300", "--json", "info"], &t, &[]);
+    let o = adb2(
+        &["--via", "stock", "--timeout", "300", "--json", "info"],
+        &t,
+        &[],
+    );
     assert!(started.elapsed().as_secs() < 4);
     assert_eq!(o.status.code(), Some(30));
     assert_eq!(env_json(&o)["error"]["kind"], "timeout");
@@ -292,6 +297,8 @@ fn settings_get_maps_null_to_json_null() {
     );
     let o = adb2(
         &[
+            "--via",
+            "stock",
             "--json",
             "settings",
             "get",
@@ -310,7 +317,15 @@ fn settings_get_maps_null_to_json_null() {
     );
     assert_eq!(calls(&t).len(), 2);
     let o = adb2(
-        &["settings", "get", "system", "screen_off_timeout", "nosuch"],
+        &[
+            "--via",
+            "stock",
+            "settings",
+            "get",
+            "system",
+            "screen_off_timeout",
+            "nosuch",
+        ],
         &t,
         &[],
     );
@@ -327,7 +342,9 @@ fn settings_put_verifies_by_readback_and_reports_a_mismatch_as_20() {
 \"settings put global k2 'x'\") ;;\n'settings get global k2') echo other;;\n",
     );
     let o = adb2(
-        &["--json", "settings", "put", "global", "k1=v 1", "k2=x"],
+        &[
+            "--via", "stock", "--json", "settings", "put", "global", "k1=v 1", "k2=x",
+        ],
         &t,
         &[],
     );
@@ -347,7 +364,13 @@ fn settings_put_verifies_by_readback_and_reports_a_mismatch_as_20() {
     let log = calls(&t);
     assert_eq!(log.len(), 4);
     assert!(log[0].ends_with("settings put global k1 'v 1'"), "{log:?}");
-    let o = adb2(&["settings", "put", "global", "k1=v 1", "k2=x"], &t, &[]);
+    let o = adb2(
+        &[
+            "--via", "stock", "settings", "put", "global", "k1=v 1", "k2=x",
+        ],
+        &t,
+        &[],
+    );
     assert_eq!(o.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&o.stderr).contains("settings put k2"));
 }
@@ -626,9 +649,11 @@ fn f1_stock_adb_level_failure_fails_the_envelope_and_stops_the_recipe() {
             ),
         );
         for args in [
-            &["--json", "info"][..],
-            &["--json", "settings", "get", "global", "k"][..],
-            &["--json", "settings", "put", "global", "k=1"][..],
+            &["--via", "stock", "--json", "info"][..],
+            &["--via", "stock", "--json", "settings", "get", "global", "k"][..],
+            &[
+                "--via", "stock", "--json", "settings", "put", "global", "k=1",
+            ][..],
         ] {
             let _ = std::fs::remove_file(t.join("calls.log"));
             let o = adb2(args, &t, &[]);
@@ -660,13 +685,21 @@ fn f2_a_failed_get_is_not_null_on_either_route() {
 
     let t = tempdir("f2s");
     exe_stub(&t, "#!/bin/sh\nexit 255\n");
-    let o = adb2(&["--json", "settings", "get", "global", "k"], &t, &[]);
+    let o = adb2(
+        &["--via", "stock", "--json", "settings", "get", "global", "k"],
+        &t,
+        &[],
+    );
     let v = env_json(&o);
     assert_eq!(v["ok"], false);
     assert_eq!(v["errors"], json!({"k": 255}));
     assert_eq!(o.status.code(), Some(20));
     // plain mode: a failure, not a `null` line
-    let o = adb2(&["settings", "get", "global", "k"], &t, &[]);
+    let o = adb2(
+        &["--via", "stock", "settings", "get", "global", "k"],
+        &t,
+        &[],
+    );
     assert_eq!(o.status.code(), Some(1));
     assert!(o.stdout.is_empty());
 }
@@ -706,4 +739,37 @@ fn f6_json_is_global_so_the_doc_must_say_so() {
         "USING-ADB2.md documents a form that is rc 2"
     );
     assert!(doc.contains("adb2 --json info"));
+}
+
+/// Default route: native (measured faster on both devices); stock never runs when native serves it.
+#[test]
+fn default_route_is_native_and_does_not_touch_stock() {
+    let t = tempdir("dflt");
+    stock_stub(&t, "");
+    let f = native_server(
+        &[("s0", "settings get global k")],
+        device_out(&[("s0", b"v\n", 0)]),
+    );
+    let port = f.addr.port().to_string();
+    let o = adb2(
+        &[
+            "-P",
+            &port,
+            "-s",
+            "emulator-5572",
+            "--json",
+            "settings",
+            "get",
+            "global",
+            "k",
+        ],
+        &t,
+        &[],
+    );
+    f.finish();
+    let v = env_json(&o);
+    assert_eq!(v["via"], "native");
+    assert!(v.get("fallback_reason").is_none());
+    assert_eq!(v["values"], json!({"k": "v"}));
+    assert!(calls(&t).is_empty());
 }

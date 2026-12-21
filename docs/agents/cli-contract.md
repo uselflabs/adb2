@@ -269,9 +269,9 @@ Run them without `--json`, or use a bounded form. Other long-running passthrough
 ## `info` and `settings get|put` (issue #34, adb2-only)
 
 Words stock does not have, so nothing byte-compatible changes (`compat-exceptions.md` section 6). Recipes of named shell
-commands; default route is the **stock recipe** (one `adb shell -n '<command>'` per command), `--via native` runs the same
+commands; default route is **native** (one shell-v2 call for all commands; the stock recipe, one `adb shell -n '<command>'` per command, only when native declines the global arguments), `--via native` forces the same
 commands in one shell-v2 call (`via: "native"`, never stock), `--via stock` is the recipe by request, `--via agent` is usage.
-Default-route envelopes carry `fallback_reason`. Every envelope has the usual `schema`, `op`, `ok`, `via`, `serial`, `status`,
+A default-route envelope carries `fallback_reason` only when it fell back to stock. Every envelope has the usual `schema`, `op`, `ok`, `via`, `serial`, `status`,
 `duration_ms`; failures use the typed `error.kind` and statuses of the table above (`--timeout` bounds the whole run).
 
 | op | extra fields | notes |

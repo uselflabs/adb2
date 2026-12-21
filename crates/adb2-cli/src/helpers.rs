@@ -26,7 +26,8 @@ use std::time::Instant;
 const CAP: usize = 4 * 1024 * 1024;
 
 /// What `fallback_reason` says when the default route is the stock recipe.
-const DEFAULT_STOCK: &str = "default is the stock recipe until a USB measurement exists; --via native runs it in one shell call";
+const DEFAULT_STOCK: &str =
+    "no native path for these arguments (see --via native); ran the stock recipe";
 
 enum Request {
     Info,
@@ -194,7 +195,14 @@ impl Run<'_> {
         let (res, reason) = match self.split.via {
             Via::Native => (self.native(), None),
             Via::Stock => (self.stock(), None),
-            _ => (self.stock(), Some(DEFAULT_STOCK)),
+            // measured faster on both devices (bench/results/adb2-info-settings): native by default,
+            // the stock recipe only where native declines the global arguments
+            _ => match self.native() {
+                Err(Failed {
+                    kind: Kind::Usage, ..
+                }) => (self.stock(), Some(DEFAULT_STOCK)),
+                r => (r, None),
+            },
         };
         match res {
             Ok(d) => {
