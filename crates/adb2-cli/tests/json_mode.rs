@@ -76,7 +76,7 @@ fn adb2(args: &[&str], envs: &[(&str, &str)], stdin: &[u8], stock_dir: &Path) ->
         .env_remove("ANDROID_ADB_SERVER_ADDRESS")
         .env_remove("ANDROID_SERIAL")
         .env_remove("ADB2_JSON")
-        .env_remove("ADB2_STOCK_ADB")
+        .path_stock()
         .env("HOME", "/nonexistent-home") // no real SDK adb may be found (#105)
         .env_remove("ANDROID_HOME")
         .env("LOCALAPPDATA", "/nonexistent-localappdata")
@@ -1261,6 +1261,8 @@ fn an_inherited_sig_ign_is_kept_like_stock_and_plain_mode() {
     let t = tempdir("nohup");
     slow_stock(&t, "echo started\n/bin/sleep 1\necho done");
     let child = Command::new("/bin/sh")
+        .hermetic()
+        .path_stock()
         .args([
             "-c",
             "trap '' HUP; exec \"$0\" --json install x",

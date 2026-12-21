@@ -61,7 +61,7 @@ fn run(args: &[&str], path: &str, envs: &[(&str, &str)]) -> Output {
 /// Run with a 10 s bound so a spawn loop fails the test instead of hanging CI.
 fn run_cmd(mut c: Command, path: &str, envs: &[(&str, &str)]) -> Output {
     c.env("PATH", path)
-        .env_remove("ADB2_STOCK_ADB")
+        .path_stock()
         // no real SDK adb may be found (#105): CI runners have ANDROID_HOME set
         .env_remove("ANDROID_HOME")
         .env_remove("ANDROID_SDK_ROOT")
@@ -449,7 +449,7 @@ fn spawn_holding(
     c.hermetic();
     c.arg("shell")
         .env("PATH", dir)
-        .env_remove("ADB2_STOCK_ADB")
+        .path_stock()
         .env_remove("ADB2_PASSTHROUGH_DEPTH")
         .env("FAKE_SLEEP", "60")
         .stdin(Stdio::null())
@@ -534,7 +534,7 @@ fn server_started_by_stock_does_not_hold_the_callers_pipe() {
         c.hermetic();
         c.arg("start-server")
             .env("PATH", &*d)
-            .env_remove("ADB2_STOCK_ADB")
+            .path_stock()
             .env_remove("ADB2_PASSTHROUGH_DEPTH")
             .env("FAKE_STOCK_SERVER", "1")
             .stdin(Stdio::null())

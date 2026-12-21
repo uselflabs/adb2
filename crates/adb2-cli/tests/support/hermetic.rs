@@ -4,7 +4,7 @@
 //! SDK adb through HOME/ANDROID_HOME left one running on the shared machine (#105). Starting every
 //! child here makes that impossible by default: a closed port, no SDK to find, no real stock adb.
 //! A test that needs more overrides after calling `.hermetic()` (later `.env` calls win), and
-//! `hermetic_guard.rs` fails the build of the suite if a spawn skips it.
+//! `hermetic_guard.rs` fails a test if a spawn skips it.
 #![allow(dead_code)]
 
 use std::process::Command;

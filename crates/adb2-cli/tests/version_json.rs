@@ -108,7 +108,7 @@ fn json_version_names_the_stock_adb_and_the_candidate_that_won() {
     let o = Command::new(env!("CARGO_BIN_EXE_adb2"))
         .hermetic()
         .args(["--json", "version"])
-        .env_remove("ADB2_STOCK_ADB")
+        .path_stock()
         .env("PATH", "/nonexistent")
         .env("ANDROID_HOME", &sdk)
         .env_remove("ANDROID_SDK_ROOT")
@@ -131,7 +131,7 @@ fn json_version_without_stock_reports_it_inside_a_typed_error() {
     let o = Command::new(env!("CARGO_BIN_EXE_adb2"))
         .hermetic()
         .args(["--json", "version"])
-        .env_remove("ADB2_STOCK_ADB")
+        .path_stock()
         .env("PATH", "/nonexistent")
         .env("HOME", &empty)
         .env_remove("ANDROID_HOME")
@@ -168,13 +168,12 @@ fn script(path: &Path, body: &str) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-/// adb2 with a cleared environment: only what the test names.
+/// adb2 with a cleared environment: only the hermetic pins and what the test names. The clear
+/// comes first because it would wipe the pins; stock is found on the test's PATH.
 fn bare(args: &[&str], env: &[(&str, &str)]) -> serde_json::Value {
     let mut c = Command::new(env!("CARGO_BIN_EXE_adb2"));
-    c.hermetic();
-    c.args(args)
-        .env_clear()
-        .env("ADB2_AGENT_DIR", "/nonexistent-agent-dir");
+    c.env_clear().hermetic().path_stock();
+    c.args(args).env("ADB2_AGENT_DIR", "/nonexistent-agent-dir");
     for (k, v) in env {
         c.env(k, v);
     }

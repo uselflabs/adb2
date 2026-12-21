@@ -57,7 +57,7 @@ fn run(args: &[&str], path: &str, envs: &[(&str, &str)]) -> Output {
 /// Run with a 3 s bound so an exec loop fails the test instead of hanging CI.
 fn run_cmd(mut c: Command, path: &str, envs: &[(&str, &str)]) -> Output {
     c.env("PATH", path)
-        .env_remove("ADB2_STOCK_ADB")
+        .path_stock()
         // no SDK location on this machine may leak in (#105): tests opt in with `envs`
         .env("HOME", "/nonexistent-home")
         .env_remove("ANDROID_HOME")

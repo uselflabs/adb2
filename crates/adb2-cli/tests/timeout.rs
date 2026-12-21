@@ -63,7 +63,7 @@ fn command(args: &[&str], envs: &[(&str, &str)], stock_dir: &Path) -> Command {
         .env_remove("ANDROID_SERIAL")
         .env_remove("ADB2_JSON")
         .env_remove("ADB2_TIMEOUT_MS")
-        .env_remove("ADB2_STOCK_ADB")
+        .path_stock()
         .env("HOME", "/nonexistent-home") // no real SDK adb may be found (#105)
         .env_remove("ANDROID_HOME")
         .env("LOCALAPPDATA", "/nonexistent-localappdata")
@@ -801,7 +801,10 @@ fn stdio_of(fd: i32) -> Stdio {
 /// job (the script ends with a `sleep`), because the terminal hangs up when its session leader exits.
 fn tty_session(script: &str, t: &Path, slave: i32) -> std::process::Child {
     let mut sh = Command::new("/bin/sh");
-    sh.arg("-c")
+    // The shell passes its environment to the adb2 its script runs.
+    sh.hermetic()
+        .path_stock()
+        .arg("-c")
         .arg(script)
         .env("PATH", format!("{}:/bin:/usr/bin", t.display()))
         .stdin(stdio_of(slave))

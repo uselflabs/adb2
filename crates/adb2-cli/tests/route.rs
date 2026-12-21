@@ -58,7 +58,7 @@ fn adb2(args: &[&str], port: u16, stock: &Path) -> Output {
         .env_remove("ADB_SERVER_SOCKET")
         .env_remove("ANDROID_SERIAL")
         .env_remove("ADB2_JSON")
-        .env_remove("ADB2_STOCK_ADB")
+        .path_stock()
         .env("HOME", "/nonexistent-home") // no real SDK adb may be found (#105)
         .env_remove("ANDROID_HOME")
         .env("LOCALAPPDATA", "/nonexistent-localappdata")
