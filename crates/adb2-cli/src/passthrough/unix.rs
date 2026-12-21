@@ -227,21 +227,30 @@ pub fn terminate(h: KillHandle) {
 pub fn exit_like(s: &std::process::ExitStatus) -> ExitCode {
     use std::os::unix::process::ExitStatusExt;
     if let Some(n) = s.signal() {
-        if !s.core_dumped() && !is_core_signal(n) {
-            // SAFETY: restore the default action for `n`, unblock it, and raise it on ourselves;
-            // plain libc calls on integers and a zeroed sigset_t.
-            unsafe {
-                libc::signal(n, libc::SIG_DFL);
-                let mut set: libc::sigset_t = std::mem::zeroed();
-                libc::sigemptyset(&mut set);
-                libc::sigaddset(&mut set, n);
-                libc::pthread_sigmask(libc::SIG_UNBLOCK, &set, std::ptr::null_mut());
-                libc::raise(n);
-            }
+        if !s.core_dumped() {
+            return die_of(n);
         }
         return ExitCode::from((128 + n) as u8);
     }
     ExitCode::from(s.code().unwrap_or(255) as u8)
+}
+
+/// Die of signal `n` as plain passthrough does (unless it is a core-dump signal, which becomes
+/// the shell's 128 + n instead of a second crash report). Returns only when `n` is not re-raised.
+pub fn die_of(n: i32) -> ExitCode {
+    if !is_core_signal(n) {
+        // SAFETY: restore the default action for `n`, unblock it, and raise it on ourselves;
+        // plain libc calls on integers and a zeroed sigset_t.
+        unsafe {
+            libc::signal(n, libc::SIG_DFL);
+            let mut set: libc::sigset_t = std::mem::zeroed();
+            libc::sigemptyset(&mut set);
+            libc::sigaddset(&mut set, n);
+            libc::pthread_sigmask(libc::SIG_UNBLOCK, &set, std::ptr::null_mut());
+            libc::raise(n);
+        }
+    }
+    ExitCode::from((128 + n) as u8)
 }
 
 /// The terminal settings of stdin, if it is a terminal.

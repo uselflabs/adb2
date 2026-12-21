@@ -1,0 +1,13 @@
+model getprop ro.product.model
+sdk getprop ro.build.version.sdk
+release getprop ro.build.version.release
+abi getprop ro.product.cpu.abi
+locale_persist getprop persist.sys.locale
+locale_product getprop ro.product.locale
+wm_size wm size
+wm_density wm density
+battery dumpsys battery
+ime settings get secure default_input_method
+uptime cat /proc/uptime
+data_df df -k /data
+foreground dumpsys activity activities | grep ResumedActivity | head -2

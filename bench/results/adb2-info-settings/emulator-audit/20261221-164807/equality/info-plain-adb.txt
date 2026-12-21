@@ -1,0 +1,36 @@
+$ getprop ro.product.model
+sdk_gphone64_arm64
+$ getprop ro.build.version.sdk
+37
+$ getprop ro.product.cpu.abi
+arm64-v8a
+$ wm size
+Physical size: 1080x2424
+$ wm density
+Physical density: 420
+$ dumpsys battery
+Current Battery Service state:
+  AC powered: true
+  USB powered: false
+  Wireless powered: false
+  Dock powered: false
+  Max charging current: 5000000
+ Time when the latest updated value of the Max charging current was sent via battery changed broadcast: +4s289ms
+  Max charging voltage: 5000000
+  Charge counter: 10000
+  status: 2
+  health: 2
+  present: true
+  level: 100
+  scale: 100
+  voltage: 5000
+ Time when the latest updated value of the voltage was sent via battery changed broadcast: +4s289ms
+ The last voltage value sent via the battery changed broadcast: 5000
+  temperature: 250
+  technology: Li-ion
+  Charging state: 0
+  Charging policy: 0
+  Capacity level: -1
+$ dumpsys activity activities | grep ResumedActivity | head -2
+      topResumedActivity=ActivityRecord{254020593 u0 com.google.android.apps.nexuslauncher/.NexusLauncherActivity t2}
+  ResumedActivity: ActivityRecord{254020593 u0 com.google.android.apps.nexuslauncher/.NexusLauncherActivity t2}

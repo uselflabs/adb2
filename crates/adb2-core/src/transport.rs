@@ -217,6 +217,11 @@ pub enum Error {
     /// relays OKAY only after READY, sockets.cpp:620-624), so the command may be running: callers
     /// must not retry it by other means.
     ServiceRequested(Box<Error>),
+    /// Only from a [`Server::tag_feature_query_failures`] server: the failure is that of the
+    /// `host-serial:<s>:features` query that `shell` makes first. Stock reports it differently
+    /// from a later failure (`adb: <msg>` through `error_exit`, not `RemoteShell`'s `error: <msg>`),
+    /// so a caller that prints stock's wording needs the stage.
+    FeatureQuery(Box<Error>),
 }
 
 impl std::fmt::Display for Error {
@@ -230,7 +235,7 @@ impl std::fmt::Display for Error {
             Error::StaleServer(m) => write!(f, "{m}"),
             Error::Protocol(m) => write!(f, "protocol error: {m}"),
             Error::Unsupported(feat) => write!(f, "device lacks feature {feat}"),
-            Error::ServiceRequested(e) => write!(f, "{e}"),
+            Error::ServiceRequested(e) | Error::FeatureQuery(e) => write!(f, "{e}"),
         }
     }
 }
@@ -247,7 +252,7 @@ impl Error {
     pub fn idle_timeout(&self) -> Option<IdleTimeout> {
         match self {
             Error::Io(e) => e.get_ref()?.downcast_ref::<IdleTimeout>().copied(),
-            Error::ServiceRequested(e) => e.idle_timeout(),
+            Error::ServiceRequested(e) | Error::FeatureQuery(e) => e.idle_timeout(),
             _ => None,
         }
     }
@@ -256,7 +261,7 @@ impl Error {
     pub fn is_timeout(&self) -> bool {
         match self {
             Error::Io(e) | Error::Connect(e) => is_timeout(e),
-            Error::ServiceRequested(e) => e.is_timeout(),
+            Error::ServiceRequested(e) | Error::FeatureQuery(e) => e.is_timeout(),
             _ => false,
         }
     }
@@ -266,7 +271,7 @@ impl Error {
     pub fn message_bytes(&self) -> Vec<u8> {
         match self {
             Error::Fail(m) => m.clone(),
-            Error::ServiceRequested(e) => e.message_bytes(),
+            Error::ServiceRequested(e) | Error::FeatureQuery(e) => e.message_bytes(),
             other => other.to_string().into_bytes(),
         }
     }
@@ -301,6 +306,8 @@ pub struct Server {
     deadline: Option<Deadline>,
     /// No-progress limit on an open stream (exec / shell): see [`Server::with_idle_timeout`].
     idle: Option<Duration>,
+    /// See [`Server::tag_feature_query_failures`].
+    tag_features: bool,
 }
 
 /// One connection plus bytes already read past the last decoded reply.
@@ -466,6 +473,7 @@ impl Server {
             addr,
             deadline: None,
             idle: None,
+            tag_features: false,
         }
     }
 
@@ -486,6 +494,15 @@ impl Server {
     pub fn with_idle_timeout(&self, idle: Duration) -> Server {
         Server {
             idle: Some(idle),
+            ..self.clone()
+        }
+    }
+
+    /// The same server, where a failed feature query in [`Server::open_shell`] comes back as
+    /// [`Error::FeatureQuery`] so the caller can tell it from a failure of the service open.
+    pub fn tag_feature_query_failures(&self) -> Server {
+        Server {
+            tag_features: true,
             ..self.clone()
         }
     }
@@ -566,7 +583,18 @@ impl Server {
         gate_on_features: bool,
     ) -> Result<ShellSession, Error> {
         self.check_version()?;
-        if gate_on_features && !smart::has_feature(&self.features(sel)?, FEATURE_SHELL_V2) {
+        if gate_on_features
+            && !smart::has_feature(
+                &self.features(sel).map_err(|e| {
+                    if self.tag_features {
+                        Error::FeatureQuery(Box::new(e))
+                    } else {
+                        e
+                    }
+                })?,
+                FEATURE_SHELL_V2,
+            )
+        {
             return Err(Error::Unsupported(FEATURE_SHELL_V2.into()));
         }
         let (c, transport_id) = self.open_service(sel, &shell::shell_service(term, command))?;

@@ -412,6 +412,28 @@ fn dispatch_inner(
             let value = getprop_via_shell(ops, serial, name, dl)?;
             Ok(value_json(&value, "shell-v2"))
         }
+        // the multi-call helpers (#34): all recipe commands in one shell-v2 call, never the agent,
+        // never retried (`settings.put` changes the device)
+        "info" | "settings.get" | "settings.put" => {
+            let call = crate::helpers::rpc_call(method, params)
+                .map_err(|m| rerr(ERR_INVALID_PARAMS, m))?;
+            let sentinel = crate::helpers::sentinel();
+            let r = ops
+                .shell_v2(serial, &call.script(&sentinel), DEFAULT_MAX_OUTPUT, dl)
+                .map_err(dev_err)?;
+            if r.stopped || r.truncated {
+                return Err(rerr(
+                    ERR_DEVICE,
+                    "the device printed more than the helper's output cap",
+                ));
+            }
+            let sections = call
+                .parse(&sentinel, &r.stdout)
+                .map_err(|m| rerr(ERR_DEVICE, m))?;
+            let mut v = call.result(&sections);
+            v["via"] = Value::from("shell-v2");
+            Ok(v)
+        }
         "shell" => {
             let c = param_str(params, "command")?;
             no_nul(c, "params.command")?;
@@ -547,6 +569,9 @@ mod tests {
         stopped: bool,
         stale: bool,
         last_max: usize,
+        /// `(name, stdout, status)` per helper section: shell_v2 answers a helper script with
+        /// these, bracketed by the sentinel found in the script itself.
+        sections: Option<Vec<(&'static str, &'static [u8], i32)>>,
     }
 
     fn nr() -> OpErr {
@@ -675,6 +700,27 @@ mod tests {
         ) -> Result<ExecResult, OpErr> {
             self.calls.push(format!("shell_v2 {command}"));
             self.last_max = _m;
+            if let Some(parts) = &self.sections {
+                // `echo '<sentinel> B <name>'; ...`: the sentinel is the first quoted token
+                let sentinel = command
+                    .strip_prefix("echo '")
+                    .and_then(|r| r.split(" B ").next())
+                    .expect("a helper script")
+                    .to_owned();
+                let mut out = Vec::new();
+                for (n, o, c) in parts {
+                    out.extend_from_slice(format!("{sentinel} B {n}\n").as_bytes());
+                    out.extend_from_slice(o);
+                    out.extend_from_slice(format!("\n{sentinel} E {n} {c}\n").as_bytes());
+                }
+                return Ok(ExecResult {
+                    code: 0,
+                    stdout: out,
+                    stderr: Vec::new(),
+                    truncated: self.stopped,
+                    stopped: self.stopped,
+                });
+            }
             Ok(ExecResult {
                 code: 0,
                 stdout: self.bytes.clone().unwrap_or(b"Pixel\n".to_vec()),
@@ -794,6 +840,139 @@ mod tests {
                 "shell_v2 getprop b"
             ]
         );
+    }
+
+    // ---- the helpers as methods (#34) ----
+
+    #[test]
+    fn settings_get_is_one_shell_v2_call_and_never_the_agent() {
+        let mut f = Fake {
+            sections: Some(vec![("s0", b"2147483647\n", 0), ("s1", b"null\n", 0)]),
+            ..fake(true)
+        };
+        let r = call(
+            &mut f,
+            r#"{"jsonrpc":"2.0","id":1,"method":"settings.get","params":{"ns":"system","keys":["screen_off_timeout","nosuch"]}}"#,
+        );
+        assert_eq!(
+            r["result"],
+            serde_json::json!({"ok": true, "via": "shell-v2",
+                "values": {"screen_off_timeout": "2147483647", "nosuch": null}})
+        );
+        assert_eq!(f.calls.len(), 1, "{:?}", f.calls);
+        assert!(
+            f.calls[0].starts_with("shell_v2 echo '@@adb2-"),
+            "{:?}",
+            f.calls
+        );
+        assert!(f.calls[0].contains("settings get system screen_off_timeout"));
+    }
+
+    #[test]
+    fn a_failed_get_key_is_null_and_listed_in_errors() {
+        let mut f = Fake {
+            sections: Some(vec![("s0", b"good\n", 0), ("s1", b"", 255)]),
+            ..fake(true)
+        };
+        let r = call(
+            &mut f,
+            r#"{"jsonrpc":"2.0","id":1,"method":"settings.get","params":{"ns":"global","keys":["a","b"]}}"#,
+        );
+        assert_eq!(
+            r["result"],
+            serde_json::json!({"ok": false, "via": "shell-v2",
+                "values": {"a": "good", "b": null}, "errors": {"b": 255}})
+        );
+    }
+
+    #[test]
+    fn settings_put_reads_back_and_says_which_key_stuck() {
+        let mut f = Fake {
+            sections: Some(vec![
+                ("p0", b"", 0),
+                ("g0", b"v 1\n", 0),
+                ("p1", b"", 0),
+                ("g1", b"other\n", 0),
+            ]),
+            ..fake(true)
+        };
+        let r = call(
+            &mut f,
+            r#"{"jsonrpc":"2.0","id":1,"method":"settings.put","params":{"ns":"global","values":{"k1":"v 1","k2":"x"}}}"#,
+        );
+        assert_eq!(
+            r["result"],
+            serde_json::json!({"ok": false, "via": "shell-v2", "results": [
+                {"key": "k1", "value": "v 1", "ok": true},
+                {"key": "k2", "value": "other", "ok": false}]})
+        );
+        assert_eq!(f.calls.len(), 1);
+        assert!(
+            f.calls[0].contains("settings put global k1 'v 1'"),
+            "{:?}",
+            f.calls
+        );
+    }
+
+    #[test]
+    fn info_returns_the_info_object() {
+        let names = adb2_core::info::SECTIONS;
+        let parts: Vec<(&'static str, &'static [u8], i32)> =
+            names.iter().map(|(n, _)| (*n, &b""[..], 1)).collect();
+        let mut f = Fake {
+            sections: Some(parts),
+            ..fake(true)
+        };
+        let r = call(&mut f, r#"{"jsonrpc":"2.0","id":1,"method":"info"}"#);
+        assert_eq!(r["result"]["via"], "shell-v2");
+        assert!(r["result"]["info"]["model"].is_null());
+        assert!(
+            r["result"]["info"]
+                .as_object()
+                .unwrap()
+                .contains_key("data_free_kb")
+        );
+        assert_eq!(f.calls.len(), 1);
+    }
+
+    #[test]
+    fn helper_params_are_validated_and_nothing_runs() {
+        for params in [
+            r#"{"ns":"nosuch","keys":["k"]}"#,
+            r#"{"ns":"system","keys":["bad key"]}"#,
+            r#"{"ns":"system","keys":["k","k"]}"#,
+            r#"{"ns":"system","keys":"k"}"#,
+            r#"{"keys":["k"]}"#,
+        ] {
+            let mut f = fake(true);
+            let r = call(
+                &mut f,
+                &format!(r#"{{"jsonrpc":"2.0","id":1,"method":"settings.get","params":{params}}}"#),
+            );
+            assert_eq!(r["error"]["code"], ERR_INVALID_PARAMS, "{params}");
+            assert!(f.calls.is_empty(), "{params}");
+        }
+        let mut f = fake(true);
+        let r = call(
+            &mut f,
+            r#"{"jsonrpc":"2.0","id":1,"method":"settings.put","params":{"ns":"global","values":{"k":"null"}}}"#,
+        );
+        assert_eq!(r["error"]["code"], ERR_INVALID_PARAMS);
+        assert!(f.calls.is_empty());
+    }
+
+    #[test]
+    fn a_cut_helper_stream_is_an_error_not_a_partial_result_and_is_not_retried() {
+        let mut f = Fake {
+            bytes: Some(b"garbage".to_vec()),
+            ..fake(true)
+        };
+        let r = call(
+            &mut f,
+            r#"{"jsonrpc":"2.0","id":1,"method":"settings.put","params":{"ns":"global","values":{"k":"v"}}}"#,
+        );
+        assert_eq!(r["error"]["code"], ERR_DEVICE);
+        assert_eq!(f.calls.len(), 1, "a put is never run twice");
     }
 
     #[test]

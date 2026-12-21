@@ -1,4 +1,5 @@
 mod budget;
+mod helpers;
 mod json;
 mod json_run;
 mod native;
@@ -40,6 +41,9 @@ fn main() -> ExitCode {
         .or(split.idle_error.as_ref())
     {
         return usage_exit(&split, e);
+    }
+    if let Some(code) = helpers::try_run(&split, argv0.as_deref(), started) {
+        return code;
     }
     let word = split.word().map(str::to_owned);
     let rest: Vec<String> = split.command.map_or(Vec::new(), |i| {

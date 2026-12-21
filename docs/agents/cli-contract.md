@@ -115,8 +115,8 @@ $ adb2 --json -s emulator-5574 logcat
 | 12 | `unauthorized` | `device unauthorized.` plus the adb key hint (`transport.cpp:1059`). |
 | 13 | `offline` | `device offline`, `device still connecting`, `device still authorizing` (`transport.cpp:1049-1071`). |
 | 14 | `server`, `protocol`, `stock_adb`, `output_limit` | Host-side error: the server answered `FAIL` with an unrecognised message, the stream broke after the service request, or stock adb cannot be found or run (`$ADB2_STOCK_ADB`, recursion guard). `output_limit`: captured output went past the cap (below), a host-side limit; `truncated: true`, output not kept. Added 2026-12-20 (ADR-0003 §3). A `shell` stream that ends without an exit packet, and an `exec-out` stream that ends in a read error (reset), are `protocol`, 14, with the partial output kept and `truncated: true` for exec-out. A real device `exit 255` is still 20. Plain mode keeps stock's 255 / 0. |
-| 20 | none (`ok` false, `exit_code` set) | The command ran and exited non-zero. `exit_code` is the device's (native) or stock's (passthrough) status. A stock process killed by a signal reports 128 + signal. |
-| 128+n | `interrupted` | adb2 got signal n (SIGINT 2, SIGTERM 15, SIGHUP 1) during a captured passthrough run; the signal was forwarded to stock, which is waited for. Partial output and stock's `exit_code` are in the envelope. |
+| 20 | none (`ok` false, `exit_code` set) | The command ran and exited non-zero. `exit_code` is the device's (native) or stock's (passthrough) status. A stock process killed by a signal reports 128 + signal. The helpers `settings get` and `settings put` run several device commands, so their status-20 envelope has no `exit_code` (except when stock itself was killed by a signal: then `exit_code` is 128 + signal and there is no `errors` / `results` detail): `settings get` lists the failed keys in `errors` (`{key: exit code}`), `settings put` marks them `ok: false` in `results`. |
+| 128+n | `interrupted` | adb2 got signal n (SIGINT 2, SIGTERM 15, SIGHUP 1) during a captured passthrough run or a helper's stock recipe (`info`, `settings`); the signal was forwarded to stock, which is waited for. Partial output and stock's `exit_code` are in the envelope. |
 | 30 | `timeout` | `--timeout <ms>` ran out (below), or `--idle-timeout` / the JSON 60 s idle default ran out on an open stream (`phase: "stream"`, section below), or connecting to the server, or the server's reply to a setup request (`host:version`, `host:features`, `host:tport:`), took more than 5 s. |
 
 Plain mode keeps stock's exit codes, never these. The `message` of a server `FAIL` is the server's
@@ -235,8 +235,8 @@ before the stream opens ends natively:
   is refused: status 2, `usage` under `--json` (no `via`, no `serial`, like the static refusal), message
   `--idle-timeout cannot be enforced: ...`;
 - a device error (a `FAIL` from `host:features` / `host:tport:`: wrong serial, offline, still connecting) is that error: under `--json` its
-  classified kind and status (`device_not_found` 10, `offline` 13, ...); in plain mode the line stock prints and its exit code: `shell` `adb: <message>`, 1
-  (`error_exit` of the feature query, `client/commandline.cpp:709`, `:1464-1471` at android-17.0.0_r2), `exec-out` `error: <message>`, 255;
+  classified kind and status (`device_not_found` 10, `offline` 13, ...); in plain mode the line stock prints and its exit code: `shell` `adb: <message>`, 1 for a `FAIL` of the feature query
+  (`error_exit`, `client/commandline.cpp:709`, `:1464-1471` at android-17.0.0_r2) and `error: <message>`, 1 for a later `FAIL` (`host:tport:`, `RemoteShell`, `:649-651`); `exec-out` `error: <message>`, 255;
 - a setup timeout (a stalled `host:features` / `host:tport:` reply, 5 s cap) is `timeout` (30) under `--json`; plain mode prints
   `adb2: timed out: ...` and exits 124, like a `--timeout` expiry.
 
@@ -309,6 +309,31 @@ refused instead of hanging. Parsing follows stock's (`adb_shell` getopt `"+e:ntT
 
 Run them without `--json`, or use a bounded form. Other long-running passthrough commands (a slow
 `install`, `bugreport`) are not refused and are not time-limited yet.
+
+## `info` and `settings get|put` (issue #34, adb2-only)
+
+Words stock does not have, so nothing byte-compatible changes (`compat-exceptions.md` section 6). Recipes of named shell
+commands; default route is **native** (one shell-v2 call for all commands; the stock recipe, one `adb shell -n '<command>'` per command, only when native declines the global arguments or could not start anything on the device; see "Default route and `via`" below), `--via native` forces the same
+commands in one shell-v2 call (`via: "native"`, never stock), `--via stock` is the recipe by request, `--via agent` is usage.
+A default-route envelope carries `fallback_reason` only when it fell back to stock. Every envelope has the usual `schema`, `op`, `ok`, `via`, `serial`, `status`,
+`duration_ms`; failures use the typed `error.kind` and statuses of the table above (`--timeout` bounds the whole run).
+
+| op | extra fields | notes |
+|---|---|---|
+| `info` | `info`: `model`, `sdk`, `release`, `abi`, `locale`, `screen {width,height,density}`, `battery {level,status,powered}`, `foreground`, `ime`, `uptime_s`, `data_free_kb` | a field whose command failed or printed something unrecognised is `null`; the envelope is still `ok` |
+| `settings get <system\|secure\|global> <key>...` | `values`: object key -> string, or `null` for unset | `settings get` prints `null` for an unset key, so a key whose value is the text `null` reads as unset too. A key whose device command exited non-zero is `null` in `values` **and** listed in `errors` (`{key: exit code}`); the envelope is then `ok: false`, status 20 |
+| `settings put <ns> <key>=<value>...` | `results`: array of `{key, value, ok}`; `value` is what a `settings get` right after the put returned | `ok` needs exit 0 **and** a read-back equal to the request; any `ok: false` makes the envelope `ok: false`, status 20 |
+
+Keys are `[A-Za-z0-9_.:@-]`, at most 128 bytes, no leading `-`; values may not contain NUL or a line break, nor be the word `null` (it could never be verified); a key twice,
+a global `server` / `fork-server`, an unknown namespace and any option (`--save`, `--restore`: save/restore is #63) are usage errors (status 2) and nothing runs.
+Plain mode: `info` prints `key: value` lines (`unknown` for null); `settings get` prints one line per key (`null` as stock's tool
+does), and when a key's device command failed the other values are still printed, the failed key's line is empty, one `adb2: settings get <key>: ...` line per failure goes to stderr and the exit status is 1;
+`settings put` prints nothing and exits 0, or one `adb2: ...` line per mismatch and exits 1.
+If stock adb itself fails (its exit status 1 with nothing on stdout and a last stderr line `<stock basename>: ...` or `error: ...`, the basename being `adb`, `adb.exe` or whatever the stock binary is called) the run stops at that call: `ok: false`, the device-selection kind (status 10-13) when the line is one of those, else `error.kind` `server`, status 14. Not answered under the name `adb`.
+
+Default route and `via`: native; the stock recipe, with `fallback_reason`, when native declines the global arguments or could not start anything on the device (server down or of another version, no `shell_v2`, a setup request that timed out inside a longer `--timeout`, which stock then runs bounded by what is left of it). `--via stock` runs the stock recipe with `fallback_reason: "--via stock"`. With `--json` and no `--timeout` a setup timeout (5 s) is reported as status 30 with `via: "native"`, as `shell --json` does, because stock has no read timeout. With `--json`, a signal adb2 receives during the stock recipe gives status `128+n` and stock's `exit_code`, as passthrough does; plain mode dies of the signal. Stock itself killed by a signal adb2 did not send (OOM kill, crash) stops the recipe at that call: `--json` reports `ok: false`, status 20 and `exit_code` `128+n` with no `error` object, exactly as `shell --json` does for the same death (so it matches the status 20 row); plain mode prints one `adb2: ...` line and ends as passthrough does. Once the service request went out a failure is reported and stock never runs the commands again. A server `FAIL` before any device call (nonexistent serial, several devices) is reported typed (status 10 / 11 ...) with `via: "native"` and no fallback, as `shell --json` does. `via` and `ADB2_VIA_LOG` name the route that ran last.
+
+`serve --stdio` methods `info`, `settings.get` and `settings.put` run the same recipes in one shell-v2 call each; `rpc.discover` and `help --json` list the three rows.
 
 ## Registry
 

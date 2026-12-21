@@ -1,0 +1,9 @@
+info native==stock (stable fields, excl uptime_s,data_free_kb): OK
+info native==default: OK
+plain info native vs stock diff lines: 2 (see info-text.diff)
+settings get global adb_enabled: OK
+settings get global development_settings_enabled: OK
+settings get secure default_input_method: OK
+settings get system screen_brightness: OK
+settings get global adb2_audit_no_such_key: OK
+settings get global adb_enabled raw bytes stock adb vs native: identical

@@ -321,6 +321,9 @@ pub struct Captured {
     pub stderr: Vec<u8>,
     /// The signal adb2 itself received and forwarded to stock, if any.
     pub signal: Option<i32>,
+    /// The signal that killed stock itself (Unix) when adb2 did not send it: not set after
+    /// `over_cap` or `timed_out` (adb2's own kill), and `signal` is only what adb2 received.
+    pub died_of: Option<i32>,
     /// More than `cap` bytes came out: stock was killed and the output is not kept.
     pub over_cap: bool,
     /// The budget ran out and stock was stopped; the output is what it had written by then.
@@ -458,21 +461,30 @@ pub fn run_captured(
     }
     let signal = sys::signal_received();
     #[cfg(unix)]
-    let sig_exit = {
+    let died_of = {
         use std::os::unix::process::ExitStatusExt;
-        status.signal().map(|s| 128 + s)
+        status.signal()
     };
     #[cfg(not(unix))]
-    let sig_exit = None;
+    let died_of: Option<i32> = None;
+    let sig_exit = died_of.map(|s| 128 + s);
+    let over_cap = over.load(SeqCst);
+    let died_of = died_of.filter(|_| !over_cap && !timed_out);
     let take = |b: &Arc<Mutex<Vec<u8>>>| std::mem::take(&mut *b.lock().unwrap());
     Ok(Captured {
         code: status.code().or(sig_exit).unwrap_or(255),
         stdout: take(&out_buf),
         stderr: take(&err_buf),
         signal,
-        over_cap: over.load(SeqCst),
+        died_of,
+        over_cap,
         timed_out,
         stock,
         via,
     })
+}
+
+/// Plain mode: die of the signal adb2 received, as passthrough does (`cli-contract.md`, exit codes).
+pub fn die_of_signal(n: i32) -> std::process::ExitCode {
+    sys::die_of(n)
 }

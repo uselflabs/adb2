@@ -505,12 +505,7 @@ fn a_device_error_or_stalled_setup_ends_natively_with_an_explicit_limit() {
             vec![expect(TPORT_REQ), send(&nf)],
         ])
     };
-    let shell_off = || {
-        Fake::start_v(vec![
-            vec![expect(FEATURES_REQ), send(FEATURES_OK)],
-            vec![expect(TPORT_REQ), send(&off)],
-        ])
-    };
+    let shell_off = || Fake::start_v(vec![vec![expect(FEATURES_REQ), send(&off)]]);
     let shell_features_fail = || Fake::start_v(vec![vec![expect(FEATURES_REQ), send(&nf)]]);
     let exec_nf = || Fake::start_v(vec![vec![expect(TPORT_REQ), send(&nf)]]);
     let shell_tport_stall = || {
@@ -526,7 +521,7 @@ fn a_device_error_or_stalled_setup_ends_natively_with_an_explicit_limit() {
     type Case<'a> = (&'a str, Mk<'a>, &'a [&'a str], i32, i32, &'a str);
     let cases: [Case; 7] = [
         (
-            "shell wrong serial",
+            "shell tport FAIL",
             &shell_nf,
             &["shell", "ls"],
             1,
@@ -534,7 +529,7 @@ fn a_device_error_or_stalled_setup_ends_natively_with_an_explicit_limit() {
             "device_not_found",
         ),
         (
-            "shell offline",
+            "shell features offline",
             &shell_off,
             &["shell", "ls"],
             1,
@@ -593,9 +588,12 @@ fn a_device_error_or_stalled_setup_ends_natively_with_an_explicit_limit() {
                 assert_eq!(o.status.code(), Some(plain_rc), "{name}: {}", stderr(&o));
                 // the exact plain-mode line: stock's `adb: <msg>` for a shell FAIL (error_exit,
                 // client/commandline.cpp:709, :1464-1471), `error: <msg>` for exec-out, the setup timeout
+                // stage matters for shell: a FAIL of the feature query is `error_exit` (`adb: `,
+                // commandline.cpp:709, :1464-1471); a FAIL of `host:tport:` inside `adb_connect`
+                // reaches `RemoteShell`'s `error: ` (commandline.cpp:649-651)
                 let want = if plain_rc == 124 {
                     "adb2: timed out: the server did not answer a setup request within 5 s\n"
-                } else if cmd[0] == "exec-out" {
+                } else if cmd[0] == "exec-out" || name.contains("tport FAIL") {
                     "error: device 'emulator-5572' not found\n"
                 } else if name.contains("offline") {
                     "adb: device offline\n"

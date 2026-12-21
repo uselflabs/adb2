@@ -110,7 +110,14 @@ fn shell(n: NativeShell, budget: Option<Budget>, idle: Idle, strict: bool) -> Op
         out: &mut stdout.lock(),
         err: &mut stderr.lock(),
     };
-    match Shell::run(&idle.apply(server(n.server, budget)), &req, io) {
+    let srv = idle.apply(server(n.server, budget));
+    // the stage of a pre-stream FAIL picks stock's wording (see `end_natively`)
+    let srv = if idle.explicit {
+        srv.tag_feature_query_failures()
+    } else {
+        srv
+    };
+    match Shell::run(&srv, &req, io) {
         Ok(r) => {
             via::note("native");
             Some(ExitCode::from(r.exit_code as u8))
@@ -135,15 +142,30 @@ fn shell(n: NativeShell, budget: Option<Budget>, idle: Idle, strict: bool) -> Op
 }
 
 /// With an explicit `--idle-timeout` stock never runs, because it has no idle timer. A decline
-/// before the stream opened therefore ends here: a server `FAIL` (wrong serial, offline) as stock's
-/// own `adb: <message>`, exit 1 (`error_exit` for the feature query, `client/commandline.cpp:709`,
-/// `:1464-1471` (android-17.0.0_r2)); a stalled setup as a timeout (124, like a `--timeout`
-/// expiry); anything else (server down, stale server, no `shell_v2`, a protocol failure, all cases
-/// where stock would have served the command) as a refusal (2). Only `shell` reaches the `FAIL`
-/// branch: `exec-out` prints its own `error: <msg>`, 255 before this is called.
+/// before the stream opened therefore ends here:
+/// - a server `FAIL` as stock prints it, exit 1 (`client/commandline.cpp`, android-17.0.0_r2): for
+///   `shell`, a `FAIL` of the feature query goes through `adb_get_feature_set_or_die` (:709,
+///   :1464-1471) and `error_exit`, which prints `adb: <message>`; a `FAIL` of `host:tport:` or of
+///   the service open happens in `adb_connect` inside `RemoteShell` and prints `error: <message>`
+///   (:649-651);
+/// - a stalled setup as a timeout (124, like a `--timeout` expiry);
+/// - anything else (server down, stale server, no `shell_v2`, a protocol failure, all cases where
+///   stock would have served the command) as a refusal (2).
+///
+/// `exec-out` prints its own `error: <message>`, 255 before this is called, so only `shell`
+/// reaches the `FAIL` branch.
 fn end_natively(e: &Error) -> ExitCode {
+    let (at_features, e) = match e {
+        Error::FeatureQuery(inner) => (true, &**inner),
+        e => (false, e),
+    };
     if matches!(e, Error::Fail(_)) {
-        let mut line = b"adb: ".to_vec();
+        let mut line = if at_features {
+            &b"adb: "[..]
+        } else {
+            b"error: "
+        }
+        .to_vec();
         line.extend_from_slice(&e.message_bytes());
         line.push(b'\n');
         let _ = std::io::stderr().write_all(&line);

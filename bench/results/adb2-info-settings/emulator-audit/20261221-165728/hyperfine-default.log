@@ -1,0 +1,20 @@
+Benchmark 1: /Users/tronglb/Task/adb2-wt/perf-137/target/release/adb2 -s emulator-5570 info (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     72.3 ms  ±     5.2 ms      64.6 ms  …    84.5 ms
+  Memory         2.3 MiB ±     0.0 MiB      2.3 MiB …     2.3 MiB
+ 
+Benchmark 1: /Users/tronglb/Task/adb2-wt/perf-137/target/release/adb2 -s emulator-5570 settings get global adb_enabled (60 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     16.1 ms  ±     1.8 ms      13.3 ms  …    26.4 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+Benchmark 1: /Users/tronglb/Task/adb2-wt/perf-137/bench/results/adb2-info-settings/emulator-audit/20261221-165728/stock-recipe.sh (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    344.1 ms  ±    49.0 ms     314.7 ms  …   571.1 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s emulator-5570 shell -n settings get global adb_enabled (60 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     42.5 ms  ±    16.4 ms      25.8 ms  …    95.7 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 

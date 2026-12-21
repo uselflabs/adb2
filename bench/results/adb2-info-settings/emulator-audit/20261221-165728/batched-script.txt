@@ -1,0 +1,14 @@
+echo 'ADB2AUDITSENTINEL B model'; ( getprop ro.product.model
+) 2>/dev/null; c=$?; echo; echo "ADB2AUDITSENTINEL E model $c"; echo 'ADB2AUDITSENTINEL B sdk'; ( getprop ro.build.version.sdk
+) 2>/dev/null; c=$?; echo; echo "ADB2AUDITSENTINEL E sdk $c"; echo 'ADB2AUDITSENTINEL B release'; ( getprop ro.build.version.release
+) 2>/dev/null; c=$?; echo; echo "ADB2AUDITSENTINEL E release $c"; echo 'ADB2AUDITSENTINEL B abi'; ( getprop ro.product.cpu.abi
+) 2>/dev/null; c=$?; echo; echo "ADB2AUDITSENTINEL E abi $c"; echo 'ADB2AUDITSENTINEL B locale_persist'; ( getprop persist.sys.locale
+) 2>/dev/null; c=$?; echo; echo "ADB2AUDITSENTINEL E locale_persist $c"; echo 'ADB2AUDITSENTINEL B locale_product'; ( getprop ro.product.locale
+) 2>/dev/null; c=$?; echo; echo "ADB2AUDITSENTINEL E locale_product $c"; echo 'ADB2AUDITSENTINEL B wm_size'; ( wm size
+) 2>/dev/null; c=$?; echo; echo "ADB2AUDITSENTINEL E wm_size $c"; echo 'ADB2AUDITSENTINEL B wm_density'; ( wm density
+) 2>/dev/null; c=$?; echo; echo "ADB2AUDITSENTINEL E wm_density $c"; echo 'ADB2AUDITSENTINEL B battery'; ( dumpsys battery
+) 2>/dev/null; c=$?; echo; echo "ADB2AUDITSENTINEL E battery $c"; echo 'ADB2AUDITSENTINEL B ime'; ( settings get secure default_input_method
+) 2>/dev/null; c=$?; echo; echo "ADB2AUDITSENTINEL E ime $c"; echo 'ADB2AUDITSENTINEL B uptime'; ( cat /proc/uptime
+) 2>/dev/null; c=$?; echo; echo "ADB2AUDITSENTINEL E uptime $c"; echo 'ADB2AUDITSENTINEL B data_df'; ( df -k /data
+) 2>/dev/null; c=$?; echo; echo "ADB2AUDITSENTINEL E data_df $c"; echo 'ADB2AUDITSENTINEL B foreground'; ( dumpsys activity activities | grep ResumedActivity | head -2
+) 2>/dev/null; c=$?; echo; echo "ADB2AUDITSENTINEL E foreground $c"; 
