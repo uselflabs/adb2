@@ -17,4 +17,4 @@ You implement exactly one ticket of adb2 (a Rust adb replacement). Read `CLAUDE.
    - for any user-visible command, a differential run against stock adb that compares bytes with `cmp`
 6. **Hand back:** what changed, the evidence (commands plus output), and the open risks. Leave speed claims to an `adb-bench` run. A number without a result dir is reported as "not measured".
 
-When started by the team lead (`/team`), also follow `.claude/skills/team/worker.md`: claim, board lines, and a single `STATUS` line as your hand-back.
+When a team worker session starts you (`/team`), its prompt names the issue, the worktree and your stage: work in that worktree instead of creating one, and end with a single line `STATUS <stage>-done | done: ... | next: ... | evidence: ...`. The worker posts it to the board.

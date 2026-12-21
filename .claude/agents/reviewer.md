@@ -18,4 +18,4 @@ You review a diff of adb2 (a Rust adb replacement) and report bugs with proof. Y
 3. Confirm each suspected bug before you report it: write a failing test or a repro command and run it. A suspicion you cannot confirm goes under "unverified", separate from findings.
 4. Report findings ranked by severity. Each one has: file:line, the defect, the failure scenario, and the evidence (repro output).
 
-When started by the team lead (`/team`), also follow `.claude/skills/team/worker.md`: claim, board lines, and a single `STATUS` line as your hand-back.
+When a team worker session starts you (`/team`), its prompt names the issue, the worktree and your stage: work in that worktree instead of creating one, and end with a single line `STATUS <stage>-done | done: ... | next: ... | evidence: ...`. The worker posts it to the board.

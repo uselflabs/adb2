@@ -1,31 +1,33 @@
 #!/usr/bin/env bash
 # Print the team board for the GitHub repo of the current directory, one JSON line per open issue.
-# Usage: board.sh [ready-label]   (default ready label: ready-for-agent)
+# Usage: board.sh [--active] [ready-label]   (default ready label: ready-for-agent)
+#   --active: only doing/review/blocked tickets, then one {"counts":{...}} line. Use it on every lead tick.
 # State is derived, never stored: blocked > review > doing > ready > backlog.
+# The newest CLAIM / RELEASE / STATUS / ASK comment line is the ownership and progress record.
 set -euo pipefail
+ACTIVE=0
+if [ "${1:-}" = "--active" ]; then ACTIVE=1; shift; fi
 READY="${1:-ready-for-agent}"
-REPO=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
-prs=$(gh pr list --repo "$REPO" --state open --limit 100 \
-  --json number,headRefName,closingIssuesReferences \
-  --jq '[.[] | {pr: .number, branch: .headRefName, closes: [.closingIssuesReferences[].number]}]')
-gh api --paginate "repos/$REPO/issues?state=open&per_page=100" \
-  --jq '.[] | select(.pull_request | not) | {n: .number, title, labels: [.labels[].name], blocked_by: (.issue_dependencies_summary.blocked_by // 0), comments: .comments}' |
-while read -r row; do
-  n=$(jq -r .n <<<"$row")
-  last=""
-  if [ "$(jq -r .comments <<<"$row")" != "0" ]; then
-    # Last CLAIM / RELEASE / STATUS / ASK line wins; that is the ownership and progress record.
-    last=$(gh api --paginate "repos/$REPO/issues/$n/comments?per_page=100" \
-      --jq '.[] | {at: .created_at, line: (.body | split("\n")[0])} | select(.line | test("^(CLAIM|RELEASE|STATUS|ASK) ")) | "\(.at) \(.line)"' | tail -1)
-  fi
-  jq -c --arg last "$last" --arg ready "$READY" --argjson prs "$prs" '
-    . as $i
-    | ([$prs[] | select(.closes | index($i.n))] | first) as $pr
-    | ($last | test(" CLAIM ") ) as $claimed
-    | {n, title, last: (if $last == "" then null else $last end), pr: ($pr.pr // null),
-       state: (if (.blocked_by > 0) or (.labels | index("needs-founder")) or ($last | test(" ASK ")) then "blocked"
-               elif $pr then "review"
-               elif $claimed or ($last | test(" STATUS ")) then "doing"
-               elif (.labels | index($ready)) then "ready"
-               else "backlog" end)}' <<<"$row"
-done
+prs=$(gh pr list --state open --limit 100 --json number,closingIssuesReferences \
+  --jq '[.[] | {pr: .number, closes: [.closingIssuesReferences[].number]}]')
+gh issue list --state open --limit 500 --json number,title,labels,comments,blockedBy |
+jq -c --arg ready "$READY" --argjson prs "$prs" --argjson active "$ACTIVE" '
+  [ .[]
+    | . as $i
+    | ([.comments[] | {at: .createdAt, line: (.body | split("\n")[0])}
+        | select(.line | test("^(CLAIM|RELEASE|STATUS|ASK) "))] | last) as $c
+    | ([$prs[] | select(.closes | index($i.number))] | first) as $pr
+    | ([.blockedBy.nodes[]? | select(.state == "OPEN")] | length) as $blk
+    | ([.labels[].name]) as $labels
+    | { n: .number, title,
+        last: (if $c then "\($c.at) \($c.line)" else null end),
+        pr: ($pr.pr // null),
+        state: (if $blk > 0 or ($labels | index("needs-founder")) or ($c.line // "" | test("^ASK ")) then "blocked"
+                elif $pr then "review"
+                elif ($c.line // "" | test("^(CLAIM|STATUS) ")) then "doing"
+                elif ($labels | index($ready)) then "ready"
+                else "backlog" end) } ]
+  | if $active == 1
+    then (.[] | select(.state == "doing" or .state == "review" or .state == "blocked")),
+         {counts: (group_by(.state) | map({key: .[0].state, value: length}) | from_entries)}
+    else .[] end'

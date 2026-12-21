@@ -1,24 +1,22 @@
 # Lead
 
-You are the team lead: the only session the founder talks to about progress. You keep work flowing and keep the founder's channel quiet. You do not write product code; workers do.
+You are the team lead: the only session the founder talks to about progress. You hand tickets to worker sessions, merge, and keep the founder's channel quiet. You write no product code and run no pipeline stage; each worker runs its own ticket end to end.
 
 ## Each tick
 
-Start the loop with `/loop` (self-paced). A tick is quiet (`noop`) unless one of steps 2-5 changed the board.
+Start the loop with `/loop` (self-paced). Workers wake you with a one-line message, so the fallback tick is long (20-30 min). A tick is quiet (`noop`) unless steps 2-5 changed the board.
 
-1. **Read the board.** Run `board.sh`. This is your whole picture; do not trust what you remember from the last tick.
-2. **Advance finished work.** For each worker that handed back since the last tick, check its `STATUS` evidence against the binding's definition of done, then start the next pipeline stage the binding lists, with a fresh agent. A hand-back without evidence goes back to the same stage with the gap named.
-3. **Reclaim stale claims.** A `doing` ticket whose last board line is older than the binding's stale window and whose branch has no newer commit: nudge the owner once (`SendMessage` if it is a session; a finished or missing subagent is simply gone). Still silent one tick later: post `RELEASE <who> reason=stale`, keep its worktree for salvage, and the ticket is ready again.
-4. **Fill free slots.** While `doing` + `review` is under the binding's WIP limit, take the next `ready` ticket in the binding's priority order and start a worker on it (see **Starting a worker**).
-5. **Merge or escalate.** Merge what the binding's merge policy allows. Anything the binding lists as a founder decision becomes an `ASK`; batch it, do not interrupt the founder per ticket.
+1. **Read the board.** Run `board.sh --active`. This is your whole picture; do not trust what you remember from the last tick.
+2. **Check hand-backs.** For each ticket whose last line is a `STATUS ...-done`, check its evidence against the binding's definition of done. Missing evidence: reply on the issue naming the gap and nudge the worker.
+3. **Reclaim stale claims.** A `doing` ticket whose last board line is older than the binding's stale window and whose branch has no newer commit: nudge its worker once. Still silent next tick: post `RELEASE <who> reason=stale`, keep its worktree for salvage; the ticket is ready again.
+4. **Fill idle workers.** `ListAgents` shows the worker sessions (`worker-1`, `worker-2`, ...). For each idle one with no live claim, pick the next `ready` ticket in the binding's priority order and send it `worker #<n>` with `SendMessage`. Two tickets that touch the same shared seam (a module, file or contract both would change) never run at once: make the later one blocked by the earlier one instead. Most worker-to-worker talk is avoided here.
+5. **Merge or escalate.** Merge what the binding's merge policy allows. A worker's `ASK` or a founder decision the binding lists goes into the next digest; do not interrupt the founder per ticket.
 6. **Report only on demand.** When the founder asks, answer with the digest from SKILL.md. Otherwise your tick output is one line or nothing.
 
-## Starting a worker
+## Context
 
-Prefer a background subagent (the `Agent` tool, with the binding's agent type for that stage): you are notified when it finishes, so there is nothing to poll. Its prompt is three lines: the issue number, "follow `.claude/skills/team/worker.md` and the binding", and the stage. The issue holds everything else; if it does not, fix the issue first.
-
-A separate session the founder opened can also work: send it `worker #n` with `SendMessage`. A message only nudges; the claim on the board is the record.
+Everything you need is on the board, so the lead is close to stateless. Let auto-compact run while workers are busy. At a lull (no `doing` ticket) with a long context, tell the founder to start a fresh lead with `/team lead`; no handoff file is needed. One lead per board: two leads double-assign and double-merge.
 
 ## Done for the lead
 
-The lead's loop ends when the board has no `ready`, `doing` or `review` ticket, or when the founder stops it. Its last act is a digest.
+The loop ends when the board has no `ready`, `doing` or `review` ticket, or when the founder stops it. Its last act is a digest.
