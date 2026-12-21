@@ -43,6 +43,15 @@ def ratio_fmt(r):
     return f"{r:.1f}" if r >= 2 else f"{r:.2f}"
 
 
+def row_range(r):
+    """showcase.json's `ratio_range_text`, printed verbatim: showcase.py formats it once for the README and the site.
+    A row with a ratio_range but no text is an error: re-rounding the stored 3-decimal range here would disagree with the README."""
+    t = r.get("ratio_range_text")
+    if not t:
+        raise ValueError(f"row {r.get('workload')}/{r.get('transport')} has ratio_range but no ratio_range_text")
+    return t
+
+
 def link(d, text):
     return f'<a href="{e(REPO + d)}">{e(text)}</a>'
 
@@ -52,6 +61,9 @@ def stock_cell(r):
     if not s:
         return '<td class="num na">not measured</td>'
     rng = r.get("stock_range")
+    ss = r.get("session_stock")
+    if not rng and ss and r.get("stock_drift_pct") is not None and ss["min_ms"] != ss["max_ms"]:
+        rng = ss  # the session range the ratio is computed from, not only the nearest run
     text = f"{num(rng['min_ms'])}\u2013{num(rng['max_ms'])} ms" if rng else f"{num(s['median_ms'])} ms"
     return f'<td class="num">{link(s["dir"], text)}</td>'
 
@@ -68,13 +80,15 @@ def ratio_cell(r):
     a = r.get("adb2")
     rng = r.get("ratio_range")
     x = r.get("ratio")
+    if a and x is None and not rng and r.get("stock_drift_pct") is not None:  # stock runs of the session disagree
+        return f'<td class="num na">no ratio <span class="via">(stock drift {r["stock_drift_pct"]:.1f}%)</span></td>'
     if not a or (x is None and not rng):
         return '<td class="num na">not measured</td>'
     if a.get("passthrough"):
-        t = f"{ratio_fmt(rng[0])}\u2013{ratio_fmt(rng[1])}" if rng else ratio_fmt(x)
+        t = row_range(r) if rng else ratio_fmt(x)
         return f'<td class="pass num">{e(t)}\u00d7 <span class="via">passthrough, not a speedup</span></td>'
-    if x is None:  # native bimodal workload: a range, judged by its whole span
-        t = f"{ratio_fmt(rng[0])}\u2013{ratio_fmt(rng[1])}\u00d7"
+    if rng:  # a range against every valid stock run of the session (or a bimodal workload), judged by its whole span
+        t = row_range(r) + "\u00d7"
         if rng[0] >= WIN_AT:
             return f'<td class="win num">{t} faster</td>'
         if rng[1] < MISS_AT:
@@ -180,9 +194,21 @@ def verdict(ratio, passthrough):
     return "t-same", f"{r}\u00d7 about the same"
 
 
+def verdict_range(rng, passthrough, text):
+    """Like verdict, for a ratio range: a win only if the whole range is, a miss only if the whole range is."""
+    t = text
+    if passthrough:
+        return "t-pass", f"via stock, {t}\u00d7"
+    if rng[0] >= WIN_AT:
+        return "t-win", f"{t}\u00d7 faster"
+    if rng[1] < MISS_AT:
+        return "t-miss", f"{t}\u00d7 slower"
+    return "t-same", f"{t}\u00d7 about the same"
+
+
 def chart_hero(data):
     rows = {(r["workload"], r["transport"]): r for c in data["classes"] for r in c.get("rows", [])}
-    lo, hi, x0, w = math.log10(5), math.log10(5000), 62, 250
+    lo, hi, x0, w = math.log10(5), math.log10(5000), 62, 205
     gx = lambda ms: x0 + (math.log10(max(ms, 5)) - lo) / (hi - lo) * w
     ghead, grow = 20, 15
     gh = ghead + 4 * grow + 10
@@ -221,8 +247,11 @@ def chart_hero(data):
                 label = f"{num(ms)} ms"
                 vc = ""
                 if side == "adb2" and r.get("ratio") is not None:
-                    vc, words = verdict(r["ratio"], pt)
+                    # the stock bar is the nearest run; the label is the range over every valid stock run of the session
+                    vc, words = verdict_range(r["ratio_range"], pt, row_range(r)) if r.get("ratio_range") else verdict(r["ratio"], pt)
                     label += f" \u00b7 {words}"
+                elif side == "adb2" and r.get("stock_drift_pct") is not None and r.get("ratio") is None and not r.get("ratio_range"):
+                    label += f" \u00b7 no ratio (stock drift {r['stock_drift_pct']:.1f}%)"
                 out.append(text(gx(ms) + 4, y + 10, label, vc or "vl"))
     out.append("</svg>")
     return "".join(out)

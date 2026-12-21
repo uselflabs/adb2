@@ -54,12 +54,12 @@ class Devices(unittest.TestCase):
 
     def test_native_bimodal_range_ratio_renders_as_a_range_not_a_crash(self):
         r = row("w", "usb-a04", stock(100), a2(100, "native"), None, "native")
-        r["ratio_range"] = [0.996, 1.005]
+        r["ratio_range"], r["ratio_range_text"] = [0.996, 1.005], "1.00"
         d = data([r])
         d["transports"] = [{"id": "usb-a04", "label": "A04"}]
-        self.assertIn("1.00\u20131.00\u00d7 about the same", build.render(d, TPL))
-        r["ratio_range"] = [3.0, 4.2]
-        self.assertIn('class="win num">3.0\u20134.2\u00d7 faster', build.render(d, TPL))
+        self.assertIn("1.00\u00d7 about the same", build.render(d, TPL))
+        r["ratio_range"], r["ratio_range_text"] = [3.0, 4.2], "3.00\u20134.20"
+        self.assertIn('class="win num">3.00\u20134.20\u00d7 faster', build.render(d, TPL))
 
     def test_two_device_data_without_transports_key_is_unchanged(self):
         d = data([row("w", "emulator", stock(20), a2(7, "native"), 2.857, "native")])
@@ -133,6 +133,74 @@ class Check(unittest.TestCase):
             build.main(self.args)
 
 
+class Ranges(unittest.TestCase):
+    def row(self, **kw):
+        base = {"workload": "w", "title": "w", "transport": "emulator", "stock": stock(20.0), "adb2": dict(stock(10.0), passthrough=False, dir="bench/results/adb2/A"),
+                "ratio": None, "ratio_range": None, "stock_range": None, "session_stock": None, "stock_drift_pct": None}
+        return base | kw
+
+    def test_the_cell_prints_the_stored_range_text_verbatim(self):
+        for txt in ("2.26", "2.00\u20132.04"):
+            cell = build.ratio_cell(self.row(ratio=2.0, ratio_range=[2.0, 2.04], ratio_range_text=txt))
+            self.assertIn(f">{txt}\u00d7 faster", cell)
+
+    def test_a_range_row_without_ratio_range_text_is_an_error_not_re_rounded(self):
+        r = self.row(ratio=0.995, ratio_range=[0.995, 1.005])  # no ratio_range_text
+        with self.assertRaises(ValueError):
+            build.ratio_cell(r)
+
+    def test_gated_row_says_no_ratio_with_the_drift(self):
+        self.assertIn("no ratio", build.ratio_cell(self.row(stock_drift_pct=39.6)))
+
+    def test_stock_cell_shows_the_session_range_the_ratio_uses(self):
+        r = self.row(session_stock={"min_ms": 578.7, "max_ms": 627.7, "dirs": []}, stock_drift_pct=8.5)
+        self.assertIn("578.7\u2013627.7 ms", build.stock_cell(r))
+
+    def test_hero_label_is_the_range_not_one_end_of_it(self):
+        # stock bar is the nearest run (55.689 ms); label must not claim 1.32x against bars that show 1.46x
+        r = next(r for r in (x for c in SHOWCASE["classes"] for x in c["rows"]) if (r["workload"], r["transport"]) == ("d_shell_true", "usb"))
+        self.assertEqual(len(r["ratio_range"]), 2)
+        svg = build.chart_hero(SHOWCASE)
+        self.assertIn(f"{r['ratio_range_text']}\u00d7 faster", svg)
+
+
+class SiteMatchesReadme(unittest.TestCase):
+    """The site and the README print the same ratio for a run pair: the expected text is cut from showcase.json's ratio_text."""
+    NUM = r"\d+\.\d+(?:\u2013\d+\.\d+)?\u00d7"
+
+    def rows(self):
+        return [r for c in SHOWCASE["classes"] for r in c["rows"] if r.get("adb2") and r.get("ratio_range")]
+
+    def test_every_ratio_cell_prints_the_readme_ratio(self):
+        import re
+        rows = self.rows()
+        self.assertGreater(len(rows), 20)
+        for r in rows:
+            want = re.match(self.NUM, r["ratio_text"]).group(0)
+            cell = re.sub(r"<[^>]+>", "", build.ratio_cell(r))
+            got = re.match(self.NUM, cell).group(0)  # the ratio token only, so "0.99–1.00×" can never pass for "1.00×"
+            self.assertEqual(got, want, (r["workload"], r["transport"], r["ratio_text"], cell))
+
+    def test_every_hero_label_prints_the_readme_ratio(self):
+        import re
+        svg = build.chart_hero(SHOWCASE)
+        labels = re.findall(r'class="t-[a-z]+"[^>]*>([^<]*)</text>', svg)
+        hero = {(r["workload"], r["transport"]): r for r in self.rows()}
+        seen = 0
+        for (wl, t), r in hero.items():
+            if wl not in build.HERO or t not in ("emulator", "usb"):
+                continue
+            want = re.match(self.NUM, r["ratio_text"]).group(0)
+            tokens = [m.group(0) for l in labels for m in [re.search(self.NUM, l)] if m]
+            self.assertIn(want, tokens, (wl, t, want, labels))
+            seen += 1
+        self.assertGreater(seen, 5)
+
+    def test_gated_hero_pair_says_why_it_has_no_ratio(self):
+        svg = build.chart_hero(SHOWCASE)
+        self.assertIn("86.4 ms \u00b7 no ratio (stock drift 39.6%)", svg)
+
+
 class Repo(unittest.TestCase):
     def test_committed_page_is_up_to_date_and_small(self):
         self.assertEqual(build.main(["--check"]), 0)
@@ -185,7 +253,8 @@ class Charts(unittest.TestCase):
                 self.assertEqual("bar-pass" in b["class"], bool(r["adb2"]["passthrough"]), b)
         self.assertIn("via stock", svg)
         self.assertIn("log scale", svg)
-        self.assertIn("slower", svg)  # the USB pm list miss is drawn, not hidden
+        # USB pm list: its two stock runs drift 39.6% (> 15%), so no ratio is drawn for it, only the bare numbers
+        self.assertRegex(svg, r'usb, adb2: 86\.4 ms</title></rect></a><text [^>]*class="vl"[^>]*>86\.4 ms \u00b7 no ratio \(stock drift 39\.6%\)</text>')
 
     def test_every_svg_is_accessible_and_responsive(self):
         for svg in (build.chart_hero(SHOWCASE), build.chart_split(SHOWCASE), build.chart_session(build.load_session(ROOT))):
