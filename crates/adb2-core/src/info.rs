@@ -113,9 +113,10 @@ fn foreground(text: &str) -> Option<String> {
     let rest = text
         .lines()
         .find_map(|l| l.split("ActivityRecord{").nth(1))?;
+    // Samsung prints `pkg/.Act} t593}`: the component ends at whitespace or `}`.
     rest.split_whitespace()
         .find(|t| t.contains('/'))
-        .map(str::to_owned)
+        .map(|t| t.split('}').next().unwrap_or(t).to_owned())
 }
 
 /// Available KiB of the first data row of `df -k` (column 4).

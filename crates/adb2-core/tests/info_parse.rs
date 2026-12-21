@@ -106,3 +106,31 @@ fn size_override_wins_over_physical() {
     let sc = info::parse(&s).screen.unwrap();
     assert_eq!((sc.width, sc.height, sc.density), (720, 1280, Some(280)));
 }
+
+fn fg(name: &str) -> Option<String> {
+    let s = Section {
+        name: "foreground".into(),
+        stdout: fx(name),
+        code: 0,
+    };
+    info::parse(&[s]).foreground
+}
+
+#[test]
+fn foreground_component_stops_at_closing_brace_on_samsung() {
+    // Raw stock capture, SM-A325F Android 13: the component is followed by `}` with no space.
+    assert_eq!(
+        fg("foreground-samsung-a13").as_deref(),
+        Some("com.sec.android.app.launcher/.activities.LauncherActivity")
+    );
+}
+
+#[test]
+fn foreground_aosp_finishing_record_format() {
+    // ActivityRecord.toString (AOSP android-17.0.0_r2, ActivityRecord.java:9626-9638) appends
+    // " t<taskId>", " f" and " isRemovalRequested" before the closing brace.
+    assert_eq!(
+        fg("foreground-aosp-finishing").as_deref(),
+        Some("com.example.app/.MainActivity")
+    );
+}
