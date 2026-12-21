@@ -706,6 +706,8 @@ fn unbounded_commands_are_refused_with_usage_and_stock_never_runs() {
         // shell_service.cpp:387-389)
         &["shell", ""],
         &["shell", "-T", ""],
+        // two `-t` force the pty even with no terminal, so this one is a session whatever stdin is
+        &["shell", "-xTtt"],
         &["exec-out", ""],
         &["logcat"],
         &["logcat", "-v", "time"],
@@ -775,6 +777,11 @@ fn unbounded_commands_are_refused_with_usage_and_stock_never_runs() {
         &["shell", "-T", "ls"],
         &["shell", "-e", "x", "ls"],
         &["shell", "--", "ls"],
+        // stdin is a pipe here: stock exits "-x only supports allocating a pty" (rc 1,
+        // `client/commandline.cpp:783-788`, android-17.0.0_r2) and adb2 hands it to stock, it
+        // does not call it an interactive shell. With a terminal on stdin these are sessions.
+        &["shell", "-xTt"],
+        &["shell", "-x", "-T", "-t"],
         &["pair", "127.0.0.1:1", "123456"],
         &["mdns", "services"],
     ];

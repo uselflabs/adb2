@@ -69,8 +69,8 @@ pub fn byte_exact(a: &std::ffi::OsStr) -> String {
 /// What stock's `adb shell <rest>` does with its own arguments.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Session {
-    /// getopt, the `-e` check or `-x` followed by `-T` fails: stock exits locally and nothing
-    /// reaches the device.
+    /// getopt, the `-e` check or the `-x` pty check fails (`-x` then `-T`, or `-x` then a single
+    /// `-t` with no terminal on stdin): stock exits locally and nothing reaches the device.
     Rejected,
     /// No command and stdin left open: a login shell, or whatever arrives on stdin.
     Stdin,
@@ -115,7 +115,8 @@ struct ShellOpts {
 }
 
 /// Parse a `shell` argument list the way stock does, `None` when stock exits locally: getopt
-/// rejects an option, the `-e` value is bad, or `-x` is followed by `-T`.
+/// rejects an option, the `-e` value is bad, or `-x` ends in raw mode (`-xT`, or `-xTt` while
+/// `stdin_tty` is false: the pty check reads stdin, so the answer depends on it).
 /// `-t` is cumulative (`Yes`, then `Definitely`), `-T` sets `No`, `-x` sets `Definitely`; the last
 /// one wins; the device is assumed to speak the shell protocol (a modern adbd).
 fn shell_scan(rest: &[String], stdin_tty: bool) -> Option<ShellOpts> {
