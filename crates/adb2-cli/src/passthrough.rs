@@ -14,6 +14,11 @@
 //! - otherwise the first `adb` on PATH that we can execute and that is not adb2 itself (see
 //!   `sys::file_id`). An empty PATH entry means the cwd (POSIX; skipped on Windows, see
 //!   `passthrough/windows.rs`).
+//! - otherwise the SDK's `platform-tools/adb` (non-interactive shells, agents, CI and IDE tasks
+//!   often lack the PATH line of `~/.zshrc`; Android Studio does not touch PATH): `$ANDROID_HOME`,
+//!   `$ANDROID_SDK_ROOT`, then the per-OS default SDK dir (`~/Library/Android/sdk` on macOS,
+//!   `~/Android/Sdk` on Linux, `%LOCALAPPDATA%\Android\Sdk` on Windows). adb2 itself is skipped
+//!   here too. The not-found error names every candidate tried.
 //!
 //! The launch target is always an absolute path. `ADB2_PASSTHROUGH_DEPTH` counts hops (missing or
 //! garbage = 0) so a wrapper that re-runs adb2 stops at depth 5 instead of looping; stock adb
@@ -67,6 +72,49 @@ fn depth() -> u32 {
         .unwrap_or(0)
 }
 
+/// The SDK `platform-tools/adb` locations to try after PATH, in order, with the label of each
+/// source (an unset variable is listed too, so the error says what was looked at). `env` reads
+/// the environment, so a test can pass a fake one.
+fn sdk_candidates(env: &dyn Fn(&str) -> Option<OsString>) -> Vec<(String, Option<PathBuf>)> {
+    // a relative root is taken relative to the cwd, like `path_candidates` does
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let tool = |root: PathBuf| cwd.join(root).join("platform-tools").join("adb");
+    let from_var = |name: &str| (format!("${name}"), env(name).filter(|v| !v.is_empty()));
+    let mut v: Vec<(String, Option<PathBuf>)> = ["ANDROID_HOME", "ANDROID_SDK_ROOT"]
+        .iter()
+        .map(|n| {
+            let (label, val) = from_var(n);
+            (label, val.map(|r| tool(PathBuf::from(r))))
+        })
+        .collect();
+    let default = if cfg!(windows) {
+        env("LOCALAPPDATA")
+            .filter(|v| !v.is_empty())
+            .map(|d| PathBuf::from(d).join("Android").join("Sdk"))
+    } else {
+        env("HOME").filter(|v| !v.is_empty()).map(|h| {
+            let h = PathBuf::from(h);
+            if cfg!(target_os = "macos") {
+                h.join("Library").join("Android").join("sdk")
+            } else {
+                h.join("Android").join("Sdk")
+            }
+        })
+    };
+    v.push((
+        if cfg!(windows) {
+            "%LOCALAPPDATA%\\Android\\Sdk"
+        } else if cfg!(target_os = "macos") {
+            "~/Library/Android/sdk"
+        } else {
+            "~/Android/Sdk"
+        }
+        .to_string(),
+        default.map(tool),
+    ));
+    v
+}
+
 /// `me` is None if adb2 cannot identify its own executable; then only the depth counter guards.
 fn same_file(p: &Path, me: &Option<sys::FileId>) -> bool {
     me.is_some() && sys::file_id(p) == *me
@@ -97,10 +145,44 @@ fn resolve_stock(me: &Option<sys::FileId>) -> Result<PathBuf, String> {
                 )),
             }
         }
-        None => path_candidates(OsStr::new("adb"))
-            .into_iter()
-            .find(|c| !same_file(c, me))
-            .ok_or_else(|| format!("stock adb not found on PATH; set ${STOCK_ENV} to its path")),
+        None => {
+            if let Some(c) = path_candidates(OsStr::new("adb"))
+                .into_iter()
+                .find(|c| !same_file(c, me))
+            {
+                return Ok(c);
+            }
+            let mut tried = vec![format!("${STOCK_ENV} (unset)"), "PATH (no adb)".to_string()];
+            for (label, path) in sdk_candidates(&|k| std::env::var_os(k)) {
+                let Some(base) = path else {
+                    tried.push(format!("{label} (unset)"));
+                    continue;
+                };
+                let found = sys::candidate_names(base.as_os_str())
+                    .into_iter()
+                    .map(PathBuf::from)
+                    .find(|c| sys::can_execute(c) && !same_file(c, me));
+                match found {
+                    Some(c) => return Ok(c),
+                    None => {
+                        let is_me = sys::candidate_names(base.as_os_str())
+                            .into_iter()
+                            .map(PathBuf::from)
+                            .any(|c| sys::can_execute(&c) && same_file(&c, me));
+                        let note = if is_me {
+                            " (skipped: is adb2 itself)"
+                        } else {
+                            ""
+                        };
+                        tried.push(format!("{}{note}", base.display()));
+                    }
+                }
+            }
+            Err(format!(
+                "stock adb not found; tried {}; set ${STOCK_ENV} to its path",
+                tried.join(", ")
+            ))
+        }
     }
 }
 
@@ -114,7 +196,7 @@ fn prepare() -> Result<(PathBuf, u32), String> {
             format!("set ${STOCK_ENV} to the stock adb")
         };
         return Err(format!(
-            "adb2 re-ran itself {depth} times (a wrapper or a copy of adb2 named adb on PATH?); {hint}"
+            "adb2 re-ran itself {depth} times (a wrapper, or a copy of adb2 named adb on PATH or in an SDK platform-tools dir?); {hint}"
         ));
     }
     let me = std::env::current_exe().ok().and_then(|p| sys::file_id(&p));
