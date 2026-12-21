@@ -8,7 +8,10 @@
 #[path = "../../adb2-core/tests/fake_server.rs"]
 mod fake_server;
 
+#[path = "support/hermetic.rs"]
+mod hermetic;
 use fake_server::*;
+use hermetic::Hermetic;
 use serde_json::{Value, json};
 use std::io::Write;
 #[cfg(unix)]
@@ -53,10 +56,10 @@ fn stock(dir: &Path, body: &str) {
 
 fn command(args: &[&str], envs: &[(&str, &str)], stock_dir: &Path) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_adb2"));
+    c.hermetic();
     c.args(args)
         .env_remove("ADB_SERVER_SOCKET")
         .env_remove("ANDROID_ADB_SERVER_ADDRESS")
-        .env_remove("ANDROID_ADB_SERVER_PORT")
         .env_remove("ANDROID_SERIAL")
         .env_remove("ADB2_JSON")
         .env_remove("ADB2_TIMEOUT_MS")

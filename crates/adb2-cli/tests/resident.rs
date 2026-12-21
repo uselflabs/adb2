@@ -3,8 +3,11 @@
 //! (`adb2_agent::listen::run`) on a filesystem socket.
 #![cfg(unix)]
 
+#[path = "support/hermetic.rs"]
+mod hermetic;
 use adb2_agent::{Backend, ExecFail, Sink};
 use adb2_proto::auth::ServerHello;
+use hermetic::Hermetic;
 use serde_json::Value;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -53,6 +56,7 @@ fn closed_port() -> u16 {
 
 fn adb2(args: &[&str], port: u16, state: &Path, agents: &Path) -> Output {
     Command::new(env!("CARGO_BIN_EXE_adb2"))
+        .hermetic()
         .args(args)
         .env_remove("ADB_SERVER_SOCKET")
         .env_remove("ANDROID_SERIAL")
@@ -268,6 +272,7 @@ fn up_honours_the_callers_timeout_budget_against_a_silent_server() {
     });
     let t = std::time::Instant::now();
     let o = Command::new(env!("CARGO_BIN_EXE_adb2"))
+        .hermetic()
         .args(["--json", "-s", "X", "agent", "up", "--background"])
         .env("ANDROID_ADB_SERVER_PORT", port.to_string())
         .env("ADB2_STATE_DIR", &st)
@@ -408,6 +413,7 @@ fn stock_stub(tag: &str) -> PathBuf {
 
 fn adb2_stock(args: &[&str], h: &Hit, stock: &Path) -> Output {
     Command::new(env!("CARGO_BIN_EXE_adb2"))
+        .hermetic()
         .args(args)
         .env_remove("ADB_SERVER_SOCKET")
         .env_remove("ANDROID_SERIAL")
@@ -899,6 +905,7 @@ fn resident_off_says_so_in_the_fallback_reason() {
     let h = rv_daemon("off", None, [0x42; 32]);
     let (stock, log) = logging_stub("off");
     let o = Command::new(env!("CARGO_BIN_EXE_adb2"))
+        .hermetic()
         .args(["--json", "-s", "X", "agent", "getprop", "ro.a"])
         .env_remove("ADB_SERVER_SOCKET")
         .env_remove("ANDROID_SERIAL")

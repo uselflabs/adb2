@@ -4,6 +4,9 @@
 #[path = "support/envelope.rs"]
 mod envelope;
 
+#[path = "support/hermetic.rs"]
+mod hermetic;
+use hermetic::Hermetic;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
@@ -31,6 +34,7 @@ impl Serve {
     /// with a global option or `ADB_SERVER_SOCKET`).
     fn start_args(args: &[&str], port: u16, env: &[(&str, &std::ffi::OsStr)]) -> Serve {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_adb2"));
+        cmd.hermetic();
         cmd.env_remove("ANDROID_SERIAL");
         cmd.env_remove("ADB_SERVER_SOCKET");
         cmd.env_remove("ANDROID_ADB_SERVER_ADDRESS");
@@ -365,6 +369,7 @@ fn on_a_root_adbd_the_agent_is_not_used_and_shell_v2_answers_with_the_reason() {
 #[cfg(unix)]
 fn agent_probed_via(exe: &std::path::Path, d: &Device) -> (bool, serde_json::Value) {
     let mut child = Command::new(exe)
+        .hermetic()
         .args(["serve", "--stdio"])
         .env("ANDROID_ADB_SERVER_PORT", d.port.to_string())
         .env_remove("ADB_SERVER_SOCKET")
@@ -517,6 +522,7 @@ fn global_timeout_is_the_default_per_request_deadline_of_a_session() {
 
 fn adb2(args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_adb2"))
+        .hermetic()
         .args(args)
         .env("ADB2_STOCK_ADB", "/nonexistent-stock-adb")
         .env_remove("ADB2_JSON")
@@ -619,6 +625,7 @@ fn a_prefix_the_global_walkers_disagree_on_is_a_usage_error_not_a_session_on_def
 
 fn adb2_env(args: &[&str], port: u16, env: &[(&str, &str)]) -> (std::process::Output, Duration) {
     let mut c = Command::new(env!("CARGO_BIN_EXE_adb2"));
+    c.hermetic();
     c.args(args)
         .env("ADB2_STOCK_ADB", "/nonexistent-stock-adb")
         .env("ANDROID_ADB_SERVER_PORT", port.to_string())

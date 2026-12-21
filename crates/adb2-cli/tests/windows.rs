@@ -1,5 +1,8 @@
 #![cfg(windows)]
 
+#[path = "support/hermetic.rs"]
+mod hermetic;
+use hermetic::Hermetic;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -50,6 +53,7 @@ fn tag(dir: &Path) -> String {
 
 fn run(args: &[&str], path: &str, envs: &[(&str, &str)]) -> Output {
     let mut c = Command::new(adb2_bin());
+    c.hermetic();
     c.args(args);
     run_cmd(c, path, envs)
 }
@@ -212,6 +216,7 @@ fn stock_env_pointing_at_adb2_is_refused_even_with_different_case() {
     ] {
         // Run the copy itself: adb2 can only recognise itself by the file it was started from.
         let mut c = Command::new(&me);
+        c.hermetic();
         c.args(["shell", "true"]);
         let o = run_cmd(c, "C:\\nonexistent", &[("ADB2_STOCK_ADB", &value)]);
         assert_eq!(o.status.code(), Some(1), "{value}");
@@ -233,6 +238,7 @@ fn adb2_on_path_named_adb_is_skipped() {
     let o = run_cmd(
         {
             let mut c = Command::new(&me);
+            c.hermetic();
             c.arg("shell");
             c
         },
@@ -333,6 +339,7 @@ fn empty_path_entry_is_not_the_cwd() {
     let cwd = tempdir("emptypath-cwd");
     std::fs::write(cwd.join("adb.cmd"), "@echo cwd-fake\r\n").unwrap();
     let mut c = Command::new(adb2_bin());
+    c.hermetic();
     c.args(["shell", "true"]).current_dir(&*cwd);
     // Empty entry first: if it were the cwd, the cwd fake would win.
     let path = format!(";{}", path_dir.display());
@@ -402,6 +409,7 @@ fn self_found_through_different_spellings_is_refused() {
     for value in [up, dotted, hard.to_str().unwrap().to_string()] {
         // Run the copy itself: adb2 can only recognise itself by the file it was started from.
         let mut c = Command::new(&me);
+        c.hermetic();
         c.args(["shell", "true"]);
         let o = run_cmd(c, "C:\\nonexistent", &[("ADB2_STOCK_ADB", &value)]);
         assert!(
@@ -438,6 +446,7 @@ fn spawn_holding(
 ) {
     use std::io::BufRead;
     let mut c = Command::new(adb2_bin());
+    c.hermetic();
     c.arg("shell")
         .env("PATH", dir)
         .env_remove("ADB2_STOCK_ADB")
@@ -522,6 +531,7 @@ fn server_started_by_stock_does_not_hold_the_callers_pipe() {
         } else {
             fake.clone()
         });
+        c.hermetic();
         c.arg("start-server")
             .env("PATH", &*d)
             .env_remove("ADB2_STOCK_ADB")
@@ -565,6 +575,7 @@ fn hardlink_of_adb2_named_adb_first_on_path_is_skipped_without_a_hop() {
     fake_adb(&fake_dir);
     let path = format!("{};{}", link_dir.display(), fake_dir.display());
     let mut c = Command::new(&me);
+    c.hermetic();
     c.arg("shell");
     let o = run_cmd(c, &path, &[]);
     assert!(

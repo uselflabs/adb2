@@ -2,6 +2,9 @@
 //! stock adb is a script that prints stock's version text. Plain `version` stays stock's bytes.
 #![cfg(unix)]
 
+#[path = "support/hermetic.rs"]
+mod hermetic;
+use hermetic::Hermetic;
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 
@@ -22,6 +25,7 @@ fn fake_stock(tag: &str) -> std::path::PathBuf {
 
 fn run(args: &[&str], stock: &std::path::Path) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_adb2"))
+        .hermetic()
         .args(args)
         .env_remove("ADB2_JSON")
         .env_remove("ADB2_TIMEOUT_MS")
@@ -57,6 +61,7 @@ fn json_version_lists_the_agent_files_next_to_it() {
         std::fs::write(dir.join(n), b"").unwrap();
     }
     let o = Command::new(env!("CARGO_BIN_EXE_adb2"))
+        .hermetic()
         .args(["--json", "version"])
         .env("ADB2_STOCK_ADB", &stock)
         .env("ADB2_AGENT_DIR", &dir)
@@ -101,6 +106,7 @@ fn json_version_names_the_stock_adb_and_the_candidate_that_won() {
     std::fs::create_dir_all(sdk.join("platform-tools")).unwrap();
     std::fs::copy(&stock, sdk.join("platform-tools/adb")).unwrap();
     let o = Command::new(env!("CARGO_BIN_EXE_adb2"))
+        .hermetic()
         .args(["--json", "version"])
         .env_remove("ADB2_STOCK_ADB")
         .env("PATH", "/nonexistent")
@@ -123,6 +129,7 @@ fn json_version_without_stock_reports_it_inside_a_typed_error() {
     let empty = std::env::temp_dir().join(format!("adb2-vj-{}-none", std::process::id()));
     std::fs::create_dir_all(&empty).unwrap();
     let o = Command::new(env!("CARGO_BIN_EXE_adb2"))
+        .hermetic()
         .args(["--json", "version"])
         .env_remove("ADB2_STOCK_ADB")
         .env("PATH", "/nonexistent")
@@ -164,6 +171,7 @@ fn script(path: &Path, body: &str) {
 /// adb2 with a cleared environment: only what the test names.
 fn bare(args: &[&str], env: &[(&str, &str)]) -> serde_json::Value {
     let mut c = Command::new(env!("CARGO_BIN_EXE_adb2"));
+    c.hermetic();
     c.args(args)
         .env_clear()
         .env("ADB2_AGENT_DIR", "/nonexistent-agent-dir");
@@ -339,6 +347,7 @@ fn agents_lists_only_regular_usable_triples() {
     std::fs::write(a.join("adb2-agent-riscv64-linux-android"), b"x").unwrap(); // serve cannot use it
     script(&d.join("p/adb"), "echo v");
     let mut c = Command::new(env!("CARGO_BIN_EXE_adb2"));
+    c.hermetic();
     c.args(["--json", "version"])
         .env("ADB2_STOCK_ADB", d.join("p/adb"))
         .env("ADB2_AGENT_DIR", &a);
@@ -363,6 +372,7 @@ fn agents_covers_every_abi_the_deployer_supports() {
     want.sort();
     script(&d.join("p/adb"), "echo v");
     let o = Command::new(env!("CARGO_BIN_EXE_adb2"))
+        .hermetic()
         .args(["--json", "version"])
         .env("ADB2_STOCK_ADB", d.join("p/adb"))
         .env("ADB2_AGENT_DIR", &a)
@@ -386,6 +396,7 @@ fn closed_port() -> u16 {
 
 fn run_env(args: &[&str], stock: &std::path::Path, serial_env: Option<&str>) -> serde_json::Value {
     let mut c = Command::new(env!("CARGO_BIN_EXE_adb2"));
+    c.hermetic();
     c.args(args)
         .env_remove("ADB2_JSON")
         .env_remove("ADB2_TIMEOUT_MS")

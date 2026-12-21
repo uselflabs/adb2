@@ -1,5 +1,8 @@
 #![cfg(unix)]
 
+#[path = "support/hermetic.rs"]
+mod hermetic;
+use hermetic::Hermetic;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -46,6 +49,7 @@ fn fake_adb(dir: &Path, tag: &str) -> PathBuf {
 
 fn run(args: &[&str], path: &str, envs: &[(&str, &str)]) -> Output {
     let mut c = Command::new(adb2_bin());
+    c.hermetic();
     c.args(args);
     run_cmd(c, path, envs)
 }
@@ -195,6 +199,7 @@ fn empty_path_entry_means_cwd_and_does_not_loop() {
     fake_adb(&cwd, "cwd-fake");
     let path = format!("{}::/nonexistent", self_dir.display());
     let mut c = Command::new(adb2_bin());
+    c.hermetic();
     c.args(["shell", "true"]).current_dir(&*cwd);
     let o = run_cmd(c, &path, &[]);
     assert!(out(&o).starts_with("cwd-fake\n"), "{}", out(&o));
@@ -321,6 +326,7 @@ fn non_utf8_first_arg_passes_through() {
     std::fs::write(&p, "#!/bin/sh\nprintf '%s' \"$1\" > \"$ARGV_OUT\"\n").unwrap();
     std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut c = Command::new(adb2_bin());
+    c.hermetic();
     c.arg(std::ffi::OsStr::from_bytes(&[0xff, b'x']));
     let o = run_cmd(
         c,
@@ -608,6 +614,7 @@ fn a_relative_sdk_root_is_launched_by_absolute_path() {
     std::fs::write(&p, "#!/bin/sh\necho \"$0\"\n").unwrap();
     std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut c = Command::new(adb2_bin());
+    c.hermetic();
     c.args(["shell", "true"]).current_dir(&*cwd);
     let o = run_cmd(c, "/nonexistent", &[("ANDROID_HOME", "sdk")]);
     let got = out(&o);
