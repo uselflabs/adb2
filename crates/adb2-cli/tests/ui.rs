@@ -1160,3 +1160,161 @@ fn a_one_raw_byte_escape_still_classifies_the_command_behind_it() {
     let ops = passthrough_ops(Helper::RecordOps, "rawe", &args);
     assert_eq!(ops, [0x21]);
 }
+
+// ---- ui find (#73 slice 3) ----
+
+/// The launcher screen of `stock-dump/shell-file`: "Play Store" is on two nodes ([50,1581][266,1834]
+/// and [836,1929][1009,2124]), "Gmail" on one; centres worked out from the bounds by hand.
+fn find_on_launcher(args: &[&str]) -> (Output, Tmp) {
+    // the directory is the stub's PATH: no ':' or '/' in its name
+    let name: String = args
+        .iter()
+        .flat_map(|a| a.chars())
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    let t = tempdir(&format!("find-{name}"));
+    let xml = fx("shell-file", "file.xml");
+    stock_stub(&t, &recipe_output(&fx("shell-file", "stdout"), 0, &xml, 0));
+    let mut a = vec!["-s", "emu-1", "--via", "stock"];
+    a.extend_from_slice(args);
+    let o = adb2(&a, &t);
+    (o, t)
+}
+
+#[test]
+fn ui_find_prints_one_line_per_match_with_the_tap_point() {
+    let (o, t) = find_on_launcher(&["ui", "find", "--text", "Gmail"]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    // path, centre, bounds, class, resource-id, text, content-desc: tab separated
+    let line = String::from_utf8_lossy(&o.stdout).into_owned();
+    let f: Vec<&str> = line.trim_end_matches('\n').split('\t').collect();
+    assert_eq!(f.len(), 7, "{line:?}");
+    assert_eq!(&f[1..3], ["413 1707", "305,1581,521,1834"], "{line:?}");
+    assert_eq!(f[3], "android.widget.TextView");
+    assert_eq!((f[5], f[6]), ("Gmail", "Gmail"));
+    assert_eq!(line.matches('\n').count(), 1);
+    assert!(o.stderr.is_empty());
+    // the stock route is the recipe, one call
+    let log = std::fs::read_to_string(t.join("calls.log")).unwrap();
+    assert_eq!(
+        log.lines()
+            .filter(|l| l.starts_with("-s|emu-1|shell|"))
+            .count(),
+        1,
+        "{log}"
+    );
+}
+
+#[test]
+fn ui_find_lists_every_match_in_document_order() {
+    let (o, _t) = find_on_launcher(&["ui", "find", "--text", "Play Store"]);
+    let out = String::from_utf8_lossy(&o.stdout).into_owned();
+    let centres: Vec<&str> = out.lines().map(|l| l.split('\t').nth(1).unwrap()).collect();
+    assert_eq!(centres, ["158 1707", "922 2026"], "{out:?}");
+}
+
+#[test]
+fn ui_find_by_id_and_desc_and_contains() {
+    let (o, _t) = find_on_launcher(&[
+        "ui",
+        "find",
+        "--id",
+        "com.google.android.googlequicksearchbox:id/googleapp_search_widget_voice_btn",
+    ]);
+    assert_eq!(String::from_utf8_lossy(&o.stdout).lines().count(), 1);
+    let (o, _t) = find_on_launcher(&["ui", "find", "--desc", "Open mic"]);
+    assert_eq!(String::from_utf8_lossy(&o.stdout).lines().count(), 2);
+    // exact is not a substring...
+    let (o, _t) = find_on_launcher(&["ui", "find", "--desc", "Open"]);
+    assert_eq!(o.status.code(), Some(1));
+    // ...unless asked
+    let (o, _t) = find_on_launcher(&["ui", "find", "--desc", "Open", "--contains"]);
+    assert_eq!(String::from_utf8_lossy(&o.stdout).lines().count(), 2);
+}
+
+#[test]
+fn ui_find_json_envelope_has_the_match_fields_and_no_xml() {
+    let (o, _t) = find_on_launcher(&["--json", "ui", "find", "--text", "Gmail"]);
+    let v = envelope_of(&o);
+    assert_eq!(
+        (v["op"].clone(), v["ok"].clone()),
+        ("ui find".into(), true.into())
+    );
+    assert_eq!(v["via"], "stock-adb");
+    assert_eq!(v["count"], 1);
+    assert_eq!(
+        v["query"],
+        serde_json::json!({"by": "text", "value": "Gmail", "contains": false})
+    );
+    assert!(v.get("xml").is_none() && v.get("xml_b64").is_none(), "{v}");
+    let m = &v["matches"][0];
+    assert_eq!(m["text"], "Gmail");
+    assert_eq!(m["content_desc"], "Gmail");
+    assert_eq!(m["resource_id"], "");
+    assert_eq!(m["class"], "android.widget.TextView");
+    assert_eq!(m["package"], "com.google.android.apps.nexuslauncher");
+    assert_eq!(m["bounds"], serde_json::json!([305, 1581, 521, 1834]));
+    assert_eq!(m["center"], serde_json::json!([413, 1707]));
+    assert_eq!(
+        (
+            m["clickable"].clone(),
+            m["enabled"].clone(),
+            m["focused"].clone()
+        ),
+        (true.into(), true.into(), false.into())
+    );
+    assert!(m["path"].as_array().unwrap().iter().all(Value::is_u64));
+    assert_eq!(v["status"], 0);
+}
+
+#[test]
+fn ui_find_with_no_match_is_a_typed_status_and_an_empty_list() {
+    let (o, _t) = find_on_launcher(&["ui", "find", "--text", "No such label"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(o.stdout.is_empty());
+    assert_eq!(
+        stderr(&o),
+        "adb2: ui find: no node has text \"No such label\"\n"
+    );
+    let (o, _t) = find_on_launcher(&["--json", "ui", "find", "--id", "x:id/none", "--contains"]);
+    assert_eq!(o.status.code(), Some(20));
+    let v = envelope_of(&o);
+    assert_eq!(v["ok"], false);
+    assert_eq!(v["error"]["kind"], "ui_no_match");
+    assert_eq!(v["count"], 0);
+    assert_eq!(v["matches"], serde_json::json!([]));
+    assert_eq!(v["status"], 20);
+}
+
+#[test]
+fn ui_find_argument_errors_are_usage_and_run_nothing() {
+    let t = tempdir("find-usage");
+    stock_stub(&t, b"unused");
+    for args in [
+        &["ui", "find"][..],
+        &["ui", "find", "--text"],
+        &["ui", "find", "--text", "a", "--id", "b"],
+        &["ui", "find", "--text", "a", "--text", "b"],
+        &["ui", "find", "--text", ""],
+        &["ui", "find", "--contains"],
+        &["ui", "find", "--text", "a", "extra"],
+        &["ui", "dump", "--text", "a"],
+        &["--via", "stock", "ui", "find", "--text", "a", "--idle", "5"],
+    ] {
+        let o = adb2(args, &t);
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {}", stderr(&o));
+    }
+    assert!(!t.join("calls.log").exists(), "nothing reached stock");
+}
+
+#[test]
+fn a_find_that_hits_a_stock_failure_keeps_the_dumps_typed_error() {
+    let t = tempdir("find-idle");
+    stock_stub(&t, &recipe_output(&fx("idle-error", "stderr"), 0, b"", 1));
+    let o = adb2(
+        &["--json", "--via", "stock", "ui", "find", "--text", "a"],
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(20));
+    assert_eq!(envelope_of(&o)["error"]["kind"], "ui_not_idle");
+}
