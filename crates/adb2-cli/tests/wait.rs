@@ -520,6 +520,46 @@ fn a_regex_that_matches_its_own_command_line_does_not_end_the_wait() {
     }
 }
 
+/// [M] adbd logs every service string, so a poll's own command line is in the log it reads. The
+/// stub plays adbd: a poll whose command does not silence the `adbd` tag "finds" adbd's line for
+/// that very command, whatever regex was asked for.
+#[test]
+fn a_regex_that_matches_adbds_own_log_of_the_poll_does_not_end_the_wait() {
+    let t = tempdir("l2b");
+    install(
+        &t,
+        &format!(
+            "#!/bin/sh\nPATH=/usr/bin:/bin\nIFS='|'; printf '%s\\n' \"$*\" >> '{0}/calls.log'; unset IFS\nfor last; do :; done\ncase \"$last\" in\n'date +%s.%N') echo {T0};;\n*adbd:S*) ;;\n*) echo \"12-21 20:11:15.296   486   486 I adbd    : adbd service requested 'shell,v2,raw:$last'\";;\nesac\n",
+            t.display()
+        ),
+    );
+    for re in ["printf", "logcat", "service requested"] {
+        let o = adb2(
+            &[
+                "--json",
+                "-s",
+                "emu-1",
+                "--via",
+                "stock",
+                "--timeout",
+                "400",
+                "wait",
+                "log",
+                re,
+                "--interval-ms",
+                "100",
+            ],
+            &t,
+        );
+        assert_eq!(
+            o.status.code(),
+            Some(30),
+            "{re}: {}",
+            String::from_utf8_lossy(&o.stdout)
+        );
+    }
+}
+
 #[test]
 fn a_failing_logcat_is_status_20_with_its_exit_code() {
     let t = tempdir("l3");
@@ -745,7 +785,14 @@ fn boot_native_retries_setup_while_the_device_is_absent() {
         "{}",
         String::from_utf8_lossy(&o.stdout)
     );
-    assert_eq!(env_json(&o)["polls"], 1);
+    // the absent round counts as a poll, as it does on the stock route, and the clock started with the
+    // wait, not with the attempt that found the device (stock: boot_polls_until_... above)
+    let v = env_json(&o);
+    assert_eq!(v["polls"], 2);
+    assert!(
+        v["waited_ms"].as_u64().unwrap() >= 100,
+        "the 100 ms retry pause is in waited_ms: {v}"
+    );
     f.finish();
 }
 

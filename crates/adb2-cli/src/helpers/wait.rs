@@ -357,21 +357,25 @@ impl<'a> Wait<'a> {
     // ---- native: one shell-v2 stream ----
 
     fn native(&self) -> Result<Met, Stopped> {
+        // one clock and one poll count for the whole wait, absent-device retries included, as the
+        // stock route counts a round that found no device: the two routes report the same thing
+        let first = Instant::now();
         match &self.params.which {
-            Which::Boot => loop {
-                match self.native_once() {
+            Which::Boot => (0..)
+                .find_map(|absent| match self.native_once(first, absent) {
                     Err(Attempt::NotYet) => {
                         let left = self.budget.end().saturating_duration_since(Instant::now());
                         if left.is_zero() {
-                            return Err(self.timed_out(0, None, Instant::now()));
+                            return Some(Err(self.timed_out(absent + 1, None, first)));
                         }
                         std::thread::sleep(left.min(ABSENT_RETRY));
+                        None
                     }
-                    Err(Attempt::Stopped(s)) => return Err(*s),
-                    Ok(m) => return Ok(m),
-                }
-            },
-            Which::Log(_) => match self.native_once() {
+                    Err(Attempt::Stopped(s)) => Some(Err(*s)),
+                    Ok(m) => Some(Ok(m)),
+                })
+                .expect("an endless range ends in a verdict"),
+            Which::Log(_) => match self.native_once(first, 0) {
                 Ok(m) => Ok(m),
                 Err(Attempt::Stopped(s)) => Err(*s),
                 Err(Attempt::NotYet) => unreachable!("only wait boot waits for the device"),
@@ -379,7 +383,7 @@ impl<'a> Wait<'a> {
         }
     }
 
-    fn native_once(&self) -> Result<Met, Attempt> {
+    fn native_once(&self, first: Instant, retries: usize) -> Result<Met, Attempt> {
         let mut probe: Vec<OsString> = self.split.args[..self.split.command.unwrap_or(0)].to_vec();
         probe.extend(["shell".into(), "true".into()]);
         let n = match opts::plan(&probe, &|k| std::env::var_os(k)) {
@@ -412,7 +416,6 @@ impl<'a> Wait<'a> {
         };
         let server = Server::new(n.server).with_deadline(self.budget.deadline());
         let mut err = LimitedBuf::default();
-        let first = Instant::now();
         let mut sink = core::Watcher::new(&sentinel, probe_kind(&self.params.which, ""));
         let r = Shell::run(
             &server,
@@ -426,7 +429,7 @@ impl<'a> Wait<'a> {
         let stopped = |f: Failed, exit_code: Option<i32>, sink: &core::Watcher| {
             Attempt::stopped(Stopped {
                 f,
-                polls: sink.rounds(),
+                polls: sink.rounds() + retries,
                 last: sink.last().cloned(),
                 waited_ms: first.elapsed().as_millis(),
                 exit_code,
@@ -465,7 +468,7 @@ impl<'a> Wait<'a> {
                 obs,
                 via: "native",
                 transport_id: r.transport_id,
-                polls: sink.rounds(),
+                polls: sink.rounds() + retries,
                 waited_ms: first.elapsed().as_millis(),
             }),
             Err((kind, message, exit_code)) => {

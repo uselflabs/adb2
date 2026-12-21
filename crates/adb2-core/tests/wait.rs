@@ -246,6 +246,15 @@ fn the_regex_text_never_appears_in_any_command_line() {
             "R=$(printf '{hex}'); logcat -d -T '1797858683.766410776' -s 'adb2wait' -e \"$R\" -m 1"
         )
     );
+    // untagged: adbd's own lines (it logs every poll's service string) are silenced
+    let bare = LogSpec {
+        regex: "x".into(),
+        tag: None,
+    };
+    assert_eq!(
+        log_poll_cmd(&bare, "1.5"),
+        "R=$(printf '\\x78'); logcat -d -T '1.5' adbd:S -e \"$R\" -m 1"
+    );
     // native: the start time comes from the device clock into `$t`, printed behind the marker
     assert_eq!(
         native,

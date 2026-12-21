@@ -368,10 +368,15 @@ fn regex_var(regex: &str) -> String {
     format!("R=$(printf {}); ", quote(&esc))
 }
 
+/// `-s TAG` for a tagged wait. Untagged, `adbd:S` silences adbd's own lines: it logs every service
+/// string it is asked to run (`adbd service requested '...'`, [M]), and each stock poll is one such
+/// request, so a regex like `printf` or `logcat`, or one that matches adbd's own wording, would end
+/// the wait on the poll's own log line. Both routes carry the same text. `--tag adbd` opts back in.
 fn tag_args(spec: &LogSpec) -> String {
-    spec.tag
-        .as_deref()
-        .map_or_else(String::new, |t| format!(" -s {}", quote(t)))
+    match spec.tag.as_deref() {
+        Some(t) => format!(" -s {}", quote(t)),
+        None => " adbd:S".to_owned(),
+    }
 }
 
 /// One poll of the stock recipe: lines since `since`, the first match, no waiting (`-d`).
