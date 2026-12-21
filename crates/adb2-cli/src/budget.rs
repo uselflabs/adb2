@@ -59,6 +59,16 @@ impl Idle {
         format!("timed out: no data for {}", fmt_secs(ms))
     }
 
+    /// The native path declined before the stream opened and stock would run without the limit.
+    pub fn declined(why: &str) -> String {
+        format!(
+            "--idle-timeout cannot be enforced: the native path did not serve this command ({why}) and stock adb has no idle timer; use --timeout <ms> or --idle-timeout 0"
+        )
+    }
+
+    /// `fallback_reason` when the JSON default limit was dropped by a pre-stream hand-over.
+    pub const DEFAULT_DROPPED: &'static str = "the native path declined before the stream opened; stock adb ran it without the 60 s idle limit";
+
     /// Why a route that cannot enforce the limit refuses an explicit one (`0` is always accepted).
     pub const REFUSED: &'static str = "--idle-timeout bounds the native exec-out and shell streams only; this command cannot enforce it (stock adb, devices, agent and serve have no idle timer). Use --timeout <ms> to bound the whole run, or --idle-timeout 0";
 }

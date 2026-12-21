@@ -72,7 +72,7 @@ Covered by `crates/adb2-cli/tests/version_json.rs` and `tests/version.rs`.
 | `exit_code` | Exit status of the command that ran (device command, or stock). Present only when a command ran. |
 | `error` | `{"kind", "message"}`. Present when no command ran to completion, and when a failed passthrough run printed a device-selection error (then `exit_code` is stock's too). |
 | `truncated` | `true` when output was cut: a stream reset mid-output (`protocol`), the cap (`output_limit`), or a `--timeout` that ran out (`timeout`, partial output kept). |
-| `phase`, `idle_ms`, `bytes_received` | Only on a `timeout` caused by the idle limit (see `--idle-timeout`): `phase` is `"stream"`, `idle_ms` the limit that passed with nothing received, `bytes_received` the payload bytes delivered before it went silent (`exec-out`: the stream's bytes; `shell`: decoded stdout plus stderr, no packet headers), so it equals the length of the partial output kept in `stdout` / `stderr`. |
+| `phase`, `idle_ms`, `bytes_received` | Only on a `timeout` caused by the idle limit (see `--idle-timeout`): `phase` is `"stream"`, `idle_ms` the limit that passed with nothing received and, for `shell`, no stdin written, `bytes_received` the payload bytes delivered before it went silent (`exec-out`: the stream's bytes; `shell`: decoded stdout plus stderr, no packet headers), so it equals the length of the partial output kept in `stdout` / `stderr`. |
 | `status` | adb2's own process exit code (table below). Always present, so a caller that lost the process status can still read it. |
 | `duration_ms` | Wall time of the operation. |
 | `adb2` | `version` / `--version` only, also on their `stock_adb` error: `{version, git, agents, stock}` (see Detecting adb2). |
@@ -223,15 +223,17 @@ command to stock: the command may be running, the same final rule as a `--timeou
   `idle_ms`, `bytes_received`, the partial `stdout` / `stderr` and `truncated: true`.
 
 The timer counts progress in both directions: for `shell`, a successful write of stdin to the device re-arms it too, so
-an upload through `cat > f` that prints nothing until stdin closes is not idle while stdin keeps flowing. A write that
-blocks (the device stopped reading) is no progress.
+an upload through `cat > f` that prints nothing until stdin closes is not idle while stdin keeps flowing. Partial writes count (a device that reads stdin slowly is progressing); The host sees only the bytes its kernel accepts, and a slow reader's window reopens in bursts (about 3 s apart at 20 KiB/s on macOS loopback [M], `crates/adb2-core/tests/idle_slow_drain.rs`), so a limit below that grain can still fire on a very slow reader. A write that
+moves no bytes for the whole window (the device stopped reading) is no progress.
 
 One rule for every route: an explicit `--idle-timeout <s>` with `s > 0` on a route that cannot enforce it is a usage error
 (status 2), checked before anything runs and never silently dropped. That is every route except native `shell` and
 `exec-out`: stock passthrough (`logcat`, `pull`, `install`, ...), `--via stock`, `devices`, `agent *` (including
 `agent status`, `agent getprop`), `serve`. `--idle-timeout 0` is accepted everywhere. Use `--timeout <ms>` to bound those. If the native
-attempt hands over before the service request (server not running, stale server), stock runs the command without the
-limit, as it does today. Why this exists: a stalled adbd to server flow-control ack leaves a stream open and silent
+attempt declines before the stream opens (server not running, stale server, no `shell_v2`, a FAIL from `host:tport:`, a setup timeout) an explicit
+limit is refused too: status 2, `usage` under `--json`, message `--idle-timeout cannot be enforced: ...`, and stock does not run the command.
+Without an explicit flag (plain mode, or the JSON 60 s default) that hand-over stays as it was and stock runs it with no idle limit; the JSON envelope
+says so in `fallback_reason`. Why this exists: a stalled adbd to server flow-control ack leaves a stream open and silent
 forever ([docs/research/exec-out-stall/README.md](../research/exec-out-stall/README.md)), and "every wait has a timeout" is the agent contract.
 
 ## Passthrough under `--json`

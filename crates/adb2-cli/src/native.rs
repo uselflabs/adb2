@@ -127,8 +127,17 @@ fn shell(n: NativeShell, budget: Option<Budget>, idle: Idle, strict: bool) -> Op
             Some(ExitCode::from(1))
         }
         Err(e) if strict => Some(strict_fail(&e)),
+        Err(e) if idle.explicit => Some(refuse_decline(&e)),
         Err(_) => None,
     }
+}
+
+/// An explicit `--idle-timeout` and the native path declined before the stream opened: stock
+/// cannot enforce the limit, so the call ends here instead of running unbounded.
+fn refuse_decline(e: &Error) -> ExitCode {
+    let why = String::from_utf8_lossy(&e.message_bytes()).into_owned();
+    let _ = writeln!(std::io::stderr(), "adb2: {}", Idle::declined(&why));
+    ExitCode::from(2)
 }
 
 /// `exec-out`: `host:tport:` then `exec:`, device output copied raw to stdout, stdin untouched.
@@ -167,6 +176,7 @@ fn exec_out(n: NativeExec, budget: Option<Budget>, idle: Idle, strict: bool) -> 
             Some(ExitCode::from(255))
         }
         Err(e) if strict => Some(strict_fail(&e)),
+        Err(e) if idle.explicit => Some(refuse_decline(&e)),
         Err(_) => None,
     }
 }

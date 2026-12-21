@@ -69,7 +69,7 @@ impl Deadline {
 /// payload of the `TimedOut` I/O error the stream returns; [`Error::idle_timeout`] finds it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IdleTimeout {
-    /// The limit that passed with nothing received.
+    /// The limit that passed with nothing received and, for a shell, no stdin written.
     pub idle_ms: u64,
     /// Payload bytes delivered to the caller before the stream went silent: the exec stream's
     /// bytes, or a shell's decoded stdout plus stderr (not the packet headers).
@@ -87,6 +87,35 @@ impl std::fmt::Display for IdleTimeout {
 }
 
 impl std::error::Error for IdleTimeout {}
+
+/// How long one pump write may block before it reports the bytes accepted so far.
+const WRITE_SLICE: Duration = Duration::from_millis(100);
+
+/// `write_all` that calls `progress` after every write that moved bytes. With `slices` the socket
+/// has a send timeout ([`WRITE_SLICE`]), so a timed-out write is retried, not an error: a device
+/// that stops reading makes no progress and the idle timer, not this loop, ends the session.
+fn write_counting_progress(
+    w: &mut TcpStream,
+    mut b: &[u8],
+    slices: bool,
+    progress: impl Fn(),
+) -> std::io::Result<()> {
+    if !slices {
+        return w.write_all(b);
+    }
+    while !b.is_empty() {
+        match w.write(b) {
+            Ok(0) => return Err(std::io::ErrorKind::WriteZero.into()),
+            Ok(n) => {
+                b = &b[n..];
+                progress();
+            }
+            Err(e) if is_timeout(&e) || e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
 
 /// Bound the next stream read by what is left of the deadline and by the idle limit, whichever is
 /// sooner. `Err(TimedOut)` once the deadline has passed. Best effort on the socket option: macOS
@@ -425,7 +454,7 @@ impl Server {
     }
 
     /// The same server, with a no-progress limit on the streams it opens (`exec:`, shell): the
-    /// timer restarts on every read (and, for a shell, on every stdin write), and when `idle` passes with nothing received the socket is
+    /// timer restarts on every read (and, for a shell, on every stdin write), and when `idle` passes with nothing received (and no stdin written) the socket is
     /// shut down and the op fails with a timeout whose [`Error::idle_timeout`] is set. Independent
     /// of [`Server::with_deadline`] (the earlier of the two ends the stream). Default: none, like
     /// stock. Setup waits are not affected.
@@ -743,6 +772,14 @@ impl ShellSession {
         let base = Instant::now();
         let stdin_progress = Arc::new(AtomicU64::new(0));
         let pump_progress = stdin_progress.clone();
+        let track_writes = idle.is_some();
+        if track_writes {
+            // A blocking write of a 64 KiB packet returns only when the device has drained all of
+            // it, which hides a slow but steady reader from the idle timer. With a send timeout the
+            // write returns the bytes accepted so far. Only this clone writes; the reader sets
+            // read timeouts only.
+            let _ = stream.set_write_timeout(Some(WRITE_SLICE));
+        }
 
         let mut writer = stream.try_clone()?;
         // Detached on purpose: it may sit in a blocking stdin read until the process exits
@@ -763,11 +800,13 @@ impl ShellSession {
                 }
                 buf[0] = shell::ID_STDIN;
                 buf[1..5].copy_from_slice(&(n as u32).to_le_bytes());
-                if writer.write_all(&buf[..5 + n]).is_err() {
+                let stamp = || {
+                    pump_progress.store(base.elapsed().as_millis() as u64, Ordering::Relaxed);
+                };
+                if write_counting_progress(&mut writer, &buf[..5 + n], track_writes, stamp).is_err()
+                {
                     return;
                 }
-                // +1 so that a write in the first millisecond is not mistaken for "never wrote"
-                pump_progress.store(base.elapsed().as_millis() as u64 + 1, Ordering::Relaxed);
             }
         });
 

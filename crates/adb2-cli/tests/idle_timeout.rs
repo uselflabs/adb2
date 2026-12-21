@@ -403,3 +403,54 @@ fn an_explicit_limit_is_refused_on_every_route_that_cannot_enforce_it() {
     let (o, _) = run(&["--idle-timeout", "0", "devices"], &t);
     assert_ne!(o.status.code(), Some(2), "{}", stderr(&o));
 }
+
+/// Native declines at runtime before the stream opens (a device without `shell_v2`): an explicit
+/// limit is refused (status 2), never run unbounded through stock; the JSON default hands over and
+/// says so in `fallback_reason` (review N2 of #155).
+#[test]
+fn a_runtime_decline_refuses_an_explicit_limit_and_names_the_default_hand_over() {
+    let t = tempdir("nov2");
+    let marker = tripwire(&t);
+    let no_v2 = || {
+        let f = Fake::start_v(vec![vec![
+            expect(FEATURES_REQ),
+            send(b"OKAY000fcmd,stat_v2,abb"),
+        ]]);
+        let port = f.addr.port().to_string();
+        (f, port)
+    };
+    let (_f, port) = no_v2();
+    let (o, _) = run(&args(&port, &["--idle-timeout", "5"], &["shell", "ls"]), &t);
+    assert_eq!(o.status.code(), Some(2), "{}", stderr(&o));
+    assert!(stderr(&o).contains("cannot be enforced"), "{}", stderr(&o));
+    let (_f, port) = no_v2();
+    let (o, _) = run(
+        &args(&port, &["--json", "--idle-timeout", "5"], &["shell", "ls"]),
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(2));
+    let v = envelope(&o);
+    assert_eq!(v["error"]["kind"], "usage");
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("cannot be enforced")
+    );
+    assert!(!marker.exists(), "stock ran with an explicit limit");
+    // no explicit flag: stock takes the command, and the envelope says the 60 s limit was not applied
+    let (_f, port) = no_v2();
+    let (o, _) = run(&args(&port, &["--json"], &["shell", "ls"]), &t);
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["via"], "stock-adb");
+    assert!(
+        v["fallback_reason"]
+            .as_str()
+            .is_some_and(|r| r.contains("idle")),
+        "{v}"
+    );
+    // `--idle-timeout 0` and plain mode without the flag keep handing over silently
+    let (_f, port) = no_v2();
+    let (o, _) = run(&args(&port, &["--idle-timeout", "0"], &["shell", "ls"]), &t);
+    assert_eq!(o.status.code(), Some(9));
+}

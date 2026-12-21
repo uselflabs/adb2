@@ -54,7 +54,9 @@ fn main() -> ExitCode {
         started: Some(started),
         ..Default::default()
     };
-    // One rule for every route: a limit that cannot be enforced is refused, never dropped.
+    // Static half of the rule that an explicit limit is never dropped: a route that has no idle timer
+    // is refused here. The runtime half (native declines before the stream opens) is in native.rs
+    // and json_run.rs.
     if split.idle().explicit && !idle_enforceable(&split) {
         return usage_exit(&split, budget::Idle::REFUSED);
     }

@@ -223,12 +223,21 @@ pub fn run(sp: &Split, budget: Option<Budget>, mode: Mode) -> ExitCode {
     }
     let env = |k: &str| std::env::var_os(k);
     let strict = mode.strict_native;
+    let mut mode = mode;
+    // a native attempt on a stream that had a limit: if it hands over, stock runs without it
+    let mut limit_applied = false;
     let native = if mode.force_stock {
         None
     } else {
         match opts::plan(&sp.args, &env) {
-            Plan::Shell(n) => shell(n, started, budget, sp.idle(), strict),
-            Plan::ExecOut(n) => exec_out(n, started, budget, sp.idle(), strict),
+            Plan::Shell(n) => {
+                limit_applied = sp.idle().limit.is_some();
+                shell(n, started, budget, sp.idle(), strict)
+            }
+            Plan::ExecOut(n) => {
+                limit_applied = sp.idle().limit.is_some();
+                exec_out(n, started, budget, sp.idle(), strict)
+            }
             Plan::Devices(n) => devices(n, started, budget, strict),
             Plan::Decline(why) if strict => {
                 return usage(
@@ -243,6 +252,8 @@ pub fn run(sp: &Split, budget: Option<Budget>, mode: Mode) -> ExitCode {
     };
     if native.is_some() {
         via::note("native");
+    } else if limit_applied && mode.reason.is_none() {
+        mode.reason = Some(Idle::DEFAULT_DROPPED.into());
     }
     native.unwrap_or_else(|| {
         via::note("stock-adb");
@@ -455,7 +466,7 @@ fn shell(
             ];
             native_error_with(&out, &e, budget, f)
         }
-        Err(e) => native_error(&out, &e, budget, strict),
+        Err(e) => native_error(&out, &e, budget, strict).or_else(|| refuse_decline(&out, &e, idle)),
     }
 }
 
@@ -509,8 +520,17 @@ fn exec_out(
             let f = vec![text("stdout", &stdout.buf), ("truncated", "true".into())];
             native_error_with(&out, &e, budget, f)
         }
-        Err(e) => native_error(&out, &e, budget, strict),
+        Err(e) => native_error(&out, &e, budget, strict).or_else(|| refuse_decline(&out, &e, idle)),
     }
+}
+
+/// An explicit `--idle-timeout` and the native path declined before the stream opened: a usage
+/// error instead of an unbounded run through stock.
+fn refuse_decline(out: &Out, e: &Error, idle: Idle) -> Option<ExitCode> {
+    idle.explicit.then(|| {
+        let why = String::from_utf8_lossy(&e.message_bytes()).into_owned();
+        out.error(Kind::Usage, &Idle::declined(&why))
+    })
 }
 
 fn devices(
