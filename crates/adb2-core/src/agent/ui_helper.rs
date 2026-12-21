@@ -226,6 +226,7 @@ impl UiSession {
                 Err(e) if is_gone(&e) => return Err(miss(Miss::Gone(e.to_string()))),
                 Err(e) => return Err(miss(Miss::Other(e.to_string()))),
             };
+            crate::phase::mark("hs_read");
             let mut chunk = buf[..n].to_vec();
             if !sent && !head_settled {
                 head.extend_from_slice(&chunk);
@@ -310,7 +311,9 @@ impl UiSession {
             .seal(op, id, payload, &mut buf)
             .map_err(AgentError::from)?;
         self.io.write_all(&buf).map_err(AgentError::from)?;
+        crate::phase::mark("req_sent");
         let f = self.recv()?;
+        crate::phase::mark("reply");
         if f.id != id {
             return Err(
                 AgentError::Protocol(format!("response id {} for request {id}", f.id)).into(),

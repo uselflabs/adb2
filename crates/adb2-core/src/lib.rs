@@ -8,6 +8,7 @@ pub mod agent;
 pub mod helper;
 pub mod info;
 pub mod ops;
+pub mod phase;
 pub mod screenshot;
 pub mod settings;
 pub mod transport;

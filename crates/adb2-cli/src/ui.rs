@@ -283,6 +283,7 @@ pub fn helper_dump(
     let secret = state
         .secret()
         .map_err(|e| unavailable(format!("no host secret: {e}")))?;
+    adb2_core::phase::mark("secret_loaded");
     for _ in 0..2 {
         let (mut s, origin) = match cache.take() {
             Some(s) => (s, "warm"),
@@ -884,6 +885,7 @@ impl Run<'_> {
             let mut out = std::io::stdout().lock();
             let _ = out.write_all(&d.xml);
             let _ = out.flush();
+            adb2_core::phase::mark("output_done");
             return ExitCode::SUCCESS;
         }
         let mut s = self.head("ui dump", true, Some(d.via), d.reason.as_deref());
