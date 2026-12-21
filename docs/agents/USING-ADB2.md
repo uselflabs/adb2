@@ -134,6 +134,9 @@ A global option before the command, like `--json` (after the command it is the c
 | `devices` | none | bare array `[{"serial","state"}]` | track-devices cache; direct query if the tracker is down; error, never a stale list |
 | `shell` | `command` | exec result | always shell v2, same as stock, never the agent |
 | `getprop` / `agent.getprop` | `name`, or `names` (array) | `{value,via}` or `{values,via}` | agent, else shell v2 |
+| `info` | none | `{info,via}` (the CLI's `info` object) | one shell-v2 call, never the agent |
+| `settings.get` | `ns` (`system`/`secure`/`global`), `keys` (array) | `{ok,values,errors?,via}`; `null` = unset, a failed key is `null` and in `errors` | one shell-v2 call |
+| `settings.put` | `ns`, `values` (object key -> string) | `{ok,results:[{key,value,ok}],via}`; `ok` needs a matching read-back | one shell-v2 call, never retried; `values` is a JSON object, so the puts run in key order (not request order) and a key repeated in the text keeps its last value (the CLI rejects duplicates) |
 | `agent.exec` | `argv` (non-empty array) | exec result | agent, else shell v2 with each argument quoted as data |
 | `agent.stat` | `path` | `{mode,size,mtime,via}` | agent, else `stat` |
 | `agent.read_file` | `path` | `{text or data_b64, len, via}` | agent (max 1 MiB), else `cat` |
@@ -190,13 +193,17 @@ Error codes: `-32700` parse, `-32600` bad request, `-32601` unknown method, `-32
 - On a device whose adbd runs as root, the agent is not used (requests fall back to shell v2). Hosts: [../hosts.md](../hosts.md).
 - Plan, targets and phases: [../PLAN.md](../PLAN.md). Targets there are [E] estimates, not results.
 
+## `info` and `settings get|put` (one call instead of 13 or N)
+
+`adb2 -s SERIAL --json info` returns model, sdk, release, abi, locale, screen size and density, battery, foreground activity, IME, uptime and free `/data` in one envelope (`info` object; a failed piece is `null`). `adb2 -s SERIAL --json settings get global adb_enabled other_key` returns `values` (`null` = unset); `settings put global key=value ...` sets and reads back (`results[].ok`, status 20 when a read-back differs). Namespaces are `system`, `secure`, `global`. The stock recipe they replace is one `adb shell -n '<command>'` per fact (13 for `info`), and the default route is native: the same commands in one shell call (measured on an emulator and a USB phone: `info` 4.7x and 2.3x, `settings get` 1.8x and 1.15x, [bench/results/adb2-info-settings](../../bench/results/adb2-info-settings)). `--via stock` runs the stock recipe (`fallback_reason: "--via stock"`); the default falls back to it, with `fallback_reason`, when native declines the global arguments or could not start anything on the device (next sentences). Save and restore of settings is [#63](https://github.com/uselflabs/adb2/issues/63). The default runs the stock recipe, with `fallback_reason`, when native could not start anything on the device (server down, server of another version, no `shell_v2`, a setup timeout inside a longer `--timeout`); with `--json` and no `--timeout` a stalled setup is status 30 `via: native`, not a stock run; once the command went out nothing is run a second time, and `via` always names the route that ran. In plain mode a `settings get` where one key failed still prints the other values (the failed key's line is empty) and exits 1. Contract: [cli-contract.md](cli-contract.md) "`info` and `settings get|put`". Listed in `help --json`, and available in a session as `info`, `settings.get`, `settings.put` (below).
+
 ## Recipes: exists today vs planned
 
 The full per-workflow matrix (status, route, ticket, app types) is [../COVERAGE.md](../COVERAGE.md).
 
 | Task | Today | Planned helper |
 |---|---|---|
-| One property | `adb2 --json shell getprop ro.build.version.sdk`; in a session `agent.getprop` | `adb2 info --json` (many facts in one call) |
+| One property | `adb2 --json shell getprop ro.build.version.sdk`; in a session `agent.getprop` | `adb2 --json info` exists (many facts in one call, see above; `--json` is global, so it goes before the word) |
 | Many properties | one `getprop` with `names` in `serve` | same |
 | Is a device there | `adb2 --json devices`; in a session `devices` | `adb2 ready --timeout` |
 | Wait for a device or boot | poll `devices` yourself with a deadline; `wait-for-*` is refused under `--json` | `adb2 wait boot/activity/ui/log` |

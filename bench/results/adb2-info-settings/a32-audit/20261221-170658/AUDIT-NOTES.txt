@@ -1,0 +1,48 @@
+perf-auditor, PR #137 (#34), A32 re-measure at 7eb0e19 (code identical to 0ed2525). All numbers [M].
+
+Setup: cargo build --release -p adb2-cli (Mach-O arm64, target/release); SM-A325F (A32, Android 13) on USB 2
+(devices -l: usb:2-1; host system_profiler SPUSBHostDataType for serial A32SERIAL: Link Speed 480 Mb/s) via the existing adb server on port 5146, -P 5146 on every adb/adb2 call (adb2 forwards
+-P to stock adb on --via stock, see equality/recipe-raw-args.txt). Stock adb 1.0.41 / 37.0.0. Read-only:
+info and settings get only. No emulator. Every hyperfine started at load1 < 8 with no rustc running
+(start/end load per set in env.txt; max load1 at any start 6.40, all ends < 8).
+Script: a32bench.sh (stock recipe = the 13 `adb shell -n` calls recorded from adb2's own stock route,
+same as bench/probes/info_settings_bench.sh). Runs: info 60, settings get 300 (default probe 30/60), warm-up 3/5 both sides.
+Order: stock-a, native-a, stock-b, native-b, default (no --via), stock-c.
+
+Verdict rule (fixed before reading numbers): every stock pair must pass compare.py --max-drift 15; each adb2
+set is reported as a range against all valid stock runs; "not slower" is CONFIRMED only if
+min(stock median) / max(adb2 median) >= 1.0.
+
+Drift gate: compare.py --max-drift 15 exit 0 for a/b, b/c, a/c. Drift: info +0.8 / -1.4 / -0.6 %,
+settings_get -1.5 / -0.2 / -1.6 %. Stock spread max/min-1: info 1.4 %, settings_get 1.6 %.
+Noise: every set sd/mean <= 11.0 % (native-b info 11.0 %, rest <= 10.0 %); mean/median 0.991-1.011; no non-zero exit codes; run counts 60/300 everywhere.
+
+| workload | stock medians a/b/c ms | adb2 set | adb2 median ms | ratio range vs all stock |
+| info | 766.8 / 772.6 / 762.1 | native-a | 335.4 | 2.27-2.30x |
+| info |                        | native-b | 369.4 | 2.06-2.09x |
+| info |                        | default (route log: native) | 329.9 | 2.31-2.34x |
+| settings get global adb_enabled | 74.6 / 73.5 / 73.4 | native-a | 66.1 | 1.11-1.13x |
+| settings get |                    | native-b | 64.2 | 1.14-1.16x |
+| settings get |                    | default (route log: native) | 63.5 | 1.16-1.18x |
+Worst case min(stock)/max(adb2): info 2.06x, settings get 1.11x. Both >= 1.0: CONFIRMED.
+settings get quantiles (p10/p25/p50/p75/p90 ms): stock ~67.5/70/73.5-74.6/77/80, native 58-61/60-63/63.5-66/67-70/71-73:
+the shift (~8-10 ms at every quantile) is about 6x the stock run-to-run drift (~1.2 ms).
+
+Equality (equality/cmp.txt). Scope: the info check compares adb2 native with adb2 --via stock (stock adb runs
+the 13 commands, but adb2 parses both), so it cannot catch a parser bug. Only the settings get values and the
+raw adb_enabled bytes are compared against stock adb output directly.
+--json info native == --via stock == default on all fields except uptime_s and
+data_free_kb (battery and foreground included); plain-mode info native vs stock differs only in uptime_s.
+settings get: global adb_enabled, global development_settings_enabled, secure default_input_method,
+system screen_brightness and an unset key (null) agree across plain `adb shell settings get`, native,
+--via stock and default, plain and --json; raw stdout bytes of `settings get global adb_enabled` are
+identical (cmp) between stock adb and adb2 native.
+
+Code note (not perf, both routes affected equally) [M]: on this Samsung build `foreground` is reported as
+"com.sec.android.app.launcher/.activities.LauncherActivity}" with a trailing "}" (equality/info-*.json, info-*.txt).
+crates/adb2-core/src/info.rs fn foreground takes the first whitespace token containing '/'. Likely cause [E]:
+the A32's ActivityRecord line ends right after the component, without " t<task>}"; the raw dumpsys line was not
+captured (dumpsys is outside this audit's read-only scope on port 5146).
+
+Not covered on the A32: the per-section cmp of the batched native script against separate stock calls, and the
+stock-adb-running-the-same-batched-script comparison (both done on the emulator, emulator-audit/20261221-165728).

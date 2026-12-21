@@ -860,3 +860,35 @@ fn a_bad_adb2_timeout_ms_does_not_stop_serve() {
     s.send(&rpc(1, "ping", serde_json::json!({})));
     assert_eq!(s.line()["result"], "pong");
 }
+
+/// #34: `info` and `settings.get|put` are session methods: listed by `rpc.discover`, validated
+/// before any device call, and a down server is a device error (nothing is retried elsewhere).
+#[test]
+fn the_helper_methods_are_discoverable_validated_and_fail_cleanly_without_a_server() {
+    let mut s = Serve::start();
+    s.send(&rpc(1, "rpc.discover", serde_json::json!({})));
+    let d = s.line();
+    let names: Vec<&str> = d["result"]["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["name"].as_str())
+        .collect();
+    for n in ["info", "settings get", "settings put"] {
+        assert!(names.contains(&n), "{n} not in {names:?}");
+    }
+    s.send(&rpc(
+        2,
+        "settings.get",
+        serde_json::json!({"ns": "bogus", "keys": ["k"]}),
+    ));
+    assert_eq!(s.line()["error"]["code"], -32602);
+    s.send(&rpc(
+        3,
+        "settings.put",
+        serde_json::json!({"ns": "global", "values": {"k": "v"}}),
+    ));
+    assert_eq!(s.line()["error"]["code"], -32000);
+    s.send(&rpc(4, "info", serde_json::json!({})));
+    assert_eq!(s.line()["error"]["code"], -32000);
+}

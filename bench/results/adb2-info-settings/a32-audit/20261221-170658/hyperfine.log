@@ -1,0 +1,60 @@
+Benchmark 1: bench/results/adb2-info-settings/a32-audit/20261221-170658/stock-recipe.sh (60 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    768.7 ms  ±    19.3 ms     733.7 ms  …   832.1 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -P 5146 -s A32SERIAL shell -n settings get global adb_enabled (300 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     74.4 ms  ±     5.0 ms      62.9 ms  …   104.8 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: target/release/adb2 -P 5146 -s A32SERIAL --via native info (60 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    336.9 ms  ±    15.8 ms     310.3 ms  …   404.6 ms
+  Memory         2.3 MiB ±     0.0 MiB      2.3 MiB …     2.3 MiB
+ 
+Benchmark 1: target/release/adb2 -P 5146 -s A32SERIAL --via native settings get global adb_enabled (300 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     66.7 ms  ±     5.3 ms      52.9 ms  …   108.9 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+Benchmark 1: bench/results/adb2-info-settings/a32-audit/20261221-170658/stock-recipe.sh (60 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    779.1 ms  ±    39.4 ms     706.7 ms  …   882.9 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -P 5146 -s A32SERIAL shell -n settings get global adb_enabled (300 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     73.6 ms  ±     5.8 ms      55.7 ms  …   110.3 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: target/release/adb2 -P 5146 -s A32SERIAL --via native info (60 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    366.2 ms  ±    40.2 ms     294.2 ms  …   442.4 ms
+  Memory         2.3 MiB ±     0.0 MiB      2.3 MiB …     2.3 MiB
+ 
+Benchmark 1: target/release/adb2 -P 5146 -s A32SERIAL --via native settings get global adb_enabled (300 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     64.8 ms  ±     6.1 ms      51.2 ms  …   111.7 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+Benchmark 1: target/release/adb2 -P 5146 -s A32SERIAL info (60 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    330.8 ms  ±    12.9 ms     309.3 ms  …   393.5 ms
+  Memory         2.3 MiB ±     0.0 MiB      2.2 MiB …     2.3 MiB
+ 
+Benchmark 1: target/release/adb2 -P 5146 -s A32SERIAL settings get global adb_enabled (300 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     64.2 ms  ±     6.4 ms      51.3 ms  …   134.4 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+Benchmark 1: bench/results/adb2-info-settings/a32-audit/20261221-170658/stock-recipe.sh (60 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    760.6 ms  ±    21.7 ms     691.7 ms  …   856.0 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -P 5146 -s A32SERIAL shell -n settings get global adb_enabled (300 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     73.6 ms  ±     6.2 ms      63.1 ms  …   144.1 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 

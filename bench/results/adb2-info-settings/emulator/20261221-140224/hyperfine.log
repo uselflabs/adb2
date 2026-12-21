@@ -1,0 +1,30 @@
+Benchmark 1: bench/results/adb2-info-settings/emulator/20261221-140224/stock-recipe.sh (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    313.7 ms  ±    32.1 ms     287.8 ms  …   467.4 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s emulator-5574 shell -n settings get global adb_enabled (60 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     26.9 ms  ±     3.0 ms      23.2 ms  …    34.8 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: target/release/adb2 -s emulator-5574 --via native info (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     68.7 ms  ±    14.0 ms      58.5 ms  …   134.2 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+Benchmark 1: target/release/adb2 -s emulator-5574 --via native settings get global adb_enabled (60 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     14.4 ms  ±     1.4 ms      12.4 ms  …    19.5 ms
+  Memory         2.1 MiB ±     0.0 MiB      2.1 MiB …     2.1 MiB
+ 
+Benchmark 1: bench/results/adb2-info-settings/emulator/20261221-140224/stock-recipe.sh (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    331.1 ms  ±    29.6 ms     307.7 ms  …   431.8 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s emulator-5574 shell -n settings get global adb_enabled (60 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     26.1 ms  ±     1.2 ms      23.4 ms  …    30.2 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
