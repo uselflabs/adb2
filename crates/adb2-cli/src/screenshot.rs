@@ -50,6 +50,14 @@ const SLOW_LINK_MEMORY: Duration = Duration::from_secs(3600);
 /// must not outlive its welcome on the user's machine. `ADB2_BG_DEADLINE_MS` overrides it (tests).
 const HELPER_DEADLINE: Duration = Duration::from_secs(30);
 
+/// `(capture, install)` deadlines of a run that ends at `end`. A capture owns the whole run: only
+/// an install, which can leave a temporary file to remove, stops early (300 ms, at most a quarter
+/// of what is left) so that cleanup still fits inside `--timeout`.
+fn deadlines(end: Instant, now: Instant) -> (Instant, Instant) {
+    let reserve = Duration::from_millis(300).min(end.saturating_duration_since(now) / 4);
+    (end, end - reserve)
+}
+
 /// The helper's deadline: [`HELPER_DEADLINE`], or a shorter one from `ADB2_BG_DEADLINE_MS`. The
 /// override exists so tests need not wait half a minute; it is read only in debug builds (the
 /// ones `cargo test` runs) and can never lengthen the deadline, so a release binary has no way to
@@ -635,7 +643,7 @@ impl Run<'_> {
                 &server,
                 &n.selector,
                 &agent_file,
-                self.budget.deadline(),
+                adb2_core::transport::Deadline::at(deadlines(self.budget.end(), Instant::now()).0),
                 self.install_deadline(),
                 &installing,
             )
@@ -837,9 +845,7 @@ impl Run<'_> {
     /// When an install must be finished: `--timeout` minus a short reserve (300 ms, at most a
     /// quarter of what is left) in which [`Run::cleanup_parts`] can still run inside the budget.
     fn install_deadline(&self) -> adb2_core::transport::Deadline {
-        let reserve = Duration::from_millis(300)
-            .min(self.budget.end().saturating_duration_since(Instant::now()) / 4);
-        adb2_core::transport::Deadline::at(self.budget.end() - reserve)
+        adb2_core::transport::Deadline::at(deadlines(self.budget.end(), Instant::now()).1)
     }
 
     /// Remove this process's temporary push files after an install was cut off or abandoned: one
@@ -1206,6 +1212,18 @@ fn resolve(path: &Path) -> std::io::Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_capture_keeps_the_whole_run_and_only_the_install_gives_up_a_reserve() {
+        use super::deadlines;
+        use std::time::{Duration, Instant};
+        let now = Instant::now();
+        let end = now + Duration::from_secs(3);
+        assert_eq!(deadlines(end, now), (end, end - Duration::from_millis(300)));
+        // short runs: the reserve is a quarter of what is left
+        let end = now + Duration::from_millis(400);
+        assert_eq!(deadlines(end, now), (end, end - Duration::from_millis(100)));
+    }
+
     #[test]
     fn the_helper_deadline_can_only_be_shortened() {
         use super::{HELPER_DEADLINE, helper_total};
