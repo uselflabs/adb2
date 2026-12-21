@@ -269,7 +269,7 @@ Run them without `--json`, or use a bounded form. Other long-running passthrough
 ## `info` and `settings get|put` (issue #34, adb2-only)
 
 Words stock does not have, so nothing byte-compatible changes (`compat-exceptions.md` section 6). Recipes of named shell
-commands; default route is **native** (one shell-v2 call for all commands; the stock recipe, one `adb shell -n '<command>'` per command, only when native declines the global arguments), `--via native` forces the same
+commands; default route is **native** (one shell-v2 call for all commands; the stock recipe, one `adb shell -n '<command>'` per command, only when native declines the global arguments or could not start anything on the device; see "Default route and `via`" below), `--via native` forces the same
 commands in one shell-v2 call (`via: "native"`, never stock), `--via stock` is the recipe by request, `--via agent` is usage.
 A default-route envelope carries `fallback_reason` only when it fell back to stock. Every envelope has the usual `schema`, `op`, `ok`, `via`, `serial`, `status`,
 `duration_ms`; failures use the typed `error.kind` and statuses of the table above (`--timeout` bounds the whole run).
@@ -287,7 +287,7 @@ does), and when a key's device command failed the other values are still printed
 `settings put` prints nothing and exits 0, or one `adb2: ...` line per mismatch and exits 1.
 If stock adb itself fails (its exit status 1 with nothing on stdout and a last stderr line `<stock basename>: ...` or `error: ...`, the basename being `adb`, `adb.exe` or whatever the stock binary is called) the run stops at that call: `ok: false`, the device-selection kind (status 10-13) when the line is one of those, else `error.kind` `server`, status 14. Not answered under the name `adb`.
 
-Default route and `via`: native; the stock recipe, with `fallback_reason`, when native declines the global arguments or could not start anything on the device (server down or of another version, no `shell_v2`). Once the service request went out a failure is reported and stock never runs the commands again. A server `FAIL` before any device call (nonexistent serial, several devices) is reported typed (status 10 / 11 ...) with `via: "native"` and no fallback, as `shell --json` does. `via` and `ADB2_VIA_LOG` name the route that ran last.
+Default route and `via`: native; the stock recipe, with `fallback_reason`, when native declines the global arguments or could not start anything on the device (server down or of another version, no `shell_v2`, a setup request that timed out inside a longer `--timeout`, which stock then runs bounded by what is left of it). `--via stock` runs the stock recipe with `fallback_reason: "--via stock"`. With `--json` and no `--timeout` a setup timeout (5 s) is reported as status 30 with `via: "native"`, as `shell --json` does, because stock has no read timeout. A signal during the stock recipe gives status `128+n` and stock's `exit_code`, as passthrough does. Once the service request went out a failure is reported and stock never runs the commands again. A server `FAIL` before any device call (nonexistent serial, several devices) is reported typed (status 10 / 11 ...) with `via: "native"` and no fallback, as `shell --json` does. `via` and `ADB2_VIA_LOG` name the route that ran last.
 
 `serve --stdio` methods `info`, `settings.get` and `settings.put` run the same recipes in one shell-v2 call each; `rpc.discover` and `help --json` list the three rows.
 

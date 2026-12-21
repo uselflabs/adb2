@@ -191,6 +191,8 @@ struct Failed {
     message: String,
     /// Nothing can have run on the device, so the default route may give the recipe to stock.
     handoff: bool,
+    /// Stock's exit status and the signal that ended the run, for `128+n` and `exit_code`.
+    signal: Option<(i32, i32)>,
 }
 
 struct Done {
@@ -204,7 +206,7 @@ impl Run<'_> {
         // `ran` is the route that produced the result, for `via` and ADB2_VIA_LOG
         let (res, reason, ran) = match self.split.via {
             Via::Native => (self.native(), None, "native"),
-            Via::Stock => (self.stock(), None, "stock-adb"),
+            Via::Stock => (self.stock(), Some("--via stock".to_owned()), "stock-adb"),
             // measured faster on both devices (bench/results/adb2-info-settings): native by
             // default, the stock recipe where native declines the global arguments or could not
             // start anything on the device (server down, no shell v2, stale server)
@@ -249,6 +251,7 @@ impl Run<'_> {
                         "--via native: these arguments have no native path ({why}); use --via stock"
                     ),
                     handoff: true,
+                    signal: None,
                 });
             }
             _ => unreachable!("a `shell true` plan is a shell plan or a decline"),
@@ -285,6 +288,7 @@ impl Run<'_> {
                 kind: Kind::OutputLimit,
                 message: "the device printed more than the helper's output cap".into(),
                 handoff: false,
+                signal: None,
             });
         }
         if !r.exit_seen {
@@ -293,6 +297,7 @@ impl Run<'_> {
                 message: "the shell stream ended without an exit status (device gone or connection reset)"
                     .into(),
                 handoff: false,
+            signal: None,
             });
         }
         let names: Vec<&str> = self.cmds.iter().map(|c| c.0.as_str()).collect();
@@ -300,6 +305,7 @@ impl Run<'_> {
             kind: Kind::Protocol,
             message: m,
             handoff: false,
+            signal: None,
         })?;
         Ok(Done {
             sections,
@@ -314,7 +320,9 @@ impl Run<'_> {
         let kind = if e.is_timeout() {
             // after the service request any timeout is ours; before it, only once the budget is
             // spent (a short setup timeout inside a longer budget still goes to stock)
-            let ours = started || self.budget.is_some_and(|b| b.expired());
+            // With `--json` and no budget it is ours too, as for `shell --json`: stock has no
+            // read timeout, so an unbounded handoff could hang forever.
+            let ours = started || self.budget.map_or(self.split.json, |b| b.expired());
             if let Some(b) = self.budget.filter(|_| ours) {
                 message = b.message();
             }
@@ -322,6 +330,7 @@ impl Run<'_> {
                 kind: Kind::Timeout,
                 message,
                 handoff: !ours,
+                signal: None,
             };
         } else {
             match e {
@@ -341,6 +350,7 @@ impl Run<'_> {
             kind,
             message,
             handoff: !started && !reported,
+            signal: None,
         }
     }
 
@@ -357,12 +367,14 @@ impl Run<'_> {
                     kind: Kind::StockAdb,
                     message: m,
                     handoff: false,
+                    signal: None,
                 })?;
             if c.timed_out {
                 return Err(Failed {
                     kind: Kind::Timeout,
                     message: self.budget.map_or_else(String::new, |b| b.message()),
                     handoff: false,
+                    signal: None,
                 });
             }
             if let Some(sig) = c.signal {
@@ -370,6 +382,7 @@ impl Run<'_> {
                     kind: Kind::Interrupted,
                     message: format!("interrupted by signal {sig}"),
                     handoff: false,
+                    signal: Some((sig, c.code)),
                 });
             }
             if c.over_cap {
@@ -377,6 +390,7 @@ impl Run<'_> {
                     kind: Kind::OutputLimit,
                     message: "stock printed more than the helper's output cap".into(),
                     handoff: false,
+                    signal: None,
                 });
             }
             // stock names its errors with its own basename (`adb: `, `adb.exe: `)
@@ -388,6 +402,7 @@ impl Run<'_> {
                     kind,
                     message,
                     handoff: false,
+                    signal: None,
                 });
             }
             if stock_itself_failed(c.code, &c.stdout, &stderr) {
@@ -397,6 +412,7 @@ impl Run<'_> {
                     kind: Kind::Server,
                     message: String::from_utf8_lossy(&stderr).trim_end().to_owned(),
                     handoff: false,
+                    signal: None,
                 });
             }
             sections.push(Section {
@@ -418,6 +434,7 @@ impl Run<'_> {
             kind: Kind::StockAdb,
             message: "passthrough is not supported on this platform".into(),
             handoff: false,
+            signal: None,
         })
     }
 
@@ -461,9 +478,19 @@ impl Run<'_> {
                 json::string(f.kind.name()),
                 json::string(&f.message)
             ));
-            return self.tail(s, f.kind.exit());
+            if let Some((_, code)) = f.signal {
+                // as passthrough: stock's own status rides along
+                s.push_str(&format!(",\"exit_code\":{code}"));
+            }
+            let status = f
+                .signal
+                .map_or_else(|| f.kind.exit(), |(n, _)| (128 + n) as u8);
+            return self.tail(s, status);
         }
         let _ = writeln!(std::io::stderr(), "adb2: {}", f.message);
+        if let Some((n, _)) = f.signal {
+            return ExitCode::from((128 + n) as u8);
+        }
         match f.kind {
             Kind::Usage => ExitCode::from(2),
             Kind::Timeout => ExitCode::from(EXIT_TIMEOUT),

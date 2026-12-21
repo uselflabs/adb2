@@ -141,7 +141,7 @@ fn info_via_stock_runs_the_stock_recipe_one_call_per_command() {
     assert_eq!(v["op"], "info");
     assert_eq!(v["ok"], true);
     assert_eq!(v["via"], "stock-adb");
-    assert!(v.get("fallback_reason").is_none());
+    assert_eq!(v["fallback_reason"], "--via stock");
     assert_eq!(v["serial"], "emu-1");
     assert_eq!(v["status"], 0);
     assert_eq!(
@@ -170,14 +170,16 @@ fn info_plain_mode_prints_key_value_lines() {
 }
 
 #[test]
-fn via_stock_has_no_fallback_reason_and_agent_is_usage() {
+fn via_stock_carries_its_fallback_reason_and_agent_is_usage() {
     let t = tempdir("c");
     stock_stub(&t, "");
     let o = adb2(&["--via", "stock", "--json", "info"], &t, &[]);
     let v = env_json(&o);
+    // L2 (round 4): the helpers' default is native, so `--via stock` says why stock ran
+    // (cli-contract.md:134)
     assert_eq!(
-        (v["via"].as_str(), v.get("fallback_reason")),
-        (Some("stock-adb"), None)
+        (v["via"].as_str(), v["fallback_reason"].as_str()),
+        (Some("stock-adb"), Some("--via stock"))
     );
     let o = adb2(&["--via", "agent", "--json", "info"], &t, &[]);
     assert_eq!(o.status.code(), Some(2));
@@ -1096,4 +1098,282 @@ fn l5_the_contract_does_not_call_a_selection_failure_14() {
         !doc.contains("(or the device-selection kind), status 14"),
         "selection kinds are 10-13"
     );
+}
+
+// ======== round 4 ========
+
+/// M1: with no `--timeout`, a setup request that stalls past the 5 s cap is reported as status 30
+/// `via: native` in JSON mode, exactly like `shell --json` (json_run.rs), and stock (which has no
+/// read timeout) never gets the recipe. Plain mode keeps the plain-`shell` behaviour.
+#[test]
+fn m1_json_setup_timeout_without_budget_is_status_30_and_never_reaches_stock() {
+    let t = tempdir("m1");
+    stock_stub(&t, "");
+    let f = Fake::start_v(vec![vec![expect(FEATURES_REQ), Step::Sleep(7000)]]);
+    let port = f.addr.port().to_string();
+    let o = adb2(
+        &["-P", &port, "-s", "emulator-5572", "--json", "info"],
+        &t,
+        &[],
+    );
+    drop(f);
+    assert_eq!(
+        o.status.code(),
+        Some(30),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
+    let v = env_json(&o);
+    assert_eq!(
+        (v["via"].as_str(), v["error"]["kind"].as_str()),
+        (Some("native"), Some("timeout"))
+    );
+    assert!(v.get("fallback_reason").is_none());
+    assert!(
+        calls(&t).is_empty(),
+        "unbounded stock must not get the recipe"
+    );
+}
+
+/// M10: a setup timeout inside a longer `--timeout` budget still goes to stock, bounded by what
+/// is left of the budget.
+#[test]
+fn m10_setup_timeout_inside_a_longer_budget_runs_the_stock_recipe() {
+    let t = tempdir("m10");
+    stock_stub(&t, "");
+    let f = Fake::start_v(vec![vec![expect(FEATURES_REQ), Step::Sleep(7000)]]);
+    let port = f.addr.port().to_string();
+    let o = adb2(
+        &[
+            "-P",
+            &port,
+            "-s",
+            "emulator-5572",
+            "--timeout",
+            "20000",
+            "--json",
+            "info",
+        ],
+        &t,
+        &[],
+    );
+    drop(f);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
+    let v = env_json(&o);
+    assert_eq!(v["via"], "stock-adb");
+    assert!(
+        v["fallback_reason"]
+            .as_str()
+            .unwrap()
+            .contains("before anything ran")
+    );
+    assert_eq!(calls(&t).len(), 13);
+}
+
+/// A budget that is spent during setup is ours: status 30, native, no stock.
+#[test]
+fn x6_budget_spent_during_setup_is_native_status_30() {
+    let t = tempdir("x6");
+    stock_stub(&t, "");
+    let f = Fake::start_v(vec![vec![expect(FEATURES_REQ), Step::Sleep(4000)]]);
+    let port = f.addr.port().to_string();
+    let o = adb2(
+        &[
+            "-P",
+            &port,
+            "-s",
+            "emulator-5572",
+            "--timeout",
+            "1000",
+            "--json",
+            "info",
+        ],
+        &t,
+        &[],
+    );
+    drop(f);
+    assert_eq!(o.status.code(), Some(30));
+    assert_eq!(env_json(&o)["via"], "native");
+    assert!(calls(&t).is_empty());
+}
+
+/// M6 / x4: the connection resets right after the put's service request went out. adbd may have
+/// forked the command, so stock must not run it again, in JSON and plain mode.
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "needs the debug-only ADB2_TEST_SENTINEL knob"
+)]
+fn x4_reset_after_the_service_request_never_reaches_stock() {
+    for json in [true, false] {
+        let t = tempdir(if json { "x4j" } else { "x4p" });
+        stock_stub(&t, "");
+        let cmds = [
+            ("p0", "settings put global k 'v'"),
+            ("g0", "settings get global k"),
+        ];
+        let f = Fake::start_v(vec![
+            vec![expect(FEATURES_REQ), send(FEATURES_OK)],
+            vec![
+                expect(TPORT_REQ),
+                send(TPORT_OK),
+                Step::Expect(service(&cmds)),
+                Step::Reset,
+            ],
+        ]);
+        let port = f.addr.port().to_string();
+        let mut args = vec!["-P", &port, "-s", "emulator-5572"];
+        if json {
+            args.push("--json");
+        }
+        args.extend(["settings", "put", "global", "k=v"]);
+        let o = adb2(&args, &t, &[]);
+        f.finish();
+        assert!(
+            calls(&t).is_empty(),
+            "json={json}: the put ran again through stock"
+        );
+        assert_ne!(o.status.code(), Some(0), "json={json}");
+        if json {
+            let v = env_json(&o);
+            assert_eq!(
+                (v["via"].as_str(), v["ok"].clone()),
+                (Some("native"), json!(false))
+            );
+            assert!(v.get("fallback_reason").is_none());
+        }
+    }
+}
+
+/// M9 / x5: `--timeout 500` and the server stalls after the service request, before and after its
+/// OKAY. The timeout is ours (status 30, native) and stock never runs the put again; plain mode
+/// exits 30 too.
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "needs the debug-only ADB2_TEST_SENTINEL knob"
+)]
+fn x5_timeout_after_the_service_request_never_reaches_stock() {
+    let cmds = [
+        ("p0", "settings put global k 'v'"),
+        ("g0", "settings get global k"),
+    ];
+    for (after_okay, json) in [(false, true), (true, true), (false, false), (true, false)] {
+        let t = tempdir("x5");
+        stock_stub(&t, "");
+        let mut conn = vec![
+            expect(TPORT_REQ),
+            send(TPORT_OK),
+            Step::Expect(service(&cmds)),
+        ];
+        if after_okay {
+            conn.extend([send(b"OKAY"), expect(CLOSE)]);
+        }
+        conn.push(Step::Sleep(2500));
+        let f = Fake::start_v(vec![vec![expect(FEATURES_REQ), send(FEATURES_OK)], conn]);
+        let port = f.addr.port().to_string();
+        let mut args = vec!["-P", &port, "-s", "emulator-5572", "--timeout", "500"];
+        if json {
+            args.push("--json");
+        }
+        args.extend(["settings", "put", "global", "k=v"]);
+        let o = adb2(&args, &t, &[]);
+        f.finish();
+        let what = format!("after_okay={after_okay} json={json}");
+        assert!(
+            calls(&t).is_empty(),
+            "{what}: the put ran again through stock"
+        );
+        assert_eq!(o.status.code(), Some(if json { 30 } else { 124 }), "{what}");
+        if json {
+            assert_eq!(env_json(&o)["via"], "native", "{what}");
+        }
+    }
+}
+
+/// M8: in plain mode a server FAIL before the service request goes to the stock recipe (nothing
+/// ran), unlike `--json`, which reports it typed.
+#[test]
+fn m8_plain_server_fail_before_the_service_request_runs_the_stock_recipe() {
+    let t = tempdir("m8");
+    stock_stub(&t, "");
+    let f = Fake::start_v(vec![vec![
+        expect(FEATURES_REQ),
+        send(b"FAIL0014device 'x' not found"),
+    ]]);
+    let port = f.addr.port().to_string();
+    let (log, logs) = via_log(&t);
+    let o = adb2(
+        &["-P", &port, "-s", "emulator-5572", "info"],
+        &t,
+        &[("ADB2_VIA_LOG", &logs)],
+    );
+    f.finish();
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert_eq!(calls(&t).len(), 13);
+    assert_eq!(std::fs::read_to_string(log).unwrap(), "stock-adb\n");
+}
+
+/// M13: stock's own failure is read off its LAST stderr line; an earlier banner line
+/// (`* daemon not running ...`) does not hide it.
+#[test]
+fn m13_stock_failure_is_read_from_the_last_stderr_line() {
+    let t = tempdir("m13");
+    exe_stub(
+        &t,
+        "#!/bin/sh\necho '* daemon not running; starting now at tcp:5037' >&2\necho 'adb: failed to start daemon' >&2\nexit 1\n",
+    );
+    let o = adb2(
+        &["--via", "stock", "--json", "settings", "get", "global", "k"],
+        &t,
+        &[],
+    );
+    let v = env_json(&o);
+    assert_eq!(v["error"]["kind"], "server", "{v}");
+    assert_eq!(o.status.code(), Some(14));
+}
+
+/// L1: a signal during the stock recipe gives 128+n with stock's `exit_code`, as passthrough does.
+#[test]
+fn l1_a_signal_during_the_stock_recipe_is_128_plus_n() {
+    for json in [true, false] {
+        let t = tempdir("sig");
+        exe_stub(&t, "#!/bin/sh\nexec /bin/sleep 5\n");
+        let mut args = vec!["--via", "stock", "-s", "emu-1"];
+        if json {
+            args.push("--json");
+        }
+        args.push("info");
+        let child = Command::new(env!("CARGO_BIN_EXE_adb2"))
+            .args(&args)
+            .env_remove("ADB2_JSON")
+            .env_remove("ADB2_STOCK_ADB")
+            .env("PATH", &*t)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        // SAFETY: plain kill(2) on the pid of the child this test spawned.
+        unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
+        let o = child.wait_with_output().unwrap();
+        assert_eq!(o.status.code(), Some(143), "json={json}");
+        if json {
+            let v = env_json(&o);
+            assert_eq!(v["error"]["kind"], "interrupted");
+            assert_eq!(v["status"], 143);
+            assert!(v["exit_code"].is_number(), "{v}");
+        }
+    }
 }
