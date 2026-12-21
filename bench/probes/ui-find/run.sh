@@ -26,7 +26,20 @@ export ANDROID_ADB_SERVER_PORT=$PORT ADB_USB=0
 unset ADB_SERVER_SOCKET ANDROID_ADB_SERVER_ADDRESS ANDROID_SERIAL
 STATE=$(mktemp -d); export ADB2_STATE_DIR=$STATE
 F=/data/local/tmp/adb2-bench-ui-$$.xml
-cleanup() { "$ADB2" -s "$SERIAL" ui release >/dev/null 2>&1; "$ADB" -s "$SERIAL" shell "rm -f $F" >/dev/null 2>&1; rm -rf "$STATE"; }
+# a fresh host state dir means a fresh secret, so a fresh /data/local/tmp/adb2-ui-<hash>/ on the device:
+# remove exactly the ones this run made (names that did not exist before, 8 hex digits)
+DIRS_BEFORE=$("$ADB" -s "$SERIAL" shell 'ls -d /data/local/tmp/adb2-ui-* 2>/dev/null' | tr -d '\r')
+cleanup() {
+  "$ADB2" -s "$SERIAL" ui release >/dev/null 2>&1
+  "$ADB" -s "$SERIAL" shell "rm -f $F" >/dev/null 2>&1
+  for d in $("$ADB" -s "$SERIAL" shell 'ls -d /data/local/tmp/adb2-ui-* 2>/dev/null' | tr -d '\r'); do
+    echo "$DIRS_BEFORE" | grep -qx "$d" && continue
+    if echo "$d" | grep -Eq '^/data/local/tmp/adb2-ui-[0-9a-f]{8}$'; then
+      "$ADB" -s "$SERIAL" shell "rm -rf $d" >/dev/null 2>&1; echo "removed device dir $d" >> "$OUT/cleanup.txt"
+    fi
+  done
+  rm -rf "$STATE"
+}
 trap cleanup EXIT
 if pgrep -x rustc >/dev/null; then echo "rustc is running: timings would be polluted" >&2; exit 3; fi
 LOAD1=$(sysctl -n vm.loadavg | awk '{print $2}')
@@ -39,7 +52,7 @@ esac
 { echo "date: $(date -u +%FT%TZ)"; echo "serial: $SERIAL"; echo "transport: $TRANSPORT"; echo "port: $PORT"
   echo "adb: $("$ADB" version | head -1)"; echo "adb2: $("$ADB2" --version 2>&1 | head -1)"
   echo "adb2-sha256: $(shasum -a 256 "$ADB2" | cut -d' ' -f1)"; echo "adb-sha256: $(shasum -a 256 "$(command -v "$ADB")" | cut -d' ' -f1)"
-  echo "git: $(git rev-parse HEAD) $(git status --porcelain | wc -l | tr -d ' ') uncommitted paths"
+  echo "git: $(git rev-parse HEAD) $(git status --porcelain -- . ':!bench/results' | wc -l | tr -d ' ') uncommitted paths"
   echo "android: $("$ADB" -s "$SERIAL" shell getprop ro.build.version.release)"
   echo "model: $("$ADB" -s "$SERIAL" shell getprop ro.product.model)"
   echo "boot_id: $("$ADB" -s "$SERIAL" shell cat /proc/sys/kernel/random/boot_id | tr -d '\r')"
@@ -89,13 +102,47 @@ stock_block() { # dir
   HF ui_pass_tty   "$d" "" 8 1 "$OUT/cmds/stock-pass.sh"
   python3 -I bench/probes/ui-find/serve_bench.py "$A2" "$SERIAL" "$PORT" ui.dump stock 8 "$OUT/$d/ui_dump_serve.json" 1 | sed 's/^/  /'
 }
+# --- verification (not timed): the adb2 arms must give stock's bytes, and by the route claimed ---
+VL=$OUT/via.log
+fail() { echo "VERIFY FAILED: $*" | tee -a "$OUT/FAILED.txt"; exit 6; }
+echo "== verify"
+"$A2" -s "$SERIAL" ui release >/dev/null 2>&1
+"$OUT/cmds/stock-dump.sh" > "$OUT/v.dump.A" 2>/dev/null
+"$OUT/cmds/stock-pass.sh" > "$OUT/v.pass.A" 2>/dev/null
+"$OUT/cmds/stock-find.sh" > "$OUT/v.find.A" 2>/dev/null
+: > "$VL"; ADB2_VIA_LOG=$VL "$A2" -s "$SERIAL" ui dump >/dev/null
+grep -qx agent "$VL" || fail "cold ui dump did not use the helper ($(sort -u "$VL" | tr '\n' ' '))"
+: > "$VL"; ADB2_VIA_LOG=$VL "$OUT/cmds/adb2-dump.sh" > "$OUT/v.dump.H" 2>/dev/null
+[ "$(sort -u "$VL")" = agent ] || fail "warm ui dump route: $(sort -u "$VL" | tr '\n' ' ')"
+: > "$VL"; ADB2_VIA_LOG=$VL "$OUT/cmds/adb2-pass.sh" > "$OUT/v.pass.H" 2>/dev/null
+grep -qx ui-helper "$VL" || fail "the passthrough was not served by the helper ($(sort -u "$VL" | tr '\n' ' '))"
+: > "$VL"; ADB2_VIA_LOG=$VL "$OUT/cmds/adb2-find.sh" > "$OUT/v.find.H" 2>/dev/null
+[ "$(sort -u "$VL")" = agent ] || fail "warm ui find route: $(sort -u "$VL" | tr '\n' ' ')"
+"$A2" -s "$SERIAL" ui release >/dev/null 2>&1
+"$OUT/cmds/stock-dump.sh" > "$OUT/v.dump.B" 2>/dev/null
+"$OUT/cmds/stock-pass.sh" > "$OUT/v.pass.B" 2>/dev/null
+for k in dump pass; do
+  if cmp -s "$OUT/v.$k.H" "$OUT/v.$k.A" || cmp -s "$OUT/v.$k.H" "$OUT/v.$k.B"; then echo "  $k: adb2 == stock (cmp, bracketed by two stock runs)"
+  else fail "$k: adb2 output differs from stock before and after"; fi
+done
+# find: as many lines as xmllint finds nodes, and the same bounds
+NFIND=$(wc -l < "$OUT/v.find.H" | tr -d ' ')
+NSTOCK=$(xmllint --xpath "count(//node[@text='$FIND_TEXT'])" "$OUT/v.dump.A" 2>/dev/null)
+[ "$NFIND" = "${NSTOCK%.*}" ] && [ "$NFIND" -ge 1 ] || fail "find: adb2 found $NFIND node(s), xmllint $NSTOCK"
+python3 -I - "$OUT/v.find.H" "$OUT/v.find.A" <<'PY' || fail "find: bounds differ from xmllint's"
+import re, sys
+mine = sorted(l.split("\t")[2] for l in open(sys.argv[1]).read().splitlines())
+ref = sorted("%s,%s,%s,%s" % m for m in re.findall(r'bounds="\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]"', open(sys.argv[2]).read()))
+sys.exit(0 if mine == ref else 1)
+PY
+echo "  find: $NFIND match(es), same count and bounds as xmllint on stock's dump"
+rm -f "$OUT"/v.*  # the dumps carry the screen's text; the verdicts above are the record
+
 stock_block stock1
 
 echo "== adb2 (helper)"
-verify=$("$A2" -s "$SERIAL" ui dump --via agent | head -c 5)
-[ "$verify" = "<?xml" ] || { echo "helper dump failed" >&2; exit 5; }
 "$A2" -s "$SERIAL" ui release >/dev/null 2>&1
-# cold: no helper before each run (the run starts one)
+# cold: no helper process before each run (the run starts one; the jar is already on the device)
 HF ui_dump_cold  adb2 "$A2 -s $SERIAL ui release" 8 0 "$A2 -s $SERIAL ui dump"
 "$A2" -s "$SERIAL" ui dump >/dev/null            # warm it
 HF ui_dump        adb2 "" "$RUNS" 5 "$OUT/cmds/adb2-dump.sh"
@@ -112,7 +159,9 @@ echo "== helper idle CPU and TTL exit"
   "$A2" -s "$SERIAL" ui release >/dev/null 2>&1
   "$A2" -s "$SERIAL" ui dump >/dev/null
   PID=$("$ADB" -s "$SERIAL" shell "for p in /proc/[0-9]*; do grep -l 'dev.adb2.ui.UiHelper' \$p/cmdline 2>/dev/null; done" | head -1 | sed 's#/proc/##; s#/cmdline##' | tr -d '\r')
+  case $PID in ''|*[!0-9]*) echo "NO HELPER PID FOUND on the device (got '$PID'): idle and TTL checks not made"; PID="" ;; esac
   ticks() { "$ADB" -s "$SERIAL" shell "cat /proc/$PID/stat" | sed 's/.*) //' | awk '{print $12+$13}'; }
+  [ -n "$PID" ] || exit 0
   echo "helper pid on the device: $PID, slot held (ui TTL 120 s)"
   HZ=$("$ADB" -s "$SERIAL" shell getconf CLK_TCK | tr -d '\r')
   T0=$(ticks); S0=$(date +%s); sleep 30; T1=$(ticks); S1=$(date +%s)
@@ -121,12 +170,20 @@ echo "== helper idle CPU and TTL exit"
   T2=$(ticks); S2=$(date +%s); sleep 30; T3=$(ticks); S3=$(date +%s)
   echo "idle window, slot dropped (process only): $((T3-T2)) clock ticks in $((S3-S2)) s"
   if [ -z "${SKIP_TTL_EXIT:-}" ]; then
-    # the process TTL (default 300 s) counts from the last request, LAST above
-    while "$ADB" -s "$SERIAL" shell "[ -d /proc/$PID ]" ; do
-      [ $(( $(date +%s) - LAST )) -gt 420 ] && { echo "TTL EXIT: helper still alive 420 s after its last request"; break; }
+    # the process TTL (default 300 s) counts from the last request, LAST above. A device that does
+    # not answer is "unknown", never "gone".
+    state() { "$ADB" -s "$SERIAL" shell "[ -d /proc/$PID ] && echo alive || echo gone" 2>/dev/null | tr -d '\r'; }
+    while :; do
+      st=$(state)
+      [ "$st" = alive ] || break
+      [ $(( $(date +%s) - LAST )) -gt 420 ] && break
       sleep 5
     done
-    "$ADB" -s "$SERIAL" shell "[ -d /proc/$PID ]" || echo "TTL exit: helper gone $(( $(date +%s) - LAST )) s after its last request (process TTL 300 s)"
+    case $st in
+      gone) echo "TTL exit: helper gone $(( $(date +%s) - LAST )) s after its last request (process TTL 300 s; polled every 5 s)" ;;
+      alive) echo "TTL EXIT FAILED: helper still alive 420 s after its last request" ;;
+      *) echo "TTL exit UNKNOWN: the device did not answer ('$st')" ;;
+    esac
   fi
 } 2>&1 | tee "$OUT/idle.txt"
 
@@ -137,7 +194,8 @@ stock_block stock2
   echo "# ui-find bench ($TAG, $TRANSPORT)"; echo
   echo "drift gate (stock1 vs stock2, 15%):"; echo '```'
   python3 -I bench/compare.py "$OUT/stock1" "$OUT/stock2" --max-drift 15; echo "exit: $?"; echo '```'; echo
-  echo "adb2 against stock1 (compare.py, same names; ui_dump and ui_find use the wrapper arms):"; echo '```'
+  echo "Labels: stock \`ui_dump_serve\` is adb2's own shell-v2 recipe inside one serve session (the in-session comparator), not stock adb; \`ui_dump_cold\` means no helper process, the jar already pushed; \`ui_dump\`, \`ui_find\`, \`ui_pass_tty\` run through a bash wrapper on both arms, \`*_direct\` are adb2 alone (stock's recipe is two processes, so it has no direct arm)."; echo
+  echo "adb2 against stock1 (compare.py, same names):"; echo '```'
   python3 -I bench/compare.py "$OUT/stock1" "$OUT/adb2"; echo '```'
   echo "adb2 against stock2:"; echo '```'; python3 -I bench/compare.py "$OUT/stock2" "$OUT/adb2"; echo '```'
 } > "$OUT/SUMMARY.md"

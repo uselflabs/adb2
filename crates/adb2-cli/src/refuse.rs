@@ -172,7 +172,8 @@ fn shell_scan(rest: &[String], stdin_tty: bool) -> Option<ShellOpts> {
     // (`:783-788`, same tag). `-Tx` is fine, because `-x` undoes the `-T`. A single `-t` after
     // `-xT` is the same unless stdin is a terminal (`:763-771`: it stays a pty only then; `-n`
     // closed stdin first, `:739`), so `-xTt` depends on stdin; `-xTtt` never does.
-    if x_seen && (pty == Pty::No || (pty == Pty::Yes && !(stdin_tty && !stdin_closed))) {
+    let no_terminal = !stdin_tty || stdin_closed;
+    if x_seen && (pty == Pty::No || (pty == Pty::Yes && no_terminal)) {
         return None;
     }
     Some(ShellOpts {

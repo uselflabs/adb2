@@ -12,7 +12,7 @@ its `--json` matches must equal the same expectation field by field. No match: p
 status 20 with kind ui_no_match. FORCE_FAIL=1 damages one adb2 output so the run must report DIFFS>0 (the counter counts).
 Needs a private server (ADB_USB=0); never port 5037.
 """
-import json, os, subprocess, sys, time, xml.etree.ElementTree as ET
+import json, os, re, shutil, subprocess, sys, tempfile, time, xml.etree.ElementTree as ET
 
 PORT = os.environ["PORT"]
 SERIAL = os.environ["SERIAL"]
@@ -25,9 +25,20 @@ os.makedirs(OUT, exist_ok=True)
 env = dict(os.environ, ANDROID_ADB_SERVER_PORT=PORT, ADB_USB="0")
 for k in ("ADB_SERVER_SOCKET", "ANDROID_ADB_SERVER_ADDRESS", "ANDROID_SERIAL"):
     env.pop(k, None)
-env["ADB2_STATE_DIR"] = os.path.join(OUT, "state")
+# the host secret lives outside the repo: a result dir is committed
+STATE = tempfile.mkdtemp(prefix="adb2-find-diff-")
+env["ADB2_STATE_DIR"] = STATE
 FILE = "/data/local/tmp/adb2-find-diff.xml"
 fails = 0
+
+
+def device_dirs():
+    r = subprocess.run([ADB, "-s", SERIAL, "shell", "ls -d /data/local/tmp/adb2-ui-* 2>/dev/null"], env=env,
+                       capture_output=True, stdin=subprocess.DEVNULL)
+    return set(r.stdout.decode().split())
+
+
+DIRS_BEFORE = device_dirs()
 log = open(os.path.join(OUT, "summary.txt"), "w")
 
 
@@ -203,5 +214,11 @@ for name, cmd in screens:
             fails += 1
         say(f"  {route:5} {f:4} {'~' if c else '='} {v[:40]!r}: {'SAME' if ok else 'DIFF'} ({why}) via={json.loads(j.stdout).get('via')}")
 adb2(["ui", "release"])
+# the fresh secret made a fresh /data/local/tmp/adb2-ui-<hash>/: remove exactly the new ones
+for dd in sorted(device_dirs() - DIRS_BEFORE):
+    if re.fullmatch(r"/data/local/tmp/adb2-ui-[0-9a-f]{8}", dd):
+        run([ADB, "-s", SERIAL, "shell", f"rm -rf {dd}"])
+        say(f"removed device dir {dd}")
+shutil.rmtree(STATE, ignore_errors=True)
 say(f"distinct screens: {len(seen_screens)}  comparisons: {total}  DIFFS={fails}")
 sys.exit(1 if fails else 0)
