@@ -15,9 +15,7 @@ public class SelfTest {
     }
 
     static String hex(byte[] b) {
-        StringBuilder sb = new StringBuilder();
-        for (byte x : b) sb.append(String.format("%02x", x));
-        return sb.toString();
+        return Session.hex(b);
     }
 
     static void eq(String what, String want, String got) {
@@ -41,6 +39,13 @@ public class SelfTest {
     static final String RESP_ERR = "2f00000001020000006e6f5f726f6f740a746865206163746976652077696e646f7720686173206e6f20726f6f74206e6f646521fb0e67956504a0b867dc31766f7c3f4349a73fb38025249492de9ab23a4557";
 
     public static void main(String[] a) throws Exception {
+        // numbers must not follow the device locale (an A04 printed "1067,22"): hex under Arabic and German
+        for (String tag : new String[] {"ar-EG", "de-DE", "hi-IN"}) {
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag(tag));
+            eq("hex under " + tag, "00ff10a5", hex(new byte[] {0, (byte) 0xff, 0x10, (byte) 0xa5}));
+            eq("integers under " + tag, "1067", "" + 1067);
+        }
+        java.util.Locale.setDefault(java.util.Locale.ROOT);
         // RFC 4231 cases 1 and 2
         byte[] k1 = new byte[20];
         java.util.Arrays.fill(k1, (byte) 0x0b);

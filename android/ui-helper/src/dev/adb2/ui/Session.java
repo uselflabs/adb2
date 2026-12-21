@@ -62,6 +62,13 @@ public final class Session {
         this.hello = hello;
     }
 
+    /** Lower-case hex. Locale.ROOT: the default locale may use other digits or separators (A04: "1067,22"). */
+    public static String hex(byte[] b) {
+        StringBuilder sb = new StringBuilder();
+        for (byte x : b) sb.append(String.format(java.util.Locale.ROOT, "%02x", x));
+        return sb.toString();
+    }
+
     public static byte[] hmac(byte[] key, byte[]... parts) {
         try {
             Mac m = Mac.getInstance("HmacSHA256");
