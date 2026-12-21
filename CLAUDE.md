@@ -17,6 +17,7 @@ Every claim needs evidence: a speed number, "it works", "it is compatible", or a
 The adb server on **port 5037** and the AVDs are shared with other sessions and tools.
 - Every device command, test and benchmark runs with `ANDROID_ADB_SERVER_PORT` set to a private port in 5130–5199. Start emulators with `-read-only` on your own console port. Follow the `device-lab` skill.
 - Stop only the emulator PID and the server port you started.
+- A PreToolUse hook (`.claude/hooks/guard-adb-port.sh`) blocks any `adb`/`adb2` call that names no port in 5130–5199 (inline `ANDROID_ADB_SERVER_PORT=…`, `export`, or `-P`) or names 5037. A call that must touch 5037 is the user's to run (`! <command>`).
 - Git: work on feature branches and open PRs. A PreToolUse hook (`.claude/hooks/block-dangerous-git.sh`) blocks force pushes, pushes to main, and destructive resets.
 
 ## Commands
