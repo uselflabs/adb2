@@ -47,6 +47,9 @@ impl Via {
 pub enum Route {
     Native,
     Agent,
+    /// The agent only when a resident daemon already answers (a connect, no process start);
+    /// otherwise the stock recipe, silently (ADR-0004 §2, §4).
+    Resident,
     Stock,
 }
 
@@ -55,6 +58,7 @@ impl Route {
         match self {
             Route::Native => "native",
             Route::Agent => "agent",
+            Route::Resident => "resident",
             Route::Stock => "stock",
         }
     }
@@ -173,11 +177,14 @@ pub static TABLE: &[Entry] = &[
     },
     Entry {
         name: "agent getprop",
-        summary: "read properties, one value per line. Default: the stock recipe, because a cold agent start from a one-shot is 0.36-0.67x of stock [M, perf-audit-pr24]; --via agent uses the agent (with -s SERIAL and a daemon from `agent up`: a connect, no process start; no daemon: shell v2 now and a background start for the next call); for many reads use serve",
+        summary: "read properties, one value per line. Default: a resident daemon when one answers (needs -s SERIAL and `agent up`: a connect, no process start), else the stock recipe, silently (JSON: via stock-adb with fallback_reason); a one-shot never starts a daemon. --via agent always uses the agent (no daemon: shell v2 now and a background start for the next call); for many reads use serve",
         args: "<name>...",
-        route: Route::Stock,
+        route: Route::Resident,
         via: &[Via::Agent, Via::Stock],
-        evidence: None,
+        evidence: Some(Evidence {
+            emulator: &["bench/results/resident-agent/emulator-20261221-052713"],
+            usb: &["bench/results/resident-agent/usb-a04-20261221-071755"],
+        }),
         meta: false,
         adb2_only: true,
         exit: &[0, 2, 10, 11, 12, 13, 14, 30],
@@ -290,6 +297,9 @@ pub fn is_help_json(word: Option<&str>, rest: &[String], json: bool) -> bool {
 pub enum Decision {
     /// `--via auto`, or the one path the command has: dispatch as always.
     Proceed,
+    /// `--via auto` on a [`Route::Resident`] row: try a resident daemon first (connect only,
+    /// nothing is started); when none answers, run the stock recipe.
+    Resident,
     /// Run the stock recipe. `reason` is the `fallback_reason` of the JSON envelope when stock is
     /// not this command's default route.
     Stock { reason: Option<&'static str> },
@@ -301,6 +311,7 @@ pub fn decide(via: Via, e: &Entry, word: &str) -> Decision {
     match via {
         // an adb2-only command whose default route is stock: the recipe runs unless the faster
         // path is asked for (ADR-0004 §1, §4)
+        Via::Auto if e.route == Route::Resident => Decision::Resident,
         Via::Auto if e.adb2_only && e.route == Route::Stock => Decision::Stock {
             reason: Some("default for a one-shot is the stock recipe; --via agent uses the agent"),
         },
@@ -479,14 +490,17 @@ mod tests {
     }
 
     #[test]
-    fn a_one_shot_agent_getprop_defaults_to_stock_and_the_agent_is_opt_in() {
+    fn agent_getprop_goes_to_a_resident_daemon_when_one_answers_else_stock() {
         let e = entry_for(Some("agent"), &[], false);
-        assert_eq!(e.route, Route::Stock);
-        assert!(matches!(
-            decide(Via::Auto, e, "agent"),
-            Decision::Stock { .. }
-        ));
+        assert_eq!(e.route, Route::Resident);
+        assert_eq!(decide(Via::Auto, e, "agent"), Decision::Resident);
         assert_eq!(decide(Via::Agent, e, "agent"), Decision::Proceed);
+        assert_eq!(
+            decide(Via::Stock, e, "agent"),
+            Decision::Stock {
+                reason: Some("--via stock")
+            }
+        );
         // serve is a session: it keeps its agent route
         let s = entry_for(Some("serve"), &[], false);
         assert_eq!(

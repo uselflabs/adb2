@@ -50,7 +50,21 @@ fn main() -> ExitCode {
     };
     match route::decide(split.via, entry, word.as_deref().unwrap_or("")) {
         route::Decision::Reject(msg) => return usage_exit(&split, &msg),
-        route::Decision::Stock { reason } => {
+        d @ (route::Decision::Stock { .. } | route::Decision::Resident) => {
+            let reason = match d {
+                route::Decision::Stock { reason } => reason,
+                _ => {
+                    // the default route of a one-shot: a resident daemon if one answers
+                    match serve::resident_hit(&split, started) {
+                        Ok(Some(code)) => return code,
+                        Ok(None) => {}
+                        Err(serve::Usage(msg)) => return usage_exit(&split, &msg),
+                    }
+                    Some(
+                        "no resident agent answered; ran the stock recipe (`adb2 agent up` starts one, --via agent uses the agent now)",
+                    )
+                }
+            };
             mode.force_stock = true;
             mode.reason = reason;
             if entry.name == "agent getprop" {

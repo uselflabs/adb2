@@ -257,75 +257,6 @@ fn a_one_shot_with_a_recorded_daemon_is_answered_by_it() {
 }
 
 #[test]
-fn rv_default_route_never_touches_the_resident_socket_but_via_agent_does() {
-    let (st, ag, sd) = (tmp("rv1s"), tmp("rv1a"), tmp("rv1d"));
-    let triple = "aarch64-linux-android";
-    let bin = ag.join(format!("adb2-agent-{triple}"));
-    std::fs::write(&bin, b"pretend ELF").unwrap();
-    let m = std::fs::metadata(&bin).unwrap();
-    let mtime = m
-        .modified()
-        .unwrap()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    std::fs::write(st.join("secret"), [0x42u8; 32]).unwrap();
-    std::fs::set_permissions(
-        st.join("secret"),
-        std::os::unix::fs::PermissionsExt::from_mode(0o600),
-    )
-    .unwrap();
-    let name = "adb2-aaaaaaaaaaaa-0011223344556677";
-    let key = {
-        use sha2::{Digest, Sha256};
-        Sha256::digest(b"X")[..8]
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect::<String>()
-    };
-    std::fs::write(st.join(format!("dev-{key}.rec")), format!(
-        "serial=X\nname={name}\nboot_id=b1\nsha256={}\ntriple={triple}\nbin_size={}\nbin_mtime_ns={mtime}\ndev_path=/x\ndev_stat=1 2 3\n",
-        "aa".repeat(32), m.len())).unwrap();
-    let sock = sd.join("s");
-    let l = UnixListener::bind(&sock).unwrap();
-    l.set_nonblocking(true).unwrap();
-    let port = fake_adbd(vec![(name.into(), sock)]);
-    let before: Vec<_> = std::fs::read_dir(&st)
-        .unwrap()
-        .map(|e| e.unwrap().file_name())
-        .collect();
-    let o = adb2(
-        &["--json", "-s", "X", "agent", "getprop", "ro.x"],
-        port,
-        &st,
-        &ag,
-    );
-    eprintln!("default: {}", String::from_utf8_lossy(&o.stdout));
-    std::thread::sleep(Duration::from_millis(500));
-    let default_connected = l.accept().is_ok();
-    let after: Vec<_> = std::fs::read_dir(&st)
-        .unwrap()
-        .map(|e| e.unwrap().file_name())
-        .collect();
-    // control: the same record with --via agent does reach the socket
-    let o = adb2(
-        &[
-            "--json", "--via", "agent", "-s", "X", "agent", "getprop", "ro.x",
-        ],
-        port,
-        &st,
-        &ag,
-    );
-    eprintln!("--via agent: {}", String::from_utf8_lossy(&o.stdout));
-    std::thread::sleep(Duration::from_millis(300));
-    let via_connected = l.accept().is_ok();
-    eprintln!(
-        "default connected={default_connected} state files {before:?} -> {after:?}; --via agent connected={via_connected}"
-    );
-    assert!(!default_connected && before.len() == after.len() && via_connected);
-}
-
-#[test]
 fn up_honours_the_callers_timeout_budget_against_a_silent_server() {
     let (st, ag) = (tmp("rv2s"), tmp("rv2a"));
     // a fake server that never answers: whatever `agent up` does, it must give up by its budget
@@ -382,4 +313,187 @@ fn up_on_an_unknown_device_is_device_not_found_not_a_protocol_error() {
     let j = json(&o);
     assert_eq!(o.status.code(), Some(10), "{j}");
     assert_eq!(j["error"]["kind"], "device_not_found", "{j}");
+}
+
+// ---- `agent getprop` by default: a resident hit, else stock (ADR-0004 §1, §2) --------------------
+
+/// A host with a recorded daemon for serial `X` (record + secret + agent file), the listener of
+/// the daemon, and a fake adbd that relays `localabstract:<name>` to it. `live`: whether a daemon
+/// listens (false: the record is stale and adbd answers `closed`).
+struct Hit {
+    st: PathBuf,
+    ag: PathBuf,
+    port: u16,
+}
+
+fn recorded_daemon(tag: &str, live: bool) -> Hit {
+    let (st, ag, sd) = (
+        tmp(&format!("{tag}s")),
+        tmp(&format!("{tag}a")),
+        tmp(&format!("{tag}d")),
+    );
+    let secret = [0x42u8; 32];
+    let triple = "aarch64-linux-android";
+    let bin = ag.join(format!("adb2-agent-{triple}"));
+    std::fs::write(&bin, b"pretend ELF").unwrap();
+    let m = std::fs::metadata(&bin).unwrap();
+    let mtime = m
+        .modified()
+        .unwrap()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    std::fs::write(st.join("secret"), secret).unwrap();
+    std::fs::set_permissions(
+        st.join("secret"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o600),
+    )
+    .unwrap();
+    let name = "adb2-aaaaaaaaaaaa-0011223344556677";
+    let key = {
+        use sha2::{Digest, Sha256};
+        Sha256::digest(b"X")[..8]
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    };
+    std::fs::write(
+        st.join(format!("dev-{key}.rec")),
+        format!(
+            "serial=X\nname={name}\nboot_id=b1\nsha256={}\ntriple={triple}\nbin_size={}\nbin_mtime_ns={mtime}\ndev_path=/x\ndev_stat=1 2 3\n",
+            "aa".repeat(32),
+            m.len()
+        ),
+    )
+    .unwrap();
+    let mut socks = vec![];
+    if live {
+        let sock = sd.join("s");
+        let l = UnixListener::bind(&sock).unwrap();
+        let cfg = adb2_agent::listen::Config {
+            secret,
+            ttl: Duration::from_secs(30),
+            handshake_timeout: Duration::from_secs(1),
+            // SAFETY: geteuid has no preconditions.
+            allowed_uids: vec![unsafe { libc::geteuid() }],
+            hello: ServerHello {
+                version: adb2_proto::agent::PROTOCOL_VERSION,
+                sha256: [0xaa; 32],
+                boot_id: "b1".into(),
+                abi: "aarch64".into(),
+            },
+        };
+        std::thread::spawn(move || adb2_agent::listen::run(l, cfg, || Box::new(Be)));
+        socks.push((name.to_string(), sock));
+    }
+    Hit {
+        st,
+        ag,
+        port: fake_adbd(socks),
+    }
+}
+
+/// A stand-in `adb` that answers like `adb shell 'getprop N'` with `stock-<N>` and says so.
+fn stock_stub(tag: &str) -> PathBuf {
+    let d = tmp(&format!("{tag}b"));
+    let p = d.join("adb");
+    std::fs::write(
+        &p,
+        "#!/bin/sh\ngetprop() { echo \"stock-$1\"; }\nfor a in \"$@\"; do last=\"$a\"; done\neval \"$last\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    d
+}
+
+fn adb2_stock(args: &[&str], h: &Hit, stock: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_adb2"))
+        .args(args)
+        .env_remove("ADB_SERVER_SOCKET")
+        .env_remove("ANDROID_SERIAL")
+        .env_remove("ADB2_JSON")
+        .env_remove("ADB2_RESIDENT")
+        .env_remove("ADB2_STOCK_ADB")
+        .env("HOME", "/nonexistent-home")
+        .env("ANDROID_ADB_SERVER_PORT", h.port.to_string())
+        .env("ADB2_STATE_DIR", &h.st)
+        .env("ADB2_AGENT_DIR", &h.ag)
+        .env("PATH", stock)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn auto_a_resident_hit_serves_agent_getprop_without_stock_or_flags() {
+    let h = recorded_daemon("ar1", true);
+    let stock = stock_stub("ar1");
+    let o = adb2_stock(&["-s", "X", "agent", "getprop", "ro.a", "ro.b"], &h, &stock);
+    assert_eq!(o.status.code(), Some(0), "{o:?}");
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "v-ro.a\nv-ro.b\n");
+    let o = adb2_stock(
+        &["--json", "-s", "X", "agent", "getprop", "ro.a"],
+        &h,
+        &stock,
+    );
+    let j = json(&o);
+    assert_eq!(
+        (j["via"].as_str(), j["values"]["ro.a"].as_str()),
+        (Some("agent"), Some("v-ro.a")),
+        "{j}"
+    );
+    assert!(j.get("fallback_reason").is_none(), "{j}");
+}
+
+#[test]
+fn auto_without_any_record_runs_stock_silently_and_starts_nothing() {
+    let h = recorded_daemon("ar2", false);
+    for e in std::fs::read_dir(&h.st).unwrap() {
+        let p = e.unwrap().path();
+        if p.extension().is_some_and(|x| x == "rec") {
+            std::fs::remove_file(p).unwrap();
+        }
+    }
+    let stock = stock_stub("ar2");
+    let n = || std::fs::read_dir(&h.st).unwrap().count();
+    let before = n();
+    let o = adb2_stock(&["-s", "X", "agent", "getprop", "ro.a"], &h, &stock);
+    assert_eq!(o.status.code(), Some(0), "{o:?}");
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "stock-ro.a\n");
+    assert!(
+        o.stderr.is_empty(),
+        "plain mode is silent: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let j = json(&adb2_stock(
+        &["--json", "-s", "X", "agent", "getprop", "ro.a"],
+        &h,
+        &stock,
+    ));
+    assert_eq!(j["via"], "stock-adb", "{j}");
+    assert!(j["fallback_reason"].is_string(), "{j}");
+    assert_eq!(j["values"]["ro.a"], "stock-ro.a", "{j}");
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(before, n(), "a one-shot in auto mode starts no daemon");
+}
+
+#[test]
+fn auto_with_a_record_but_no_listening_daemon_falls_back_to_stock() {
+    let h = recorded_daemon("ar4", false); // record written, adbd answers `closed`
+    let stock = stock_stub("ar4");
+    let o = adb2_stock(&["-s", "X", "agent", "getprop", "ro.a"], &h, &stock);
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "stock-ro.a\n", "{o:?}");
+    assert!(
+        o.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+}
+
+#[test]
+fn auto_without_a_serial_is_stock() {
+    let h = recorded_daemon("ar5", true);
+    let stock = stock_stub("ar5");
+    let o = adb2_stock(&["agent", "getprop", "ro.a"], &h, &stock);
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "stock-ro.a\n", "{o:?}");
 }
