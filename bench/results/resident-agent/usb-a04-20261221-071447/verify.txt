@@ -1,0 +1,10 @@
+verify ok: ro.build.id: stock == adb2 shell == resident hit (cmp, 16 bytes), hit via: agent
+verify ok: ro.product.model: stock == adb2 shell == resident hit (cmp, 9 bytes), hit via: agent
+verify ok: ro.build.version.sdk: stock == adb2 shell == resident hit (cmp, 3 bytes), hit via: agent
+verify ok: adb2.no.such.prop: stock == adb2 shell == resident hit (cmp, 1 bytes), hit via: agent
+proof ok: a miss reports fallback_reason in JSON mode
+proof ok: a miss_trigger leaves a daemon running
+proof ok: a miss_control leaves no daemon
+proof ok: misses did not route via agent (via: shell-v2)
+round 1: hit after the round via: agent
+round 2: hit after the round via: agent
