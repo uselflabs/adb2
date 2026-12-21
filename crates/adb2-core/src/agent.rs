@@ -345,12 +345,26 @@ const HELLO_BUDGET: Duration = Duration::from_millis(1500);
 
 const LIKELY_TRIPLE: &str = "aarch64-linux-android";
 
-pub fn rust_triple_for_abi(abi: &str) -> Option<&'static str> {
-    match abi {
-        "arm64-v8a" => Some("aarch64-linux-android"),
-        "x86_64" => Some("x86_64-linux-android"),
-        _ => None,
+/// Device ABIs the agent is built for, with the Rust target triple of each: the one table behind
+/// [`rust_triple_for_abi`] and the `agents` list of `--json version`.
+const ABI_TRIPLES: [(&str, &str); 2] = [
+    ("arm64-v8a", "aarch64-linux-android"),
+    ("x86_64", "x86_64-linux-android"),
+];
+
+/// `ro.product.cpu.abi` values [`rust_triple_for_abi`] maps.
+pub const SUPPORTED_ABIS: [&str; ABI_TRIPLES.len()] = {
+    let mut out = [""; ABI_TRIPLES.len()];
+    let mut i = 0;
+    while i < out.len() {
+        out[i] = ABI_TRIPLES[i].0;
+        i += 1;
     }
+    out
+};
+
+pub fn rust_triple_for_abi(abi: &str) -> Option<&'static str> {
+    ABI_TRIPLES.iter().find(|(a, _)| *a == abi).map(|(_, t)| *t)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -121,7 +121,7 @@ fn same_file(p: &Path, me: &Option<sys::FileId>) -> bool {
 }
 
 /// Find the stock adb, or the one-line reason there is none.
-fn resolve_stock(me: &Option<sys::FileId>) -> Result<PathBuf, String> {
+fn resolve_stock_via(me: &Option<sys::FileId>) -> Result<(PathBuf, &'static str), String> {
     match std::env::var_os(STOCK_ENV).filter(|p| !p.is_empty()) {
         Some(v) => {
             let cands = if sys::is_path_like(&v) {
@@ -138,7 +138,7 @@ fn resolve_stock(me: &Option<sys::FileId>) -> Result<PathBuf, String> {
                     "${STOCK_ENV}={} points at adb2 itself",
                     v.to_string_lossy()
                 )),
-                Some(c) => Ok(c),
+                Some(c) => Ok((c, "env")),
                 None => Err(format!(
                     "${STOCK_ENV}={} is not an executable file",
                     v.to_string_lossy()
@@ -150,10 +150,13 @@ fn resolve_stock(me: &Option<sys::FileId>) -> Result<PathBuf, String> {
                 .into_iter()
                 .find(|c| !same_file(c, me))
             {
-                return Ok(c);
+                return Ok((c, "path"));
             }
             let mut tried = vec![format!("${STOCK_ENV} (unset)"), "PATH (no adb)".to_string()];
-            for (label, path) in sdk_candidates(&|k| std::env::var_os(k)) {
+            for (i, (label, path)) in sdk_candidates(&|k| std::env::var_os(k))
+                .into_iter()
+                .enumerate()
+            {
                 let Some(base) = path else {
                     tried.push(format!("{label} (unset)"));
                     continue;
@@ -163,7 +166,9 @@ fn resolve_stock(me: &Option<sys::FileId>) -> Result<PathBuf, String> {
                     .map(PathBuf::from)
                     .find(|c| sys::can_execute(c) && !same_file(c, me));
                 match found {
-                    Some(c) => return Ok(c),
+                    Some(c) => {
+                        return Ok((c, ["android_home", "android_sdk_root", "default_sdk"][i]));
+                    }
                     None => {
                         let is_me = sys::candidate_names(base.as_os_str())
                             .into_iter()
@@ -187,7 +192,7 @@ fn resolve_stock(me: &Option<sys::FileId>) -> Result<PathBuf, String> {
 }
 
 /// Locate stock and the next hop count, or the one-line reason adb2 cannot hand over.
-fn prepare() -> Result<(PathBuf, u32), String> {
+fn prepare() -> Result<(PathBuf, &'static str, u32), String> {
     let depth = depth();
     if depth >= MAX_DEPTH {
         let hint = if std::env::var_os(STOCK_ENV).is_some() {
@@ -200,14 +205,14 @@ fn prepare() -> Result<(PathBuf, u32), String> {
         ));
     }
     let me = std::env::current_exe().ok().and_then(|p| sys::file_id(&p));
-    resolve_stock(&me).map(|stock| (stock, depth + 1))
+    resolve_stock_via(&me).map(|(stock, via)| (stock, via, depth + 1))
 }
 
 /// Hand over to stock adb. Unix: replaces this process, only returns on failure. Windows: runs
 /// stock to completion and exits with its code.
 pub fn exec_stock(args: &[OsString]) -> ExitCode {
     match prepare() {
-        Ok((stock, depth)) => sys::launch(&stock, args, depth),
+        Ok((stock, _, depth)) => sys::launch(&stock, args, depth),
         Err(msg) => fail(msg),
     }
 }
@@ -270,7 +275,7 @@ impl Watchdog {
 /// terminal state and puts it back if the timeout stops stock. For any other plan adb2 never touches it.
 pub fn run_bounded(args: &[OsString], budget: crate::budget::Budget, raws_tty: bool) -> ExitCode {
     use std::sync::{Arc, Mutex};
-    let (stock, depth) = match prepare() {
+    let (stock, _, depth) = match prepare() {
         Ok(x) => x,
         Err(msg) => return fail(msg),
     };
@@ -320,6 +325,9 @@ pub struct Captured {
     pub over_cap: bool,
     /// The budget ran out and stock was stopped; the output is what it had written by then.
     pub timed_out: bool,
+    /// The stock adb that was started and the candidate that found it (`env`, `path`, ...).
+    pub stock: PathBuf,
+    pub via: &'static str,
 }
 
 /// Read one pipe into a buffer shared with the main thread, counting every byte against `cap`
@@ -381,7 +389,7 @@ pub fn run_captured(
         atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
     };
     use std::time::{Duration, Instant};
-    let (stock, depth) = prepare()?;
+    let (stock, via, depth) = prepare()?;
     sys::prepare();
     let mut child = std::process::Command::new(&stock)
         .args(args)
@@ -464,5 +472,7 @@ pub fn run_captured(
         signal,
         over_cap: over.load(SeqCst),
         timed_out,
+        stock,
+        via,
     })
 }

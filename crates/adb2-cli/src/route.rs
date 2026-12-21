@@ -328,6 +328,7 @@ pub fn help_fields() -> Vec<(&'static str, Value)> {
         .map(|(c, m)| json!({"status": c, "meaning": m}))
         .collect();
     vec![
+        ("adb2_version", crate::selfversion::VERSION.into()),
         ("help_schema", HELP_SCHEMA.into()),
         (
             "global_options",
