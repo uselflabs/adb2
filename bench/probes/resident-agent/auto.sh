@@ -4,7 +4,8 @@
 #   stock          adb -s S shell getprop P
 #   auto_hit       adb2 -s S agent getprop P         daemon up and recorded: connect + one frame
 #   cold_norecord  same command, no record for S     (a fresh host: no daemon was ever started)
-#   cold_stale     same command, record kept, daemon killed on the device (a TTL expiry / reboot)
+#   cold_stale     same command, record restored before every run, daemon killed on the device (the
+#                  first call after a TTL expiry / reboot; that miss then drops the record)
 # The two cold commands are the fallback: the stock recipe through adb2's passthrough. Each
 # hyperfine call has its own stock column (hyperfine -N, interleaved by round), so every ratio is
 # per round.
@@ -61,15 +62,16 @@ fail() { echo "VERIFY FAIL: $*" | tee -a "$R/verify.txt"; exit 1; }
 adb -s "$S" shell getprop "$PROP" | tr -d '\r' > "$WORK/want"
 "$A2" -s "$S" agent getprop "$PROP" > "$WORK/got" 2> "$WORK/err"
 cmp "$WORK/want" "$WORK/got" || fail "getprop $PROP differs"
-grep -qx "via: agent" "$WORK/err" || fail "the default call did not route via agent: $(cat "$WORK/err")"
-echo "ok: 'getprop $PROP': stock == adb2 default (resident hit, stderr 'via: agent') (cmp)" >> "$R/verify.txt"
+[ ! -s "$WORK/err" ] || fail "a default-route hit wrote to stderr (stock writes nothing): $(cat "$WORK/err")"
+"$A2" --json -s "$S" agent getprop "$PROP" | grep -q '"via":"agent"' || fail "the default call did not route via agent"
+echo "ok: 'getprop $PROP': stock == adb2 default (resident hit; --json via agent), stdout cmp-identical and stderr empty" >> "$R/verify.txt"
 adb -s "$S" shell 'getprop ro.product.model; getprop ro.build.version.sdk; getprop sys.boot_completed' | tr -d '\r' > "$WORK/want"
-"$A2" -s "$S" agent getprop ro.product.model ro.build.version.sdk sys.boot_completed > "$WORK/got" 2>/dev/null
-cmp "$WORK/want" "$WORK/got" || fail "three names differ"
+"$A2" -s "$S" agent getprop ro.product.model ro.build.version.sdk sys.boot_completed > "$WORK/got" 2> "$WORK/err"
+cmp "$WORK/want" "$WORK/got" && [ ! -s "$WORK/err" ] || fail "three names differ or stderr not empty"
 echo "ok: three names: stock == adb2 default (cmp)" >> "$R/verify.txt"
 adb -s "$S" shell getprop | tr -d '\r' | sed -n 's/^\[\([^]]*\)\]: \[.*$/\1/p' | LC_ALL=C sort -u > "$WORK/keys"
 nkeys=$(wc -l < "$WORK/keys" | tr -d ' ')
-: > "$WORK/want"; : > "$WORK/got"; nused=0
+: > "$WORK/want"; : > "$WORK/got"; : > "$WORK/err_all"; nused=0
 split -l 40 "$WORK/keys" "$WORK/chunk."
 for c in "$WORK"/chunk.??; do
   # only names the one-shot accepts (init-legal); both sides get the same list
@@ -79,9 +81,10 @@ for c in "$WORK"/chunk.??; do
   script=$(sed 's/^/getprop /' "$c.ok" | paste -sd';' -)
   adb -s "$S" shell "$script" | tr -d '\r' >> "$WORK/want"
   # shellcheck disable=SC2046
-  "$A2" -s "$S" agent getprop $(cat "$c.ok") >> "$WORK/got" 2>/dev/null || fail "agent getprop failed on a chunk"
+  "$A2" -s "$S" agent getprop $(cat "$c.ok") >> "$WORK/got" 2>> "$WORK/err_all" || fail "agent getprop failed on a chunk"
 done
 cmp "$WORK/want" "$WORK/got" || fail "the all-properties sweep differs"
+[ ! -s "$WORK/err_all" ] || fail "the sweep wrote to stderr"
 echo "ok: $nused of the device's $nkeys property names (chunks of 40; the rest are not legal getprop arguments): stock == adb2 default (cmp)" >> "$R/verify.txt"
 adb -s "$S" shell getprop | tr -d '\r' > "$WORK/want"; "$A2" -s "$S" shell getprop | tr -d '\r' > "$WORK/got"
 if cmp -s "$WORK/want" "$WORK/got"; then echo "ok: bare 'getprop' (no name; not an agent getprop form): stock == adb2 shell getprop, native (cmp)" >> "$R/verify.txt"
@@ -108,13 +111,16 @@ echo "ok: the default call started no daemon on a miss" >> "$R/verify.txt"
 for r in $(seq 1 "$ROUNDS"); do
   echo "round $r loadavg $(sysctl -n vm.loadavg) rustc=$(pgrep -x rustc | wc -l | tr -d ' ')" >> "$R/env.txt"
   rm -f "${STATE:?}"/*.rec; "$A2" -s "$S" agent up >/dev/null
+  mkdir -p "$WORK/recbak"; cp "$STATE"/*.rec "$WORK/recbak/"
   SD=$(adb -s "$S" shell "ps -A -o ARGS | grep '[a]db2-agent.*--listen'" | tr -d '\r' | sed -n 's#.*--listen \(/data/local/tmp/adb2-s-[0-9a-f]*\)/.*#\1#p' | head -1)
   PAT="[a]db2-agent.*--listen $SD/"
   hyperfine -N --style none -w 3 -r "$RUNS" --export-json "$R/hit$r.json" \
     -n stock "adb -s $S shell getprop $PROP" -n auto_hit "$A2 -s $S agent getprop $PROP" >/dev/null 2>&1
-  "$A2" -s "$S" agent getprop "$PROP" 2>&1 >/dev/null | grep -qx "via: agent" || fail "round $r: not a hit after the timing"
+  "$A2" --json -s "$S" agent getprop "$PROP" | grep -q '"via":"agent"' || fail "round $r: not a hit after the timing"
   killd
-  hyperfine -N --style none -w 3 -r "$RUNS" --export-json "$R/stale$r.json" \
+  # a miss drops a record whose socket is gone (F6 of #133), so every timed call starts from the
+  # kept record: the cost of the first call after a daemon's idle TTL
+  hyperfine -N --style none -w 3 -r "$RUNS" --prepare "cp $WORK/recbak/*.rec $STATE/" --export-json "$R/stale$r.json" \
     -n stock "adb -s $S shell getprop $PROP" -n cold_stale "$A2 -s $S agent getprop $PROP" >/dev/null 2>&1
   rm -f "${STATE:?}"/*.rec
   hyperfine -N --style none -w 3 -r "$RUNS" --export-json "$R/norec$r.json" \

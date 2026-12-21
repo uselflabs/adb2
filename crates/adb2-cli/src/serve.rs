@@ -623,7 +623,10 @@ fn direct_resident(s: &Settings, names: &[String]) -> Result<Vec<Vec<u8>>, Direc
     .map(|(_, vals)| vals)
     .map_err(|e| match e {
         ConnectError::Miss(m) => Direct::Miss(m.to_string()),
-        ConnectError::Fatal(_) => Direct::Timeout,
+        // the caller's budget ran out: stock would get no time either. With no `--timeout` the
+        // internal 10 s bound is not the user's: that is a miss and stock runs
+        ConnectError::Fatal(_) if s.budget.is_some() => Direct::Timeout,
+        ConnectError::Fatal(e) => Direct::Miss(e.to_string()),
     })
 }
 
@@ -686,7 +689,7 @@ fn agent_getprop_call(s: &Settings, names: &[String]) -> Result<GetpropOk, Getpr
 /// `agent getprop` in `--via auto`: a connect to the resident daemon recorded for `-s SERIAL`, and
 /// nothing else. `Ok(Err(why))` is a miss with nothing sent that could run anything (no serial, no
 /// record, the daemon gone or not the recorded one, any transport trouble): the caller runs the
-/// stock recipe. A hit prints the same output as `--via agent` (values, or the JSON envelope).
+/// stock recipe. A hit prints what stock prints (each value's raw bytes, nothing on stderr), or the JSON envelope.
 /// Only an exhausted `--timeout` ends the call here, as a timeout, because stock would get no time
 /// either. No daemon is started: a one-shot never pays for a session (ADR-0004 §4).
 pub fn resident_hit(
@@ -715,7 +718,19 @@ pub fn resident_hit(
         resident: crate::resident::Resident::OneShot { start_bg: false },
     };
     let r = match direct_resident(&s, &names) {
-        Ok(vals) => Ok(getprop_ok(&names, &rpc::values_json(&vals, "agent"))),
+        Ok(vals) => {
+            if !sp.json {
+                // stock prints each value's bytes and a newline, and nothing on stderr
+                let mut out = std::io::stdout().lock();
+                for v in &vals {
+                    let _ = out.write_all(v);
+                    let _ = out.write_all(b"\n");
+                }
+                let _ = out.flush();
+                return Ok(Ok(ExitCode::SUCCESS));
+            }
+            Ok(getprop_ok(&names, &rpc::values_json(&vals, "agent")))
+        }
         Err(Direct::Miss(why)) => return Ok(Err(why)),
         Err(Direct::Timeout) => Err(GetpropErr {
             kind: crate::json::Kind::Timeout,

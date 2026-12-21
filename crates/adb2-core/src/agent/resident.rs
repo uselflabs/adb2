@@ -495,8 +495,14 @@ fn connect(
         .with_deadline(deadline)
         .open_raw_unchecked(sel, &format!("localabstract:{}", rec.name), SETUP_IO)
         .map_err(|e| {
+            // Fatal only when the caller's budget is gone; a stall of the open itself (SETUP_IO)
+            // leaves time for stock
             if e.is_timeout() {
-                return ConnectError::Fatal(AgentError::Timeout);
+                return if deadline.remaining().is_err() {
+                    ConnectError::Fatal(AgentError::Timeout)
+                } else {
+                    miss(Miss::Transport(format!("opening the socket: {e}")))
+                };
             }
             match e {
                 // adbd answers "closed" when nothing listens on the name (sockets.cpp:635); its
@@ -504,6 +510,12 @@ fn connect(
                 Error::ServiceRequested(inner)
                     if matches!(&*inner, Error::Fail(m) if m.as_slice() == b"closed") =>
                 {
+                    // nothing listens on the recorded name: the daemon is gone (idle TTL, reboot).
+                    // Drop the record (only if it is still the one we read) so later calls skip
+                    // this round trip
+                    if state.load(serial).is_some_and(|r| r.name == rec.name) {
+                        state.remove(serial);
+                    }
                     miss(Miss::NoSocket(inner.to_string()))
                 }
                 Error::ServiceRequested(inner) if matches!(*inner, Error::Fail(_)) => {
@@ -592,7 +604,12 @@ fn connect(
             c.feed(&[], |f| ready.push_back(f))
                 .map_err(|e| miss(Miss::Other(format!("{e:?}"))))?;
         }
+        // the reply is the work itself, not the handshake: wait for it as long as the call allows
+        sess.io.set_deadline(Some(deadline));
         let f = sess.recv().map_err(|e| match e {
+            AgentError::Timeout if deadline.remaining().is_err() => {
+                ConnectError::Fatal(AgentError::Timeout)
+            }
             AgentError::Timeout => timed_out(&e),
             e => miss(Miss::Other(e.to_string())),
         })?;
