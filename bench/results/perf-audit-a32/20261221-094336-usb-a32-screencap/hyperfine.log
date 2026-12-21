@@ -1,0 +1,85 @@
+Benchmark 1: adb -s usb-a32 exec-out screencap -p (6 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    695.4 ms  ±     8.4 ms     678.4 ms  …   700.8 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 exec-out screencap -p (6 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    668.8 ms  ±     5.6 ms     663.0 ms  …   678.1 ms            -3.8%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -79.7%  (4.9x less)
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 exec-out screencap -p (6 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    669.3 ms  ±    11.3 ms     656.7 ms  …   687.6 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: adb -s usb-a32 exec-out screencap -p (6 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    690.0 ms  ±     9.7 ms     681.3 ms  …   703.6 ms            +3.1%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +393.1%  (4.9x more)
+ 
+Benchmark 1: adb -s usb-a32 exec-out screencap -p (6 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    683.7 ms  ±     9.4 ms     667.4 ms  …   695.3 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 exec-out screencap -p (6 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    663.9 ms  ±     5.0 ms     656.6 ms  …   670.6 ms            -2.9%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -79.7%  (4.9x less)
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 exec-out screencap -p (6 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    669.5 ms  ±    10.3 ms     657.1 ms  …   685.2 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: adb -s usb-a32 exec-out screencap -p (6 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    693.9 ms  ±    11.7 ms     678.6 ms  …   714.6 ms            +3.6%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +393.8%  (4.9x more)
+ 
+Benchmark 1: adb -s usb-a32 exec-out screencap -p (6 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    694.3 ms  ±    13.6 ms     675.6 ms  …   714.0 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 exec-out screencap -p (6 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    669.9 ms  ±    10.0 ms     654.7 ms  …   682.5 ms            -3.5%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -79.7%  (4.9x less)
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 exec-out screencap -p (6 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    675.3 ms  ±    18.3 ms     651.4 ms  …   705.2 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: adb -s usb-a32 exec-out screencap -p (6 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    689.3 ms  ±     7.4 ms     681.9 ms  …   701.3 ms            +2.1%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +393.1%  (4.9x more)
+ 
+Benchmark 1: adb -s usb-a32 exec-out screencap -p (6 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    682.5 ms  ±     5.1 ms     672.7 ms  …   687.1 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 exec-out screencap -p (6 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    671.7 ms  ±     4.7 ms     667.3 ms  …   680.1 ms            -1.6%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -79.7%  (4.9x less)
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 exec-out screencap -p (6 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    664.4 ms  ±    11.9 ms     649.0 ms  …   683.8 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: adb -s usb-a32 exec-out screencap -p (6 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    684.5 ms  ±    13.8 ms     669.9 ms  …   703.4 ms            +3.0%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +393.1%  (4.9x more)
+ 
+Benchmark 1: adb -s usb-a32 exec-out cat /data/local/tmp/adb2-bench/s.png (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     62.6 ms  ±     4.4 ms      54.8 ms  …    69.4 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 

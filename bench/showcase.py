@@ -47,7 +47,7 @@ PRIMARY = {"A": "h_devices", "B": "d_shell_true", "C": "d_shell_x50", "D": "d_pm
            "F": "d_push_1000x4k", "G": "d_screencap", "H": "d_uidump"}  # the workload a class target is about
 # One column per physical device. Transport ids: "emulator", "usb" (the original USB phone), "usb-<device>" for others
 # (the device is the suffix of the result label, e.g. stock-adb-usb-a04), "other". Order: emulator, USB devices, other.
-DEVICE_NAMES = {"usb-a04": "Galaxy A04-class"}  # public class name only: no serials, no phone properties
+DEVICE_NAMES = {"usb-a04": "Galaxy A04-class", "usb-a32": "Galaxy A32-class"}  # public class name only: no serials, no phone properties
 UTC_MIN = dt.datetime.min.replace(tzinfo=dt.timezone.utc)
 
 

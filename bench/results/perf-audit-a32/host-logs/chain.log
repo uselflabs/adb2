@@ -1,0 +1,216 @@
+session audit-a32-20261221-091752
+gate wait 09:17:52 load1=6.02 rustc=0 hyperfine=0 5037=0 dev=ok
+gate ok 09:18:52 load={ 3.23 4.41 6.19 }
+Failed to write while dumping service power: Broken pipe
+Failed to write while dumping service window: Broken pipe
+STEP verify pre server5146=30843, tid=transport_id:3 screen= mWakefulness=Awake isKeyguardShowing=false 
+STEP verify start 09:18:53
+verified: 14
+STEP verify end 09:19:17 load={ 2.59 4.17 6.05 } inrun-max-load1=3.05 rustc-samples=0
+Failed to write while dumping service power: Broken pipe
+Failed to write while dumping service window: Broken pipe
+STEP verify post server5146=30843, tid=transport_id:3 screen= mWakefulness=Awake isKeyguardShowing=false 
+gate ok 09:19:17 load={ 2.59 4.17 6.05 }
+Failed to write while dumping service power: Broken pipe
+Failed to write while dumping service window: Broken pipe
+STEP stock1 pre server5146=30843, tid=transport_id:3 screen= mWakefulness=Awake isKeyguardShowing=false 
+STEP stock1 start 09:19:17
+verified: 14
+# 20261221-091917
+
+```
+date: 2026-12-21T02:19:18Z
+bin: adb label: stock-adb-usb-a32
+Android Debug Bridge version 1.0.41
+Version 37.0.0-14910828
+serial: usb-a32
+transport: USB (usb:2-1)
+usb-link: 480 Mb/s
+session: audit-a32-20261221-091752
+boot_id: 2457c617-d13c-42f4-82a0-2627e860fd91
+bin-sha256: 5759ea07285e5a5b66d84f489c118a3fa3998e69cd37725e5a3dc7cbe0597278
+stock-sha256: 5759ea07285e5a5b66d84f489c118a3fa3998e69cd37725e5a3dc7cbe0597278
+android: 13
+uptime: 3628306.83s
+host: Apple M2 Pro, loadavg { 2.59 4.17 6.05 }
+```
+
+| bench | mean ms | stddev | median | min | max | runs |
+|---|---:|---:|---:|---:|---:|---:|
+| d_dumpsys_window | 81.7 | 4.5 | 81.6 | 72.7 | 90.3 | 10 |
+| d_exec_out_true | 33.6 | 2.0 | 33.5 | 31.1 | 37.4 | 30 |
+| d_getprop | 47.9 | 2.6 | 48.2 | 43.5 | 53.1 | 30 |
+| d_pm_list | 110.7 | 26.2 | 103.8 | 82.3 | 176.1 | 10 |
+| d_pull_100m | 3859.7 | 145.9 | 3794.4 | 3787.0 | 4120.5 | 5 |
+| d_push_1000x4k | 761.8 | 7.5 | 760.9 | 752.1 | 773.0 | 5 |
+| d_push_100m | 4683.9 | 23.4 | 4686.9 | 4647.6 | 4710.1 | 5 |
+| d_screencap | 705.9 | 13.3 | 706.0 | 678.6 | 726.0 | 10 |
+| d_shell_batch50 | 749.6 | 21.7 | 747.6 | 712.1 | 790.0 | 10 |
+| d_shell_true | 33.5 | 2.1 | 32.5 | 31.0 | 37.7 | 30 |
+| d_shell_x50 | 2371.1 | 44.6 | 2346.4 | 2339.1 | 2443.5 | 5 |
+| d_uidump | 2562.7 | 36.4 | 2573.2 | 2499.8 | 2593.0 | 5 |
+| h_devices | 12.3 | 0.4 | 12.1 | 11.5 | 13.5 | 30 |
+| h_version | 11.9 | 0.4 | 11.9 | 11.1 | 12.9 | 30 |
+STEP stock1 end 09:21:28 load={ 1.57 3.22 5.40 } inrun-max-load1=2.62 rustc-samples=2
+Failed to write while dumping service power: Broken pipe
+Failed to write while dumping service window: Broken pipe
+STEP stock1 post server5146=30843, tid=transport_id:3 screen= mWakefulness=Awake isKeyguardShowing=false 
+gate ok 09:21:28 load={ 1.57 3.22 5.40 }
+Failed to write while dumping service power: Broken pipe
+Failed to write while dumping service window: Broken pipe
+STEP adb2 pre server5146=30843, tid=transport_id:3 screen= mWakefulness=Awake isKeyguardShowing=false 
+STEP adb2 start 09:21:29
+verified: 14
+# 20261221-092129
+
+```
+date: 2026-12-21T02:21:29Z
+bin: target/release/adb2 label: adb2-usb-a32
+Android Debug Bridge version 1.0.41
+Version 37.0.0-14910828
+serial: usb-a32
+transport: USB (usb:2-1)
+usb-link: 480 Mb/s
+session: audit-a32-20261221-091752
+boot_id: 2457c617-d13c-42f4-82a0-2627e860fd91
+bin-sha256: f7792de56e67f13741d797272281a1297b3b6b3191599d499062d3e91613a034
+stock-sha256: 5759ea07285e5a5b66d84f489c118a3fa3998e69cd37725e5a3dc7cbe0597278
+android: 13
+uptime: 3628438.13s
+host: Apple M2 Pro, loadavg { 1.57 3.22 5.40 }
+```
+
+| bench | mean ms | stddev | median | min | max | runs |
+|---|---:|---:|---:|---:|---:|---:|
+| d_dumpsys_window | 70.6 | 7.2 | 68.8 | 61.0 | 86.3 | 10 |
+| d_exec_out_true | 26.6 | 3.2 | 27.0 | 20.0 | 32.0 | 30 |
+| d_getprop | 39.9 | 3.6 | 40.7 | 32.9 | 46.2 | 30 |
+| d_pm_list | 80.5 | 4.5 | 79.8 | 72.9 | 86.8 | 10 |
+| d_pull_100m | 4023.7 | 207.7 | 4160.4 | 3791.4 | 4183.5 | 5 |
+| d_push_1000x4k | 801.0 | 58.4 | 775.5 | 764.4 | 903.2 | 5 |
+| d_push_100m | 4687.5 | 16.7 | 4684.2 | 4669.2 | 4707.5 | 5 |
+| d_screencap | 685.9 | 16.1 | 683.3 | 663.1 | 722.3 | 10 |
+| d_shell_batch50 | 729.1 | 29.4 | 727.0 | 693.4 | 778.5 | 10 |
+| d_shell_true | 25.2 | 3.7 | 25.7 | 18.9 | 32.3 | 30 |
+| d_shell_x50 | 2041.8 | 65.2 | 2022.7 | 1958.4 | 2109.8 | 5 |
+| d_uidump | 2516.9 | 33.6 | 2523.3 | 2476.6 | 2556.4 | 5 |
+| h_devices | 2.3 | 0.1 | 2.2 | 2.1 | 2.7 | 30 |
+| h_version | 14.1 | 0.7 | 14.3 | 13.1 | 15.3 | 30 |
+STEP adb2 end 09:23:37 load={ 3.78 3.35 5.13 } inrun-max-load1=3.85 rustc-samples=0
+Failed to write while dumping service power: Broken pipe
+Failed to write while dumping service window: Broken pipe
+STEP adb2 post server5146=30843, tid=transport_id:3 screen= mWakefulness=Awake isKeyguardShowing=false 
+gate ok 09:23:37 load={ 3.78 3.35 5.13 }
+Failed to write while dumping service power: Broken pipe
+Failed to write while dumping service window: Broken pipe
+STEP stock2 pre server5146=30843, tid=transport_id:3 screen= mWakefulness=Awake isKeyguardShowing=false 
+STEP stock2 start 09:23:37
+verified: 14
+# 20261221-092337
+
+```
+date: 2026-12-21T02:23:38Z
+bin: adb label: stock-adb-usb-a32
+Android Debug Bridge version 1.0.41
+Version 37.0.0-14910828
+serial: usb-a32
+transport: USB (usb:2-1)
+usb-link: 480 Mb/s
+session: audit-a32-20261221-091752
+boot_id: 2457c617-d13c-42f4-82a0-2627e860fd91
+bin-sha256: 5759ea07285e5a5b66d84f489c118a3fa3998e69cd37725e5a3dc7cbe0597278
+stock-sha256: 5759ea07285e5a5b66d84f489c118a3fa3998e69cd37725e5a3dc7cbe0597278
+android: 13
+uptime: 3628566.92s
+host: Apple M2 Pro, loadavg { 3.78 3.35 5.13 }
+```
+
+| bench | mean ms | stddev | median | min | max | runs |
+|---|---:|---:|---:|---:|---:|---:|
+| d_dumpsys_window | 70.7 | 5.1 | 68.8 | 64.3 | 78.9 | 10 |
+| d_exec_out_true | 33.1 | 2.1 | 32.0 | 30.0 | 36.8 | 30 |
+| d_getprop | 46.4 | 3.1 | 45.9 | 41.1 | 52.5 | 30 |
+| d_pm_list | 102.1 | 9.0 | 101.4 | 87.7 | 117.7 | 10 |
+| d_pull_100m | 4074.6 | 169.9 | 4153.0 | 3771.6 | 4163.9 | 5 |
+| d_push_1000x4k | 753.3 | 3.3 | 753.4 | 749.0 | 758.2 | 5 |
+| d_push_100m | 4664.5 | 10.3 | 4669.3 | 4650.7 | 4675.3 | 5 |
+| d_screencap | 715.1 | 17.0 | 714.4 | 690.4 | 739.8 | 10 |
+| d_shell_batch50 | 763.0 | 22.8 | 757.6 | 727.1 | 794.2 | 10 |
+| d_shell_true | 31.7 | 1.5 | 31.6 | 29.2 | 35.8 | 30 |
+| d_shell_x50 | 2320.1 | 63.5 | 2311.7 | 2229.3 | 2396.9 | 5 |
+| d_uidump | 2564.4 | 20.2 | 2566.6 | 2535.1 | 2590.6 | 5 |
+| h_devices | 13.1 | 0.4 | 13.1 | 12.5 | 14.0 | 30 |
+| h_version | 12.6 | 0.4 | 12.6 | 12.1 | 13.6 | 30 |
+STEP stock2 end 09:25:49 load={ 2.99 3.28 4.85 } inrun-max-load1=4.09 rustc-samples=1
+Failed to write while dumping service power: Broken pipe
+Failed to write while dumping service window: Broken pipe
+STEP stock2 post server5146=30843, tid=transport_id:3 screen= mWakefulness=Awake isKeyguardShowing=false 
+gate ok 09:25:49 load={ 2.99 3.28 4.85 }
+Failed to write while dumping service power: Broken pipe
+Failed to write while dumping service window: Broken pipe
+STEP extra pre server5146=30843, tid=transport_id:3 screen= mWakefulness=Awake isKeyguardShowing=false 
+STEP extra start 09:25:49
+cmp identical (stdout+stderr+exit): 36 / 36
+# extra probes, bench/results/perf-audit-a32/20261221-092549-usb-a32-extra
+
+Pooled median over all rounds (ms), per-round median range in brackets, sd/mean of the pooled samples.
+
+| workload | stock | adb2 | adb2 --timeout 60000 | ratio stock/adb2 | timeout delta (ms) | noisy |
+|---|---:|---:|---:|---:|---:|---|
+| devices | 12.53 [12.09-13.96] (n=80) | 2.37 [2.19-3.95] (n=80) | 2.45 [2.12-3.86] (n=80) | 5.29x | +0.08 | adb2 sd/mean 31% |
+| exec_out_16M | 1310.44 [1210.39-1335.42] (n=80) | 1300.66 [1281.86-1319.96] (n=70) | 1292.14 [1200.25-1304.37] (n=80) | 1.01x | -8.52 | - |
+| exec_out_true | 36.13 [32.54-42.10] (n=80) | 22.32 [19.86-24.33] (n=80) | 23.39 [19.62-26.49] (n=80) | 1.62x | +1.07 | - |
+| get_state | 13.07 [11.94-13.72] (n=80) | 15.41 [14.48-17.70] (n=80) | 15.41 [14.26-17.36] (n=80) | 0.85x | +0.01 | - |
+| shell_true | 35.10 [31.40-46.55] (n=80) | 20.55 [19.38-23.06] (n=80) | 21.91 [19.38-26.03] (n=80) | 1.71x | +1.35 | - |
+| version | 12.82 [12.17-18.09] (n=80) | 14.95 [13.57-27.43] (n=80) | 14.76 [13.82-23.61] (n=80) | 0.86x | -0.19 | adb2 sd/mean 27% |
+
+Non-zero exit codes during timing: none
+STEP extra end 09:43:36 load={ 2.61 3.01 3.58 } inrun-max-load1=6.88 rustc-samples=6
+Failed to write while dumping service power: Broken pipe
+Failed to write while dumping service window: Broken pipe
+STEP extra post server5146=30843, tid=transport_id:3 screen= mWakefulness=Awake isKeyguardShowing=false 
+gate ok 09:43:36 load={ 2.61 3.01 3.58 }
+Failed to write while dumping service power: Broken pipe
+Failed to write while dumping service window: Broken pipe
+STEP screencap pre server5146=30843, tid=transport_id:3 screen= mWakefulness=Awake isKeyguardShowing=false 
+STEP screencap start 09:43:36
+Failed to write while dumping service power: Broken pipe
+Failed to write while dumping service window: Broken pipe
+Failed to write while dumping service window: Broken pipe
+png cmp adb2 vs stock (stable pairs only): identical 5, different 0, tries 7
+Failed to write while dumping service power: Broken pipe
+Failed to write while dumping service window: Broken pipe
+Failed to write while dumping service window: Broken pipe
+# screencap probe, bench/results/perf-audit-a32/20261221-094336-usb-a32-screencap
+
+png cmp adb2 vs stock (stable pairs only): identical 5, different 0, tries 7
+
+| `exec-out screencap -p` | pooled median ms | per-round median range | mean | sd/mean | n |
+|---|---:|---:|---:|---:|---:|
+| stock | 687.4 | 683.4-698.0 | 689.2 | 2% | 48 |
+| adb2 | 667.8 | 664.0-676.6 | 669.1 | 2% | 48 |
+
+ratio stock/adb2 (pooled medians): 1.029x
+Non-zero exit codes during timing: none
+
+## Device-side floors (stock adb, device clock)
+
+| floor | median ms | min | max | n |
+|---|---:|---:|---:|---:|
+| `screencap -p >/dev/null` (capture + PNG encode) | 636 | 618 | 657 | 15 |
+| `screencap >/dev/null` (capture, raw) | 252 | 239 | 271 | 15 |
+| `exec-out cat` of a saved PNG (host wall, transfer + one round trip) | 62 | 55 | 69 | 10 |
+
+png-bytes: 173349 raw-bytes: 10368016 png-file-bytes: 173369
+STEP screencap end 09:45:27 load={ 4.90 3.96 3.90 } inrun-max-load1=7.41 rustc-samples=2
+Failed to write while dumping service power: Broken pipe
+Failed to write while dumping service window: Broken pipe
+STEP screencap post server5146=30843, tid=transport_id:3 screen= mWakefulness=Awake isKeyguardShowing=false 
+gate wait 09:45:27 load1=4.90 rustc=0 hyperfine=0 5037=1 dev=ok
+gate wait 09:46:28 load1=4.93 rustc=2 hyperfine=0 5037=1 dev=ok
+gate wait 09:47:28 load1=9.95 rustc=0 hyperfine=0 5037=1 dev=ok
+gate wait 09:48:28 load1=6.76 rustc=0 hyperfine=0 5037=1 dev=ok
+gate wait 09:49:28 load1=4.47 rustc=0 hyperfine=0 5037=1 dev=ok
+gate wait 09:50:28 load1=2.75 rustc=0 hyperfine=0 5037=1 dev=ok
+gate wait 09:51:28 load1=3.31 rustc=0 hyperfine=0 5037=1 dev=ok
+gate wait 09:52:28 load1=3.69 rustc=0 hyperfine=0 5037=1 dev=ok

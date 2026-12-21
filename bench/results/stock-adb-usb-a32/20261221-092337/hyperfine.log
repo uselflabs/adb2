@@ -1,0 +1,84 @@
+Benchmark 1: adb version (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     12.6 ms  ±     0.4 ms      12.1 ms  …    13.6 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb devices (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     13.1 ms  ±     0.4 ms      12.5 ms  …    14.0 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s usb-a32 shell true (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     31.7 ms  ±     1.5 ms      29.2 ms  …    35.8 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s usb-a32 shell getprop ro.product.model (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     46.4 ms  ±     3.1 ms      41.1 ms  …    52.5 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s usb-a32 exec-out true (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     33.1 ms  ±     2.1 ms      30.0 ms  …    36.8 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: bash (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      1.9 ms  ±     0.1 ms       1.7 ms  …     2.0 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: Command took less than 5 ms to complete. Note that the wall-clock measurements might be inaccurate because hyperfine can not calibrate the shell startup time much more precise than this limit. You can try to use the `-N`/`--shell=none` option to disable the shell completely.
+ 
+Benchmark 2: for i in $(seq 50); do adb -s usb-a32 shell getprop ro.product.model >/dev/null; done (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   2320.1 ms  ±    63.5 ms    2229.3 ms  …  2396.9 ms       +125201.4%  (1253.0x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +363.4%  (4.6x more)
+ 
+Benchmark 1: adb -s usb-a32 shell 'for i in $(seq 50); do getprop ro.product.model; done' (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    763.0 ms  ±    22.8 ms     727.1 ms  …   794.2 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s usb-a32 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.664 s   ±   0.010 s      4.651 s   …   4.675 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s usb-a32 pull /data/local/tmp/adb2-bench/big.bin bench/results/stock-adb-usb-a32/20261221-092337/pulled.bin (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.075 s   ±   0.170 s      3.772 s   …   4.164 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s usb-a32 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    753.3 ms  ±     3.3 ms     749.0 ms  …   758.2 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: bash (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      1.5 ms  ±     0.5 ms       0.8 ms  …     2.5 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: Command took less than 5 ms to complete. Note that the wall-clock measurements might be inaccurate because hyperfine can not calibrate the shell startup time much more precise than this limit. You can try to use the `-N`/`--shell=none` option to disable the shell completely.
+ 
+Benchmark 2: adb -s usb-a32 exec-out screencap -p > bench/results/stock-adb-usb-a32/20261221-092337/s.png (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    715.1 ms  ±    17.0 ms     690.4 ms  …   739.8 ms        +46985.8%  (470.9x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +361.8%  (4.6x more)
+ 
+Benchmark 1: adb -s usb-a32 shell pm list packages (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    102.1 ms  ±     9.0 ms      87.7 ms  …   117.7 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s usb-a32 exec-out uiautomator dump /dev/tty (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    2.564 s   ±   0.020 s      2.535 s   …   2.591 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s usb-a32 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     70.7 ms  ±     5.1 ms      64.3 ms  …    78.9 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 

@@ -1,0 +1,11 @@
+Call graph:
+    2627 Thread_204132922   DispatchQueue_1: com.apple.main-thread  (serial)
+      2627 start  (in dyld) + 6688  [0x197a2fe80]
+        2627 ???  (in adb2)  load address 0x1040c0000 + 0x33b44  [0x1040f3b44]
+          2627 ???  (in adb2)  load address 0x1040c0000 + 0x6cbc  [0x1040c6cbc]
+            2627 ???  (in adb2)  load address 0x1040c0000 + 0x15490  [0x1040d5490]
+              2627 ???  (in adb2)  load address 0x1040c0000 + 0x213f0  [0x1040e13f0]
+                2627 ???  (in adb2)  load address 0x1040c0000 + 0x3cc94  [0x1040fcc94]
+                  2627 __recvfrom  (in libsystem_kernel.dylib) + 8  [0x197dc53c8]
+
+Total number in stack (recursive counted multiple, when >=5):
