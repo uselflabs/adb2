@@ -1,0 +1,39 @@
+# services opened per adb2 screenshot call, logged by script/svcproxy.py (relay 5171 -> server 5146), untimed, 2026-12-21T16:26:23Z, head 3933251, A04 USB
+# one line per length-prefixed request at a connection's start; 'conn N' = Nth server connection; long commands cut at 160 chars
+== cold
+conn 1: host-serial:<serial>:features
+conn 2: host:version
+conn 3: host:tport:serial:<serial>
+conn 3: shell,v2,raw:[ "$(id -u 2>/dev/null || echo 0)" = 0 ] && { echo 'adb2: adbd is root' >&2; exit 98; }; if [ -O /data/local/tmp/adb2-agent-474c1c172b9e ] && [ -x 
+conn 4: host:version
+conn 5: host:tport:serial:<serial>
+conn 5: exec:getprop ro.product.cpu.abi
+conn 6: host:version
+conn 7: host:tport:serial:<serial>
+conn 7: exec:screencap '-p'
+conn 8: host:version
+conn 9: host:tport:serial:<serial>
+conn 9: exec:id -un; id -u; if command -v sha256sum >/dev/null 2>&1 && command -v stat >/dev/null 2>&1; then echo tools; sha256sum /data/local/tmp/adb2-agent-474c1c172b
+conn 10: host:version
+conn 11: host:tport:serial:<serial>
+conn 11: exec:find /data/local/tmp -maxdepth 1 -name 'adb2-agent-*.part.*' -mmin +10 -exec rm -f {} + 2>/dev/null; true
+conn 12: host-serial:<serial>:features
+conn 13: host:version
+conn 14: host:tport:serial:<serial>
+conn 14: shell,v2,raw:head -c 501592 > /data/local/tmp/adb2-agent-474c1c172b9e.part.53284.0.76f2320 && chmod 755 /data/local/tmp/adb2-agent-474c1c172b9e.part.53284.0.76f
+conn 15: host:version
+conn 16: host:tport:serial:<serial>
+conn 16: exec:id -un; id -u; if command -v sha256sum >/dev/null 2>&1 && command -v stat >/dev/null 2>&1; then echo tools; sha256sum /data/local/tmp/adb2-agent-474c1c172b
+conn 17: host:version
+conn 18: host:tport:serial:<serial>
+conn 18: shell,v2,raw:/data/local/tmp/adb2-agent-474c1c172b9e encode png-fast </dev/null
+== warm1
+conn 19: host-serial:<serial>:features
+conn 20: host:version
+conn 21: host:tport:serial:<serial>
+conn 21: shell,v2,raw:[ "$(id -u 2>/dev/null || echo 0)" = 0 ] && { echo 'adb2: adbd is root' >&2; exit 98; }; if [ -O /data/local/tmp/adb2-agent-474c1c172b9e ] && [ -x 
+== warm2
+conn 22: host-serial:<serial>:features
+conn 23: host:version
+conn 24: host:tport:serial:<serial>
+conn 24: shell,v2,raw:[ "$(id -u 2>/dev/null || echo 0)" = 0 ] && { echo 'adb2: adbd is root' >&2; exit 98; }; if [ -O /data/local/tmp/adb2-agent-474c1c172b9e ] && [ -x 

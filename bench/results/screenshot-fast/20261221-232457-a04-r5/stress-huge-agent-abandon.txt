@@ -1,0 +1,10 @@
+# stress probe (untimed against stock in-line; scene HOME, A04 USB 2, head 3933251): agent padded with 100,000,000 zero bytes (sha 7e0258b98725), fresh device for call 1. Stock home on this phone is ~1.36-1.39 s in the same session (home-*.tsv). Goal: reach the INSTALL_GRACE abandon path and check for .part leftovers. Call 1 still waited for the whole install (agent_installed true, ~3.9 s): the abandon path was not reached.
+call 1 wall_ms 3924.3 load1 3.70 json: stock-adb installed= True duration_ms= 3890 | agent-installing: agent not usable on the device (exit 97: adb2: agent missing); this shot by stock `exec-out screencap -p`
+  device now: 501592 adb2-agent-474c1c172b9e,100501592 adb2-agent-7e0258b98725,
+  device +5s: 501592 adb2-agent-474c1c172b9e,100501592 adb2-agent-7e0258b98725,1,
+call 2 wall_ms 997.4 load1 3.64 json: native installed= None duration_ms= 947 | 
+  device now: 501592 adb2-agent-474c1c172b9e,100501592 adb2-agent-7e0258b98725,
+  device +5s: 501592 adb2-agent-474c1c172b9e,100501592 adb2-agent-7e0258b98725,1,
+call 3 wall_ms 1136.5 load1 3.35 json: native installed= None duration_ms= 1083 | 
+  device now: 501592 adb2-agent-474c1c172b9e,100501592 adb2-agent-7e0258b98725,
+  device +5s: 501592 adb2-agent-474c1c172b9e,100501592 adb2-agent-7e0258b98725,1,
