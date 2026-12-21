@@ -154,7 +154,7 @@ pub static TABLE: &[Entry] = &[
     },
     Entry {
         name: "serve",
-        summary: "warm JSON-RPC 2.0 session on stdin/stdout; methods: ping devices getprop shell info settings.get settings.put agent.getprop agent.exec agent.stat agent.read_file rpc.discover; per-request timeout_ms",
+        summary: "warm JSON-RPC 2.0 session on stdin/stdout; methods: ping devices getprop shell info settings.get settings.put wait.boot wait.log agent.getprop agent.exec agent.stat agent.read_file rpc.discover; per-request timeout_ms",
         args: "--stdio",
         route: Route::Agent,
         via: &[Via::Agent],
@@ -348,7 +348,7 @@ pub fn entry_for(word: Option<&str>, rest: &[String], json: bool) -> &'static En
             _ => entry("agent getprop"),
         },
         Some("help") if rest == ["--json"] || (json && rest.is_empty()) => entry("help"),
-        Some(w @ ("shell" | "exec-out" | "devices" | "serve" | "info")) => entry(w),
+        Some(w @ ("shell" | "exec-out" | "devices" | "serve" | "info" | "wait")) => entry(w),
         Some("settings") => match rest.first().map(String::as_str) {
             Some("get") => entry("settings get"),
             Some("put") => entry("settings put"),
@@ -633,11 +633,12 @@ mod tests {
 
     #[test]
     fn help_is_within_budget() {
-        // 8 KiB since #35 (the wait row): the 7 KiB the table had left no room for another row
+        // 8 KiB since #35 (the wait row): the 7 KiB the table had left no room for another row.
+        // The same bound holds for the whole `help --json` stdout (tests/route.rs, cli-contract.md)
         let v = serde_json::to_string(&help_value()).unwrap();
         assert!(
             v.len() <= 8 * 1024,
-            "{} bytes leaves no room for the envelope",
+            "{} bytes: the help document alone exceeds the 8 KiB stdout contract",
             v.len()
         );
     }

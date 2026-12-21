@@ -17,7 +17,7 @@
 
 mod wait;
 
-pub(crate) use wait::{rpc_default_timeout_ms, rpc_wait};
+pub(crate) use wait::{rpc_absent, rpc_default_timeout_ms, rpc_wait};
 
 use crate::budget::{Budget, EXIT_TIMEOUT};
 use crate::json::{self, Kind};

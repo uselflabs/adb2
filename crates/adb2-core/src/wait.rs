@@ -332,10 +332,19 @@ impl Write for Watcher {
 // ---- wait log ----
 
 /// The regex is any text without NUL or a line break; the tag is `[A-Za-z0-9_.:-]+` without a
-/// leading `-` (it would read as a logcat option). The regex dialect is logcat's own (ECMAScript).
+/// leading `-` (it would read as a logcat option), and not `adbd` (see [`tag_args`]). The regex
+/// dialect is logcat's own (ECMAScript).
 pub fn valid_log_args(regex: &str, tag: Option<&str>) -> Result<(), String> {
     if regex.is_empty() || regex.bytes().any(|b| b == 0 || b == b'\n' || b == b'\r') {
         return Err("the regex must be non-empty text without NUL or a line break".into());
+    }
+    if let Some(t) = tag
+        && t.split(':').next() == Some("adbd")
+    {
+        return Err(
+            "--tag adbd is refused: adbd logs every service request, so a wait on its tag would match its own polls"
+                .into(),
+        );
     }
     if let Some(t) = tag
         && (t.is_empty()
@@ -371,7 +380,8 @@ fn regex_var(regex: &str) -> String {
 /// `-s TAG` for a tagged wait. Untagged, `adbd:S` silences adbd's own lines: it logs every service
 /// string it is asked to run (`adbd service requested '...'`, [M]), and each stock poll is one such
 /// request, so a regex like `printf` or `logcat`, or one that matches adbd's own wording, would end
-/// the wait on the poll's own log line. Both routes carry the same text. `--tag adbd` opts back in.
+/// the wait on the poll's own log line. Both routes carry the same text. A tagged wait is already
+/// limited to its tag, and `adbd` itself is refused by [`valid_log_args`] for the same reason.
 fn tag_args(spec: &LogSpec) -> String {
     match spec.tag.as_deref() {
         Some(t) => format!(" -s {}", quote(t)),

@@ -449,8 +449,28 @@ fn dispatch_inner(
                 .map_err(|m| rerr(ERR_INVALID_PARAMS, m))?;
             let timeout_ms = dl.remaining().map_or(0, |d| d.as_millis() as u64);
             let started = std::time::Instant::now();
-            let script = w.script(timeout_ms);
-            let r = ops.shell_v2_watch(serial, &script, dl, &mut w.sink);
+            let r = loop {
+                let script = w.script(dl.remaining().map_or(timeout_ms, |d| d.as_millis() as u64));
+                let r = ops.shell_v2_watch(serial, &script, dl, &mut w.sink);
+                // `wait boot` outlives a device that is not there yet (right after a reboot): the
+                // server's FAIL comes before any service request, so nothing ran and asking again
+                // repeats nothing. The same kinds as the CLI route; the budget still ends it.
+                match &r {
+                    Err(e)
+                        if method == "wait.boot"
+                            && !e.may_have_run
+                            && !e.timeout
+                            && !e.stale
+                            && crate::helpers::rpc_absent(&e.msg) =>
+                    {
+                        match dl.remaining() {
+                            Ok(left) => std::thread::sleep(left.min(Duration::from_millis(100))),
+                            Err(_) => break r,
+                        }
+                    }
+                    _ => break r,
+                }
+            };
             let waited = started.elapsed().as_millis();
             let exit = match r {
                 Ok(exit) => exit,
@@ -461,9 +481,19 @@ fn dispatch_inner(
                         data: Some(w.timeout_data(waited)),
                     });
                 }
+                Err(e) if e.may_have_run || e.stale => return Err(dev_err(e)),
+                // a device that never appeared before the budget ran out
+                Err(e) if crate::helpers::rpc_absent(&e.msg) && dl.remaining().is_err() => {
+                    return Err(RpcErr {
+                        code: ERR_TIMEOUT,
+                        msg: "timeout".into(),
+                        data: Some(w.timeout_data(waited)),
+                    });
+                }
                 Err(e) => return Err(dev_err(e)),
             };
-            match w.finish(exit, waited) {
+            let expired = dl.remaining().is_err();
+            match w.finish(exit, expired, waited) {
                 Ok(mut v) => {
                     v["via"] = Value::from("shell-v2");
                     Ok(v)
@@ -602,7 +632,6 @@ pub fn handle_line(line: &str, ops: &mut dyn Ops) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     /// What `shell_v2_watch` writes and the exit status it reports, given the script's sentinel.
     type WatchAnswer = Box<dyn Fn(&str) -> (Vec<Vec<u8>>, Option<i32>)>;
@@ -624,6 +653,8 @@ mod tests {
         sections: Option<Vec<(&'static str, &'static [u8], i32)>>,
         /// What `shell_v2_watch` writes to the sink, as a function of the sentinel in the script.
         watch: Option<WatchAnswer>,
+        /// `shell_v2_watch` answers its next calls with these server FAILs (nothing ran), in order.
+        watch_fails: Vec<&'static str>,
     }
 
     fn nr() -> OpErr {
@@ -752,6 +783,14 @@ mod tests {
         ) -> Result<Option<i32>, OpErr> {
             self.calls.push(format!("watch {command}"));
             self.budget = dl.remaining().ok();
+            if !self.watch_fails.is_empty() {
+                return Err(OpErr {
+                    msg: self.watch_fails.remove(0).into(),
+                    may_have_run: false,
+                    timeout: false,
+                    stale: false,
+                });
+            }
             if self.timeout {
                 return Err(OpErr {
                     msg: "timed out".into(),
@@ -1523,5 +1562,71 @@ mod tests {
         );
         assert_eq!(r["error"]["code"], ERR_DEVICE);
         assert_eq!(r["error"]["data"]["exit_code"], 1);
+    }
+
+    #[test]
+    fn wait_boot_keeps_polling_while_the_device_is_absent_like_the_cli() {
+        // review of #166, S1: the server FAILs before any service request; nothing ran
+        let mut f = Fake {
+            watch: Some(boot_rounds(&["1"])),
+            watch_fails: vec![
+                "device 'emu-1' not found",
+                "no devices/emulators found",
+                "device offline",
+            ],
+            ..Default::default()
+        };
+        let r = call(
+            &mut f,
+            r#"{"jsonrpc":"2.0","id":1,"method":"wait.boot","params":{"timeout_ms":5000}}"#,
+        );
+        assert_eq!(r["result"]["boot_completed"], true, "{r}");
+        assert_eq!(f.calls.len(), 4);
+        // what waiting cannot fix ends it at once
+        for msg in ["device unauthorized.", "more than one device/emulator"] {
+            let mut f = Fake {
+                watch: Some(boot_rounds(&["1"])),
+                watch_fails: vec![msg],
+                ..Default::default()
+            };
+            let r = call(
+                &mut f,
+                r#"{"jsonrpc":"2.0","id":1,"method":"wait.boot","params":{"timeout_ms":5000}}"#,
+            );
+            assert_eq!(r["error"]["code"], ERR_DEVICE, "{msg}");
+            assert_eq!(f.calls.len(), 1, "{msg}");
+        }
+        // a device that never appears ends with the budget, typed as a timeout
+        let mut f = Fake {
+            watch: Some(boot_rounds(&["1"])),
+            watch_fails: vec!["device 'emu-1' not found"; 100],
+            ..Default::default()
+        };
+        let t = std::time::Instant::now();
+        let r = call(
+            &mut f,
+            r#"{"jsonrpc":"2.0","id":1,"method":"wait.boot","params":{"timeout_ms":300}}"#,
+        );
+        assert_eq!(r["error"]["code"], ERR_TIMEOUT, "{r}");
+        assert!(t.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn wait_loop_that_exits_early_is_a_device_error_not_a_timeout() {
+        let mut f = Fake {
+            watch: Some(Box::new(|s| {
+                (
+                    vec![format!("{s} B boot\n0\n{s} E boot 0\n").into_bytes()],
+                    Some(143),
+                )
+            })),
+            ..Default::default()
+        };
+        let r = call(
+            &mut f,
+            r#"{"jsonrpc":"2.0","id":1,"method":"wait.boot","params":{"timeout_ms":60000}}"#,
+        );
+        assert_eq!(r["error"]["code"], ERR_DEVICE, "{r}");
+        assert_eq!(r["error"]["data"]["exit_code"], 143);
     }
 }

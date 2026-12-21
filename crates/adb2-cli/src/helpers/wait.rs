@@ -150,7 +150,7 @@ pub(crate) struct Wait<'a> {
     pub started: Instant,
 }
 
-/// `Some(code)` for `wait ...`; `rest` are the words after `wait`.
+/// Runs `wait ...` and returns its exit code; `rest` are the words after `wait`.
 pub(super) fn try_run(split: &Split, rest: &[&str], started: Instant) -> ExitCode {
     let params = match parse(rest) {
         Ok(p) => p,
@@ -462,6 +462,7 @@ impl<'a> Wait<'a> {
         }
         let ended = Ended {
             exit: r.exit_seen.then_some(r.exit_code),
+            expired: self.budget.expired(),
         };
         match conclude(&sink, &ended) {
             Ok(obs) => Ok(Met {
@@ -516,7 +517,7 @@ impl<'a> Wait<'a> {
     fn render_ok(&self, m: &Met, reason: Option<&str>) -> ExitCode {
         if self.split.json {
             let mut s = self.head(true, Some(m.via), reason, m.transport_id);
-            s.push_str(&obs_json(&m.obs, ""));
+            s.push_str(&obs_json(&m.obs));
             s.push_str(&format!(
                 ",\"waited_ms\":{},\"polls\":{},\"interval_ms\":{}",
                 m.waited_ms, m.polls, self.interval_ms
@@ -564,7 +565,7 @@ impl<'a> Wait<'a> {
                 {
                     s.push_str(&format!(
                         ",\"last\":{{{}}}",
-                        obs_json(l, "").trim_start_matches(',')
+                        obs_json(l).trim_start_matches(',')
                     ));
                 }
             }
@@ -602,6 +603,8 @@ pub(crate) fn script_for(which: &Which, sentinel: &str, left_ms: u64, interval_m
 pub(crate) struct Ended {
     /// The device command's exit status, when an exit packet arrived.
     pub exit: Option<i32>,
+    /// The wait's budget is spent.
+    pub expired: bool,
 }
 
 /// What a finished native stream means: the verdict, or `(kind, message, logcat exit status)`.
@@ -624,9 +627,21 @@ pub(crate) fn conclude(
         };
         return Err((kind, m.to_owned(), code));
     }
-    if ended.exit.is_some() {
-        // the device loop ran its rounds out: the budget it was sized for is spent
-        return Err((Kind::Timeout, String::new(), None));
+    match ended.exit {
+        // the device loop ran its rounds out (`sleep` returned 0 after the last one), or the
+        // budget is spent: the wait is over without its condition
+        Some(0) => return Err((Kind::Timeout, String::new(), None)),
+        Some(_) if ended.expired => return Err((Kind::Timeout, String::new(), None)),
+        // killed, out of memory, a shell error: the loop died before its budget, so the
+        // condition was never going to be seen; this is the device's failure, not a timeout
+        Some(c) => {
+            return Err((
+                Kind::Server,
+                format!("the device loop exited {c} before the wait's budget was spent"),
+                Some(c),
+            ));
+        }
+        None => {}
     }
     Err((
         Kind::Protocol,
@@ -653,9 +668,13 @@ fn absent(k: Kind) -> bool {
     matches!(k, Kind::NoDevice | Kind::DeviceNotFound | Kind::Offline)
 }
 
-/// `,"k":v,...` for an observation's fields (leading comma included, `_prefix` unused room for a
-/// namespace).
-pub(crate) fn obs_json(o: &Obs, _prefix: &str) -> String {
+/// A server FAIL text (serve's `OpErr::msg`) that `wait boot` waits out, as [`absent`] does.
+pub(crate) fn rpc_absent(msg: &str) -> bool {
+    absent(json::classify_fail(msg.as_bytes()))
+}
+
+/// `,"k":v,...` for an observation's fields (leading comma included).
+pub(crate) fn obs_json(o: &Obs) -> String {
     let mut s = String::new();
     for (k, v) in &o.fields {
         let v = match v {
@@ -722,7 +741,16 @@ pub(crate) fn rpc_wait(method: &str, params: &serde_json::Value) -> Result<RpcWa
 pub(crate) fn rpc_default_timeout_ms(method: &str) -> Option<u64> {
     match method {
         "wait.boot" => Some(core::Kind::Boot.default_timeout_ms()),
-        "wait.log" => Some(60_000),
+        "wait.log" => Some(
+            core::Kind::Log {
+                spec: LogSpec {
+                    regex: String::new(),
+                    tag: None,
+                },
+                since: String::new(),
+            }
+            .default_timeout_ms(),
+        ),
         _ => None,
     }
 }
@@ -736,6 +764,7 @@ impl RpcWait {
     pub(crate) fn finish(
         &self,
         exit: Option<i32>,
+        expired: bool,
         waited_ms: u128,
     ) -> Result<serde_json::Value, (bool, String, serde_json::Value)> {
         use serde_json::{Value, json};
@@ -744,7 +773,7 @@ impl RpcWait {
             o["polls"] = json!(self.sink.rounds());
             o["interval_ms"] = json!(self.interval_ms);
         };
-        match conclude(&self.sink, &Ended { exit }) {
+        match conclude(&self.sink, &Ended { exit, expired }) {
             Ok(obs) => {
                 let mut o = obs_value(&obs);
                 o["ok"] = json!(true);

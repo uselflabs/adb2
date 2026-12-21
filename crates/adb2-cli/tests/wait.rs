@@ -181,6 +181,8 @@ fn usage_errors_run_nothing_and_say_where_global_options_go() {
         &["wait", "log", "--tag", "a b", "x"],
         &["wait", "log", "--tag"],
         &["wait", "log", "-x"],
+        &["wait", "log", "x", "--tag", "adbd"],
+        &["wait", "log", "x", "--tag", "adbd:V"],
         &["--via", "agent", "wait", "boot"],
     ];
     for args in cases {
@@ -206,6 +208,12 @@ fn usage_errors_run_nothing_and_say_where_global_options_go() {
         m.contains("global options such as --timeout go before `wait`"),
         "{m}"
     );
+    let o = adb2(&["--json", "wait", "log", "x", "--tag", "adbd"], &t);
+    let m = env_json(&o)["error"]["message"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(m.contains("adbd logs every service request"), "{m}");
     assert!(
         calls(&t).is_empty(),
         "usage errors ran stock: {:?}",
@@ -407,6 +415,71 @@ fn boot_stops_at_once_on_errors_that_waiting_cannot_fix() {
     assert_eq!(calls(&t).len(), 1);
 }
 
+/// `absent()` decides which typed selection errors `wait boot` waits out: the device may still
+/// appear (no device, not found, offline), but nothing waits fixes an unauthorized or ambiguous one.
+#[test]
+fn boot_waits_out_absent_kinds_and_stops_at_once_on_the_others() {
+    let keep_waiting: &[&str] = &[
+        "error: no devices/emulators found\n",
+        "adb: device 'emu-1' not found\n",
+        "error: device offline\n",
+    ];
+    for err in keep_waiting {
+        let t = tempdir("ab1");
+        stock_stub(&t, &[("", err, 1), ("1\n", "", 0)]);
+        let o = adb2(
+            &[
+                "--json",
+                "-s",
+                "emu-1",
+                "wait",
+                "boot",
+                "--interval-ms",
+                "50",
+            ],
+            &t,
+        );
+        assert_eq!(
+            o.status.code(),
+            Some(0),
+            "{err}: {}",
+            String::from_utf8_lossy(&o.stdout)
+        );
+        assert_eq!(calls(&t).len(), 2, "{err}");
+    }
+    let stop_now: &[(&str, i32, &str)] = &[
+        (
+            "error: device unauthorized.\nThis adb server's $ADB_VENDOR_KEYS is not set\nTry 'adb kill-server' if that seems wrong.\nOtherwise check for a confirmation dialog on your device.\n",
+            12,
+            "unauthorized",
+        ),
+        (
+            "adb: more than one device/emulator\n",
+            11,
+            "multiple_devices",
+        ),
+    ];
+    for (err, status, kind) in stop_now {
+        let t = tempdir("ab2");
+        stock_stub(&t, &[("", err, 1), ("1\n", "", 0)]);
+        let o = adb2(
+            &[
+                "--json",
+                "-s",
+                "emu-1",
+                "wait",
+                "boot",
+                "--interval-ms",
+                "50",
+            ],
+            &t,
+        );
+        assert_eq!(o.status.code(), Some(*status), "{kind}");
+        assert_eq!(env_json(&o)["error"]["kind"], *kind);
+        assert_eq!(calls(&t).len(), 1, "{kind}");
+    }
+}
+
 // ---- wait log, stock route ----
 
 #[test]
@@ -570,7 +643,8 @@ fn a_failing_logcat_is_status_20_with_its_exit_code() {
         ],
         &t,
     );
-    // a bad regex makes logcat exit 1 with nothing on stdout: that is no "not yet"
+    // the stub stands in for a failing logcat (a bad regex aborts it with 134 on the device, [M]):
+    // a non-zero logcat exit is no "not yet"
     assert_eq!(
         o.status.code(),
         Some(20),
@@ -741,6 +815,50 @@ fn boot_native_cut_stream_is_protocol_14_and_is_not_reopened() {
     assert_eq!(v["polls"], 1);
     assert!(calls(&t).is_empty());
     f.finish();
+}
+
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "needs the debug-only ADB2_TEST_SENTINEL knob"
+)]
+fn boot_native_loop_that_exits_early_is_a_device_failure_not_a_timeout() {
+    // review of #166, B2: the device loop was killed (143) long before the budget; the loop ending
+    // on its own (exit 0) is the only exit that means "rounds ran out"
+    for code in [143u8, 1] {
+        let t = tempdir("n5");
+        stock_stub(&t, &[("1\n", "", 0)]);
+        let f = Fake::start_v(native_conns(
+            &boot_loop(30_000, 1000),
+            vec![send(&round("0")), send(&packet(3, &[code]))],
+        ));
+        let port = f.addr.port().to_string();
+        let o = adb2(
+            &native_args(
+                &port,
+                &[
+                    "--timeout",
+                    "30000",
+                    "wait",
+                    "boot",
+                    "--interval-ms",
+                    "1000",
+                ],
+            ),
+            &t,
+        );
+        let out = String::from_utf8_lossy(&o.stdout).into_owned();
+        assert_eq!(o.status.code(), Some(20), "{out}");
+        let v = env_json(&o);
+        assert_eq!(v["exit_code"], i64::from(code), "{out}");
+        assert!(v.get("error").is_none(), "{out}");
+        let m = v["message"].as_str().unwrap();
+        assert!(m.contains(&format!("exited {code}")), "{m}");
+        assert!(!m.contains("timed out"), "{m}");
+        assert_eq!(v["polls"], 1);
+        assert!(calls(&t).is_empty());
+        f.finish();
+    }
 }
 
 #[test]

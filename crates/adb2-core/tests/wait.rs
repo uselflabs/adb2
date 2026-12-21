@@ -277,6 +277,12 @@ fn a_hostile_regex_stays_data_and_bad_inputs_are_refused() {
     for bad in ["", "a\nb", "a\0b"] {
         assert!(valid_log_args(bad, None).is_err(), "{bad:?}");
     }
+    // adbd logs each poll's service string, so a wait on its tag would match its own polls
+    for bad in ["adbd", "adbd:V", "adbd:S"] {
+        let e = valid_log_args("x", Some(bad)).unwrap_err();
+        assert!(e.contains("adbd logs every service request"), "{bad}: {e}");
+    }
+    assert!(valid_log_args("x", Some("adbd2")).is_ok());
     for bad in ["", "a b", "a;b", "-x", "a'b"] {
         assert!(valid_log_args("x", Some(bad)).is_err(), "{bad:?}");
     }
