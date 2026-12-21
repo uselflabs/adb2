@@ -368,3 +368,71 @@ fn a_server_that_never_answers_ends_at_the_budget() {
     );
     assert_eq!(o.status.code(), Some(124));
 }
+
+#[test]
+fn via_native_with_screencap_arguments_is_refused_and_stock_never_runs() {
+    let t = tempdir("native-extra");
+    let f = fake_with_frame();
+    stock_stub(&t.0, &stock_png());
+    let out = t.0.join("shot.png");
+    let o = adb2(
+        &t.0,
+        Some(f.addr.port()),
+        &[
+            "--json",
+            "--via",
+            "native",
+            "screenshot",
+            "-d",
+            "42",
+            "-o",
+            out.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(
+        o.status.code(),
+        Some(2),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
+    assert_eq!(json(&o)["error"]["kind"], "usage");
+    assert!(
+        stock_calls(&t.0).is_empty(),
+        "--via native handed over to stock"
+    );
+    assert!(!out.exists());
+}
+
+#[test]
+fn dev_null_and_symlinked_targets_are_written_in_place() {
+    let t = tempdir("targets");
+    let f = fake_with_frame();
+    let o = adb2(
+        &t.0,
+        Some(f.addr.port()),
+        &["screenshot", "-o", "/dev/null"],
+    );
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let real = t.0.join("real.png");
+    std::fs::write(&real, b"old").unwrap();
+    let link = t.0.join("link.png");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let o = adb2(
+        &t.0,
+        Some(f.addr.port()),
+        &["screenshot", "-o", link.to_str().unwrap()],
+    );
+    assert_eq!(o.status.code(), Some(0));
+    assert!(
+        std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(decode(&std::fs::read(&real).unwrap()).0, 2);
+}

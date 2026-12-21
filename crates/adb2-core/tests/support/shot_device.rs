@@ -175,6 +175,6 @@ pub fn start() -> Fake {
 /// (`frameworks/base/cmds/screencap/screencap.cpp:246-255`, android-17.0.0_r2).
 pub fn frame_2x2() -> Vec<u8> {
     let mut v = vec![2, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
-    v.extend([9, 8, 7, 255, 1, 2, 3, 255, 4, 5, 6, 255, 0, 0, 0, 0]);
+    v.extend([9, 8, 7, 255, 1, 2, 3, 255, 4, 5, 6, 255, 0, 0, 0, 255]);
     v
 }

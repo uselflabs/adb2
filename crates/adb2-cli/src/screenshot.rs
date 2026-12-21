@@ -106,13 +106,22 @@ pub fn try_run(
         Ok(a) => a,
         Err(m) => return Some(usage(split, &m)),
     };
+    if split.via == Via::Native && !args.extra.is_empty() {
+        return Some(usage(
+            split,
+            &format!(
+                "--via native: screencap arguments ({}) have no native path; drop them or use --via stock",
+                args.extra.join(" ")
+            ),
+        ));
+    }
     if split.json && args.output.as_deref().is_none_or(|o| o == "-") {
         return Some(usage(
             split,
             "--json prints one envelope on stdout, so the PNG needs a file: screenshot -o FILE",
         ));
     }
-    if args.output.is_none() && std::io::stdout().is_terminal() {
+    if refuses_tty(args.output.as_deref(), std::io::stdout().is_terminal()) {
         return Some(usage(
             split,
             "refusing to write a PNG to the terminal; use -o FILE or redirect stdout",
@@ -125,6 +134,11 @@ pub fn try_run(
         started,
     };
     Some(run.go())
+}
+
+/// The PNG goes to stdout for no `-o` and for `-o -`.
+fn refuses_tty(output: Option<&str>, stdout_is_tty: bool) -> bool {
+    stdout_is_tty && output.is_none_or(|o| o == "-")
 }
 
 fn usage(split: &Split, msg: &str) -> ExitCode {
@@ -271,7 +285,8 @@ impl Run<'_> {
             ShotError::Agent(AgentError::Timeout) => timeout(),
             ShotError::Agent(AgentError::Transport(t)) if timed_out(&t) => timeout(),
             // the server named the problem (no such serial, several devices): JSON reports it
-            // typed; plain hands over, so stock prints its own words and exit status
+            // typed; plain declines, so stock runs, and its error is reported as `adb2: <message>`
+            // with exit 1 (stock's own text and status are not passed through)
             ShotError::Agent(AgentError::Transport(Error::Fail(m))) if self.split.json => {
                 Native::Fail(Failed::new(
                     json::classify_fail(&m),
@@ -434,9 +449,23 @@ impl Run<'_> {
     }
 }
 
-/// Write `bytes` to `path` through a sibling temporary file and a rename, so a failed write never
-/// leaves a truncated PNG under the name the caller will read.
+/// Write `bytes` to `path`. A regular file (or a symlink to one) goes through a sibling temporary
+/// file and a rename onto the resolved path, so a failed write never leaves a truncated PNG under
+/// the name the caller will read and a symlink stays a symlink. Anything else that exists
+/// (`/dev/null`, a FIFO) is written in place, as stock's `> file` would; a missing path is created.
 fn write_atomic(path: &str, bytes: &[u8]) -> std::io::Result<()> {
+    let target = match std::fs::metadata(path) {
+        Ok(m) if m.is_file() => std::fs::canonicalize(path)?,
+        Ok(_) => {
+            return std::fs::OpenOptions::new()
+                .write(true)
+                .open(path)?
+                .write_all(bytes);
+        }
+        Err(_) => std::path::PathBuf::from(path),
+    };
+    let path = target.to_string_lossy().into_owned();
+    let path = path.as_str();
     let tmp = format!("{path}.adb2-tmp-{}", std::process::id());
     let r = std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, path));
     if r.is_err() {
@@ -477,6 +506,15 @@ mod tests {
         ] {
             assert!(parse(r).is_err(), "{r:?}");
         }
+    }
+
+    #[test]
+    fn a_terminal_is_refused_for_stdout_in_both_spellings() {
+        assert!(refuses_tty(None, true));
+        assert!(refuses_tty(Some("-"), true));
+        assert!(!refuses_tty(Some("a.png"), true));
+        assert!(!refuses_tty(None, false));
+        assert!(!refuses_tty(Some("-"), false));
     }
 
     #[test]
