@@ -37,7 +37,15 @@ JSON: `{"schema":1,"op":"adb2-version","ok":true,"via":"adb2","status":0,"durati
 (field layout from `crates/adb2-cli/tests/version.rs`; the values are examples). `git` is `git describe --tags --always --dirty`
 at build time (`ADB2_GIT_DESCRIBE` in release CI), or `unknown`. After the subcommand the flag belongs to the command
 (`adb2 shell --adb2-version` runs it on the device). Under the name `adb` it is not answered (stock-identical).
-Stock's `--version` and `version` still go to stock.
+Stock's `--version` and `version` still go to stock, byte-identical in plain mode.
+
+### Detecting adb2 (#100)
+
+Under `--json`, `version` is stock's passthrough envelope plus an `adb2` object next to stock's `stdout`:
+`{"op":"version","via":"stock-adb","exit_code":0,"stdout":"Android Debug Bridge version 1.0.41\n...","adb2":{"version":"0.1.0-alpha","git":"v0.1.0-alpha","agents":["aarch64-linux-android"]},...}`.
+`agents` are the target triples of the `adb2-agent-<triple>` files in the agent folder (`$ADB2_AGENT_DIR`, else beside the
+binary), sorted; `[]` when there are none. `adb2 help --json` carries `adb2_version` (the semver string) beside `help_schema`.
+Both forms are covered by `crates/adb2-cli/tests/version_json.rs`. Members may be added to the `adb2` object later.
 
 ## Envelope (`schema` 1)
 

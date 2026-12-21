@@ -611,6 +611,10 @@ fn passthrough(
                     ),
                 };
             }
+            let mut fields = fields;
+            if out.op == "version" {
+                fields.push(("adb2", crate::selfversion::envelope_object()));
+            }
             out.ran(c.code, fields)
         }
         Err(msg) => out.error(Kind::StockAdb, &msg),

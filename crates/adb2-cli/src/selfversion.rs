@@ -7,8 +7,8 @@ use std::io::Write;
 use std::process::ExitCode;
 use std::time::Instant;
 
-const VERSION: &str = env!("CARGO_PKG_VERSION");
-const GIT: &str = env!("ADB2_GIT_DESCRIBE");
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const GIT: &str = env!("ADB2_GIT_DESCRIBE");
 const TARGET: &str = env!("ADB2_TARGET");
 
 /// `Some(exit)` when, after the global options, the command line is exactly `--adb2-version`
@@ -50,4 +50,19 @@ pub fn try_run(
     };
     let _ = writeln!(std::io::stdout(), "{line}");
     Some(ExitCode::SUCCESS)
+}
+
+/// The `adb2` object of a `--json version` envelope: `{version, git, agents}`. `agents` are the
+/// target triples of the `adb2-agent-<triple>` files in the agent folder (sorted), so a caller sees
+/// which devices the resident agent could serve. A `stock: {path, via}` member can join it later.
+pub fn envelope_object() -> String {
+    let mut agents: Vec<String> = crate::serve::agent_dir()
+        .and_then(|d| std::fs::read_dir(d).ok())
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter_map(|n| n.strip_prefix("adb2-agent-").map(str::to_string))
+        .collect();
+    agents.sort();
+    serde_json::json!({"version": VERSION, "git": GIT, "agents": agents}).to_string()
 }

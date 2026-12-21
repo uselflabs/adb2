@@ -120,7 +120,7 @@ struct Live {
 /// Where the agent files are: `$ADB2_AGENT_DIR`, else the folder of the real adb2 binary. The path
 /// is resolved through symlinks (macOS `current_exe()` returns the link, so a `~/.local/bin/adb2`
 /// symlink would otherwise look beside the link and never find the agents).
-fn agent_dir() -> Option<std::path::PathBuf> {
+pub(crate) fn agent_dir() -> Option<std::path::PathBuf> {
     if let Some(d) = std::env::var_os("ADB2_AGENT_DIR") {
         return Some(d.into());
     }

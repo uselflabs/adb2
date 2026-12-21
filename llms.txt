@@ -1,6 +1,6 @@
 # adb2
 
-> adb2 is a Rust drop-in for Android's adb for humans and AI agents. It serves `shell`, `exec-out` and `devices` natively, runs every other command through stock adb unchanged, offers a typed `--json` mode, and a warm JSON-RPC session (`adb2 serve --stdio`). Pre-alpha, build from source. Speed numbers are measured and each links to its saved run.
+> adb2 is a Rust drop-in for Android's adb for humans and AI agents. It serves `shell`, `exec-out` and `devices` natively, runs every other command through stock adb unchanged, offers a typed `--json` mode, and a warm JSON-RPC session (`adb2 serve --stdio`). To detect adb2 rather than stock: `adb2 --adb2-version` exits 0 with a line starting `adb2 `, or read `adb2 help --json` (`adb2_version`) or `adb2 --json version` (`adb2` object). Pre-alpha, build from source. Speed numbers are measured and each links to its saved run.
 
 ## Docs
 
