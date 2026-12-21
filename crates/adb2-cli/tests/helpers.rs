@@ -1412,11 +1412,8 @@ fn o1_stock_dying_of_its_own_signal_stops_the_recipe_with_a_typed_failure() {
             assert_eq!(v["status"], 20, "{sig} {req:?}: {v}");
             assert_eq!(o.status.code(), Some(20), "{sig} {req:?}");
             assert_eq!(v["exit_code"], code, "{sig} {req:?}: {v}");
-            assert_eq!(v["error"]["kind"], "stock_adb", "{sig} {req:?}: {v}");
-            assert!(
-                v["error"]["message"].as_str().unwrap().contains(name),
-                "{v}"
-            );
+            // as `shell --json` for the same death: status 20 and exit_code, no `error` object
+            assert!(v.get("error").is_none(), "{sig} {req:?}: {v}");
             let calls = std::fs::read_to_string(&log).unwrap();
             assert_eq!(calls.lines().count(), 1, "{sig} {req:?}: stock ran twice");
             // plain: nothing on stdout, a line on stderr, a non-zero exit; never ok
@@ -1425,7 +1422,15 @@ fn o1_stock_dying_of_its_own_signal_stops_the_recipe_with_a_typed_failure() {
             std::fs::remove_file(&log).ok();
             let o = adb2(&p, &t, &[]);
             assert!(o.stdout.is_empty(), "{sig} {req:?}: {:?}", o.stdout);
-            assert!(!o.status.success(), "{sig} {req:?}: {:?}", o.status);
+            // ends as passthrough does: core signals (SEGV) exit 128+n, others die of the signal
+            {
+                use std::os::unix::process::ExitStatusExt;
+                if sig == "SEGV" {
+                    assert_eq!(o.status.code(), Some(139), "{sig} {req:?}: {:?}", o.status);
+                } else {
+                    assert_eq!(o.status.signal(), Some(n), "{sig} {req:?}: {:?}", o.status);
+                }
+            }
             assert!(String::from_utf8_lossy(&o.stderr).contains(name));
             assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
         }
@@ -1455,4 +1460,25 @@ fn n2_plain_setup_timeout_without_budget_runs_the_stock_recipe() {
     );
     assert_eq!(calls(&t).len(), 13);
     assert_eq!(std::fs::read_to_string(log).unwrap(), "stock-adb\n");
+}
+
+/// R6: stock that floods past the cap is killed by adb2 itself; that is `output_limit` (14 /
+/// exit 1), never "stock died of SIGKILL".
+#[test]
+fn r6_over_cap_stock_is_output_limit_not_died_of_sigkill() {
+    let t = tempdir("r6cap");
+    exe_stub(
+        &t,
+        "#!/bin/sh\nexec /usr/bin/yes aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+    );
+    let o = adb2(
+        &["--via", "stock", "-s", "emu-1", "--json", "info"],
+        &t,
+        &[],
+    );
+    let v = env_json(&o);
+    assert_eq!(v["error"]["kind"], "output_limit", "{v}");
+    assert_eq!(v["status"], 14, "{v}");
+    let o = adb2(&["--via", "stock", "-s", "emu-1", "info"], &t, &[]);
+    assert_eq!(o.status.code(), Some(1), "{:?}", o.status);
 }

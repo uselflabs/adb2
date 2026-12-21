@@ -397,15 +397,6 @@ impl Run<'_> {
                     died: None,
                 });
             }
-            if let Some(n) = c.died_of {
-                return Err(Failed {
-                    kind: Kind::StockAdb,
-                    message: format!("stock adb was killed by signal {n}{}", signal_name(n)),
-                    handoff: false,
-                    signal: None,
-                    died: Some(n),
-                });
-            }
             if c.over_cap {
                 return Err(Failed {
                     kind: Kind::OutputLimit,
@@ -413,6 +404,15 @@ impl Run<'_> {
                     handoff: false,
                     signal: None,
                     died: None,
+                });
+            }
+            if let Some(n) = c.died_of {
+                return Err(Failed {
+                    kind: Kind::StockAdb,
+                    message: format!("stock adb was killed by signal {n}{}", signal_name(n)),
+                    handoff: false,
+                    signal: None,
+                    died: Some(n),
                 });
             }
             // stock names its errors with its own basename (`adb: `, `adb.exe: `)
@@ -498,11 +498,14 @@ impl Run<'_> {
         if self.split.json {
             let via = (f.kind != Kind::Usage).then_some(ran);
             let mut s = self.head(false, via, reason, None);
-            s.push_str(&format!(
-                ",\"error\":{{\"kind\":{},\"message\":{}}}",
-                json::string(f.kind.name()),
-                json::string(&f.message)
-            ));
+            // stock killed by a signal: status 20 and `exit_code`, no `error`, as `shell --json`
+            if f.died.is_none() {
+                s.push_str(&format!(
+                    ",\"error\":{{\"kind\":{},\"message\":{}}}",
+                    json::string(f.kind.name()),
+                    json::string(&f.message)
+                ));
+            }
             if let Some((_, code)) = f.signal {
                 // as passthrough: stock's own status rides along
                 s.push_str(&format!(",\"exit_code\":{code}"));
