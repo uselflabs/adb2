@@ -20,8 +20,9 @@ use crate::route::Via;
 use adb2_core::agent::AgentError;
 use adb2_core::screenshot::{self, Shot, ShotError};
 use adb2_core::transport::{Error, Server};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::{IsTerminal, Write};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
@@ -33,39 +34,42 @@ const STOCK_CAP: usize = 64 * 1024 * 1024;
 
 #[derive(Debug, PartialEq, Eq)]
 struct Args {
-    output: Option<String>,
+    /// A path is bytes, not text: kept as given all the way to the open call.
+    output: Option<OsString>,
     /// Arguments that are not ours: they go to `screencap` as written, which only stock does.
-    extra: Vec<String>,
+    extra: Vec<OsString>,
 }
 
 const USAGE: &str = "usage: screenshot [-o FILE|-]  (other arguments go to `screencap -p` and force the stock route)";
 
-fn parse(rest: &[&str]) -> Result<Args, String> {
+fn parse(rest: &[&OsStr]) -> Result<Args, String> {
     let mut a = Args {
         output: None,
         extra: Vec::new(),
     };
     let mut it = rest.iter();
     while let Some(&w) = it.next() {
-        let value = |v: Option<&&str>| {
-            v.map(|s| (*s).to_owned())
-                .ok_or_else(|| format!("{w} needs a file name. {USAGE}"))
-        };
+        let given_twice = |name: &str| format!("{name} is given twice. {USAGE}");
         if w == "-o" || w == "--output" {
             if a.output.is_some() {
-                return Err(format!("{w} is given twice. {USAGE}"));
+                return Err(given_twice(&w.to_string_lossy()));
             }
-            a.output = Some(value(it.next())?);
-        } else if let Some(v) = w.strip_prefix("--output=") {
+            let v = it
+                .next()
+                .ok_or_else(|| format!("{} needs a file name. {USAGE}", w.to_string_lossy()))?;
+            a.output = Some((*v).to_owned());
+        } else if let Some(v) = w.as_encoded_bytes().strip_prefix(b"--output=") {
             if a.output.is_some() {
-                return Err(format!("--output is given twice. {USAGE}"));
+                return Err(given_twice("--output"));
             }
-            a.output = Some(v.to_owned());
+            // SAFETY: `v` is what follows an ASCII prefix of an OsStr's encoded bytes, a split the
+            // `OsStr::from_encoded_bytes_unchecked` contract allows.
+            a.output = Some(unsafe { OsStr::from_encoded_bytes_unchecked(v) }.to_owned());
         } else {
             a.extra.push(w.to_owned());
         }
     }
-    if a.output.as_deref() == Some("") {
+    if a.output.as_deref() == Some(OsStr::new("")) {
         return Err(format!("the output file name is empty. {USAGE}"));
     }
     Ok(a)
@@ -82,14 +86,10 @@ pub fn try_run(
         return None;
     }
     let at = split.command?;
-    let rest: Vec<&str> = match split.args[at + 1..]
+    let rest: Vec<&OsStr> = split.args[at + 1..]
         .iter()
-        .map(|a| a.to_str())
-        .collect::<Option<_>>()
-    {
-        Some(r) => r,
-        None => return Some(usage(split, "arguments must be valid UTF-8")),
-    };
+        .map(OsString::as_os_str)
+        .collect();
     if split.server_mode {
         return Some(usage(
             split,
@@ -111,7 +111,7 @@ pub fn try_run(
             split,
             &format!(
                 "--via native: screencap arguments ({}) have no native path; drop them or use --via stock",
-                args.extra.join(" ")
+                extras(&args.extra)
             ),
         ));
     }
@@ -119,6 +119,19 @@ pub fn try_run(
         return Some(usage(
             split,
             "--json prints one envelope on stdout, so the PNG needs a file: screenshot -o FILE",
+        ));
+    }
+    // `--json` owns stdout for its envelope: a file that is stdout (`/dev/stdout`, `/dev/fd/1`, a
+    // symlink or the redirect target itself) would be overwritten by it or would corrupt it.
+    if split.json
+        && args
+            .output
+            .as_deref()
+            .is_some_and(|o| is_same_file_as_fd(Path::new(o), 1))
+    {
+        return Some(usage(
+            split,
+            "--json prints its envelope on stdout, so -o must not name stdout; give another file",
         ));
     }
     if refuses_tty(args.output.as_deref(), std::io::stdout().is_terminal()) {
@@ -137,8 +150,46 @@ pub fn try_run(
 }
 
 /// The PNG goes to stdout for no `-o` and for `-o -`.
-fn refuses_tty(output: Option<&str>, stdout_is_tty: bool) -> bool {
+fn refuses_tty(output: Option<&OsStr>, stdout_is_tty: bool) -> bool {
     stdout_is_tty && output.is_none_or(|o| o == "-")
+}
+
+fn extras(extra: &[OsString]) -> String {
+    extra
+        .iter()
+        .map(|a| a.to_string_lossy())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Does `path` (symlinks followed) name the same file as open descriptor `fd`: same device and
+/// inode. A path that does not exist is a different file.
+#[cfg(unix)]
+fn is_same_file_as_fd(path: &Path, fd: i32) -> bool {
+    use std::os::fd::FromRawFd;
+    use std::os::unix::fs::MetadataExt;
+    let Ok(target) = std::fs::metadata(path) else {
+        return false;
+    };
+    // macOS stats `/dev/stdout` as a devfs node, not as the file behind descriptor 1, so the
+    // device and inode below cannot see it there; the names of descriptor 1 are checked as well.
+    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    if fd == 1
+        && ["/dev/stdout", "/dev/fd/1", "/proc/self/fd/1"]
+            .iter()
+            .any(|n| resolved == Path::new(n) || path == Path::new(n))
+    {
+        return true;
+    }
+    // SAFETY: `fd` is open for the whole call and ManuallyDrop never closes it.
+    let f = std::mem::ManuallyDrop::new(unsafe { std::fs::File::from_raw_fd(fd) });
+    f.metadata()
+        .is_ok_and(|m| (m.dev(), m.ino()) == (target.dev(), target.ino()))
+}
+
+#[cfg(not(unix))]
+fn is_same_file_as_fd(_path: &Path, _fd: i32) -> bool {
+    false
 }
 
 fn usage(split: &Split, msg: &str) -> ExitCode {
@@ -209,7 +260,7 @@ impl Run<'_> {
                 self.stock(),
                 Some(format!(
                     "screencap arguments ({}) have no native path; ran stock `exec-out screencap -p`",
-                    self.args.extra.join(" ")
+                    extras(&self.args.extra)
                 )),
             ),
             via => match self.native() {
@@ -304,7 +355,7 @@ impl Run<'_> {
         let fail = |k, m: String| Failed::new(k, m, "stock-adb");
         let mut argv: Vec<OsString> = self.split.args[..self.split.command.unwrap_or(0)].to_vec();
         argv.extend(["exec-out".into(), "screencap".into(), "-p".into()]);
-        argv.extend(self.args.extra.iter().map(OsString::from));
+        argv.extend(self.args.extra.iter().cloned());
         let c = crate::passthrough::run_captured(&argv, STOCK_CAP, Some(self.budget.end()))
             .map_err(|m| fail(Kind::StockAdb, m))?;
         if c.timed_out {
@@ -373,22 +424,33 @@ impl Run<'_> {
     fn deliver(&self, d: Done, reason: Option<&str>) -> ExitCode {
         let target = self.args.output.as_deref().filter(|o| *o != "-");
         let written = match target {
-            Some(path) => write_atomic(path, &d.png),
+            Some(path) => write_output(Path::new(path), &d.png, self.budget.end()),
             None => std::io::stdout()
                 .lock()
                 .write_all(&d.png)
                 .and_then(|()| std::io::stdout().flush()),
         };
         if let Err(e) = written {
-            let what = target.map_or("stdout".to_owned(), |p| format!("'{p}'"));
-            let f = Failed::new(Kind::Server, format!("cannot write {what}: {e}"), d.via);
+            let what = target.map_or("stdout".to_owned(), |p| {
+                format!("'{}'", p.to_string_lossy())
+            });
+            let f = if e.kind() == std::io::ErrorKind::TimedOut {
+                Failed::new(
+                    Kind::Timeout,
+                    format!("{}: opening {what} did not finish", self.budget.message()),
+                    d.via,
+                )
+            } else {
+                Failed::new(Kind::Server, format!("cannot write {what}: {e}"), d.via)
+            };
             return self.fail(&f, reason);
         }
         if self.split.json {
             let mut s = self.head(true, Some(d.via), reason);
             s.push_str(&format!(
                 ",\"path\":{},\"bytes\":{},\"width\":{},\"height\":{},\"format\":\"png\"",
-                json::string(target.unwrap_or("-")),
+                // display only: the file was written under its exact bytes
+                json::string(&target.map_or("-".into(), |p| p.to_string_lossy())),
                 d.png.len(),
                 d.width,
                 d.height
@@ -449,51 +511,143 @@ impl Run<'_> {
     }
 }
 
-/// Write `bytes` to `path`. A regular file (or a symlink to one) goes through a sibling temporary
-/// file and a rename onto the resolved path, so a failed write never leaves a truncated PNG under
-/// the name the caller will read and a symlink stays a symlink. Anything else that exists
-/// (`/dev/null`, a FIFO) is written in place, as stock's `> file` would; a missing path is created.
-fn write_atomic(path: &str, bytes: &[u8]) -> std::io::Result<()> {
-    let target = match std::fs::metadata(path) {
-        Ok(m) if m.is_file() => std::fs::canonicalize(path)?,
-        Ok(_) => {
-            return std::fs::OpenOptions::new()
-                .write(true)
-                .open(path)?
-                .write_all(bytes);
+/// Write `bytes` to `path` the way the shell's `> path` would, except that a regular file is
+/// replaced whole or not at all:
+/// - an existing regular file, or a symlink to one: a sibling temporary file and a rename onto the
+///   resolved path, so a failed write leaves no truncated PNG and a symlink stays a symlink. When
+///   the temporary file cannot be created (read-only directory) and the file itself is writable,
+///   it is written in place;
+/// - a dangling symlink: written through, creating its target; it fails when the target's
+///   directory is missing, as `>` does;
+/// - a missing path: the same temporary file and rename;
+/// - any other file (`/dev/null`, a tty, a FIFO): opened and written in place. The open is
+///   non-blocking and retried until `end`, because opening a FIFO nobody reads blocks forever
+///   (`TimedOut` at `end`); the descriptor is made blocking again before the write.
+fn write_output(path: &Path, bytes: &[u8], end: Instant) -> std::io::Result<()> {
+    match std::fs::metadata(path) {
+        Ok(m) if m.is_file() => replace_file(&std::fs::canonicalize(path)?, bytes, true),
+        Ok(_) => open_special(path, end)?.write_all(bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if std::fs::symlink_metadata(path).is_ok() {
+                std::fs::File::create(path)?.write_all(bytes)
+            } else {
+                replace_file(path, bytes, false)
+            }
         }
-        Err(_) => std::path::PathBuf::from(path),
-    };
-    let path = target.to_string_lossy().into_owned();
-    let path = path.as_str();
-    let tmp = format!("{path}.adb2-tmp-{}", std::process::id());
-    let r = std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, path));
-    if r.is_err() {
-        let _ = std::fs::remove_file(&tmp);
+        Err(e) => Err(e),
     }
-    r
+}
+
+fn replace_file(path: &Path, bytes: &[u8], exists: bool) -> std::io::Result<()> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(format!(".adb2-tmp-{}", std::process::id()));
+    let tmp = PathBuf::from(tmp);
+    let r = std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, path));
+    let Err(e) = r else { return Ok(()) };
+    let _ = std::fs::remove_file(&tmp);
+    let denied = matches!(e.kind(), std::io::ErrorKind::PermissionDenied)
+        || e.raw_os_error() == Some(libc_erofs());
+    if exists && denied {
+        return std::fs::OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(path)?
+            .write_all(bytes);
+    }
+    Err(e)
+}
+
+#[cfg(unix)]
+fn libc_erofs() -> i32 {
+    libc::EROFS
+}
+#[cfg(not(unix))]
+fn libc_erofs() -> i32 {
+    -1
+}
+
+#[cfg(unix)]
+fn open_special(path: &Path, end: Instant) -> std::io::Result<std::fs::File> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
+    loop {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(path)
+        {
+            // ENXIO: a FIFO with no reader yet
+            Err(e) if e.raw_os_error() == Some(libc::ENXIO) => {
+                if Instant::now() >= end {
+                    return Err(std::io::ErrorKind::TimedOut.into());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(e) => return Err(e),
+            Ok(f) => {
+                let fd = f.as_raw_fd();
+                // SAFETY: fd is the open descriptor owned by `f`.
+                let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+                if flags < 0
+                    // SAFETY: as above.
+                    || unsafe { libc::fcntl(fd, libc::F_SETFL, flags & !libc::O_NONBLOCK) } < 0
+                {
+                    return Err(std::io::Error::last_os_error());
+                }
+                return Ok(f);
+            }
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn open_special(path: &Path, _end: Instant) -> std::io::Result<std::fs::File> {
+    std::fs::OpenOptions::new().write(true).open(path)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::OsStr;
+    use std::path::PathBuf;
+    use std::time::Duration;
+
+    fn p(r: &[&str]) -> Result<Args, String> {
+        let v: Vec<&OsStr> = r.iter().map(OsStr::new).collect();
+        parse(&v)
+    }
+
+    fn soon(ms: u64) -> Instant {
+        Instant::now() + Duration::from_millis(ms)
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("adb2-shot-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
 
     #[test]
     fn output_flag_forms() {
-        let a = |r: &[&str]| parse(r).unwrap();
-        assert_eq!(a(&[]).output, None);
-        assert_eq!(a(&["-o", "x.png"]).output.as_deref(), Some("x.png"));
-        assert_eq!(a(&["--output", "x.png"]).output.as_deref(), Some("x.png"));
-        assert_eq!(a(&["--output=x.png"]).output.as_deref(), Some("x.png"));
-        assert_eq!(a(&["-o", "-"]).output.as_deref(), Some("-"));
+        let o = |r: &[&str]| p(r).unwrap().output;
+        assert_eq!(o(&[]), None);
+        for r in [
+            &["-o", "x.png"][..],
+            &["--output", "x.png"],
+            &["--output=x.png"],
+        ] {
+            assert_eq!(o(r).as_deref(), Some(OsStr::new("x.png")));
+        }
+        assert_eq!(o(&["-o", "-"]).as_deref(), Some(OsStr::new("-")));
     }
 
     #[test]
     fn anything_else_is_a_screencap_argument() {
-        let a = parse(&["-d", "4619827259835644672", "-o", "x.png"]).unwrap();
+        let a = p(&["-d", "4619827259835644672", "-o", "x.png"]).unwrap();
         assert_eq!(a.extra, ["-d", "4619827259835644672"]);
-        assert_eq!(a.output.as_deref(), Some("x.png"));
-        assert_eq!(parse(&["/sdcard/a.png"]).unwrap().extra, ["/sdcard/a.png"]);
+        assert_eq!(a.output.as_deref(), Some(OsStr::new("x.png")));
+        assert_eq!(p(&["/sdcard/a.png"]).unwrap().extra, ["/sdcard/a.png"]);
     }
 
     #[test]
@@ -504,33 +658,150 @@ mod tests {
             &["--output="],
             &["-o", ""],
         ] {
-            assert!(parse(r).is_err(), "{r:?}");
+            assert!(p(r).is_err(), "{r:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_non_utf8_file_name_is_kept_byte_for_byte() {
+        use std::os::unix::ffi::{OsStrExt, OsStringExt};
+        let name = OsStr::from_bytes(b"x\xff.png");
+        let a = parse(&[OsStr::new("-o"), name]).unwrap();
+        assert_eq!(a.output.as_deref(), Some(name));
+        let eq = [b"--output=".as_slice(), b"y\xfe.png"].concat();
+        let a = parse(&[OsStr::from_bytes(&eq)]).unwrap();
+        assert_eq!(a.output.unwrap().into_vec(), b"y\xfe.png");
+        let dir = scratch("nonutf8");
+        let f = dir.join(name);
+        match write_output(&f, b"png", soon(1000)) {
+            // APFS refuses names that are not valid UTF-8 (EILSEQ); nothing to write there
+            Err(e) if e.raw_os_error() == Some(libc::EILSEQ) => {}
+            r => {
+                r.unwrap();
+                assert_eq!(std::fs::read(&f).unwrap(), b"png");
+            }
         }
     }
 
     #[test]
     fn a_terminal_is_refused_for_stdout_in_both_spellings() {
-        assert!(refuses_tty(None, true));
-        assert!(refuses_tty(Some("-"), true));
-        assert!(!refuses_tty(Some("a.png"), true));
-        assert!(!refuses_tty(None, false));
-        assert!(!refuses_tty(Some("-"), false));
+        let t = |o: Option<&str>, tty| refuses_tty(o.map(OsStr::new), tty);
+        assert!(t(None, true));
+        assert!(t(Some("-"), true));
+        assert!(!t(Some("a.png"), true));
+        assert!(!t(None, false));
+        assert!(!t(Some("-"), false));
     }
 
     #[test]
     fn a_failed_write_leaves_no_file_and_no_temp() {
-        let dir = std::env::temp_dir().join(format!("adb2-shot-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = scratch("fail");
         let ok = dir.join("a.png");
-        write_atomic(ok.to_str().unwrap(), b"png").unwrap();
+        write_output(&ok, b"png", soon(1000)).unwrap();
         assert_eq!(std::fs::read(&ok).unwrap(), b"png");
-        let bad = dir.join("no-such-dir/b.png");
-        assert!(write_atomic(bad.to_str().unwrap(), b"png").is_err());
+        assert!(write_output(&dir.join("no-such-dir/b.png"), b"png", soon(1000)).is_err());
         let names: Vec<_> = std::fs::read_dir(&dir)
             .unwrap()
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(names, ["a.png"]);
-        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_symlink_is_written_through_like_shell_redirection() {
+        let dir = scratch("dangling");
+        let link = dir.join("link.png");
+        std::os::unix::fs::symlink(dir.join("new.png"), &link).unwrap();
+        write_output(&link, b"png", soon(1000)).unwrap();
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(std::fs::read(dir.join("new.png")).unwrap(), b"png");
+        // the target's directory does not exist: `>` fails, so does this
+        let bad = dir.join("bad.png");
+        std::os::unix::fs::symlink(dir.join("nodir/x.png"), &bad).unwrap();
+        assert!(write_output(&bad, b"png", soon(1000)).is_err());
+        assert!(
+            std::fs::symlink_metadata(&bad)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_writable_file_in_a_read_only_directory_is_written_in_place() {
+        use std::os::unix::fs::PermissionsExt;
+        // SAFETY: geteuid has no preconditions. Root ignores directory modes: nothing to show.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let dir = scratch("rodir");
+        let f = dir.join("a.png");
+        std::fs::write(&f, b"old-old").unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let r = write_output(&f, b"png", soon(1000));
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        r.unwrap();
+        assert_eq!(std::fs::read(&f).unwrap(), b"png");
+    }
+
+    #[cfg(unix)]
+    fn mkfifo(path: &std::path::Path) {
+        use std::os::unix::ffi::OsStrExt;
+        let c = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: c is a valid NUL-terminated path.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn opening_a_fifo_nobody_reads_ends_at_the_deadline() {
+        let dir = scratch("fifo-none");
+        let f = dir.join("pipe");
+        mkfifo(&f);
+        let t = Instant::now();
+        let e = write_output(&f, b"png", soon(300)).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::TimedOut, "{e}");
+        assert!(t.elapsed() < Duration::from_secs(2));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_whose_reader_arrives_late_gets_the_bytes() {
+        let dir = scratch("fifo-late");
+        let f = dir.join("pipe");
+        mkfifo(&f);
+        let g = f.clone();
+        let r = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            std::fs::read(g).unwrap()
+        });
+        write_output(&f, b"png", soon(3000)).unwrap();
+        assert_eq!(r.join().unwrap(), b"png");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_stdout_file_is_recognised_by_device_and_inode() {
+        use std::os::unix::io::AsRawFd;
+        let dir = scratch("stdout-id");
+        let f = dir.join("out");
+        let file = std::fs::File::create(&f).unwrap();
+        let link = dir.join("link");
+        std::os::unix::fs::symlink(&f, &link).unwrap();
+        let other = dir.join("other");
+        std::fs::write(&other, b"").unwrap();
+        let fd = file.as_raw_fd();
+        assert!(is_same_file_as_fd(&f, fd));
+        assert!(is_same_file_as_fd(&link, fd));
+        assert!(!is_same_file_as_fd(&other, fd));
+        assert!(!is_same_file_as_fd(&dir.join("missing"), fd));
     }
 }

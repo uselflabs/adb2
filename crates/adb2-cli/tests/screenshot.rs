@@ -436,3 +436,41 @@ fn dev_null_and_symlinked_targets_are_written_in_place() {
     );
     assert_eq!(decode(&std::fs::read(&real).unwrap()).0, 2);
 }
+
+#[test]
+fn json_refuses_an_output_file_that_is_its_own_stdout() {
+    let t = tempdir("stdout-target");
+    let f = fake_with_frame();
+    let sink = t.0.join("sink.txt");
+    let link = t.0.join("link.png");
+    std::os::unix::fs::symlink(&sink, &link).unwrap();
+    for target in [sink.clone(), link, PathBuf::from("/dev/stdout")] {
+        let out = std::fs::File::create(&sink).unwrap();
+        let mut c = Command::new(env!("CARGO_BIN_EXE_adb2"));
+        c.hermetic().path_stock().env("PATH", &t.0);
+        c.env("ADB2_AGENT_DIR", agent_dir(&t.0));
+        let o = c
+            .args([
+                "-P",
+                &f.addr.port().to_string(),
+                "-s",
+                "fake",
+                "--json",
+                "screenshot",
+                "-o",
+            ])
+            .arg(&target)
+            .stdin(Stdio::null())
+            .stdout(out)
+            .output()
+            .unwrap();
+        assert_eq!(o.status.code(), Some(2), "{}", target.display());
+        let body = std::fs::read_to_string(&sink).unwrap();
+        assert!(body.contains("\"kind\":\"usage\""), "{body}");
+        assert!(!body.contains("PNG"), "{body}");
+    }
+    assert!(
+        f.dev.log.lock().unwrap().is_empty(),
+        "no device work before the refusal"
+    );
+}

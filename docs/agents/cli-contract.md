@@ -342,15 +342,21 @@ Default route and `via`: native; the stock recipe, with `fallback_reason`, when 
 - **Native route** (default, `--via native`): one `shell,v2` call (no PTY) running `screencap | <agent> encode png-fast`.
   The agent (`adb2-agent-<triple>` in the agent folder) is pushed once and verified like `serve`'s. Header of the raw frame:
   `w, h, format, dataspace`, four little-endian u32 (`frameworks/base/cmds/screencap/screencap.cpp:246-255`, android-17.0.0_r2).
-  The encoder accepts only RGBA_8888 with a 16-byte header and exactly `w*h*4` pixel bytes; anything else makes it exit 2 (wrong
-  byte count: `screencap` failed or was cut short), 3 (format or size not verified) or 4 (I/O) with one line on stderr and nothing on stdout.
-  The host also checks the PNG signature, IHDR and the closing IEND before it writes the file.
+  The encoder accepts only RGBA_8888, dataspace word 1 (sRGB), every alpha 255, a 16-byte header and exactly `w*h*4` pixel bytes
+  (it writes stock's `sBIT 08080808` and `sRGB 00` chunks after IHDR); anything else makes it exit 2 (wrong byte count: `screencap` failed
+  or was cut short), 3 (format, dataspace, alpha or size not verified) or 4 (I/O) with one line on stderr and nothing on stdout. The
+  dataspace word is `dataSpaceToInt` (1 sRGB, 2 Display-P3, 0 any other: `frameworks/base/cmds/screencap/screencap.cpp:113-121`,
+  android-17.0.0_r2), not an `ADATASPACE_*` value. The host also checks the PNG signature, IHDR and the closing IEND before it writes the file.
 - **Fallback** (default route, never with `--via native`): the stock recipe `exec-out screencap -p`, with `fallback_reason`,
   when the device lacks `shell_v2`, no agent exists for the ABI, adbd runs as root, the global arguments have no native path, the
   encoder exited non-zero, or `screenshot` got arguments other than `-o` (they go to `screencap -p` as written: `-d <id>`). A screenshot
   only reads the device, so stock may run after a failed attempt. `--via stock` runs it directly. `--via agent` is a usage error.
-- **Output**: `-o FILE` (written through a temporary file and a rename: a failure leaves no partial file), or the PNG on stdout in plain mode
-  (refused when stdout is a terminal). `--json` needs `-o` (the envelope owns stdout). Success envelope: the usual fields plus
+- **Output**: `-o FILE` (a regular file, or a symlink to one, is written through a temporary file and a rename, so a failure leaves no
+  partial file; a read-only directory with a writable file is written in place; a dangling symlink is written through and creates its target,
+  failing if that directory is missing, as shell `>` does; `/dev/null`, a tty or a FIFO is opened non-blocking and written in place, and a FIFO
+  nobody reads ends at the run's deadline as `timeout`), or the PNG on stdout in plain mode (`-o -` too; both refused when stdout is a
+  terminal). The file name is kept as bytes, not text. `--json` needs `-o` (the envelope owns stdout) and refuses an `-o` that is its own
+  stdout (same device and inode as descriptor 1, or `/dev/stdout`, `/dev/fd/1`) as a usage error before any device work. Success envelope: the usual fields plus
   `path`, `bytes`, `width`, `height`, `format: "png"`, and on the native route `encoder: "png-fast"`, `agent_pushed`.
 - **Failures** (JSON): `usage` 2; device selection errors typed as for `shell` (10-13); `timeout` 30 (`--timeout`, else a 30 s default for the
   whole run, so no wait is unbounded); `protocol` 14 when stock printed text instead of a PNG (`exec-out` has no exit status; the text, e.g.

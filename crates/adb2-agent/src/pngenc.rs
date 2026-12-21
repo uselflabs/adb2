@@ -17,9 +17,13 @@ pub const HEADER_LEN: usize = 16;
 /// repo shows what stock's PNG holds for its alpha byte, so the host falls back to stock.
 const FORMAT_RGBA_8888: u32 = 1;
 
-/// `COLORSPACE_SRGB`, the only dataspace word accepted (`screencap.cpp:46-48,113-121`). Stock hands
-/// the dataspace to Skia, which tags the PNG (`android_bitmap.cpp:313-332`); P3 would need a
-/// profile and 0 (unknown) makes stock's compress fail, so both fall back to stock.
+/// `COLORSPACE_SRGB`, the only dataspace word accepted. The word is `dataSpaceToInt` of the
+/// captured dataspace: 1 sRGB, 2 Display-P3, 0 for every other dataspace
+/// (`frameworks/base/cmds/screencap/screencap.cpp:46-48,113-121`, android-17.0.0_r2). Stock does not
+/// encode from that word: it passes the real dataspace to `ABitmap_compressWithGainmap` (`screencap.cpp:229`),
+/// which tags the PNG from it (`frameworks/base/libs/hwui/apex/android_bitmap.cpp:313-332`,
+/// android-17.0.0_r2) and rejects `ADATASPACE_UNKNOWN` (`:316`). Only for sRGB is the tag known
+/// (sBIT and sRGB, measured), so P3 and the 0 bucket fall back to stock rather than be guessed.
 const DATASPACE_SRGB: u32 = 1;
 
 /// A frame larger than this is not a screen: refuse before allocating for it.
@@ -70,7 +74,7 @@ pub struct Header {
 }
 
 impl Header {
-    /// Bytes of pixel rows the header promises (`w * 4` per row, `screencap.cpp:258`).
+    /// Bytes of pixel rows the header promises (`w * 4` per row, `frameworks/base/cmds/screencap/screencap.cpp:258`, android-17.0.0_r2).
     pub fn pixel_bytes(&self) -> u64 {
         u64::from(self.width) * u64::from(self.height) * 4
     }
@@ -130,7 +134,7 @@ pub fn encode_stream(input: &mut impl Read) -> Result<Vec<u8>, EncodeError> {
     }
     px.truncate(want);
     // Stock marks the buffer premultiplied and Skia un-premultiplies on encode
-    // (`screencap.cpp:223`); with every alpha at 255 that is the identity, otherwise the raw bytes
+    // (`frameworks/base/cmds/screencap/screencap.cpp:223`, android-17.0.0_r2); with every alpha at 255 that is the identity, otherwise the raw bytes
     // would differ from stock's PNG. A display capture is opaque in practice, so this is a guard.
     if px.chunks_exact(4).any(|p| p[3] != 255) {
         return Err(EncodeError::Unsupported(
@@ -216,7 +220,7 @@ mod tests {
     use super::*;
 
     /// `screencap` header for a 2x2 RGBA_8888 frame, little-endian words w=2 h=2 f=1 dataspace=1
-    /// (`dataSpaceToInt` of an sRGB capture is 1 in `screencap.cpp:113-125`; the encoder ignores it).
+    /// (`dataSpaceToInt` maps an sRGB capture to 1, `screencap.cpp:113-121`; the encoder accepts only 1).
     const HDR_2X2: [u8; 16] = [2, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
     const PX_2X2: [u8; 16] = [
         255, 0, 0, 255, 0, 255, 0, 255, //
@@ -305,7 +309,8 @@ mod tests {
 
     #[test]
     fn a_dataspace_other_than_srgb_is_unsupported_not_guessed() {
-        // 2 = Display-P3, 0 = unknown (stock's compress fails there): `screencap.cpp:46-48,113-121`
+        // 2 = Display-P3, 0 = any other dataspace (`dataSpaceToInt`, `screencap.cpp:113-121`): stock tags
+        // from the real dataspace, which is not known here
         for ds in [0u32, 2, 7] {
             let (mut out, mut err) = (Vec::new(), Vec::new());
             let rc = run(&mut with_hdr(ds, &PX_2X2).as_slice(), &mut out, &mut err);
