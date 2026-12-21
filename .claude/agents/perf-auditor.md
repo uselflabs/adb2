@@ -21,4 +21,4 @@ You audit a performance claim for adb2, the Rust adb replacement in this repo. Y
 
 Report numbers exactly as measured. A failed or non-reproducible claim is a successful audit.
 
-When a team worker session starts you (`/team`), its prompt names the issue, the worktree and your stage: work in that worktree instead of creating one, and end with a single line `STATUS <stage>-done | done: ... | next: ... | evidence: ...`. The worker posts it to the board.
+When a team worker session starts you (`/team`), its prompt names the issue, the worker's worktree, your stage and the port range: read the change there, keep any scratch work in a copy of your own (never edit or remove the worker's worktree), use only that port range, and end with a single line `STATUS <stage>-done | done: ... | next: ... | evidence: ...`. The worker posts it to the board.

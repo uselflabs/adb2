@@ -6,11 +6,16 @@ How the `/team` skill (`.claude/skills/team/`) runs on this repo. The skill is g
 GitHub Issues on `USelfLabs/adb2`, per `docs/agents/issue-tracker.md`. Ready label: `ready-for-agent`. Escalation label: `needs-founder`.
 
 ## Sessions
-Lead and workers open in the main checkout (`/Users/tronglb/Task/adb2`), on `main`, and never switch branches there. Each worker builds in its own worktree under `/Users/tronglb/Task/adb2-wt/<short-branch>` (absolute path), and owns its own emulator on a private port (device-lab skill). Team workers use ports 5130-5149 only; 5150-5199 belong to sessions outside the team, port 5146 is the A32's server, and 5037 is never used. The lead puts this range in every assignment, so subagents inherit it from their first prompt.
+Lead and workers open in the main checkout (`/Users/tronglb/Task/adb2`), on `main`, and never switch branches there. Each worker builds in its own worktree under the worktree root `/Users/tronglb/Task/adb2-wt/<short-branch>` (absolute path), and owns its own emulator on a private port (device-lab skill).
+
+## Per-assignment facts
+The lead puts these in every assignment, and the worker in every subagent prompt:
+- Ports 5130-5145 only, a narrowing of device-lab's 5130-5199. Port 5146 is the A32's server, 5147-5199 are left to sessions outside the team, and 5037 is never used.
+- Worktree root: `/Users/tronglb/Task/adb2-wt/`.
 
 ## Pipeline
 The worker session runs each stage as a fresh subagent, so no one judges their own work (CLAUDE.md, Workflow):
-1. `implementer`: builds the ticket test-first, opens the PR.
+1. `implementer`: builds the ticket test-first in the worker's worktree and opens the PR, whose body says `Closes #<n>`.
 2. `reviewer`: finds and proves bugs in the diff. Findings go back to stage 1.
 3. `compat-auditor`: byte-for-byte diff against stock adb, for any user-visible command.
 4. `perf-auditor`: only when the PR claims a speedup.
@@ -23,13 +28,13 @@ Every `STATUS` links evidence per CLAUDE.md's evidence rule.
 - perf-auditor: a `bench/results/<label>/<ts>/` dir, numbers tagged [M].
 
 ## WIP limit
-One ticket per worker session, at most 3 worker sessions. Cause: one Mac running emulators on private ports 5130-5199 (device-lab skill), and the Windows GPU is shared with another project.
+3 tickets in doing + review, and at most 3 worker sessions. Cause: one Mac running emulators on the team's ports (above), and the Windows GPU is shared with another project.
 
 ## Priority
 Bugs before features, then lowest issue number first, unless the founder's latest answer to an `ASK` sets an order.
 
 ## Merge policy
-The lead merges (squash) once the PR's pipeline stages are done with clean evidence and CI is green. Never force-push, push to main, or rewrite main.
+The lead merges (squash, `--match-head-commit` at the reviewed head) once the PR's pipeline stages are done with clean evidence and CI is green, or CI is skipped by design (the `.github/workflows/ci.yml` paths filter skips docs-only PRs). Then it removes the worktree. The team does not delete merged branches: the repo's git hook blocks forced local deletion, and deleting remote branches is the founder's call. Never force-push, push to main, or rewrite main.
 
 ## Founder decisions
 Always an `ASK`:
@@ -40,4 +45,4 @@ Always an `ASK`:
 - Emulator or GPU work on the Windows machine.
 
 ## Stale window
-2 hours with no board line and no new commit on the branch.
+2 hours with no board line (`since`) and no new commit on the branch, for any ticket with an owner.
