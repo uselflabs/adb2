@@ -486,6 +486,47 @@ fn json_devices_without_l_asks_for_devices_l_and_fills_info() {
     f.finish();
 }
 
+fn review_long(line: &str) -> Value {
+    let t = tempdir("r120");
+    let reply = format!("OKAY{:04x}{line}\n", line.len() + 1);
+    let f = Fake::start_v(vec![vec![expect(DEVICES_L_C2S), send(reply.as_bytes())]]);
+    let port = f.addr.port().to_string();
+    let o = adb2(&["--json", "-P", &port, "devices"], &[], b"", &t);
+    f.finish();
+    envelope(&o)
+}
+
+#[test]
+fn json_devices_long_form_edge_lines() {
+    // serial with a space (usb_linux.cpp:548-559 only trims)
+    let v = review_long(&format!("{:<22} device usb:1-1 transport_id:3", "ABC 123"));
+    let d = &v["devices"][0];
+    assert_eq!(
+        (&d["serial"], &d["state"]),
+        (&json!("ABC 123"), &json!("device"))
+    );
+    assert_eq!(d["info"], json!({"usb":"usb:1-1","transport_id":3}));
+    // values with spaces (transport.cpp:1402-1407 sanitizes only '\n')
+    let v = review_long(&format!(
+        "{:<22} device product:my prod model:M device:d transport_id:1",
+        "emulator-5554"
+    ));
+    let d = &v["devices"][0];
+    assert_eq!(d["state"], "device");
+    assert_eq!(d["info"]["product"], "my prod");
+    // macOS: devpath == serial, no usb: prefix
+    let v = review_long(&format!(
+        "{:<22} device XYZ product:p model:M device:d transport_id:2",
+        "XYZ"
+    ));
+    let d = &v["devices"][0];
+    assert_eq!(
+        (&d["serial"], &d["state"]),
+        (&json!("XYZ"), &json!("device"))
+    );
+    assert_eq!(d["info"]["usb"], "XYZ");
+}
+
 #[test]
 fn devices_envelope_lists_entries() {
     let t = tempdir("d1");
