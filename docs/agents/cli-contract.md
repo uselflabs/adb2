@@ -355,9 +355,17 @@ UiAutomation slot. Serve methods: `ui.dump` (`serial`, `idle_ms`, `via`, `ttl_se
   (exit 137) and so are Appium/instrumentation starts. `ui release` disconnects first and ends the helper process (nothing
   else lives in it yet), and the helper stops accepting before it answers, so a `ui dump` right after a `ui release`
   starts a fresh helper. Our own connect never kills an owner: "already registered" is answered `ui_slot_busy` and the owner is left alone.
-- **TTLs** count from the end of the last request; an open silent connection keeps neither alive. `--ttl SECS` (or
-  `ADB2_UI_TTL_SECS`, also honoured by `serve`) is the ui idle TTL, default 120, range 1..=86400 (0, a larger number or
-  text is a usage error, status 2). The helper process itself ends after 300 s without a request (or after `--ttl`, if longer).
+- **TTLs** count from the end of the last request; an open silent connection keeps neither alive. Two clocks: the ui
+  idle TTL (frees the slot) counts only `ui` ops, the process TTL counts every op. `--ttl SECS` (or `ADB2_UI_TTL_SECS`,
+  also honoured by `serve` and by `ttl_secs`) is the ui idle TTL, default 120, range 1..=86400. It rides in every dump
+  request, so the latest one wins on a warm helper too. A bad flag or variable is a usage error (status 2); the variable
+  is read only on the helper routes (not `--via stock`), and empty means unset. The helper process itself ends after 300 s
+  without any request (or after the ui TTL, if longer).
+- **A full helper** (16 open connections, e.g. 16 idle `serve` sessions) answers a new client with a busy marker before any
+  handshake: `--via agent` gives `ui_busy` (20), `auto` runs the recipe with a `fallback_reason` (stock then fails with
+  `ui_slot_busy` while the helper holds the slot), and `ui release` gives `ui_busy` ("did not happen"), never `released:false`.
+  A release cannot reach a full helper either: close idle sessions and retry.
+- A helper's own failure (`other`: no dump file, a failed connect) is a fallback reason on `auto` and `ui_unavailable` on `--via agent`.
 - **Stock route** (`--via stock`, and `auto` when the helper cannot be used): `uiautomator dump F` with a fresh `F`
   per call, then `cat F`, in one `adb shell` call. Stock exits 0 with `ERROR: could not get idle state.` on stderr and
   leaves the previous file; the recipe removes `F` first and checks the text, the status and the file header, so a stale

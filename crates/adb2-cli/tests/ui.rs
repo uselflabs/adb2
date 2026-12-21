@@ -335,22 +335,49 @@ fn a_missing_device_is_status_10_on_every_helper_route_in_json_mode() {
     }
 }
 
+fn with_ttl_env(t: &Path, value: &str, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_adb2"))
+        .hermetic()
+        .args(args)
+        .path_stock()
+        .env("PATH", t)
+        .env("ADB2_TEST_SENTINEL", SENTINEL)
+        .env("ADB2_RESIDENT", "off")
+        .env("ADB2_STATE_DIR", t.join("state"))
+        .env("ADB2_UI_TTL_SECS", value)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
+}
+
 #[test]
-fn the_ttl_variable_is_range_checked_like_the_flag() {
+fn the_ttl_variable_is_range_checked_like_the_flag_on_the_helper_routes() {
     let t = tempdir("k");
     stock_stub(&t, b"unused");
-    for bad in ["0", "86401", "99999999999999", "x", ""] {
-        let o = Command::new(env!("CARGO_BIN_EXE_adb2"))
-            .hermetic()
-            .args(["-s", "emu-1", "--via", "stock", "ui", "dump"])
-            .path_stock()
-            .env("PATH", &*t)
-            .env("ADB2_UI_TTL_SECS", bad)
-            .stdin(Stdio::null())
-            .output()
-            .unwrap();
+    for bad in ["0", "86401", "99999999999999", "x", " 5"] {
+        let o = with_ttl_env(&t, bad, &["-s", "emu-1", "--json", "ui", "dump"]);
         assert_eq!(o.status.code(), Some(2), "{bad:?}: {}", stderr(&o));
-        assert!(stderr(&o).contains("ADB2_UI_TTL_SECS"), "{}", stderr(&o));
+        let v = envelope_of(&o);
+        assert_eq!(v["op"], "ui dump", "the usage envelope names the command");
+        assert!(
+            v["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("ADB2_UI_TTL_SECS")
+        );
     }
     assert!(!t.join("calls.log").exists());
+}
+
+#[test]
+fn the_ttl_variable_is_not_looked_at_where_no_helper_is_used() {
+    let t = tempdir("l");
+    let xml = fx("shell-file", "file.xml");
+    stock_stub(&t, &recipe_output(&fx("shell-file", "stdout"), 0, &xml, 0));
+    // --via stock never uses a TTL; an empty value is unset on every route
+    let o = with_ttl_env(&t, "0", &["-s", "emu-1", "--via", "stock", "ui", "dump"]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let o = with_ttl_env(&t, "", &["-s", "emu-1", "ui", "dump"]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert_eq!(o.stdout, xml);
 }

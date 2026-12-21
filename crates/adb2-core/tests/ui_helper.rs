@@ -35,6 +35,8 @@ enum Mode {
     ExitsMidHandshake,
     /// our own helper closing its listener: the connection is accepted, then dropped unanswered
     DropsAtOnce,
+    /// our own helper at its connection limit: the busy marker, then close
+    Busy,
 }
 
 type Ops = Arc<Mutex<Vec<(u8, Vec<u8>)>>>;
@@ -110,6 +112,10 @@ fn helper(mode: Mode, s: &mut TcpStream, ops: &Mutex<Vec<(u8, Vec<u8>)>>) {
     if matches!(mode, Mode::DropsAtOnce) {
         return;
     }
+    if matches!(mode, Mode::Busy) {
+        s.write_all(BUSY).unwrap();
+        return;
+    }
     s.write_all(&srv.greeting()).unwrap();
     let mut buf = [0u8; 4096];
     if matches!(mode, Mode::ExitsMidHandshake) {
@@ -143,7 +149,7 @@ fn helper(mode: Mode, s: &mut TcpStream, ops: &Mutex<Vec<(u8, Vec<u8>)>>) {
         for f in reqs {
             ops.lock().unwrap().push((f.kind, f.payload.clone()));
             let mut out = Vec::new();
-            match (f.kind, parse_dump_payload(&f.payload)) {
+            match (f.kind, parse_dump_request(&f.payload).map(|r| r.0)) {
                 (OP_UI_DUMP, Some(1)) => chan
                     .seal(
                         STATUS_ERR,
@@ -191,8 +197,8 @@ fn the_socket_name_comes_from_the_secret_alone() {
 fn a_warm_dump_is_one_localabstract_open_and_returns_the_helpers_bytes() {
     let f = fake(Mode::Normal);
     let mut s = connect(&f).unwrap();
-    assert_eq!(s.dump(1000, dl()).unwrap(), XML);
-    assert_eq!(s.dump(0, dl()).unwrap(), XML);
+    assert_eq!(s.dump(1000, None, dl()).unwrap(), XML);
+    assert_eq!(s.dump(0, None, dl()).unwrap(), XML);
     assert_eq!(
         *f.log.lock().unwrap(),
         vec![
@@ -215,7 +221,7 @@ fn a_warm_dump_is_one_localabstract_open_and_returns_the_helpers_bytes() {
 fn a_helper_error_is_typed() {
     let f = fake(Mode::Normal);
     let mut s = connect(&f).unwrap();
-    match s.dump(1, dl()) {
+    match s.dump(1, None, dl()) {
         Err(CallError::Ui(e)) => {
             assert_eq!(e.code, ERR_NO_ROOT);
             assert_eq!(e.message, "the active window has no root node");
@@ -223,11 +229,11 @@ fn a_helper_error_is_typed() {
         other => panic!("{other:?}"),
     }
     // the session is still in step after an error reply
-    match s.dump(2, dl()) {
+    match s.dump(2, None, dl()) {
         Err(CallError::Ui(e)) => assert_eq!(e.code, ERR_NOT_IDLE),
         other => panic!("{other:?}"),
     }
-    assert_eq!(s.dump(1000, dl()).unwrap(), XML);
+    assert_eq!(s.dump(1000, None, dl()).unwrap(), XML);
 }
 
 #[test]
@@ -314,7 +320,7 @@ fn a_connection_dropped_before_the_greeting_is_gone_too() {
 }
 
 #[test]
-fn open_never_calls_a_vanishing_helper_a_squatter() {
+fn open_without_leave_to_start_reads_a_vanishing_helper_as_absent() {
     for mode in [Mode::ExitsMidHandshake, Mode::DropsAtOnce] {
         let f = fake(mode);
         let r = ui_helper::open(
@@ -344,4 +350,45 @@ fn releasing_a_helper_that_is_already_going_is_not_an_error() {
         dl(),
     );
     assert!(matches!(r, Ok(false)), "{r:?}");
+}
+
+#[test]
+fn a_full_helper_is_busy_never_squatted_and_a_release_to_it_is_not_a_success() {
+    let f = fake(Mode::Busy);
+    assert!(matches!(connect(&f), Err(ConnectError::Miss(Miss::Busy))));
+    let sel = Selector::Serial("emulator-5576".into());
+    let r = ui_helper::release(&Server::new(f.addr), &sel, &SECRET, dl());
+    assert!(
+        matches!(r, Err(ConnectError::Miss(Miss::Busy))),
+        "a release that did not happen must not read as released:false or true"
+    );
+    for start_ok in [false, true] {
+        let r = ui_helper::open(
+            &Server::new(f.addr),
+            &sel,
+            &SECRET,
+            b"jar",
+            start_ok,
+            None,
+            dl(),
+        );
+        assert!(
+            matches!(r, Err(ui_helper::OpenError::Miss(Miss::Busy))),
+            "start_ok={start_ok}: {:?}",
+            r.err()
+        );
+    }
+    // nothing but the marker was ever answered: no request was sealed
+    assert!(f.ops.lock().unwrap().is_empty());
+}
+
+#[test]
+fn the_ttl_travels_in_the_dump_request() {
+    let f = fake(Mode::Normal);
+    let mut s = connect(&f).unwrap();
+    s.dump(1000, Some(600), dl()).unwrap();
+    s.dump(1000, None, dl()).unwrap();
+    let ops = f.ops.lock().unwrap();
+    assert_eq!(ops[0].1, dump_payload_ttl(1000, 600).to_vec());
+    assert_eq!(ops[1].1, dump_payload(1000).to_vec());
 }

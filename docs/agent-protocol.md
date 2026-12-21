@@ -186,3 +186,5 @@ the XML), `0x21` release (disconnect UiAutomation, answer, exit). ERR payload: `
 `android/ui-helper/build.sh` (stored zip, fixed timestamps; CI rebuilds and `cmp`s the committed `crates/adb2-cli/assets/adb2-ui.jar`).
 
 The helper listens first and connects UiAutomation on the first `0x20`; an owner already holding the slot is answered `already_registered` (nothing is killed, the next request tries again). `0x21` disconnects UiAutomation, closes the listener, answers, and ends the process; the ui idle TTL (`--ttl`) only disconnects, and `--proc-ttl` ends the process. Errors outside the three codes above are `other` with the exception text. A client that sees EOF before the greeting or during the handshake from this name treats the helper as gone (exiting), not as a squatter.
+
+Dump payload: `u32le idle_ms`, optionally followed by `u32le ttl_secs` (1..=86400), which sets the ui idle TTL from that request on. The ui clock moves only for ops `0x20..0x2f`; every op moves the process clock. A helper at its 16-connection limit writes the four bytes `A2BY` instead of the greeting and closes; the client reads that as "busy", never as a bad proof.

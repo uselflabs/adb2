@@ -27,6 +27,8 @@ import javax.crypto.spec.SecretKeySpec;
 public final class Session {
     public static final int MAX_FRAME = 16 * 1024 * 1024;
     public static final int GREETING_LEN = 22;
+    /** Sent in place of the greeting by a helper at its connection limit (adb2_proto::ui::BUSY). */
+    public static final byte[] BUSY = {'A', '2', 'B', 'Y'};
     public static final int CLIENT_HELLO_LEN = 48;
     private static final int TAG_LEN = 32;
 
@@ -78,6 +80,14 @@ public final class Session {
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    /** {idle_ms, ttl_secs or -1} of a dump request (4 or 8 bytes, little endian, unsigned), else null. */
+    public static long[] parseDump(byte[] p) {
+        if (p.length != 4 && p.length != 8) return null;
+        java.nio.ByteBuffer b = java.nio.ByteBuffer.wrap(p).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        long idle = b.getInt() & 0xffffffffL;
+        return new long[] {idle, p.length == 8 ? (b.getInt() & 0xffffffffL) : -1};
     }
 
     public byte[] greeting() {

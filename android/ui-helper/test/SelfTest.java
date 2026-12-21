@@ -1,6 +1,7 @@
 // Host-JVM test (no android.* classes): pins Session against the vectors that the Rust side
 // (crates/adb2-proto/src/auth.rs, ui.rs) asserts on, both taken from python hmac/struct
 // (bench/probes/resident-agent/vectors.py). Run: android/ui-helper/build.sh test
+import dev.adb2.ui.Idle;
 import dev.adb2.ui.Session;
 
 import java.io.ByteArrayInputStream;
@@ -43,10 +44,12 @@ public class SelfTest {
         // "1067,22"), so every format call in the helper must name Locale.ROOT. Reads the sources.
         String srcDir = System.getProperty("ui.src");
         if (srcDir == null) throw new AssertionError("run through build.sh test (needs -Dui.src)");
-        java.util.regex.Pattern fmt = java.util.regex.Pattern.compile("(String\\.format|\\.printf|\\.formatted)\\(\\s*([^,)]*)");
+        java.util.regex.Pattern fmt = java.util.regex.Pattern.compile("(\\.format|\\.printf|\\.formatted)\\(\\s*([^,)]*)");
+        java.util.regex.Pattern caseMap = java.util.regex.Pattern.compile("\\.(toLowerCase|toUpperCase)\\(\\)|NumberFormat|DecimalFormat|MessageFormat");
         int calls = 0;
         for (java.io.File f : new java.io.File(srcDir).listFiles()) {
             String text = new String(java.nio.file.Files.readAllBytes(f.toPath()), "UTF-8");
+            if (caseMap.matcher(text).find()) throw new AssertionError(f.getName() + ": locale-dependent text API");
             java.util.regex.Matcher m = fmt.matcher(text);
             while (m.find()) {
                 calls++;
@@ -56,6 +59,29 @@ public class SelfTest {
             }
         }
         eq("format calls checked", "true", "" + (calls >= 1));
+        // dump requests: idle_ms, optionally the ui TTL
+        eq("dump 4 bytes", "[1000, -1]", java.util.Arrays.toString(Session.parseDump(unhex("e8030000"))));
+        eq("dump 8 bytes", "[1000, 600]", java.util.Arrays.toString(Session.parseDump(unhex("e803000058020000"))));
+        eq("dump 5 bytes refused", "null", "" + Session.parseDump(new byte[5]));
+        eq("dump 0xffffffff idle is unsigned", "[4294967295, -1]", java.util.Arrays.toString(Session.parseDump(unhex("ffffffff"))));
+        eq("busy marker", "41324259", hex(Session.BUSY));
+        // the two idle clocks: only ui ops keep the UiAutomation slot, every op keeps the process
+        Idle idle = new Idle(0);
+        idle.begin(true);
+        idle.end(true, 0);
+        for (long t = 1_000; t <= 3_000; t += 1_000) {
+            idle.begin(false); // a non-ui op (the planned capture service) every second
+            eq("ui idle while a non-ui op runs", "" + (t * 1_000_000L / 1_000_000L), "" + idle.uiIdleMs(t * 1_000_000L));
+            idle.end(false, t * 1_000_000L);
+        }
+        long now = 3_000L * 1_000_000L;
+        eq("ui clock ignores non-ui ops", "3000", "" + idle.uiIdleMs(now));
+        eq("process clock sees them", "0", "" + idle.procIdleMs(now));
+        idle.begin(true);
+        eq("a running ui op is never idle", "-1", "" + idle.uiIdleMs(now));
+        eq("and keeps the process busy", "-1", "" + idle.procIdleMs(now));
+        idle.end(true, now);
+        eq("ui clock restarts at its own end", "0", "" + idle.uiIdleMs(now));
         java.util.Locale.setDefault(java.util.Locale.forLanguageTag("ar-EG"));
         eq("hex is plain under ar-EG", "00ff10a5", hex(new byte[] {0, (byte) 0xff, 0x10, (byte) 0xa5}));
         java.util.Locale.setDefault(java.util.Locale.ROOT);

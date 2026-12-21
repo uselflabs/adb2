@@ -509,6 +509,16 @@ impl Ops for Live {
             if let Some(s) = cache {
                 self.ui_sessions.insert(key, s);
             }
+            let r = match r {
+                Err(HelperFail::Busy(w)) if req.via == Via::Agent => {
+                    return Err(OpFail::Typed(Fail::new(
+                        "ui_busy",
+                        format!("via agent: {w}"),
+                    )));
+                }
+                Err(HelperFail::Busy(w)) => Err(HelperFail::Unavailable(w)),
+                r => r,
+            };
             match r {
                 Ok((xml, origin)) => {
                     return Ok(DumpReply {
@@ -521,6 +531,7 @@ impl Ops for Live {
                 Err(HelperFail::Ui(e)) => return Err(OpFail::Typed(Fail::from_ui(&e))),
                 Err(HelperFail::Timeout) => return Err(OpFail::Typed(Fail::timeout())),
                 Err(HelperFail::Device(f)) => return Err(OpFail::Typed(f)),
+                Err(HelperFail::Busy(_)) => unreachable!("mapped above"),
                 Err(HelperFail::Unavailable(why)) if req.via == Via::Agent => {
                     return Err(OpFail::Typed(Fail::new(
                         "ui_unavailable",

@@ -278,6 +278,12 @@ pub fn usage(sp: &Split, msg: &str) -> ExitCode {
         .command
         .and_then(|i| sp.args.get(i))
         .map_or_else(String::new, |w| w.to_string_lossy().into_owned());
+    usage_op(sp, &op, msg)
+}
+
+/// [`usage`] naming a subcommand (`ui dump`) instead of the command word.
+pub fn usage_op(_sp: &Split, op: &str, msg: &str) -> ExitCode {
+    let op = op.to_owned();
     Out {
         op,
         via: None,

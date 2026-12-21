@@ -1,0 +1,44 @@
+package dev.adb2.ui;
+
+/**
+ * The helper's two idle clocks, kept apart on purpose. The ui clock moves only for ui ops and
+ * decides when UiAutomation (the system's single slot) is given back; the process clock moves for
+ * every op and decides when the process ends. A later service in this process (the capture
+ * service of #74) therefore keeps the process alive but can never keep the slot held.
+ * Not thread-safe: callers hold the helper's lock. Times are System.nanoTime() values.
+ */
+public final class Idle {
+    private int inflight;
+    private int inflightUi;
+    private long lastNs;
+    private long lastUiNs;
+
+    public Idle(long nowNs) {
+        lastNs = nowNs;
+        lastUiNs = nowNs;
+    }
+
+    public void begin(boolean ui) {
+        inflight++;
+        if (ui) inflightUi++;
+    }
+
+    public void end(boolean ui, long nowNs) {
+        inflight--;
+        lastNs = nowNs;
+        if (ui) {
+            inflightUi--;
+            lastUiNs = nowNs;
+        }
+    }
+
+    /** Milliseconds since the last ui op ended; -1 while one is running. */
+    public long uiIdleMs(long nowNs) {
+        return inflightUi > 0 ? -1 : (nowNs - lastUiNs) / 1_000_000L;
+    }
+
+    /** Milliseconds since the last op of any kind ended; -1 while one is running. */
+    public long procIdleMs(long nowNs) {
+        return inflight > 0 ? -1 : (nowNs - lastNs) / 1_000_000L;
+    }
+}

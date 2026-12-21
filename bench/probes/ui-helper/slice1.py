@@ -10,7 +10,10 @@ OUTDIR gets only run.log and the XML dumps (.gitignore also refuses any `state/`
 Differentials bracket the helper dump with a stock dump before and after (a clock tick between two
 dumps once made a comparison differ in 7 bytes): a pair counts only when stock-before == stock-after.
 Timings run only with the 4th argument `timed`, and each block waits for load1 < 8.
-Needs stock `adb` on PATH. Own ADB2_STATE_DIR under OUTDIR. Leaves no helper running.
+Needs stock `adb` on PATH. Leaves no helper running. Blocks: bracketed differentials (the verdict also
+counts DISTINCT screens by hash and wants at least 4), transitions with a live helper, release then
+stock, release then dump x20, a foreign UiAutomation owner left alone, the ui TTL, 40 TTL
+reconnects with the helper's fd count, idle CPU, and (with `timed`) timings.
 """
 import json, os, statistics, subprocess, sys, time
 
@@ -93,10 +96,13 @@ say("load1", os.getloadavg()[0], "serial", serial)
 release()
 screens = [
     ("settings", "am start -a android.settings.SETTINGS >/dev/null"),
-    ("network", "am start -a android.settings.WIRELESS_SETTINGS >/dev/null"),
-    ("apps", "am start -a android.settings.APPLICATION_SETTINGS >/dev/null"),
     ("display", "am start -a android.settings.DISPLAY_SETTINGS >/dev/null"),
+    ("apps", "am start -a android.settings.APPLICATION_SETTINGS >/dev/null"),
+    ("sound", "am start -a android.settings.SOUND_SETTINGS >/dev/null"),
+    ("date", "am start -a android.settings.DATE_SETTINGS >/dev/null"),
 ]
+import hashlib
+seen = {}
 say("== differential: stock-before / helper / stock-after on each screen (cmp)")
 ok = True
 for name, act in screens:
@@ -104,6 +110,9 @@ for name, act in screens:
     same, n, _, tries = bracket(name)
     say(f"  {name}: helper {n} B, {'IDENTICAL to stock before and after' if same else ('stable screen never reached' if same is None else 'DIFFERENT')} (attempt {tries})")
     ok &= bool(same)
+    seen[hashlib.sha256(open(os.path.join(out, f"{name}.stock-before.xml"), "rb").read()).hexdigest()] = name
+say(f"  distinct screens by content hash: {len(seen)} of {len(screens)} ({', '.join(seen.values())})")
+ok &= len(seen) >= 4
 
 say("== across transitions: the helper stays up while the screen changes; its warm dump is bracketed by stock dumps")
 release()
@@ -172,6 +181,43 @@ p, ms = a2("ui", "dump")
 say(f"  the helper serves again afterwards: rc={p.returncode}, {len(p.stdout)} B, {ms:.0f} ms")
 release()
 say("  after `ui release`: helper pids", helpers_running(), "| stock rc:", stock_rc())
+
+say("== a foreign UiAutomation owner (stock `uiautomator events`, started here) is left alone")
+release()
+sh("rm -f /data/local/tmp/slice1-ev.pid; (timeout 60 uiautomator events >/dev/null 2>&1 & echo $! > /data/local/tmp/slice1-ev.pid)")
+time.sleep(3)
+ev = sh("cat /data/local/tmp/slice1-ev.pid")
+alive = lambda: sh(f"kill -0 {ev} 2>/dev/null && echo yes || echo no")
+def kind(args):
+    p, _ = a2("--json", *args)
+    try:
+        v = json.loads(p.stdout)
+    except Exception:
+        return ("unparsable", p.returncode)
+    return (v.get("error", {}).get("kind"), v.get("status"), v.get("via"))
+say("  --via agent:", kind(["--via", "agent", "ui", "dump"]), "| auto:", kind(["ui", "dump"]), "| owner alive:", alive())
+sh(f"kill {ev}; rm -f /data/local/tmp/slice1-ev.pid")
+time.sleep(1.5)
+p, _ = a2("--json", "ui", "dump")
+say("  after the owner is gone: dump rc", p.returncode, "helper", json.loads(p.stdout).get("helper"))
+release()
+
+say("== 40 ui-TTL reconnects of one helper: its fd count stays flat (--ttl 1, one dump per cycle)")
+a2("ui", "dump", "--ttl", "1")
+hp = helpers_running()[0]
+def fds():
+    return int(sh(f"ls /proc/{hp}/fd | wc -l")), int(sh(f"ls -l /proc/{hp}/fd | grep -c eventfd"))
+time.sleep(2.2)
+say(f"  helper {hp}: cycle 0 (slot given back): fds, eventfds =", fds())
+for i in range(1, 41):
+    p, _ = a2("--json", "ui", "dump", "--ttl", "1")
+    if p.returncode != 0 or hp not in helpers_running():
+        say(f"  cycle {i}: rc={p.returncode} helper alive={hp in helpers_running()} {p.stdout[:120]!r}")
+        break
+    time.sleep(2.2)
+    if i in (1, 5, 10, 20, 30, 40):
+        say(f"  cycle {i}: fds, eventfds =", fds())
+release()
 
 say("== idle CPU of a resident helper")
 a2("ui", "dump")

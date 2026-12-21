@@ -66,10 +66,13 @@ public final class UiHelper {
     static UiAutomation ua;
     static Method dumpToFile;
 
-    /** Guards `inflight`, `lastEnd`, `exiting` and every use of {@link #ua}. */
+    /** Guards `idle`, `exiting` and every use of {@link #ua}. */
     static final Object lock = new Object();
-    static int inflight;
-    static long lastEnd = System.nanoTime();
+    static final Idle idle = new Idle(System.nanoTime());
+    static int reconnects;
+    static int leakedConnects;
+    /** Reconnects after which the process ends with the slot, whatever the looper cleanup achieved. */
+    static final int MAX_RECONNECTS = 32;
     static boolean exiting;
     static boolean firstDumpDone;
     static boolean reconnectable = true;
@@ -127,7 +130,7 @@ public final class UiHelper {
             }
             if (conns.incrementAndGet() > MAX_CONNECTIONS) {
                 conns.decrementAndGet();
-                closeQuietly(s);
+                refuseBusy(s);
                 continue;
             }
             Thread t = new Thread(() -> {
@@ -142,6 +145,24 @@ public final class UiHelper {
             }, "conn");
             t.setDaemon(true);
             t.start();
+        }
+    }
+
+    /**
+     * At the connection limit: say so, in place of the greeting, to the peers that would have been
+     * answered (a refused uid still hears nothing). Four bytes never block on a fresh socket.
+     */
+    static void refuseBusy(LocalSocket s) {
+        try {
+            int uid = s.getPeerCredentials().getUid();
+            if (uid == 0 || uid == 2000 || uid == myUid) {
+                s.getOutputStream().write(Session.BUSY);
+                s.getOutputStream().flush();
+            }
+        } catch (Throwable ignored) {
+            // the peer is gone: nothing to tell
+        } finally {
+            closeQuietly(s);
         }
     }
 
@@ -213,9 +234,10 @@ public final class UiHelper {
     /** The platform's own wrapper, as DumpCommand uses it (reflection: only android.jar is on the compile path). Callers hold {@link #lock}. */
     static void ensureConnected() throws Exception {
         if (ua != null) return;
-        // The wrapper's constructor-side connect() calls Looper.prepareMainLooper(), which throws
-        // on a thread that has a looper and once the process has a main looper. A fresh thread per
-        // connect takes care of the first, resetting sMainLooper (see disconnectUi) of the second.
+        // The wrapper's connect() starts its HandlerThread and calls Looper.prepareMainLooper(),
+        // which throws on a thread that already has a looper and once the process has a main
+        // looper (UiAutomationShellWrapper.java:24-35, android-17.0.0_r2). A fresh thread per
+        // connect takes care of the first, clearing sMainLooper (see disconnectUi) of the second.
         final Throwable[] failed = new Throwable[1];
         Thread t = new Thread(() -> {
             try {
@@ -244,9 +266,10 @@ public final class UiHelper {
             wrapper = wr;
             ua = u;
             firstDumpDone = false; // the null-root retry belongs to the first dump after each connect
+            if (++reconnects > 1) leakedConnects++;
         } catch (Throwable t) {
-            // the constructor prepared the main looper and started a thread: undo both, or every
-            // later attempt fails on "already prepared" and leaks another thread
+            // connect() may have prepared the main looper and started its thread before it failed:
+            // undo both, or every later attempt fails on "already prepared" and leaks a thread
             abandon(wr);
             Throwable c = root(t);
             String m = String.valueOf(c.getMessage());
@@ -284,17 +307,43 @@ public final class UiHelper {
 
     /**
      * The wrapper prepares the process's main looper on every connect and refuses a second one, so
-     * a reconnect after a disconnect needs it cleared. A hidden field: false when this Android
-     * version does not let us (then the process ends with its slot, see {@link #watchdog}).
+     * a reconnect after a disconnect needs it cleared. The old looper's queue (an eventfd and an
+     * epoll fd that nothing releases: measured +2 fds per reconnect) is quit and disposed too.
+     * Hidden fields: false when this Android version does not let us clear it (then the process
+     * ends with its slot, see {@link #watchdog}).
      */
     static boolean resetMainLooper() {
         try {
             java.lang.reflect.Field f = android.os.Looper.class.getDeclaredField("sMainLooper");
             f.setAccessible(true);
+            Object old = f.get(null);
             f.set(null, null);
+            if (old != null) disposeQueue((android.os.Looper) old);
             return true;
         } catch (Throwable t) {
             return false;
+        }
+    }
+
+    /** Best effort: the main queue is created with quitting not allowed, and nothing ever polls it. */
+    static void disposeQueue(android.os.Looper l) {
+        try {
+            java.lang.reflect.Field qf = android.os.Looper.class.getDeclaredField("mQueue");
+            qf.setAccessible(true);
+            Object q = qf.get(l);
+            Class<?> mq = q.getClass();
+            java.lang.reflect.Field allowed = mq.getDeclaredField("mQuitAllowed");
+            allowed.setAccessible(true);
+            allowed.setBoolean(q, true);
+            java.lang.reflect.Method quit = mq.getDeclaredMethod("quit", boolean.class);
+            quit.setAccessible(true);
+            quit.invoke(q, false);
+            // next() on a quitting queue disposes the native queue (MessageQueue.java) and returns null
+            java.lang.reflect.Method next = mq.getDeclaredMethod("next");
+            next.setAccessible(true);
+            next.invoke(q);
+        } catch (Throwable ignored) {
+            // the two fds stay until the process ends; MAX_RECONNECTS bounds them
         }
     }
 
@@ -322,20 +371,21 @@ public final class UiHelper {
 
     static void watchdog() {
         while (true) {
-            long waitMs;
+            long waitMs = 500;
             synchronized (lock) {
-                long idleMs = (System.nanoTime() - lastEnd) / 1_000_000;
-                if (inflight == 0) {
-                    if (ua != null && idleMs >= ttlMs) {
-                        disconnectUi();
-                        // no way back in: end the process with its slot; the next client starts a new one
-                        if (!reconnectable && !otherServicesActive()) shutdown();
-                    }
-                    if (idleMs >= procTtlMs && !otherServicesActive()) shutdown();
+                long now = System.nanoTime();
+                long uiIdle = idle.uiIdleMs(now);
+                long procIdle = idle.procIdleMs(now);
+                // the ui clock decides the slot, the process clock the process: see Idle
+                if (ua != null && uiIdle >= ttlMs) {
+                    disconnectUi();
+                    // no way back in (or too many reconnects): end the process with its slot;
+                    // the next client starts a new one
+                    if ((!reconnectable || leakedConnects >= MAX_RECONNECTS) && !otherServicesActive()) shutdown();
                 }
-                long next = inflight > 0 ? 500 : procTtlMs - idleMs;
-                if (inflight == 0 && ua != null) next = Math.min(next, ttlMs - idleMs);
-                waitMs = Math.max(20, next);
+                if (procIdle >= procTtlMs && !otherServicesActive()) shutdown();
+                if (procIdle >= 0) waitMs = Math.max(20, procTtlMs - procIdle);
+                if (ua != null && uiIdle >= 0) waitMs = Math.min(waitMs, Math.max(20, ttlMs - uiIdle));
             }
             try {
                 Thread.sleep(Math.min(waitMs, 1000));
@@ -399,40 +449,54 @@ public final class UiHelper {
 
     /** True when the connection is done (release). Verb dispatch: ui ops are 0x20..0x2f. */
     static boolean handle(Session sess, Session.Frame f, OutputStream out) throws Exception {
+        final boolean ui = f.kind >= 0x20 && f.kind <= 0x2f;
         synchronized (lock) {
             if (exiting) return true;
-            inflight++;
+            idle.begin(ui);
         }
         boolean exit = false;
         try {
-            if (f.kind >= 0x20 && f.kind <= 0x2f) {
+            if (ui) {
                 exit = handleUi(sess, f, out);
             } else {
                 send(sess, out, STATUS_BAD_REQUEST, f.id, err("bad_request", "unknown op " + f.kind));
             }
         } finally {
             synchronized (lock) {
-                inflight--;
-                lastEnd = System.nanoTime();
+                idle.end(ui, System.nanoTime());
             }
+            // a release whose reply could not be written still ends the process: the listener is
+            // already closed, so a process left running would be deaf
+            if (exit) System.exit(0);
         }
-        if (exit) System.exit(0);
         return exit;
     }
 
     /** The ui service. True when the process is to end (release with nothing else in use). */
     static boolean handleUi(Session sess, Session.Frame f, OutputStream out) throws Exception {
         if (f.kind == OP_DUMP) {
-            if (f.payload.length != 4) {
-                send(sess, out, STATUS_BAD_REQUEST, f.id, err("bad_request", "dump takes a u32 idle_ms"));
+            long[] req = Session.parseDump(f.payload);
+            if (req == null) {
+                send(sess, out, STATUS_BAD_REQUEST, f.id, err("bad_request", "dump takes u32 idle_ms [, u32 ttl_secs]"));
                 return false;
             }
-            long idle = ByteBuffer.wrap(f.payload).order(ByteOrder.LITTLE_ENDIAN).getInt() & 0xffffffffL;
+            long idleMs = req[0];
+            if (req[1] >= 0) {
+                if (req[1] < 1 || req[1] > 86_400) {
+                    send(sess, out, STATUS_BAD_REQUEST, f.id, err("bad_request", "ttl_secs must be 1..86400"));
+                    return false;
+                }
+                synchronized (lock) {
+                    // the latest request wins, whether it is shorter or longer than what started us
+                    ttlMs = req[1] * 1000;
+                    if (procTtlMs < ttlMs) procTtlMs = ttlMs;
+                }
+            }
             byte[] xml;
             try {
-                xml = dump(idle);
+                xml = dump(idleMs);
             } catch (TimeoutException e) {
-                send(sess, out, STATUS_ERR, f.id, err("not_idle", "no idle state within " + idle + " ms (10 s limit)"));
+                send(sess, out, STATUS_ERR, f.id, err("not_idle", "no idle state within " + idleMs + " ms (10 s limit)"));
                 return false;
             } catch (NoRootException e) {
                 send(sess, out, STATUS_ERR, f.id, err("no_root", e.getMessage()));
@@ -460,7 +524,11 @@ public final class UiHelper {
                     closeListener();
                 }
             }
-            send(sess, out, STATUS_OK, f.id, new byte[0]);
+            try {
+                send(sess, out, STATUS_OK, f.id, new byte[0]);
+            } catch (IOException ignored) {
+                // the caller went away first; the release itself is done
+            }
             return end;
         }
         send(sess, out, STATUS_BAD_REQUEST, f.id, err("bad_request", "unknown op " + f.kind));

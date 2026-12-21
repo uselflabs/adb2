@@ -13,13 +13,15 @@
 
 use super::*;
 use adb2_proto::auth::{AuthError, Channel, Client, hmac_sha256};
-use adb2_proto::ui::{OP_UI_DUMP, OP_UI_RELEASE, UiError, dump_payload, parse_error};
+use adb2_proto::ui::{
+    BUSY, OP_UI_DUMP, OP_UI_RELEASE, UiError, dump_payload, dump_payload_ttl, parse_error,
+};
 
 /// How long the handshake may take on a helper that is up and idle.
 const HANDSHAKE_BUDGET: Duration = Duration::from_millis(300);
 /// After a start the helper may still be finishing its own setup when the first client arrives.
 const FRESH_HANDSHAKE: Duration = Duration::from_secs(3);
-/// Longest the device-side start script waits for the helper's first line (JVM + connect: ~0.3 s).
+/// Longest the device-side start script waits for the helper's first line (the JVM coming up: ~0.3 s; UiAutomation connects later, on the first request).
 const START_WAIT: Duration = Duration::from_secs(10);
 
 /// `adb2-ui-<16 hex of HMAC(secret, "adb2-ui-name")>`.
@@ -57,6 +59,10 @@ pub enum Miss {
     /// Our own helper closed the connection before the handshake finished: it is exiting
     /// (`release`, TTL), not squatted. The caller may start a new one.
     Gone(String),
+    /// Our own helper is at its connection limit and said so ([`BUSY`]) before any handshake. It
+    /// proves nothing about the peer and nothing was sent: routes that do not need the helper may
+    /// run, but a release did not happen.
+    Busy,
     Version(String),
     Other(String),
 }
@@ -71,6 +77,7 @@ impl std::fmt::Display for Miss {
                 "UI helper socket squatted or not ours (the proof did not verify)"
             ),
             Miss::Gone(m) => write!(f, "the UI helper went away: {m}"),
+            Miss::Busy => write!(f, "the UI helper has too many open connections"),
             Miss::Version(m) => write!(f, "UI helper version: {m}"),
             Miss::Other(m) => write!(f, "UI helper: {m}"),
         }
@@ -212,6 +219,9 @@ impl UiSession {
                 Err(e) if is_gone(&e) => return Err(miss(Miss::Gone(e.to_string()))),
                 Err(e) => return Err(miss(Miss::Other(e.to_string()))),
             };
+            if !sent && buf[..n].starts_with(BUSY) {
+                return Err(miss(Miss::Busy));
+            }
             let mut out = Vec::new();
             let r = client.feed(&buf[..n], &mut out).map_err(|e| match e {
                 AuthError::BadProof => miss(Miss::BadProof),
@@ -295,9 +305,18 @@ impl UiSession {
         }
     }
 
-    /// The dump's XML bytes, exactly as `uiautomator dump` writes its file.
-    pub fn dump(&mut self, idle_ms: u32, deadline: Deadline) -> Result<Vec<u8>, CallError> {
-        self.call(OP_UI_DUMP, &dump_payload(idle_ms), deadline)
+    /// The dump's XML bytes, exactly as `uiautomator dump` writes its file. `ttl_secs` sets the
+    /// helper's ui idle TTL from this request on (`None`: leave it as it is).
+    pub fn dump(
+        &mut self,
+        idle_ms: u32,
+        ttl_secs: Option<u32>,
+        deadline: Deadline,
+    ) -> Result<Vec<u8>, CallError> {
+        match ttl_secs {
+            Some(t) => self.call(OP_UI_DUMP, &dump_payload_ttl(idle_ms, t), deadline),
+            None => self.call(OP_UI_DUMP, &dump_payload(idle_ms), deadline),
+        }
     }
 
     /// The helper disconnects UiAutomation, answers, and exits: the slot is free when this returns.
@@ -566,24 +585,81 @@ pub fn open(
     })?;
     // the helper printed its line, so it accepts; a concurrent starter's helper (`in_use`) may
     // still be finishing, hence the longer handshake and a few tries
+    connect_started(Duration::from_millis(50), || {
+        UiSession::connect_within(server, sel, secret, deadline, FRESH_HANDSHAKE)
+    })
+}
+
+/// The retries after a start. Only repetition is evidence of a squatter here: a silent close of a
+/// failed proof looks the same as an exit, so a helper we just started that keeps closing on us is
+/// not ours (another host's secret, or a squatter on the name).
+fn connect_started(
+    pause: Duration,
+    mut attempt: impl FnMut() -> Result<UiSession, ConnectError>,
+) -> Result<(UiSession, Origin), OpenError> {
     let mut last = Miss::Other("no attempt".into());
     for _ in 0..40 {
-        match UiSession::connect_within(server, sel, secret, deadline, FRESH_HANDSHAKE) {
+        match attempt() {
             Ok(s) => return Ok((s, Origin::Started)),
             Err(ConnectError::Fatal(e)) => return Err(OpenError::Fatal(e)),
             Err(ConnectError::Miss(Miss::BadProof)) => return Err(OpenError::Squatted),
             Err(ConnectError::Miss(m @ (Miss::NoSocket(_) | Miss::Gone(_)))) => {
                 last = m;
-                std::thread::sleep(Duration::from_millis(50));
+                std::thread::sleep(pause);
             }
             Err(ConnectError::Miss(m)) => return Err(OpenError::Miss(m)),
         }
     }
-    // A helper we just started that keeps closing on us every time is not ours (another host's
-    // secret, or a squatter on the name): its silent close of a failed proof looks the same as an
-    // exit, so only the repetition is evidence.
     match last {
         Miss::Gone(_) => Err(OpenError::Squatted),
         m => Err(OpenError::Miss(m)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn gone() -> Result<UiSession, ConnectError> {
+        Err(ConnectError::Miss(Miss::Gone("closed".into())))
+    }
+
+    #[test]
+    fn a_started_helper_that_keeps_closing_on_us_is_a_squatter() {
+        let mut tries = 0;
+        let r = connect_started(Duration::ZERO, || {
+            tries += 1;
+            gone()
+        });
+        assert!(matches!(r, Err(OpenError::Squatted)));
+        assert_eq!(
+            tries, 40,
+            "the whole retry window is used before the verdict"
+        );
+    }
+
+    #[test]
+    fn a_helper_still_coming_up_is_waited_for_not_called_a_squatter() {
+        let mut tries = 0;
+        let r = connect_started(Duration::ZERO, || {
+            tries += 1;
+            Err(ConnectError::Miss(Miss::NoSocket("closed".into())))
+        });
+        assert!(matches!(r, Err(OpenError::Miss(Miss::NoSocket(_)))));
+        assert_eq!(tries, 40);
+    }
+
+    #[test]
+    fn busy_and_other_misses_end_the_retries_at_once() {
+        for m in [Miss::Busy, Miss::Other("x".into()), Miss::BadProof] {
+            let mut tries = 0;
+            let want_squat = matches!(m, Miss::BadProof);
+            let r = connect_started(Duration::ZERO, || {
+                tries += 1;
+                Err(ConnectError::Miss(m.clone()))
+            });
+            assert_eq!(tries, 1);
+            assert_eq!(matches!(r, Err(OpenError::Squatted)), want_squat);
+        }
     }
 }

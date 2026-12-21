@@ -1,12 +1,16 @@
-//! Requests of the UI helper (`android/ui-helper`), a resident `app_process` that keeps one
-//! UiAutomation connection and answers over the resident agent's authenticated session
+//! Requests of the UI helper (`android/ui-helper`), a resident `app_process` that connects
+//! UiAutomation on its first request and answers over the resident agent's authenticated session
 //! (`crate::auth`, same handshake and per-frame MAC). Sans-IO.
 //!
 //! ```text
-//! OP_UI_DUMP     payload: u32le idle_ms        -> OK: the dump's XML bytes, as `uiautomator dump` writes them
-//! OP_UI_RELEASE  payload: empty                -> OK (empty), then the helper disconnects and exits
+//! OP_UI_DUMP     payload: u32le idle_ms [, u32le ttl_secs]
+//!                                              -> OK: the dump's XML bytes, as `uiautomator dump` writes them.
+//!                                                 ttl_secs (optional) sets the ui idle TTL from now on.
+//! OP_UI_RELEASE  payload: empty                -> the helper disconnects UiAutomation and stops
+//!                                                 accepting, then OK (empty), then exits
 //! ERR payload:   "<code>\n<message>"           code is one of the `ERR_*` tokens below
 //! ```
+//! A helper at its connection limit sends [`BUSY`] instead of the greeting and closes.
 //! Op codes start at 0x20 so they can never be mistaken for an agent op (0x01..0x07).
 
 pub const OP_UI_DUMP: u8 = 0x20;
@@ -22,6 +26,31 @@ pub const ERR_NOT_IDLE: &str = "not_idle";
 /// Anything else (`message` carries the original code, if any).
 pub const ERR_OTHER: &str = "other";
 const KNOWN: [&str; 3] = [ERR_ALREADY_REGISTERED, ERR_NO_ROOT, ERR_NOT_IDLE];
+
+/// What a helper at its connection limit sends in place of the auth greeting (`A2AL`), before any
+/// handshake byte: "alive and ours, but full". It proves nothing, so it only ever sends a client to
+/// the stock route (no request or secret has been sent).
+pub const BUSY: &[u8; 4] = b"A2BY";
+
+/// `idle_ms` followed by the ui idle TTL the helper should apply from now on.
+pub fn dump_payload_ttl(idle_ms: u32, ttl_secs: u32) -> [u8; 8] {
+    let mut b = [0u8; 8];
+    b[..4].copy_from_slice(&idle_ms.to_le_bytes());
+    b[4..].copy_from_slice(&ttl_secs.to_le_bytes());
+    b
+}
+
+/// `(idle_ms, ttl_secs)` of a dump request: the four-byte or the eight-byte form.
+pub fn parse_dump_request(p: &[u8]) -> Option<(u32, Option<u32>)> {
+    match p.len() {
+        4 => Some((u32::from_le_bytes(p.try_into().ok()?), None)),
+        8 => Some((
+            u32::from_le_bytes(p[..4].try_into().ok()?),
+            Some(u32::from_le_bytes(p[4..].try_into().ok()?)),
+        )),
+        _ => None,
+    }
+}
 
 pub fn dump_payload(idle_ms: u32) -> [u8; 4] {
     idle_ms.to_le_bytes()
@@ -105,6 +134,36 @@ mod tests {
         let mut wire = Vec::new();
         ch.seal(OP_UI_RELEASE, 2, &[], &mut wire).unwrap();
         assert_eq!(wire, unhex(REQ_RELEASE));
+    }
+
+    const REQ_DUMP_TTL: &str = "0d0000002003000000e8030000580200004fc4ae4157a977ce8a2eddab507e0b3da92f869b7a74cb7e5223e645177e95bc";
+
+    #[test]
+    fn a_dump_may_carry_the_ui_ttl_and_the_helper_reads_both_fields() {
+        let mut ch = client_channel();
+        let mut wire = Vec::new();
+        ch.seal(OP_UI_DUMP, 1, &dump_payload(1000), &mut wire)
+            .unwrap();
+        wire.clear();
+        ch.seal(OP_UI_RELEASE, 2, &[], &mut wire).unwrap();
+        wire.clear();
+        ch.seal(OP_UI_DUMP, 3, &dump_payload_ttl(1000, 600), &mut wire)
+            .unwrap();
+        assert_eq!(wire, unhex(REQ_DUMP_TTL));
+        assert_eq!(parse_dump_request(&dump_payload(7)), Some((7, None)));
+        assert_eq!(
+            parse_dump_request(&dump_payload_ttl(7, 9)),
+            Some((7, Some(9)))
+        );
+        assert_eq!(parse_dump_request(&[0; 5]), None);
+        assert_eq!(parse_dump_request(&[]), None);
+    }
+
+    #[test]
+    fn a_full_helper_answers_with_a_marker_that_is_not_a_greeting() {
+        // python3 b"A2BY", vectors.py ui_busy; the greeting starts with b"A2AL"
+        assert_eq!(BUSY, &unhex("41324259")[..]);
+        assert_ne!(&BUSY[..], &unhex(GREETING)[..4]);
     }
 
     #[test]

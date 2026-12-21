@@ -7,8 +7,10 @@
 //! measured against stock in the PR) and leaves it resident for its idle TTL; `agent` is the same
 //! without the stock fallback; `stock` runs the recipe through stock adb. `auto` falls back to the
 //! recipe, with a `fallback_reason`, when the helper cannot be used: uiautomator.jar missing, API
-//! below 30, root adbd, another client owns UiAutomation ("already registered": never killed), a
-//! failed handshake or a state directory that cannot be had. The recipe cannot honour `--idle N`
+//! below 30, root adbd, a failed handshake, a helper at its connection limit, a helper error of
+//! its own (`other`) or a state directory that cannot be had. A foreign owner of UiAutomation
+//! ("already registered": never killed) is not a fallback: stock would be killed by it too, so it
+//! is the typed `ui_slot_busy` on every route. The recipe cannot honour `--idle N`
 //! (stock's wait is fixed at 1000 ms), so there `auto` fails instead of silently changing meaning.
 //!
 //! Plain `ui dump` prints the dump's bytes and nothing else, the same bytes as the stock recipe.
@@ -25,7 +27,7 @@ use adb2_core::helper;
 use adb2_core::transport::{Deadline, Server};
 use adb2_core::uidump::{self, RecipeError};
 use adb2_proto::smart::Selector;
-use adb2_proto::ui::{ERR_ALREADY_REGISTERED, ERR_NO_ROOT, ERR_NOT_IDLE, UiError};
+use adb2_proto::ui::{ERR_ALREADY_REGISTERED, ERR_NO_ROOT, ERR_NOT_IDLE, ERR_OTHER, UiError};
 use std::ffi::OsString;
 use std::io::Write;
 use std::process::ExitCode;
@@ -58,7 +60,7 @@ impl Fail {
         let status = match kind {
             "usage" => 2,
             "timeout" => 30,
-            "ui_not_idle" | "ui_no_root" | "ui_slot_busy" => 20,
+            "ui_not_idle" | "ui_no_root" | "ui_slot_busy" | "ui_busy" => 20,
             _ => 14,
         };
         Fail {
@@ -108,8 +110,12 @@ fn device_fail(msg: &str) -> Option<Fail> {
 /// A helper attempt that did not produce a dump.
 #[derive(Debug)]
 pub enum HelperFail {
-    /// The device answered with a typed error: the stock recipe would fail the same way.
+    /// The device answered with a typed error about the screen or the slot (`not_idle`,
+    /// `no_root`, `already_registered`): the stock recipe would fail the same way.
     Ui(UiError),
+    /// The helper is at its connection limit: nothing was sent. `--via agent` reports it typed
+    /// (`ui_busy`); `auto` runs the recipe.
+    Busy(String),
     /// The helper route cannot be used now; the recipe may (the text is the `fallback_reason`).
     Unavailable(String),
     /// The device selection itself failed: no route can help, so none is tried.
@@ -127,14 +133,49 @@ fn parse_ttl(v: &str) -> Option<u64> {
     v.parse().ok().filter(|n| (1..=86_400).contains(n))
 }
 
-/// `ADB2_UI_TTL_SECS`, range-checked like `--ttl`. `Ok(None)`: unset.
+fn env_ttl_value(v: Option<&str>) -> Result<Option<u64>, String> {
+    match v {
+        None | Some("") => Ok(None),
+        Some(v) => parse_ttl(v).map(Some).ok_or_else(|| {
+            format!("ADB2_UI_TTL_SECS='{v}': takes 1..=86400 seconds (the --ttl range)")
+        }),
+    }
+}
+
+/// `ADB2_UI_TTL_SECS`, range-checked like `--ttl`; empty counts as unset. Only the helper routes
+/// ask for it (`--via stock` has no TTL to apply). `Ok(None)`: unset.
 pub fn env_ttl() -> Result<Option<u64>, String> {
     match std::env::var("ADB2_UI_TTL_SECS") {
         Err(std::env::VarError::NotPresent) => Ok(None),
         Err(_) => Err("ADB2_UI_TTL_SECS is not valid text".into()),
-        Ok(v) => parse_ttl(&v).map(Some).ok_or_else(|| {
-            format!("ADB2_UI_TTL_SECS='{v}': takes 1..=86400 seconds (the --ttl range)")
-        }),
+        Ok(v) => env_ttl_value(Some(&v)),
+    }
+}
+
+/// What a helper's own error answer means for the route: `other` is the helper's trouble (no dump
+/// file, a failed connect), which stock may not share, so it is `Unavailable`; the others describe
+/// the screen or the slot and would fail the same way on stock.
+fn call_failure(e: UiError) -> HelperFail {
+    if e.code == ERR_OTHER {
+        HelperFail::Unavailable(format!("the UI helper failed: {}", e.message))
+    } else {
+        HelperFail::Ui(e)
+    }
+}
+
+/// `ui release` could not reach the helper. A full helper is not "no helper": the release did not
+/// happen and the slot may still be held.
+fn release_failure(e: ui_helper::ConnectError) -> Fail {
+    match e {
+        ui_helper::ConnectError::Fatal(_) => Fail::timeout(),
+        ui_helper::ConnectError::Miss(Miss::Busy) => Fail::new(
+            "ui_busy",
+            "ui release did not happen: the UI helper has too many open connections (close idle serve sessions and retry)",
+        ),
+        ui_helper::ConnectError::Miss(Miss::Transport(m)) if device_fail(&m).is_some() => {
+            device_fail(&m).expect("checked")
+        }
+        ui_helper::ConnectError::Miss(m) => Fail::new("ui_unavailable", m.to_string()),
     }
 }
 
@@ -143,6 +184,7 @@ fn open_failure(e: OpenError) -> HelperFail {
         OpenError::Fatal(AgentError::Timeout) => HelperFail::Timeout,
         OpenError::Start(StartError::Agent(AgentError::Timeout)) => HelperFail::Timeout,
         OpenError::NoHelper => unavailable("no UI helper is running"),
+        OpenError::Miss(Miss::Busy) => HelperFail::Busy(Miss::Busy.to_string()),
         OpenError::Miss(Miss::Transport(m)) if device_fail(&m).is_some() => {
             HelperFail::Device(device_fail(&m).expect("checked"))
         }
@@ -181,14 +223,14 @@ pub fn helper_dump(
                 (s, if o == Origin::Warm { "warm" } else { "started" })
             }
         };
-        match s.dump(idle_ms, dl) {
+        match s.dump(idle_ms, ttl.and_then(|t| u32::try_from(t).ok()), dl) {
             Ok(xml) => {
                 *cache = Some(s);
                 return Ok((xml, origin));
             }
             Err(CallError::Ui(e)) => {
                 *cache = Some(s);
-                return Err(HelperFail::Ui(e));
+                return Err(call_failure(e));
             }
             Err(CallError::Agent(AgentError::Timeout)) => return Err(HelperFail::Timeout),
             // the helper went away mid-request (TTL, release): reopen once
@@ -221,13 +263,7 @@ pub fn helper_release(
     let Ok(secret) = state.secret_existing() else {
         return Ok(false);
     };
-    ui_helper::release(server, sel, &secret, dl).map_err(|e| match e {
-        ui_helper::ConnectError::Fatal(_) => Fail::timeout(),
-        ui_helper::ConnectError::Miss(Miss::Transport(m)) if device_fail(&m).is_some() => {
-            device_fail(&m).expect("checked")
-        }
-        ui_helper::ConnectError::Miss(m) => Fail::new("ui_unavailable", m.to_string()),
-    })
+    ui_helper::release(server, sel, &secret, dl).map_err(release_failure)
 }
 
 /// A `ui.dump` request of a `serve` session.
@@ -253,6 +289,7 @@ impl DumpReq {
             Some(_) => return Err("params.via must be \"auto\", \"agent\" or \"stock\"".into()),
         };
         let ttl = match p.get("ttl_secs") {
+            None if via == Via::Stock => None,
             None => env_ttl()?,
             Some(v) => Some(
                 v.as_u64()
@@ -355,9 +392,10 @@ fn parse(split: &Split, rest: &[String]) -> Result<Args, String> {
                     "--via stock cannot honour --idle {idle_ms}: stock's uiautomator waits {DEFAULT_IDLE_MS} ms (use the helper route)"
                 ));
             }
-            let ttl = match ttl {
-                Some(t) => Some(t),
-                None => env_ttl()?,
+            let ttl = match (ttl, via) {
+                (Some(t), _) => Some(t),
+                (None, Via::Stock) => None,
+                (None, _) => env_ttl()?,
             };
             Sub::Dump { idle_ms, ttl }
         }
@@ -386,7 +424,13 @@ pub fn try_run(
     };
     let args = match parse(split, &positional) {
         Ok(a) => a,
-        Err(m) => return fail_usage(&m),
+        Err(m) => {
+            let op = match positional.first().map(String::as_str) {
+                Some(w @ ("dump" | "release")) => format!("ui {w}"),
+                _ => "ui".to_owned(),
+            };
+            return Some(usage_op(split, &op, &m));
+        }
     };
     let budget = split.timeout_ms.map(|ms| Budget::new(ms, started));
     let end = budget.map_or_else(|| Instant::now() + NO_BUDGET, |b| b.end());
@@ -403,8 +447,12 @@ pub fn try_run(
 }
 
 fn usage(split: &Split, msg: &str) -> ExitCode {
+    usage_op(split, "ui", msg)
+}
+
+fn usage_op(split: &Split, op: &str, msg: &str) -> ExitCode {
     if split.json {
-        return crate::json_run::usage(split, msg);
+        return crate::json_run::usage_op(split, op, msg);
     }
     let _ = writeln!(std::io::stderr(), "adb2: {msg}");
     ExitCode::from(2)
@@ -467,6 +515,17 @@ impl Run<'_> {
                     self.dl,
                 );
                 // the connection is dropped here: the helper stays up for its TTL
+                let r = match r {
+                    Err(HelperFail::Busy(w)) if via == Via::Agent => {
+                        return Err((
+                            Fail::new("ui_busy", format!("--via agent: {w}")),
+                            Some("agent"),
+                            None,
+                        ));
+                    }
+                    Err(HelperFail::Busy(w)) => Err(HelperFail::Unavailable(w)),
+                    r => r,
+                };
                 match r {
                     Ok((xml, origin)) => Ok(Dumped {
                         xml,
@@ -477,6 +536,7 @@ impl Run<'_> {
                     Err(HelperFail::Ui(e)) => Err((Fail::from_ui(&e), Some("agent"), None)),
                     Err(HelperFail::Timeout) => Err((Fail::timeout(), Some("agent"), None)),
                     Err(HelperFail::Device(f)) => Err((f, Some("agent"), None)),
+                    Err(HelperFail::Busy(_)) => unreachable!("mapped above"),
                     Err(HelperFail::Unavailable(why)) if via == Via::Agent => Err((
                         Fail::new("ui_unavailable", format!("--via agent: {why}")),
                         Some("agent"),
@@ -684,6 +744,38 @@ mod tests {
             Some(11)
         );
         assert!(device_fail("protocol fault (couldn't read status)").is_none());
+    }
+
+    #[test]
+    fn a_helper_error_that_stock_would_not_share_is_not_typed() {
+        // `other` is the helper's own trouble (no dump file, a failed connect): auto may run stock
+        for code in ["other", "weird_code"] {
+            let e = adb2_proto::ui::parse_error(format!("{code}\nboom").as_bytes());
+            assert!(matches!(call_failure(e), HelperFail::Unavailable(m) if m.contains("boom")));
+        }
+        for code in ["not_idle", "no_root", "already_registered"] {
+            let e = adb2_proto::ui::parse_error(format!("{code}\nx").as_bytes());
+            assert!(matches!(call_failure(e), HelperFail::Ui(_)), "{code}");
+        }
+    }
+
+    #[test]
+    fn a_full_helper_is_busy_and_a_release_to_it_did_not_happen() {
+        let b = open_failure(OpenError::Miss(Miss::Busy));
+        assert!(matches!(b, HelperFail::Busy(_)));
+        let f = release_failure(ui_helper::ConnectError::Miss(Miss::Busy));
+        assert_eq!((f.kind.as_str(), f.status), ("ui_busy", 20));
+        assert!(f.message.contains("did not happen"), "{}", f.message);
+    }
+
+    #[test]
+    fn the_ttl_variable_text_rules() {
+        assert_eq!(env_ttl_value(None), Ok(None));
+        assert_eq!(env_ttl_value(Some("")), Ok(None));
+        assert_eq!(env_ttl_value(Some("30")), Ok(Some(30)));
+        for bad in ["0", " 5", "86401", "x"] {
+            assert!(env_ttl_value(Some(bad)).is_err(), "{bad}");
+        }
     }
 
     #[test]
