@@ -7,13 +7,15 @@ name: release
 on:
   push: { tags: ["v*"] }
   workflow_dispatch:
-  # PRs build the 5 release targets (2 of them on macOS) only when the release recipe itself changes.
-  # Ordinary code PRs are covered by ci.yml on Linux, macOS and Windows; cross-target breakage (musl,
-  # x86_64-apple-darwin) is caught by a workflow_dispatch run on the branch before tagging.
+  # PRs that touch code or the release recipe build all 5 targets, so musl / x86_64-apple-darwin
+  # breakage shows up in the PR, not at tag time. Free for this public repo (standard runners); it costs
+  # 2 of the plan's 5 concurrent macOS slots for ~1 min per push. Docs-only PRs don't trigger it.
   pull_request:
     paths:
       - ".github/workflows/release.yml"
+      - "Cargo.toml"
       - "Cargo.lock"
+      - "crates/**"
       - "tools/release-sums.py"
       - "tools/setup-ndk.sh"
 permissions: { contents: read }
