@@ -729,6 +729,24 @@ fn a_reply_slower_than_the_budget_falls_back_to_stock_with_what_is_left() {
 }
 
 #[test]
+fn a_short_timeout_does_not_mark_a_healthy_daemon_hung() {
+    let h = rv_daemon("rv1", None, [0x42; 32]);
+    let (stock, _log) = logging_stub("rv1");
+    let o = adb2_stock(
+        &["--timeout", "800", "-s", "X", "agent", "getprop", "slow.x"],
+        &h,
+        &stock,
+    );
+    assert_eq!(o.stdout, b"stock-slow.x\n", "{o:?}");
+    let j = json(&adb2_stock(
+        &["--json", "-s", "X", "agent", "getprop", "ro.a"],
+        &h,
+        &stock,
+    ));
+    assert_eq!(j["via"], "agent", "a healthy daemon was skipped: {j}");
+}
+
+#[test]
 fn a_daemon_wedged_after_the_handshake_falls_back_fast_and_is_then_skipped() {
     let h = rv_daemon("wd", None, [0x42; 32]);
     let (stock, log) = logging_stub("wd");

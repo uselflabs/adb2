@@ -532,8 +532,7 @@ fn connect(
     // the one-shot route (an early request) does not retry a daemon that just hung
     if early.is_some() && state.hung_within(serial, HUNG_BACKOFF) {
         return Err(miss(Miss::Other(format!(
-            "it did not answer within {} ms a moment ago; not retried for {} s",
-            HANDSHAKE_BUDGET.as_millis(),
+            "it did not answer in time a moment ago; not retried for {} s",
             HUNG_BACKOFF.as_secs()
         ))));
     }
@@ -676,6 +675,8 @@ fn connect(
         // with budget left it is a miss (stock runs; GETPROP_MANY may run twice, which is
         // harmless because it only reads) and the daemon is marked hung.
         let left = deadline.remaining().unwrap_or_default();
+        // a wait cut short by a small `--timeout` says nothing about the daemon: no hung mark
+        let full_reply_wait = left / 2 >= REPLY_CAP;
         sess.io
             .set_deadline(Some(Deadline::after(REPLY_CAP.min(left / 2))));
         let f = sess.recv().map_err(|e| match e {
@@ -683,7 +684,9 @@ fn connect(
                 ConnectError::Fatal(AgentError::Timeout)
             }
             AgentError::Timeout => {
-                state.mark_hung(serial);
+                if full_reply_wait {
+                    state.mark_hung(serial);
+                }
                 miss(Miss::Other(format!("no reply in time ({e})")))
             }
             e => miss(Miss::Other(e.to_string())),
