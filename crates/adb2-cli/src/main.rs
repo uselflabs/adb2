@@ -42,6 +42,14 @@ fn main() -> ExitCode {
     {
         return usage_exit(&split, e);
     }
+    // Static half of the rule that an explicit limit is never dropped: a route that has no idle timer
+    // is refused. It is the first thing after argv parsing, ahead of every early-return route
+    // below (helpers, serve, resident, agent), so a new route cannot bypass it; the guard test
+    // `an_explicit_limit_is_refused_before_every_early_route` lists them. The runtime half (native
+    // declines before the stream opens) is in native.rs and json_run.rs.
+    if split.idle().explicit && !idle_enforceable(&split) {
+        return usage_exit(&split, budget::Idle::REFUSED);
+    }
     if let Some(code) = helpers::try_run(&split, argv0.as_deref(), started) {
         return code;
     }
@@ -58,12 +66,6 @@ fn main() -> ExitCode {
         started: Some(started),
         ..Default::default()
     };
-    // Static half of the rule that an explicit limit is never dropped: a route that has no idle timer
-    // is refused here. The runtime half (native declines before the stream opens) is in native.rs
-    // and json_run.rs.
-    if split.idle().explicit && !idle_enforceable(&split) {
-        return usage_exit(&split, budget::Idle::REFUSED);
-    }
     match route::decide(split.via, entry, word.as_deref().unwrap_or("")) {
         route::Decision::Reject(msg) => return usage_exit(&split, &msg),
         d @ (route::Decision::Stock { .. } | route::Decision::Resident) => {

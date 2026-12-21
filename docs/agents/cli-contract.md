@@ -236,7 +236,7 @@ before the stream opens ends natively:
   `--idle-timeout cannot be enforced: ...`;
 - a device error (a `FAIL` from `host:features` / `host:tport:`: wrong serial, offline, still connecting) is that error: under `--json` its
   classified kind and status (`device_not_found` 10, `offline` 13, ...); in plain mode the line stock prints and its exit code: `shell` `adb: <message>`, 1 for a `FAIL` of the feature query
-  (`error_exit`, `client/commandline.cpp:709`, `:1464-1471` at android-17.0.0_r2) and `error: <message>`, 1 for a later `FAIL` (`host:tport:`, `RemoteShell`, `:649-651`); `exec-out` `error: <message>`, 255;
+  (`error_exit`, `client/commandline.cpp:709`, `:1464-1471` at android-17.0.0_r2) and `error: <message>`, 1 for a later `FAIL` (`host:tport:`, `RemoteShell`, `client/commandline.cpp:649-651` (android-17.0.0_r2)); `exec-out` `error: <message>`, 255;
 - a setup timeout (a stalled `host:features` / `host:tport:` reply, 5 s cap) is `timeout` (30) under `--json`; plain mode prints
   `adb2: timed out: ...` and exits 124, like a `--timeout` expiry.
 

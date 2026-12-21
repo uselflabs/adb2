@@ -586,11 +586,11 @@ fn a_device_error_or_stalled_setup_ends_natively_with_an_explicit_limit() {
                 let port = f.addr.port().to_string();
                 let (o, _) = run(&args(&port, &["--idle-timeout", "5"], cmd), t);
                 assert_eq!(o.status.code(), Some(plain_rc), "{name}: {}", stderr(&o));
-                // the exact plain-mode line: stock's `adb: <msg>` for a shell FAIL (error_exit,
-                // client/commandline.cpp:709, :1464-1471), `error: <msg>` for exec-out, the setup timeout
-                // stage matters for shell: a FAIL of the feature query is `error_exit` (`adb: `,
-                // commandline.cpp:709, :1464-1471); a FAIL of `host:tport:` inside `adb_connect`
-                // reaches `RemoteShell`'s `error: ` (commandline.cpp:649-651)
+                // the exact plain-mode line. For shell the stage matters: a FAIL of the feature
+                // query is `error_exit` (`adb: `, client/commandline.cpp:709, :1464-1471
+                // (android-17.0.0_r2)); a FAIL of `host:tport:` inside `adb_connect` reaches
+                // `RemoteShell`'s `error: ` (:649-651). exec-out prints `error: `; a stalled setup
+                // is our own timeout line.
                 let want = if plain_rc == 124 {
                     "adb2: timed out: the server did not answer a setup request within 5 s\n"
                 } else if cmd[0] == "exec-out" || name.contains("tport FAIL") {
@@ -623,4 +623,85 @@ fn a_device_error_or_stalled_setup_ends_natively_with_an_explicit_limit() {
     let (o, _) = run(&args(&port, &[], &["shell", "ls"]), &t);
     assert_eq!(o.status.code(), Some(9));
     assert!(marker.exists());
+}
+
+/// Guard for the static refusal: it must run before every early-return route in `main`, so no
+/// route (the `info` / `settings` helpers, `serve`, the agent commands, host-only commands) can
+/// run stock or anything else with an explicit limit it cannot enforce (review of #155, round 6).
+/// Add a route to this list when `main` grows one.
+#[test]
+fn an_explicit_limit_is_refused_before_every_early_route() {
+    let t = tempdir("early");
+    let marker = tripwire(&t);
+    let routes: &[&[&str]] = &[
+        &["info"],
+        &["-s", SERIAL, "info", "battery"],
+        &["settings", "get", "global", "x"],
+        &["-s", SERIAL, "settings", "put", "global", "x", "1"],
+        &["-s", SERIAL, "agent", "status"],
+        &["-s", SERIAL, "agent", "getprop", "ro.x"],
+        &["-s", SERIAL, "agent", "up"],
+        &["serve", "--stdio"],
+        &["devices"],
+        &["version"],
+        &["help"],
+        &["kill-server"],
+        &["logcat", "-d"],
+        &["pull", "/a", "/b"],
+    ];
+    for cmd in routes {
+        for json in [false, true] {
+            let mut a = vec!["--idle-timeout", "5"];
+            if json {
+                a.insert(0, "--json");
+            }
+            a.extend(*cmd);
+            let (o, _) = run(&a, &t);
+            assert_eq!(
+                o.status.code(),
+                Some(2),
+                "{cmd:?} json={json}: {}",
+                stderr(&o)
+            );
+            assert!(!marker.exists(), "{cmd:?} json={json}: stock ran");
+        }
+    }
+}
+
+/// `FeatureQuery` must delegate `is_timeout`: a stalled feature query under `--timeout` is the
+/// budget's timeout (plain: `adb2: timed out after 1500 ms`, 124; JSON: that message, status 30),
+/// not the 5 s setup line, whichever fires.
+#[test]
+fn a_stalled_feature_query_under_a_budget_reports_the_budget() {
+    let t = tempdir("fq");
+    let marker = tripwire(&t);
+    let stall = || Fake::start_v(vec![vec![expect(FEATURES_REQ), Step::Sleep(8000)]]);
+    let f = stall();
+    let port = f.addr.port().to_string();
+    let (o, took) = run(
+        &args(
+            &port,
+            &["--timeout", "1500", "--idle-timeout", "5"],
+            &["shell", "ls"],
+        ),
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(124), "{}", stderr(&o));
+    assert_eq!(stderr(&o), "adb2: timed out after 1500 ms\n");
+    assert!(took < Duration::from_millis(4500), "{took:?}");
+    let f = stall();
+    let port = f.addr.port().to_string();
+    let (o, _) = run(
+        &args(
+            &port,
+            &["--json", "--timeout", "1500", "--idle-timeout", "5"],
+            &["shell", "ls"],
+        ),
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(30));
+    let v = envelope(&o);
+    assert_eq!(v["error"]["kind"], "timeout");
+    assert_eq!(v["error"]["message"], "timed out after 1500 ms");
+    assert!(!marker.exists());
 }
