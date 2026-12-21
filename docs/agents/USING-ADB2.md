@@ -230,7 +230,7 @@ The full per-workflow matrix (status, route, ticket, app types) is [../COVERAGE.
 | Run a command and read its exit code | `adb2 --json shell <cmd>`: `exit_code`, `stdout`, `stderr` | |
 | Install an APK, start it | `adb2 --json install app.apk`, then `adb2 --json shell am start -n pkg/.Main` (install is a stock passthrough, not time-limited) | `adb2 app run` |
 | Screenshot | `adb2 exec-out screencap -p > shot.png` (plain mode) | `adb2 screenshot`, `shot --wait-frame` |
-| UI hierarchy | `adb2 exec-out uiautomator dump /dev/tty` (about 2 s on the emulator [M]) | `adb2 ui dump/find/tap` |
+| UI hierarchy | `adb2 exec-out uiautomator dump /dev/tty` (about 2 s on the emulator [M]; served by our resident helper, byte for byte the same, when one is live: ~20 ms) | `adb2 --json ui dump` (XML), `adb2 --json ui find --text T` (matching nodes with tap points; no match is status 20 `ui_no_match`); `ui release` frees the UiAutomation slot for other `uiautomator` users; `ui tap` is [#37](https://github.com/uselflabs/adb2/issues/37). Routes (ADR-0004): `--via auto` (default) uses a live helper, starts one when none is up, and runs the stock recipe `adb shell 'uiautomator dump F; cat F'` when the helper cannot be used; `--via stock` forces the recipe; `--via agent` never falls back. The default route's evidence is `bench/results/ui-find/` (emulator and A04); until the A04 run is saved the `ui` rows carry no `evidence` in `help --json` |
 | Bounded logcat | `adb2 --json logcat -d -t 200` | `adb2 logcat --pkg X --json` with crash detection |
 | Push or pull | `adb2 push` / `adb2 pull` (stock speed, link-bound) | `adb2 sync` (hash-skip) |
 | Many devices | loop over `-s <serial>` yourself | `-s all` fan-out |

@@ -439,11 +439,11 @@ Native ops are `adb2_core::ops::Op` implementations (`NAMES`): a typed request a
 with output streamed into the writers of `Io`. Plain mode renders the result as stock does; JSON
 mode renders it as above. Both modes call the same `Op::run`.
 
-## `ui dump` and `ui release` (#73)
+## `ui dump`, `ui find` and `ui release` (#73)
 
 `adb2 [-s S] [--json] [--via auto|agent|stock] ui dump [--idle MS] [--ttl SECS]` prints the UI tree XML:
 exactly the bytes `uiautomator dump <f>; cat <f>` gives, nothing else (plain mode). `ui release` frees the
-UiAutomation slot. Serve methods: `ui.dump` (`serial`, `idle_ms`, `via`, `ttl_secs`), `ui.release`.
+UiAutomation slot. Serve methods: `ui.dump` (`serial`, `idle_ms`, `via`, `ttl_secs`), `ui.find`, `ui.release`.
 
 - **Helper route** (default, `--via agent`): a resident `app_process` (jar embedded in adb2, pushed on demand to
   `/data/local/tmp/adb2-ui-<hash>/`, shell uid, no root, no APK) answers over the resident agent's authenticated
@@ -479,6 +479,7 @@ UiAutomation slot. Serve methods: `ui.dump` (`serial`, `idle_ms`, `via`, `ttl_se
   | `ui_no_root` | 20 | `no_root` | `ERROR: null root node returned by UiTestAutomationBridge.` |
   | `ui_slot_busy` | 20 | `already_registered` (a foreign owner, left alone) | `uiautomator` killed, exit 137 |
   | `ui_busy` | 20 | our own helper at its 16-connection limit (`--via agent`, `ui release`) | not used: `auto` runs the recipe |
+  | `ui_no_match` | 20 | `ui find` only: the dump has no node with that text, id or description (plain exit 1) | same |
   | `ui_unavailable` | 14 | helper could not be used (`--via agent`) | the recipe failed otherwise |
   | `device_not_found`, `no_device`, ... | 10-13 | device selection failed (any route, `--json`) | same |
   | `timeout` / `usage` | 30 / 2 | | |
@@ -486,6 +487,31 @@ UiAutomation slot. Serve methods: `ui.dump` (`serial`, `idle_ms`, `via`, `ttl_se
 - Envelope: `{"op":"ui dump","ok":true,"via":"agent"|"stock-adb","helper":"warm"|"started","fallback_reason"?,"idle_ms":N,"bytes":N,"xml"|"xml_b64":...}`
   (`serve`: `via` `agent` or `shell-v2`). `ui release` without a host secret yet answers `released:false` without touching the device.
   `released` in the `ui release` envelope: `true` = this host's helper was running and is gone now (released by this call, or a close seen on the release's own fresh connection shows a concurrent one ended it); a closed cached `serve` session counts as first contact (its close can be old), so finding no helper then is `false`; `false` = no helper of this host was found running at first contact, so nothing was released, and the slot may still be held by another owner (another host's helper, Appium, `uiautomator`): a stock dump can still give 137. `ok:true` therefore does not mean "slot free". `ui release` ends the helper process but leaves `/data/local/tmp/adb2-ui-<hash>/` (jar, secret, `start.out`) so the next start reuses the hash-checked jar. "Within 1 s of a release" means the slot is free at once; a stock dump after it still takes its own ~2 s.
+
+### `ui find` (#73 slice 3)
+
+`adb2 [-s S] [--json] [--via auto|agent|stock] ui find (--text T | --id ID | --desc D) [--contains] [--idle MS] [--ttl SECS]`
+lists the nodes of the current screen whose `text`, `resource-id` or `content-desc` equals the value (`--contains`: contains
+it; exactly one selector, never empty). The match runs **on the host**, on the dump the route produced: the helper route's
+and the stock recipe's dump are the same bytes, so `--via agent`, `auto` and `--via stock` give the same matches (a
+`ui dump` is about 30 KB; an on-device find op would save that transfer only, so none was built). The parser is
+`adb2_core::uifind` (sans-IO, shared with #37's compact model), a scanner of the fixed shape `uiautomator dump` writes.
+
+- **Plain output:** one line per match, in document order, tab separated: index path (`0/1/3`, the position among the
+  `<node>` siblings at each level), `cx cy` (tap point: the middle of the bounds, rounded down), `l,t,r,b`, class,
+  resource-id, text, content-desc. A backslash, tab, newline or CR inside a value is written `\\`, `\t`, `\n`, `\r`, so a
+  line is always one record. Nothing else on stdout.
+- **No match is typed, not an empty success.** Plain: stdout empty, stderr `adb2: ui find: no node has text "X"` (or
+  `resource-id`, `content-desc`, with `containing` for `--contains`), exit 1. JSON: `ok:false`, `error.kind` `ui_no_match`,
+  status 20, with `count:0` and `matches:[]` still in the envelope. Other failures are the `ui dump` ones (table below);
+  a document that is not a dump is `ui_unavailable` (14).
+- **Envelope:** `{"op":"ui find","ok":true,"via","helper"?,"fallback_reason"?,"idle_ms","query":{"by":"text"|"id"|"desc","value","contains"},"count":N,"matches":[{"path":[0,1,3],"text","resource_id","content_desc","class","package","bounds":[l,t,r,b],"center":[x,y],"clickable","enabled","focused"}]}`.
+  No `xml` field: `ui dump` returns the tree.
+- **Serve:** `ui.find` takes `ui.dump`'s params (`serial`, `idle_ms`, `via`, `ttl_secs`) plus exactly one of `text`, `id`, `desc`
+  and optional `contains`; the result is the envelope's fields without `schema`/`op`/`ok`/`status`. No match is error `-32000` with
+  `data` `{"kind":"ui_no_match","count":0,"matches":[]}`. `via` is `agent` or `shell-v2` (the recipe in the session).
+- **Stock recipe** (`--via stock`, runnable by hand): `adb shell 'uiautomator dump F; cat F'` (check stderr), then parse the XML.
+  `--idle N` with N != 1000 is an error there, as for `ui dump`.
 
 ### `uiautomator` through `shell` / `exec-out` while our helper holds the slot (#73 slice 2)
 
