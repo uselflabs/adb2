@@ -54,6 +54,11 @@ fn run(args: &[&str], path: &str, envs: &[(&str, &str)]) -> Output {
 fn run_cmd(mut c: Command, path: &str, envs: &[(&str, &str)]) -> Output {
     c.env("PATH", path)
         .env_remove("ADB2_STOCK_ADB")
+        // no SDK location on this machine may leak in (#105): tests opt in with `envs`
+        .env("HOME", "/nonexistent-home")
+        .env_remove("ANDROID_HOME")
+        .env_remove("ANDROID_SDK_ROOT")
+        .env_remove("LOCALAPPDATA")
         .env_remove("ADB2_PASSTHROUGH_DEPTH")
         // these tests are about passthrough: an unsupported socket spec keeps the native shell
         // path from ever touching a real adb server
@@ -381,4 +386,235 @@ fn empty_stock_env_falls_back_to_path() {
         "{}",
         String::from_utf8_lossy(&o.stderr)
     );
+}
+
+// --- SDK locations when stock adb is not on PATH (#105) ---------------------------------------
+
+/// `<root>/platform-tools/adb`, a fake stock tagged `tag`.
+fn sdk_adb(root: &Path, tag: &str) -> PathBuf {
+    let d = root.join("platform-tools");
+    std::fs::create_dir_all(&d).unwrap();
+    fake_adb(&d, tag)
+}
+
+/// The per-OS default SDK dir under a fake HOME.
+fn home_sdk(home: &Path) -> PathBuf {
+    if cfg!(target_os = "macos") {
+        home.join("Library/Android/sdk")
+    } else {
+        home.join("Android/Sdk")
+    }
+}
+
+#[test]
+fn android_home_platform_tools_is_used_when_path_has_no_adb() {
+    let sdk = tempdir("sdk-home");
+    sdk_adb(&sdk, "from-android-home");
+    let o = run(
+        &["shell", "true"],
+        "/nonexistent",
+        &[("ANDROID_HOME", sdk.to_str().unwrap())],
+    );
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(out(&o).starts_with("from-android-home\n"), "{}", out(&o));
+}
+
+#[test]
+fn android_sdk_root_works_alone_and_android_home_comes_first() {
+    let root = tempdir("sdk-root");
+    sdk_adb(&root, "from-sdk-root");
+    let o = run(
+        &["shell", "true"],
+        "/nonexistent",
+        &[("ANDROID_SDK_ROOT", root.to_str().unwrap())],
+    );
+    assert!(out(&o).starts_with("from-sdk-root\n"), "{}", out(&o));
+    let home = tempdir("sdk-both-home");
+    sdk_adb(&home, "from-android-home");
+    let o = run(
+        &["shell", "true"],
+        "/nonexistent",
+        &[
+            ("ANDROID_SDK_ROOT", root.to_str().unwrap()),
+            ("ANDROID_HOME", home.to_str().unwrap()),
+        ],
+    );
+    assert!(out(&o).starts_with("from-android-home\n"), "{}", out(&o));
+}
+
+#[test]
+fn the_per_os_default_sdk_dir_under_home_is_the_last_resort() {
+    let home = tempdir("sdk-default");
+    sdk_adb(&home_sdk(&home), "from-default-sdk");
+    let o = run(
+        &["shell", "true"],
+        "/nonexistent",
+        &[("HOME", home.to_str().unwrap())],
+    );
+    assert!(out(&o).starts_with("from-default-sdk\n"), "{}", out(&o));
+    // ANDROID_HOME beats the default dir
+    let sdk = tempdir("sdk-default-vs-env");
+    sdk_adb(&sdk, "from-android-home");
+    let o = run(
+        &["shell", "true"],
+        "/nonexistent",
+        &[
+            ("HOME", home.to_str().unwrap()),
+            ("ANDROID_HOME", sdk.to_str().unwrap()),
+        ],
+    );
+    assert!(out(&o).starts_with("from-android-home\n"), "{}", out(&o));
+}
+
+#[test]
+fn path_beats_sdk_and_the_env_var_beats_both() {
+    let sdk = tempdir("order-sdk");
+    sdk_adb(&sdk, "from-sdk");
+    let path_dir = tempdir("order-path");
+    fake_adb(&path_dir, "from-path");
+    let o = run(
+        &["shell", "true"],
+        path_dir.to_str().unwrap(),
+        &[("ANDROID_HOME", sdk.to_str().unwrap())],
+    );
+    assert!(out(&o).starts_with("from-path\n"), "{}", out(&o));
+    let env_dir = tempdir("order-env");
+    let env_adb = fake_adb(&env_dir, "from-env");
+    let o = run(
+        &["shell", "true"],
+        path_dir.to_str().unwrap(),
+        &[
+            ("ANDROID_HOME", sdk.to_str().unwrap()),
+            ("ADB2_STOCK_ADB", env_adb.to_str().unwrap()),
+        ],
+    );
+    assert!(out(&o).starts_with("from-env\n"), "{}", out(&o));
+}
+
+#[test]
+fn a_bad_stock_env_var_does_not_fall_through_to_the_sdk() {
+    let sdk = tempdir("explicit-sdk");
+    sdk_adb(&sdk, "from-sdk");
+    let o = run(
+        &["shell", "true"],
+        "/nonexistent",
+        &[
+            ("ADB2_STOCK_ADB", "/nonexistent/adb-x"),
+            ("ANDROID_HOME", sdk.to_str().unwrap()),
+        ],
+    );
+    assert_eq!(o.status.code(), Some(1));
+    assert!(o.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&o.stderr).contains("is not an executable file"));
+}
+
+#[test]
+fn an_sdk_candidate_that_is_adb2_itself_is_skipped() {
+    let me = tempdir("self-sdk");
+    std::fs::create_dir_all(me.join("platform-tools")).unwrap();
+    symlink(adb2_bin(), me.join("platform-tools/adb")).unwrap();
+    let real = tempdir("self-sdk-real");
+    sdk_adb(&real, "real");
+    let o = run(
+        &["shell", "true"],
+        "/nonexistent",
+        &[
+            ("ANDROID_HOME", me.to_str().unwrap()),
+            ("ANDROID_SDK_ROOT", real.to_str().unwrap()),
+        ],
+    );
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(out(&o).starts_with("real\n"), "{}", out(&o));
+    // only itself on offer: an error, never a loop
+    let o = run(
+        &["shell", "true"],
+        "/nonexistent",
+        &[("ANDROID_HOME", me.to_str().unwrap())],
+    );
+    assert_eq!(o.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(err.contains("stock adb not found"), "{err}");
+    assert!(err.contains("(skipped: is adb2 itself)"), "{err}");
+}
+
+#[test]
+fn the_not_found_error_is_one_line_and_lists_every_candidate_tried() {
+    let home = tempdir("err-home");
+    let o = run(
+        &["shell", "true"],
+        "/nonexistent",
+        &[
+            ("HOME", home.to_str().unwrap()),
+            ("ANDROID_HOME", "/opt/ah"),
+            ("ANDROID_SDK_ROOT", "/opt/asr"),
+        ],
+    );
+    assert_eq!(o.status.code(), Some(1));
+    let err = String::from_utf8(o.stderr).unwrap();
+    assert_eq!(err.lines().count(), 1, "{err}");
+    for want in [
+        "stock adb not found",
+        "$ADB2_STOCK_ADB",
+        "PATH",
+        "/opt/ah/platform-tools/adb",
+        "/opt/asr/platform-tools/adb",
+        home_sdk(&home).join("platform-tools/adb").to_str().unwrap(),
+    ] {
+        assert!(err.contains(want), "missing {want:?} in {err}");
+    }
+}
+
+#[test]
+fn android_sdk_root_beats_the_default_dir() {
+    let home = tempdir("rv-home");
+    sdk_adb(&home_sdk(&home), "from-default-sdk");
+    let root = tempdir("rv-root");
+    sdk_adb(&root, "from-sdk-root");
+    let o = run(
+        &["shell", "true"],
+        "/nonexistent",
+        &[
+            ("HOME", home.to_str().unwrap()),
+            ("ANDROID_SDK_ROOT", root.to_str().unwrap()),
+        ],
+    );
+    assert!(out(&o).starts_with("from-sdk-root\n"), "{}", out(&o));
+}
+
+#[test]
+fn empty_sdk_env_values_count_as_unset() {
+    let o = run(
+        &["shell", "true"],
+        "/nonexistent",
+        &[("HOME", ""), ("ANDROID_HOME", ""), ("ANDROID_SDK_ROOT", "")],
+    );
+    assert_eq!(o.status.code(), Some(1));
+    let err = String::from_utf8(o.stderr).unwrap();
+    assert!(err.contains("$ANDROID_HOME (unset)"), "{err}");
+    assert!(err.contains("$ANDROID_SDK_ROOT (unset)"), "{err}");
+    assert!(err.contains("Android/") && err.contains("(unset)"), "{err}");
+    assert!(
+        !err.contains("platform-tools"),
+        "an empty value must not make a candidate: {err}"
+    );
+}
+
+#[test]
+fn a_relative_sdk_root_is_launched_by_absolute_path() {
+    let cwd = tempdir("rel-cwd");
+    let tools = cwd.join("sdk/platform-tools");
+    std::fs::create_dir_all(&tools).unwrap();
+    let p = tools.join("adb");
+    std::fs::write(&p, "#!/bin/sh\necho \"$0\"\n").unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut c = Command::new(adb2_bin());
+    c.args(["shell", "true"]).current_dir(&*cwd);
+    let o = run_cmd(c, "/nonexistent", &[("ANDROID_HOME", "sdk")]);
+    let got = out(&o);
+    let got = got.trim_end();
+    assert!(
+        Path::new(got).is_absolute(),
+        "launch target not absolute: {got:?}"
+    );
+    assert!(got.ends_with("sdk/platform-tools/adb"), "{got:?}");
 }
