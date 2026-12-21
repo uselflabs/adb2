@@ -1768,3 +1768,22 @@ fn a_bounded_start_gives_up_on_a_held_lock_quickly_and_starts_nothing() {
     assert!(t.elapsed() < Duration::from_secs(2));
     assert!(!device_log(&f).iter().any(|l| l == "daemon:started"));
 }
+
+#[test]
+fn a_hung_mark_expires_and_is_cleared_by_a_store_or_a_remove() {
+    let st = StateDir::at(sock_dir("state"));
+    let w = Duration::from_secs(30);
+    assert!(!st.hung_within("S", w));
+    st.mark_hung("S");
+    assert!(st.hung_within("S", w));
+    assert!(
+        !st.hung_within("S", Duration::ZERO),
+        "older than the window"
+    );
+    assert!(!st.hung_within("T", w), "per serial");
+    st.clear_hung("S");
+    assert!(!st.hung_within("S", w));
+    st.mark_hung("S");
+    st.remove("S");
+    assert!(!st.hung_within("S", w));
+}

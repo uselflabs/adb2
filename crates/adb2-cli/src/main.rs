@@ -46,6 +46,7 @@ fn main() -> ExitCode {
     let entry = route::entry_for(word.as_deref(), &rest, split.json);
     let mut mode = json_run::Mode {
         strict_native: split.via == route::Via::Native,
+        started: Some(started),
         ..Default::default()
     };
     match route::decide(split.via, entry, word.as_deref().unwrap_or("")) {

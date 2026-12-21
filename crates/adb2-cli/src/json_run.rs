@@ -33,6 +33,8 @@ pub struct Mode {
     pub reason: Option<std::borrow::Cow<'static, str>>,
     /// `--via native`: no hand-over to stock, a failed native attempt is an error.
     pub strict_native: bool,
+    /// When the process started: `duration_ms` counts the resident attempt that ran before this.
+    pub started: Option<Instant>,
 }
 
 struct Out {
@@ -180,7 +182,7 @@ fn text(name: &'static str, bytes: &[u8]) -> (&'static str, String) {
 }
 
 pub fn run(sp: &Split, budget: Option<Budget>, mode: Mode) -> ExitCode {
-    let started = Instant::now();
+    let started = mode.started.unwrap_or_else(Instant::now);
     let word = sp
         .command
         .and_then(|i| sp.args.get(i))

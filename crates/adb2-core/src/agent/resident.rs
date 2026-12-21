@@ -14,6 +14,8 @@ use std::path::PathBuf;
 /// Longest the handshake may take (a squatter that never answers must not eat the deadline).
 /// A hit completes in ~9 ms on USB; a daemon that has not proven itself in this long is a squatter
 /// or wedged, and the call must still have time left for the native path.
+/// How long a one-shot skips a daemon that accepted and then said nothing.
+pub const HUNG_BACKOFF: Duration = Duration::from_secs(30);
 const HANDSHAKE_BUDGET: Duration = Duration::from_millis(300);
 
 /// `(size, mtime ns)` of the host's agent file for an ABI triple (a stat, not a read).
@@ -264,6 +266,7 @@ impl StateDir {
     }
 
     pub fn store(&self, r: &Record) -> std::io::Result<()> {
+        self.clear_hung(&r.serial);
         self.create_dir()?;
         for v in [
             &r.serial,
@@ -321,6 +324,34 @@ impl StateDir {
             }
         }
         Err(last.unwrap_or_else(|| std::io::Error::other("no free temp name")))
+    }
+
+    fn hung_path(&self, serial: &str) -> PathBuf {
+        self.0.join(format!(
+            "dev-{}.hung",
+            &hex(&sha256(serial.as_bytes()))[..16]
+        ))
+    }
+
+    /// Note that the daemon recorded for `serial` accepted a connection and then said nothing
+    /// (stopped, wedged). One-shots skip it for [`HUNG_BACKOFF`], so only the first pays the wait.
+    /// The record stays: the daemon may wake.
+    pub fn mark_hung(&self, serial: &str) {
+        let _ = std::fs::write(self.hung_path(serial), b"");
+    }
+
+    /// A hit, a new start or a stop ends the backoff.
+    pub fn clear_hung(&self, serial: &str) {
+        let _ = std::fs::remove_file(self.hung_path(serial));
+    }
+
+    /// Whether [`mark_hung`](Self::mark_hung) was called less than `window` ago.
+    pub fn hung_within(&self, serial: &str, window: Duration) -> bool {
+        std::fs::metadata(self.hung_path(serial))
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age < window)
     }
 
     fn lock_path(&self, serial: &str) -> PathBuf {
@@ -410,6 +441,7 @@ impl StateDir {
     }
 
     pub fn remove(&self, serial: &str) {
+        self.clear_hung(serial);
         let _ = std::fs::remove_file(self.record_path(serial));
     }
 }
@@ -485,12 +517,28 @@ fn connect(
     {
         return Err(miss(Miss::BinaryChanged));
     }
+    // the one-shot route (an early request) does not retry a daemon that just hung
+    if early.is_some() && state.hung_within(serial, HUNG_BACKOFF) {
+        return Err(miss(Miss::Other(format!(
+            "it did not answer within {} ms a moment ago; not retried for {} s",
+            HANDSHAKE_BUDGET.as_millis(),
+            HUNG_BACKOFF.as_secs()
+        ))));
+    }
     let secret = state
         .secret_existing()
         .map_err(|e| miss(Miss::NoSecret(e.to_string())))?;
     let nonce = random::<16>().map_err(|e| miss(Miss::NoSecret(format!("no randomness: {e}"))))?;
     // a stall in the handshake is a miss, never a failure: the caller still has the native path
-    let timed_out = |e: &dyn std::fmt::Display| miss(Miss::Other(format!("handshake: {e}")));
+    let full_wait = std::cell::Cell::new(false);
+    let timed_out = |e: &dyn std::fmt::Display| {
+        // a daemon that accepts and stays silent would cost every call this wait (not when a tiny
+        // `--timeout` shortened the wait: that says nothing about the daemon)
+        if full_wait.get() {
+            state.mark_hung(serial);
+        }
+        miss(Miss::Other(format!("handshake: {e}")))
+    };
     let mut io = server
         .with_deadline(deadline)
         .open_raw_unchecked(sel, &format!("localabstract:{}", rec.name), SETUP_IO)
@@ -530,6 +578,7 @@ fn connect(
     let left = deadline
         .remaining()
         .map_err(|_| ConnectError::Fatal(AgentError::Timeout))?;
+    full_wait.set(left / 3 >= HANDSHAKE_BUDGET);
     let by = Deadline::after(HANDSHAKE_BUDGET.min(left / 3));
     io.set_deadline(Some(by));
     let mut client = Client::new(secret, nonce);
@@ -618,6 +667,7 @@ fn connect(
         None
     };
     sess.io.set_deadline(None);
+    state.clear_hung(serial);
     Ok((sess, early_reply))
 }
 

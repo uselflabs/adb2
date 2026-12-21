@@ -840,3 +840,46 @@ fn resident_off_says_so_in_the_fallback_reason() {
     );
     assert_eq!(calls(&log), 1);
 }
+
+/// A daemon that accepts the connection and never says hello (stopped, wedged).
+fn hung_daemon(tag: &str) -> Hit {
+    let name = "adb2-aaaaaaaaaaaa-0011223344556677";
+    let sock = tmp(&format!("{tag}x")).join("s");
+    let l = UnixListener::bind(&sock).unwrap();
+    std::thread::spawn(move || {
+        let _held: Vec<_> = l.incoming().take(20).collect();
+        std::thread::sleep(Duration::from_secs(120));
+    });
+    let port = fake_adbd(vec![(name.to_string(), sock)]);
+    rv_daemon(tag, Some(port), [0x42; 32])
+}
+
+#[test]
+fn a_hung_daemon_costs_one_handshake_wait_then_is_skipped_and_the_json_clock_counts_it() {
+    let h = hung_daemon("hg");
+    let (stock, log) = logging_stub("hg");
+    let args = ["--json", "-s", "X", "agent", "getprop", "ro.a"];
+    let t = std::time::Instant::now();
+    let j = json(&adb2_stock(&args, &h, &stock));
+    let first = t.elapsed();
+    assert!(first >= Duration::from_millis(280), "{first:?}");
+    assert_eq!(j["via"], "stock-adb", "{j}");
+    assert!(
+        j["duration_ms"].as_u64().unwrap() >= 250,
+        "duration_ms leaves out the resident attempt: {j}"
+    );
+    assert_eq!(rec_files(&h), 1, "the daemon may wake: its record stays");
+    let t = std::time::Instant::now();
+    let j = json(&adb2_stock(&args, &h, &stock));
+    let second = t.elapsed();
+    assert!(second < Duration::from_millis(200), "{second:?}");
+    assert!(
+        j["fallback_reason"]
+            .as_str()
+            .unwrap()
+            .contains("not retried"),
+        "{j}"
+    );
+    assert!(j["duration_ms"].as_u64().unwrap() < 200, "{j}");
+    assert_eq!(calls(&log), 2, "stock answered both");
+}
