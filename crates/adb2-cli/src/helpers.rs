@@ -297,7 +297,7 @@ impl Run<'_> {
                 message: "the shell stream ended without an exit status (device gone or connection reset)"
                     .into(),
                 handoff: false,
-            signal: None,
+                signal: None,
             });
         }
         let names: Vec<&str> = self.cmds.iter().map(|c| c.0.as_str()).collect();
@@ -489,12 +489,11 @@ impl Run<'_> {
         }
         let _ = writeln!(std::io::stderr(), "adb2: {}", f.message);
         if let Some((n, _)) = f.signal {
-            return ExitCode::from((128 + n) as u8);
+            return crate::passthrough::die_of_signal(n);
         }
         match f.kind {
             Kind::Usage => ExitCode::from(2),
             Kind::Timeout => ExitCode::from(EXIT_TIMEOUT),
-            Kind::Interrupted => ExitCode::from(130),
             _ => ExitCode::from(1),
         }
     }

@@ -271,6 +271,11 @@ pub fn exit_like(s: &std::process::ExitStatus) -> ExitCode {
     std::process::exit(s.code().unwrap_or(1))
 }
 
+/// Windows has no signals to re-raise: the shell-style status.
+pub fn die_of(n: i32) -> ExitCode {
+    ExitCode::from((128 + n) as u8)
+}
+
 /// No terminal state to save on Windows (the console mode is the child's own).
 pub struct Tty;
 

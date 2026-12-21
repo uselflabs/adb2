@@ -2,7 +2,9 @@
 //! device printed. The shape of the output is pinned with literals; the round trip runs the real
 //! script under a real `/bin/sh` (the device's shell is mksh, same grammar for what is used here).
 
-use adb2_core::helper::{Section, parse_sections, script};
+#[cfg(unix)]
+use adb2_core::helper::script;
+use adb2_core::helper::{Section, parse_sections};
 
 const S: &str = "@@t-1@@";
 

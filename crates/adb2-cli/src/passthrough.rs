@@ -476,3 +476,8 @@ pub fn run_captured(
         via,
     })
 }
+
+/// Plain mode: die of the signal adb2 received, as passthrough does (`cli-contract.md`, exit codes).
+pub fn die_of_signal(n: i32) -> std::process::ExitCode {
+    sys::die_of(n)
+}

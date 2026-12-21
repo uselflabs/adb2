@@ -1343,7 +1343,8 @@ fn m13_stock_failure_is_read_from_the_last_stderr_line() {
     assert_eq!(o.status.code(), Some(14));
 }
 
-/// L1: a signal during the stock recipe gives 128+n with stock's `exit_code`, as passthrough does.
+/// L1: a signal during the stock recipe: JSON gives 128+n with stock's `exit_code`; plain dies of
+/// the same signal, as passthrough does.
 #[test]
 fn l1_a_signal_during_the_stock_recipe_is_128_plus_n() {
     for json in [true, false] {
@@ -1368,12 +1369,43 @@ fn l1_a_signal_during_the_stock_recipe_is_128_plus_n() {
         // SAFETY: plain kill(2) on the pid of the child this test spawned.
         unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
         let o = child.wait_with_output().unwrap();
-        assert_eq!(o.status.code(), Some(143), "json={json}");
         if json {
+            // JSON mode exits 128+n and the envelope carries stock's own status (143: it died of
+            // the forwarded SIGTERM).
+            assert_eq!(o.status.code(), Some(143));
             let v = env_json(&o);
             assert_eq!(v["error"]["kind"], "interrupted");
             assert_eq!(v["status"], 143);
-            assert!(v["exit_code"].is_number(), "{v}");
+            assert_eq!(v["exit_code"], 143, "{v}");
+        } else {
+            // plain mode dies of the same signal, as passthrough does (cli-contract.md)
+            use std::os::unix::process::ExitStatusExt;
+            assert_eq!(o.status.signal(), Some(libc::SIGTERM), "{:?}", o.status);
         }
     }
+}
+
+/// N2: plain mode with no `--timeout` hands a setup timeout to the stock recipe (as plain `shell`
+/// does); only JSON mode reports status 30.
+#[test]
+fn n2_plain_setup_timeout_without_budget_runs_the_stock_recipe() {
+    let t = tempdir("n2plain");
+    stock_stub(&t, "");
+    let f = Fake::start_v(vec![vec![expect(FEATURES_REQ), Step::Sleep(7000)]]);
+    let port = f.addr.port().to_string();
+    let (log, logs) = via_log(&t);
+    let o = adb2(
+        &["-P", &port, "-s", "emulator-5572", "info"],
+        &t,
+        &[("ADB2_VIA_LOG", &logs)],
+    );
+    drop(f);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert_eq!(calls(&t).len(), 13);
+    assert_eq!(std::fs::read_to_string(log).unwrap(), "stock-adb\n");
 }
