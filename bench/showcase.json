@@ -4438,6 +4438,14 @@
       "reason": "Invalid under adb-bench: compare.py stock1 stock2 --max-drift 15 exits 1 (d_getprop +15.1%, d_push_1000x4k -20.3%), and stock1 started at device uptime 300 s, before the 5-minute settle after sys.boot_completed. Session rebase-20261221-134902-emulator-5570. Superseded by a re-run."
     },
     {
+      "dir": "bench/results/adb2/20261221-144551",
+      "reason": "Invalid under adb-bench (session rebase2-20261221-143758-emulator-5572): compare.py stock1 stock2 --max-drift 15 exits 1 (d_exec_out_true -51.9%, d_push_100m +15.0%, d_shell_x50 -16.3%, h_version -16.5%), stock1 d_exec_out_true sd/mean 63.5% and d_screencap 44.5%, adb2 d_dumpsys_window 35.1%, d_pm_list 27.7%, d_pull_100m 30.4%. Host load1 6.65-7.67 at leg start with a second emulator (console 5142, another session) running. Superseded by a re-run."
+    },
+    {
+      "dir": "bench/results/adb2/20261221-144824",
+      "reason": "Invalid under adb-bench (session rebase2-20261221-144738-emulator-5572, second attempt): compare.py stock1 stock2 --max-drift 15 exits 1 (d_dumpsys_window -17.6%, d_exec_out_true -18.6%, d_getprop -17.1%, d_pull_100m -19.4%, d_shell_batch50 -17.5%); stock1 d_pull_100m sd/mean 38.5%, adb2 d_push_100m 61.0%, stock2 d_shell_true 52.2%. Host load1 5.97-7.53 at leg start (rustc 0 before and after every leg) with a second emulator (console 5142, another session) running. Second failure in a row: stopped."
+    },
+    {
       "dir": "bench/results/adb2-usb/20261220-200218",
       "reason": "A stray adb server on 5037 (auto-started with USB by the audit's emulator launch, later killed by the coordinator at an unrecorded time) may have run concurrently with this USB run; no precheck was recorded."
     },
@@ -4500,6 +4508,22 @@
     {
       "dir": "bench/results/stock-adb/20261221-135023",
       "reason": "Invalid under adb-bench: compare.py stock1 stock2 --max-drift 15 exits 1 (d_getprop +15.1%, d_push_1000x4k -20.3%), and stock1 started at device uptime 300 s, before the 5-minute settle after sys.boot_completed. Session rebase-20261221-134902-emulator-5570. Superseded by a re-run."
+    },
+    {
+      "dir": "bench/results/stock-adb/20261221-144159",
+      "reason": "Invalid under adb-bench (session rebase2-20261221-143758-emulator-5572): compare.py stock1 stock2 --max-drift 15 exits 1 (d_exec_out_true -51.9%, d_push_100m +15.0%, d_shell_x50 -16.3%, h_version -16.5%), stock1 d_exec_out_true sd/mean 63.5% and d_screencap 44.5%, adb2 d_dumpsys_window 35.1%, d_pm_list 27.7%, d_pull_100m 30.4%. Host load1 6.65-7.67 at leg start with a second emulator (console 5142, another session) running. Superseded by a re-run."
+    },
+    {
+      "dir": "bench/results/stock-adb/20261221-144632",
+      "reason": "Invalid under adb-bench (session rebase2-20261221-143758-emulator-5572): compare.py stock1 stock2 --max-drift 15 exits 1 (d_exec_out_true -51.9%, d_push_100m +15.0%, d_shell_x50 -16.3%, h_version -16.5%), stock1 d_exec_out_true sd/mean 63.5% and d_screencap 44.5%, adb2 d_dumpsys_window 35.1%, d_pm_list 27.7%, d_pull_100m 30.4%. Host load1 6.65-7.67 at leg start with a second emulator (console 5142, another session) running. Superseded by a re-run."
+    },
+    {
+      "dir": "bench/results/stock-adb/20261221-144738",
+      "reason": "Invalid under adb-bench (session rebase2-20261221-144738-emulator-5572, second attempt): compare.py stock1 stock2 --max-drift 15 exits 1 (d_dumpsys_window -17.6%, d_exec_out_true -18.6%, d_getprop -17.1%, d_pull_100m -19.4%, d_shell_batch50 -17.5%); stock1 d_pull_100m sd/mean 38.5%, adb2 d_push_100m 61.0%, stock2 d_shell_true 52.2%. Host load1 5.97-7.53 at leg start (rustc 0 before and after every leg) with a second emulator (console 5142, another session) running. Second failure in a row: stopped."
+    },
+    {
+      "dir": "bench/results/stock-adb/20261221-144903",
+      "reason": "Invalid under adb-bench (session rebase2-20261221-144738-emulator-5572, second attempt): compare.py stock1 stock2 --max-drift 15 exits 1 (d_dumpsys_window -17.6%, d_exec_out_true -18.6%, d_getprop -17.1%, d_pull_100m -19.4%, d_shell_batch50 -17.5%); stock1 d_pull_100m sd/mean 38.5%, adb2 d_push_100m 61.0%, stock2 d_shell_true 52.2%. Host load1 5.97-7.53 at leg start (rustc 0 before and after every leg) with a second emulator (console 5142, another session) running. Second failure in a row: stopped."
     },
     {
       "dir": "bench/results/stock-adb-usb/20261220-195823",
