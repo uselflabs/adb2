@@ -1,0 +1,49 @@
+## getprop
+0000000    1  \n                                                        
+0000002
+## logcat --help
+  -e, --regex=EXPR     Only print lines matching ECMAScript regex.
+  -m, --max-count=N    Exit after printing <count> lines.
+  --print              With --regex and --max-count, prints all messages
+                       even if they do not match the regex, but exits after
+                       printing max-count matching lines.
+  -T N                 Print most recent <count> lines (does not imply -d).
+  -T TIME              Print lines since specified time (not imply -d).
+## date
+1797858673.828574229
+## sleep .25
+rc=0
+## timeout
+/system/bin/timeout
+rc=124
+## printf hex
+[a%b]
+## logcat -d -T epoch -m 1
+0000000    -   -   -   -   -   -   -   -   -       b   e   g   i   n   n
+0000020    i   n   g       o   f       m   a   i   n  \n   1   2   -   2
+0000040    1       2   0   :   1   1   :   1   5   .   2   2   1        
+0000060    4   8   6   4           4   8   6   4       I       a   d   b
+0000100    2   p   r   o   b   e   :       h   e   l   l   o   -   1  \n
+## -T 1 (past)
+## self-match: RE text in the service string
+--------- beginning of main
+12-21 20:11:15.296   486   486 I adbd    : adbd service requested 'shell,v2,TERM=xterm-256color,raw:logcat -d -T 1 -e 'zzself-adb2-mark' -m 1'
+## self-match hex-encoded RE
+## separator lines
+
+## Notes [M] (emulator, Android 17; A04 SM-A045F Android 14 by the coordinator, same results)
+- `logcat -T N` with a bare integer is a LINE COUNT (help: "-T N Print most recent <count> lines"); only `epoch.fraction` is a time. `date +%s.%N` always has a fraction.
+- `--------- beginning of main` separator lines are printed even with -e/-m: the parser skips them.
+- adbd logs every service string at I level (`adbd service requested '...'`): a regex whose text is on the command line matches adbd's own line. The self-match run above returned it; the hex-encoded run returned nothing.
+- /system/bin/timeout exists (`timeout 1 sleep 5` -> 124); `sleep 0.25` works; `printf '\xHH'` works (mksh/toybox).
+
+## Blocking `logcat -T <time> -e RE -m 1` is unreliable [M] (emulator, Android 17, quiet device)
+Trigger `log -t adb2wait <marker>` after a delay, wait script `t=$(date +%s.%N); exec timeout 6 logcat -T "$t" -e <marker> -m 1`; the marker is in the logged line, so a correct run matches.
+- delay 1.5 s: 1/8 and 1/8 (also with `-b all`), 3/6 after killing every orphan logcat, 3/6 again
+- bare `logcat -T "$t" -s adb2wait` (no -e, no -m): delay 0.4 s 1/6, delay 4 s 5/6; with `-m 1` delay 4 s 3/6; backgrounded plain logcat 2/6
+- `logcat -T "$t"` with no filter at all: 1/6
+So a reader that blocks on logd after `-T <time>` misses new lines in some sessions and not in others: 20/56 seen here (implementer, 9 runs above), 22/24 and 12/12 in the reviewer's runs [M]: round 1 https://github.com/uselflabs/adb2/pull/166#issuecomment-7914792410 (22/24, which included `adbd:S` and `-b main` variants; its separate 12/12 was `-T 1`, a count, not a time), round 2 https://github.com/uselflabs/adb2/pull/166#issuecomment-7915506164 (6/6 twice = 12/12, the same script as above). The loss is real but unpredictable. `logcat -d -T "$t"` polls found every marker (stock route, every run in this session). The plan's blocking native route is therefore replaced by the same device-side poll loop `wait boot` uses (one shell-v2 stream, `logcat -d` per round). Follow-ups to try: the agent's own `logdr` reader (#76), `--wrap`.
+- Orphans: when adb2 closed (at its deadline) a stream running `exec timeout N logcat ...`, adbd killed `timeout` and logcat survived (PPID 1) until it matches a line, so a blocking logcat leaks one process per timed-out wait [M]. A poll loop leaves nothing: its next write gets SIGPIPE (checked: 0 logcat/timeout processes after timed-out waits on both routes). Killing a plain `adb shell` client instead did not reproduce the orphan.
+
+## Polls log themselves [M]
+adbd logs the service string of every `adb shell` call, so `logcat -d -T <t0> -e printf -m 1` run from a poll finds the adbd line for that very poll. On the stock route every regex that matches part of the poll command (`printf`, `logcat`, `[0-9]{10}`) or adbd's wording (`adbd`, `service requested`) ended the wait at once with tag `adbd` (before the fix). The poll now passes `adbd:S` (untagged waits only), identical on both routes; after it all five regexes time out on both routes, and eight random-delay triggers by a hex-escaped `log -t adb2wait` were matched 8/8 on each route with `tag == adb2wait`.

@@ -154,7 +154,7 @@ pub static TABLE: &[Entry] = &[
     },
     Entry {
         name: "serve",
-        summary: "warm JSON-RPC 2.0 session on stdin/stdout; methods: ping devices getprop shell info settings.get settings.put agent.getprop agent.exec agent.stat agent.read_file rpc.discover; per-request timeout_ms",
+        summary: "warm JSON-RPC 2.0 session on stdin/stdout; methods: ping devices getprop shell info settings.get settings.put wait.boot wait.log agent.getprop agent.exec agent.stat agent.read_file rpc.discover; per-request timeout_ms",
         args: "--stdio",
         route: Route::Agent,
         via: &[Via::Agent],
@@ -303,6 +303,20 @@ pub static TABLE: &[Entry] = &[
         changes_device: false,
     },
     Entry {
+        name: "wait",
+        summary: "wait boot | wait log <RE>: end on boot_completed=1 / a log line logged after the call; waited_ms. Timeout 180 s / 60 s [E]. serve: wait.boot, wait.log",
+        args: "boot | log <regex> [--tag TAG] [--interval-ms N]",
+        route: Route::Stock,
+        via: &[Via::Native, Via::Stock],
+        evidence: None,
+        meta: false,
+        adb2_only: true,
+        exit: EXIT_CMD,
+        examples: &["adb2 --json -s emulator-5554 --timeout 120000 wait boot"],
+        stock: "poll adb shell -n 'getprop sys.boot_completed' / 'logcat -d -T <t0> -e RE -m 1'",
+        changes_device: false,
+    },
+    Entry {
         name: "help",
         summary: "this document (plain `adb2 help` is stock's text)",
         args: "--json",
@@ -342,6 +356,8 @@ fn entry(name: &str) -> &'static Entry {
 
 /// The row for a command line (the word after the global options, and the arguments after it).
 /// `help` has a row only for its `--json` form: plain `adb2 help` is stock's.
+/// `wait` has no arm: under the name `adb` it is a stock command like any other (`*` row), and
+/// under `adb2` `helpers::try_run` handles it before this is asked.
 pub fn entry_for(word: Option<&str>, rest: &[String], json: bool) -> &'static Entry {
     match word {
         Some("agent") => match rest.first().map(String::as_str) {
@@ -617,6 +633,21 @@ mod tests {
             assert!(!e.stock.is_empty() && !e.examples.is_empty(), "{}", e.name);
             assert!(!e.via.contains(&Via::Auto), "{}: auto is implicit", e.name);
         }
+    }
+
+    #[test]
+    fn the_wait_row_stays_stock_until_a_benchmark_flips_it() {
+        let e = TABLE.iter().find(|e| e.name == "wait").expect("a wait row");
+        assert_eq!(
+            (e.route, e.adb2_only, e.changes_device),
+            (Route::Stock, true, false)
+        );
+        assert!(
+            e.evidence.is_none() && e.via.contains(&Via::Native) && e.via.contains(&Via::Stock)
+        );
+        assert!(!e.via.contains(&Via::Agent));
+        // the dispatch of `wait` reads this row by name (helpers/wait.rs `default_route`)
+        assert_eq!(TABLE.iter().filter(|e| e.name == "wait").count(), 1);
     }
 
     // An agent reads `help --json` once per session, so its size is a token cost (~bytes/4).

@@ -637,6 +637,8 @@ fn an_explicit_limit_is_refused_before_every_early_route() {
         &["-s", SERIAL, "agent", "getprop", "ro.x"],
         &["-s", SERIAL, "agent", "up"],
         &["serve", "--stdio"],
+        &["-s", SERIAL, "wait", "boot"],
+        &["-s", SERIAL, "wait", "log", "x"],
         &["devices"],
         &["version"],
         &["--adb2-version"],

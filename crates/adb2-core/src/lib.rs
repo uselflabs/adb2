@@ -11,3 +11,4 @@ pub mod ops;
 pub mod screenshot;
 pub mod settings;
 pub mod transport;
+pub mod wait;

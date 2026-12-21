@@ -19,6 +19,11 @@ impl Section {
     }
 }
 
+/// POSIX single quoting: `'...'` with each `'` written as `'\''`.
+pub fn quote(v: &str) -> String {
+    format!("'{}'", v.replace('\'', "'\\''"))
+}
+
 /// One shell script that runs every `(name, command)` in order, each in a subshell (an `exit` in a
 /// command ends only that command), and brackets each stdout with
 /// marker lines, `<sentinel> B <name>` before and `<sentinel> E <name> <exit status>` after. A
