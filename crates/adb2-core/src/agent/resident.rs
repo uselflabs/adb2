@@ -499,9 +499,15 @@ fn connect(
                 return ConnectError::Fatal(AgentError::Timeout);
             }
             match e {
-                // adbd was asked for the name and refused it: nothing listens there
-                Error::ServiceRequested(inner) if matches!(*inner, Error::Fail(_)) => {
+                // adbd answers "closed" when nothing listens on the name (sockets.cpp:635); its
+                // other FAILs here are transport loss ("device offline ...", :940, :946)
+                Error::ServiceRequested(inner)
+                    if matches!(&*inner, Error::Fail(m) if m.as_slice() == b"closed") =>
+                {
                     miss(Miss::NoSocket(inner.to_string()))
+                }
+                Error::ServiceRequested(inner) if matches!(*inner, Error::Fail(_)) => {
+                    miss(Miss::Transport(inner.to_string()))
                 }
                 Error::ServiceRequested(inner) => {
                     miss(Miss::Other(format!("opening the socket: {inner}")))
@@ -639,7 +645,39 @@ pub fn start_exclusive(
     deadline: Deadline,
     ttl_secs: Option<u64>,
 ) -> Result<(Record, bool), AgentError> {
-    let _guard = state.start_guard(serial, deadline)?;
+    start_bounded(
+        server, sel, serial, state, bin_for, bin_stat, deadline, ttl_secs, None,
+    )
+}
+
+/// [`start_exclusive`] that waits at most `lock_wait` for the start lock; past that it fails with
+/// `Protocol("another start is in progress")` (a session falls back instead of timing out).
+#[allow(clippy::too_many_arguments)]
+pub fn start_bounded(
+    server: &Server,
+    sel: &Selector,
+    serial: &str,
+    state: &StateDir,
+    bin_for: &dyn Fn(&str) -> Option<Vec<u8>>,
+    bin_stat: BinStat<'_>,
+    deadline: Deadline,
+    ttl_secs: Option<u64>,
+    lock_wait: Option<Duration>,
+) -> Result<(Record, bool), AgentError> {
+    let _guard = match lock_wait {
+        None => state.start_guard(serial, deadline)?,
+        Some(w) => state
+            .start_guard(
+                serial,
+                Deadline::after(w.min(deadline.remaining().unwrap_or(w))),
+            )
+            .map_err(|e| match e {
+                AgentError::Timeout if deadline.remaining().is_ok() => {
+                    AgentError::Protocol("another start is in progress".into())
+                }
+                e => e,
+            })?,
+    };
     // whoever held the lock may have started it
     match connect(server, sel, serial, state, Some(bin_stat), deadline, None) {
         Ok(_) => {

@@ -1711,3 +1711,60 @@ fn a_symlinked_state_dir_is_refused_and_its_target_left_alone() {
     );
     assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0);
 }
+
+#[cfg(unix)]
+#[test]
+fn down_when_adbd_fails_the_socket_open_for_a_lost_transport_keeps_the_record() {
+    // only "closed" (sockets.cpp:635) means nothing listens; "device offline (transport offline)"
+    // (sockets.cpp:946) is a transport loss and proves nothing about the daemon
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for c in l.incoming() {
+            let Ok(mut s) = c else { break };
+            std::thread::spawn(move || {
+                while let Some(req) = read_request(&mut s) {
+                    if req == "host:version" {
+                        let _ = s.write_all(b"OKAY00040029");
+                        return;
+                    } else if req.starts_with("host:tport:") {
+                        let _ = s.write_all(b"OKAY\x01\0\0\0\0\0\0\0");
+                    } else {
+                        let m = "device offline (transport offline)";
+                        let _ = s.write_all(format!("FAIL{:04x}{m}", m.len()).as_bytes());
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    let st = state_with(&record(NAME, &hexs(&sha(BIN))));
+    let r = adb2_core::agent::resident::stop(&Server::new(addr), &sel(), "fake", &st, dl());
+    assert!(st.load("fake").is_some() && r.is_err(), "stop() = {r:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_bounded_start_gives_up_on_a_held_lock_quickly_and_starts_nothing() {
+    let f = start();
+    let st = StateDir::at(sock_dir("bound"));
+    let _held = st.start_guard("fake", dl()).unwrap();
+    let t = std::time::Instant::now();
+    let r = adb2_core::agent::resident::start_bounded(
+        &Server::new(f.addr),
+        &sel(),
+        "fake",
+        &st,
+        &bin_for,
+        &bin_stat,
+        Deadline::after(Duration::from_secs(10)),
+        None,
+        Some(Duration::from_millis(100)),
+    );
+    assert!(
+        matches!(&r, Err(AgentError::Protocol(m)) if m.contains("in progress")),
+        "{r:?}"
+    );
+    assert!(t.elapsed() < Duration::from_secs(2));
+    assert!(!device_log(&f).iter().any(|l| l == "daemon:started"));
+}

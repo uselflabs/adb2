@@ -279,7 +279,7 @@ impl Live {
         sel: &Selector,
         dl: Deadline,
     ) -> Result<Option<AgentSession>, OpErr> {
-        use adb2_core::agent::resident::{ConnectError, start};
+        use adb2_core::agent::resident::ConnectError;
         let crate::resident::Resident::Session { start_inline } = self.resident else {
             return Ok(None);
         };
@@ -307,7 +307,8 @@ impl Live {
         let ttl = std::env::var("ADB2_AGENT_TTL_SECS")
             .ok()
             .and_then(|t| t.parse().ok());
-        match start(
+        // another process is starting it: wait a moment, then go on without the daemon
+        match adb2_core::agent::resident::start_bounded(
             &self.server,
             sel,
             serial,
@@ -316,7 +317,10 @@ impl Live {
             &crate::resident::bin_stat,
             dl,
             ttl,
-        ) {
+            Some(Duration::from_millis(300)),
+        )
+        .map(|(rec, _)| rec)
+        {
             Ok(_) => Ok(connect(self).ok()),
             Err(AgentError::Timeout) => Err(op_err(&AgentError::Timeout, false)),
             Err(_) => Ok(None),
