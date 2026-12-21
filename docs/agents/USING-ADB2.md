@@ -190,13 +190,17 @@ Error codes: `-32700` parse, `-32600` bad request, `-32601` unknown method, `-32
 - On a device whose adbd runs as root, the agent is not used (requests fall back to shell v2). Hosts: [../hosts.md](../hosts.md).
 - Plan, targets and phases: [../PLAN.md](../PLAN.md). Targets there are [E] estimates, not results.
 
+## `info` and `settings get|put` (one call instead of 13 or N)
+
+`adb2 -s SERIAL --json info` returns model, sdk, release, abi, locale, screen size and density, battery, foreground activity, IME, uptime and free `/data` in one envelope (`info` object; a failed piece is `null`). `adb2 -s SERIAL --json settings get global adb_enabled other_key` returns `values` (`null` = unset); `settings put global key=value ...` sets and reads back (`results[].ok`, status 20 when a read-back differs). Namespaces are `system`, `secure`, `global`. The stock recipe they replace is one `adb shell -n '<command>'` per fact (13 for `info`), and the default route **is** that recipe (`fallback_reason` says so) because no USB measurement exists yet; `--via native` does the same in one shell call. Save and restore of settings is [#63](https://github.com/uselflabs/adb2/issues/63). Contract: [cli-contract.md](cli-contract.md) "`info` and `settings get|put`". Not in `help --json` or `serve --stdio` yet.
+
 ## Recipes: exists today vs planned
 
 The full per-workflow matrix (status, route, ticket, app types) is [../COVERAGE.md](../COVERAGE.md).
 
 | Task | Today | Planned helper |
 |---|---|---|
-| One property | `adb2 --json shell getprop ro.build.version.sdk`; in a session `agent.getprop` | `adb2 info --json` (many facts in one call) |
+| One property | `adb2 --json shell getprop ro.build.version.sdk`; in a session `agent.getprop` | `adb2 info --json` exists (many facts in one call, see above) |
 | Many properties | one `getprop` with `names` in `serve` | same |
 | Is a device there | `adb2 --json devices`; in a session `devices` | `adb2 ready --timeout` |
 | Wait for a device or boot | poll `devices` yourself with a deadline; `wait-for-*` is refused under `--json` | `adb2 wait boot/activity/ui/log` |

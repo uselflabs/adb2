@@ -1,0 +1,577 @@
+//! `adb2 info` and `adb2 settings get|put` (issue #34), through the binary. Two stand-ins:
+//! a stock `adb` shell stub that answers each recipe command from a real capture
+//! (`adb2-core/tests/fixtures/info/`, stock adb 1.0.41 on an Android 17 emulator), and the scripted
+//! fake adb server for the native one-call route. Expected values are literals read off those
+//! captures; output is parsed with serde_json.
+#![cfg(unix)]
+
+#[path = "support/envelope.rs"]
+mod envelope;
+#[path = "../../adb2-core/tests/fake_server.rs"]
+mod fake_server;
+
+use adb2_core::helper::script;
+use adb2_core::info::SECTIONS;
+use fake_server::*;
+use serde_json::{Value, json};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+const SENTINEL: &str = "@@test-sentinel@@";
+const FEATURES_REQ: &[u8] = b"0022host-serial:emulator-5572:features";
+const FEATURES_OK: &[u8] = b"OKAY0015shell_v2,cmd,stat_v2,abb";
+const TPORT_REQ: &[u8] = b"001fhost:tport:serial:emulator-5572";
+const TPORT_OK: &[u8] = b"OKAY\x01\0\0\0\0\0\0\0";
+const CLOSE: &[u8] = b"\x04\0\0\0\0";
+
+struct Tmp(PathBuf);
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+impl std::ops::Deref for Tmp {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+fn tempdir(name: &str) -> Tmp {
+    let d = std::env::temp_dir().join(format!("adb2-helpers-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    Tmp(d)
+}
+
+fn fixture(name: &str) -> PathBuf {
+    PathBuf::from(format!(
+        "{}/../adb2-core/tests/fixtures/info/{name}.txt",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+}
+
+/// A stock `adb` that logs its argv (one line per call, args joined by `|`) and answers the recipe
+/// command (its last argument) with the capture of the same name; anything else prints
+/// `STUB-UNKNOWN` and exits 7, `settings get` commands answer from `settings_answers`.
+fn stock_stub(dir: &Path, settings_answers: &str) -> PathBuf {
+    let log = dir.join("calls.log");
+    let mut body = format!(
+        "#!/bin/sh\nPATH=/usr/bin:/bin\nIFS='|'; echo \"$*\" >> '{}'\nunset IFS\nfor last; do :; done\ncase \"$last\" in\n",
+        log.display()
+    );
+    for (name, cmd) in SECTIONS {
+        body.push_str(&format!("'{}') cat '{}';;\n", cmd, fixture(name).display()));
+    }
+    body.push_str(settings_answers);
+    body.push_str("*) echo STUB-UNKNOWN; exit 7;;\nesac\n");
+    let p = dir.join("adb");
+    std::fs::write(&p, body).unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    p
+}
+
+fn calls(dir: &Path) -> Vec<String> {
+    std::fs::read_to_string(dir.join("calls.log"))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+fn adb2(args: &[&str], stock_dir: &Path, envs: &[(&str, &str)]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_adb2"))
+        .args(args)
+        .env_remove("ADB_SERVER_SOCKET")
+        .env_remove("ANDROID_ADB_SERVER_ADDRESS")
+        .env_remove("ANDROID_ADB_SERVER_PORT")
+        .env_remove("ANDROID_SERIAL")
+        .env_remove("ADB2_JSON")
+        .env_remove("ADB2_STOCK_ADB")
+        .env("HOME", "/nonexistent-home")
+        .env_remove("ANDROID_HOME")
+        .env_remove("ANDROID_SDK_ROOT")
+        .env("PATH", stock_dir)
+        .env("ADB2_TEST_SENTINEL", SENTINEL)
+        .envs(envs.iter().copied())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
+}
+
+fn env_json(o: &Output) -> Value {
+    envelope::assert_no_duplicate_keys(&o.stdout, "helper envelope");
+    serde_json::from_slice(&o.stdout).unwrap_or_else(|e| {
+        panic!(
+            "not one JSON object: {e}: {}",
+            String::from_utf8_lossy(&o.stdout)
+        )
+    })
+}
+
+const EXPECTED_INFO: &str = r#"{
+  "model": "sdk_gphone64_arm64", "sdk": 37, "release": "17", "abi": "arm64-v8a", "locale": "en-US",
+  "screen": {"width": 1080, "height": 2424, "density": 420},
+  "battery": {"level": 100, "status": 2, "powered": true},
+  "foreground": "com.google.android.apps.nexuslauncher/.NexusLauncherActivity",
+  "ime": "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME",
+  "uptime_s": 139.57, "data_free_kb": 4044536
+}"#;
+
+// ---- the stock recipe (default route) ----
+
+#[test]
+fn info_default_runs_the_stock_recipe_one_call_per_command() {
+    let t = tempdir("a");
+    stock_stub(&t, "");
+    let o = adb2(&["-P", "5999", "-s", "emu-1", "--json", "info"], &t, &[]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let v = env_json(&o);
+    assert_eq!(v["op"], "info");
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["via"], "stock-adb");
+    assert!(
+        v["fallback_reason"]
+            .as_str()
+            .unwrap()
+            .contains("stock recipe")
+    );
+    assert_eq!(v["serial"], "emu-1");
+    assert_eq!(v["status"], 0);
+    assert_eq!(
+        v["info"],
+        serde_json::from_str::<Value>(EXPECTED_INFO).unwrap()
+    );
+    // 13 stock calls, global options kept, `-n` so stdin is never eaten, the command as one arg
+    let log = calls(&t);
+    assert_eq!(log.len(), 13);
+    assert_eq!(log[0], "-P|5999|-s|emu-1|shell|-n|getprop ro.product.model");
+    assert_eq!(log[8], "-P|5999|-s|emu-1|shell|-n|dumpsys battery");
+}
+
+#[test]
+fn info_plain_mode_prints_key_value_lines() {
+    let t = tempdir("b");
+    stock_stub(&t, "");
+    let o = adb2(&["-s", "emu-1", "info"], &t, &[]);
+    let out = String::from_utf8(o.stdout).unwrap();
+    assert!(
+        out.starts_with("model: sdk_gphone64_arm64\nsdk: 37\n"),
+        "{out}"
+    );
+    assert!(out.contains("screen: 1080x2424 @420dpi\n"), "{out}");
+    assert!(out.contains("data_free_kb: 4044536\n"), "{out}");
+}
+
+#[test]
+fn via_stock_has_no_fallback_reason_and_agent_is_usage() {
+    let t = tempdir("c");
+    stock_stub(&t, "");
+    let o = adb2(&["--via", "stock", "--json", "info"], &t, &[]);
+    let v = env_json(&o);
+    assert_eq!(
+        (v["via"].as_str(), v.get("fallback_reason")),
+        (Some("stock-adb"), None)
+    );
+    let o = adb2(&["--via", "agent", "--json", "info"], &t, &[]);
+    assert_eq!(o.status.code(), Some(2));
+    let v = env_json(&o);
+    assert_eq!(
+        (v["ok"].clone(), v["error"]["kind"].clone()),
+        (json!(false), json!("usage"))
+    );
+    assert_eq!(calls(&t).len(), 13, "the usage error ran nothing more");
+}
+
+#[test]
+fn stock_device_selection_failure_is_typed() {
+    let t = tempdir("d");
+    let p = t.join("adb");
+    std::fs::write(&p, "#!/bin/sh\necho 'error: device offline' >&2\nexit 1\n").unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let o = adb2(&["--json", "info"], &t, &[]);
+    assert_eq!(o.status.code(), Some(13));
+    let v = env_json(&o);
+    assert_eq!(v["error"]["kind"], "offline");
+    assert_eq!(v["ok"], false);
+}
+
+#[test]
+fn a_failed_command_leaves_its_field_null_not_the_envelope_failed() {
+    let t = tempdir("e");
+    let p = t.join("adb");
+    // everything fails on the device: exit 1, no output, no adb-level message
+    std::fs::write(&p, "#!/bin/sh\nexit 1\n").unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let o = adb2(&["--json", "info"], &t, &[]);
+    assert_eq!(o.status.code(), Some(0));
+    let v = env_json(&o);
+    assert_eq!(v["ok"], true);
+    for k in [
+        "model",
+        "sdk",
+        "screen",
+        "battery",
+        "foreground",
+        "uptime_s",
+        "data_free_kb",
+    ] {
+        assert!(v["info"][k].is_null(), "{k}");
+    }
+}
+
+#[test]
+fn timeout_stops_the_recipe_with_status_30() {
+    let t = tempdir("f");
+    let p = t.join("adb");
+    std::fs::write(&p, "#!/bin/sh\nPATH=/usr/bin:/bin\nsleep 5\n").unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let started = std::time::Instant::now();
+    let o = adb2(&["--timeout", "300", "--json", "info"], &t, &[]);
+    assert!(started.elapsed().as_secs() < 4);
+    assert_eq!(o.status.code(), Some(30));
+    assert_eq!(env_json(&o)["error"]["kind"], "timeout");
+}
+
+// ---- usage ----
+
+#[test]
+fn usage_errors_are_status_2_and_never_reach_stock() {
+    let t = tempdir("g");
+    stock_stub(&t, "");
+    for args in [
+        &["info", "extra"][..],
+        &["settings"],
+        &["settings", "get"],
+        &["settings", "get", "nosuchns", "k"],
+        &["settings", "get", "system"],
+        &["settings", "get", "system", "bad key"],
+        &["settings", "get", "system", "k", "k"],
+        &["settings", "put", "system", "novalue"],
+        &["settings", "put", "system", "a b=1"],
+        &["settings", "put", "system", "k=a\nb"],
+        &["settings", "list", "system"],
+        &["settings", "--save", "f", "get", "system", "k"],
+        &["settings", "get", "--restore", "system", "k"],
+    ] {
+        let mut full = vec!["--json"];
+        full.extend_from_slice(args);
+        let o = adb2(&full, &t, &[]);
+        assert_eq!(
+            o.status.code(),
+            Some(2),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&o.stdout)
+        );
+        let v = env_json(&o);
+        assert_eq!(v["error"]["kind"], "usage", "{args:?}");
+        // plain mode: one stderr line, exit 2
+        let o = adb2(args, &t, &[]);
+        assert_eq!(o.status.code(), Some(2), "{args:?}");
+        assert!(
+            String::from_utf8_lossy(&o.stderr).starts_with("adb2: "),
+            "{args:?}"
+        );
+    }
+    assert!(calls(&t).is_empty(), "no usage error may run stock");
+}
+
+// ---- settings through the stock recipe ----
+
+#[test]
+fn settings_get_maps_null_to_json_null() {
+    let t = tempdir("h");
+    stock_stub(
+        &t,
+        "'settings get system screen_off_timeout') echo 2147483647;;\n'settings get system nosuch') echo null;;\n",
+    );
+    let o = adb2(
+        &[
+            "--json",
+            "settings",
+            "get",
+            "system",
+            "screen_off_timeout",
+            "nosuch",
+        ],
+        &t,
+        &[],
+    );
+    let v = env_json(&o);
+    assert_eq!(v["op"], "settings get");
+    assert_eq!(
+        v["values"],
+        json!({"screen_off_timeout": "2147483647", "nosuch": null})
+    );
+    assert_eq!(calls(&t).len(), 2);
+    let o = adb2(
+        &["settings", "get", "system", "screen_off_timeout", "nosuch"],
+        &t,
+        &[],
+    );
+    assert_eq!(String::from_utf8(o.stdout).unwrap(), "2147483647\nnull\n");
+}
+
+#[test]
+fn settings_put_verifies_by_readback_and_reports_a_mismatch_as_20() {
+    let t = tempdir("i");
+    // k1 sticks; k2 "succeeds" but reads back something else
+    stock_stub(
+        &t,
+        "\"settings put global k1 'v 1'\") ;;\n'settings get global k1') echo 'v 1';;\n\
+\"settings put global k2 'x'\") ;;\n'settings get global k2') echo other;;\n",
+    );
+    let o = adb2(
+        &["--json", "settings", "put", "global", "k1=v 1", "k2=x"],
+        &t,
+        &[],
+    );
+    assert_eq!(
+        o.status.code(),
+        Some(20),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
+    let v = env_json(&o);
+    assert_eq!(v["ok"], false);
+    assert_eq!(
+        v["results"],
+        json!([{"key": "k1", "value": "v 1", "ok": true}, {"key": "k2", "value": "other", "ok": false}])
+    );
+    // each device action once: put, get, put, get
+    let log = calls(&t);
+    assert_eq!(log.len(), 4);
+    assert!(log[0].ends_with("settings put global k1 'v 1'"), "{log:?}");
+    let o = adb2(&["settings", "put", "global", "k1=v 1", "k2=x"], &t, &[]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("settings put k2"));
+}
+
+// ---- the native one-call route ----
+
+fn service(cmds: &[(&str, &str)]) -> Vec<u8> {
+    let s = format!("shell,v2,raw:{}", script(SENTINEL, cmds));
+    format!("{:04x}{s}", s.len()).into_bytes()
+}
+
+fn packet(id: u8, data: &[u8]) -> Vec<u8> {
+    let mut v = vec![id];
+    v.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    v.extend_from_slice(data);
+    v
+}
+
+/// Device stdout as the script makes it, from `(name, output, status)`.
+fn device_out(parts: &[(&str, &[u8], i32)]) -> Vec<u8> {
+    let mut o = Vec::new();
+    for (n, out, c) in parts {
+        o.extend_from_slice(format!("{SENTINEL} B {n}\n").as_bytes());
+        o.extend_from_slice(out);
+        o.extend_from_slice(format!("\n{SENTINEL} E {n} {c}\n").as_bytes());
+    }
+    o
+}
+
+fn native_server(cmds: &[(&str, &str)], out: Vec<u8>) -> Fake {
+    let mut data = packet(1, &out);
+    data.extend(packet(3, &[0]));
+    Fake::start_v(vec![
+        vec![expect(FEATURES_REQ), send(FEATURES_OK)],
+        vec![
+            expect(TPORT_REQ),
+            send(TPORT_OK),
+            Step::Expect(service(cmds)),
+            send(b"OKAY"),
+            expect(CLOSE),
+            send(&data),
+        ],
+    ])
+}
+
+#[test]
+fn info_via_native_is_one_shell_call_with_the_same_result() {
+    let t = tempdir("j");
+    stock_stub(&t, ""); // must stay unused
+    let parts: Vec<(&str, Vec<u8>, i32)> = SECTIONS
+        .iter()
+        .map(|(n, _)| (*n, std::fs::read(fixture(n)).unwrap(), 0))
+        .collect();
+    let refs: Vec<(&str, &[u8], i32)> = parts
+        .iter()
+        .map(|(n, o, c)| (*n, o.as_slice(), *c))
+        .collect();
+    let f = native_server(SECTIONS, device_out(&refs));
+    let port = f.addr.port().to_string();
+    let o = adb2(
+        &[
+            "-P",
+            &port,
+            "-s",
+            "emulator-5572",
+            "--via",
+            "native",
+            "--json",
+            "info",
+        ],
+        &t,
+        &[],
+    );
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
+    let v = env_json(&o);
+    assert_eq!(
+        (v["via"].as_str(), v.get("fallback_reason")),
+        (Some("native"), None)
+    );
+    assert_eq!(v["transport_id"], 1);
+    assert_eq!(
+        v["info"],
+        serde_json::from_str::<Value>(EXPECTED_INFO).unwrap()
+    );
+    assert!(calls(&t).is_empty(), "native must not start stock");
+    f.finish();
+}
+
+#[test]
+fn native_put_quotes_the_value_and_reads_it_back() {
+    let t = tempdir("k");
+    let cmds = [
+        ("p0", "settings put secure k 'it'\\''s; $(id)'"),
+        ("g0", "settings get secure k"),
+    ];
+    let f = native_server(
+        &cmds,
+        device_out(&[("p0", b"", 0), ("g0", b"it's; $(id)\n", 0)]),
+    );
+    let port = f.addr.port().to_string();
+    let o = adb2(
+        &[
+            "-P",
+            &port,
+            "-s",
+            "emulator-5572",
+            "--via",
+            "native",
+            "--json",
+            "settings",
+            "put",
+            "secure",
+            "k=it's; $(id)",
+        ],
+        &t,
+        &[],
+    );
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
+    assert_eq!(
+        env_json(&o)["results"],
+        json!([{"key": "k", "value": "it's; $(id)", "ok": true}])
+    );
+    f.finish();
+}
+
+#[test]
+fn native_server_fail_is_typed_and_never_handed_to_stock() {
+    let t = tempdir("l");
+    stock_stub(&t, "");
+    let f = Fake::start_v(vec![vec![
+        expect(FEATURES_REQ),
+        send(b"FAIL0018device 'x' not found"),
+    ]]);
+    let port = f.addr.port().to_string();
+    let o = adb2(
+        &[
+            "-P",
+            &port,
+            "-s",
+            "emulator-5572",
+            "--via",
+            "native",
+            "--json",
+            "settings",
+            "put",
+            "system",
+            "k=v",
+        ],
+        &t,
+        &[],
+    );
+    // FAIL text from transport.cpp: "device 'x' not found" -> device_not_found
+    let v = env_json(&o);
+    assert_ne!(o.status.code(), Some(0));
+    assert_eq!(v["ok"], false);
+    assert!(
+        calls(&t).is_empty(),
+        "a native failure must not run the put through stock"
+    );
+    f.finish();
+}
+
+#[test]
+fn a_cut_native_stream_is_a_protocol_error_not_a_partial_snapshot() {
+    let t = tempdir("m");
+    let mut cut = device_out(&[("model", b"Pixel\n", 0)]);
+    cut.truncate(cut.len() - 5);
+    let f = native_server(SECTIONS, cut);
+    let port = f.addr.port().to_string();
+    let o = adb2(
+        &[
+            "-P",
+            &port,
+            "-s",
+            "emulator-5572",
+            "--via",
+            "native",
+            "--json",
+            "info",
+        ],
+        &t,
+        &[],
+    );
+    assert_eq!(o.status.code(), Some(14));
+    assert_eq!(env_json(&o)["error"]["kind"], "protocol");
+    f.finish();
+}
+
+#[test]
+fn a_hostile_value_cannot_forge_a_section() {
+    // the setting's value imitates an end marker of another sentinel: it is just data
+    let t = tempdir("n");
+    let f = native_server(
+        &[("s0", "settings get global k")],
+        device_out(&[("s0", b"@@other@@ E s0 0\n", 0)]),
+    );
+    let port = f.addr.port().to_string();
+    let o = adb2(
+        &[
+            "-P",
+            &port,
+            "-s",
+            "emulator-5572",
+            "--via",
+            "native",
+            "--json",
+            "settings",
+            "get",
+            "global",
+            "k",
+        ],
+        &t,
+        &[],
+    );
+    assert_eq!(env_json(&o)["values"], json!({"k": "@@other@@ E s0 0"}));
+    f.finish();
+}

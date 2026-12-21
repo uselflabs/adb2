@@ -79,3 +79,11 @@ instead of as a regression. Nothing else may differ.
 - **Evidence:** `bench/results/compat-audit-phase1/20261221-024218/special/`: `av-plain` (`adb2 0.1.0-alpha (959353d)`), `av-json`, `av-json-pre`, `av-env-json`,
   `av-no-server-needed` (rc 0 on a dead port), `av-named-adb` (`err.adb2` = `err.stock` = `adb: unknown command --adb2-version`),
   `av-after-subcmd`, `av-version`, `av-dashdash-version` (SAME as stock); `av-extra-arg` (rc 1, no stock run).
+
+## 6. `adb2 info` and `adb2 settings get|put` (adb2-only)
+
+- **Stock:** `adb info` and `adb settings ...` print `adb: unknown command info` / `settings`, exit 1. Under the name `adb`, adb2 hands them to stock unchanged.
+- **adb2:** the commands of [cli-contract.md](cli-contract.md) "`info` and `settings get|put`". Plain-mode output is adb2's own format (nothing stock prints to compare with); the
+  JSON envelope is the contract's. Differential check against the stock recipe: `--via native` and `--via stock` give the same envelope once `via`, `fallback_reason`,
+  `transport_id`, `duration_ms` (and for `info` the volatile `uptime_s`, `data_free_kb`) are dropped, and a value `put` stored reads back byte-identical through plain `adb shell settings get`.
+

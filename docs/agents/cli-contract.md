@@ -266,6 +266,26 @@ refused instead of hanging. Parsing follows stock's (`adb_shell` getopt `"+e:ntT
 Run them without `--json`, or use a bounded form. Other long-running passthrough commands (a slow
 `install`, `bugreport`) are not refused and are not time-limited yet.
 
+## `info` and `settings get|put` (issue #34, adb2-only)
+
+Words stock does not have, so nothing byte-compatible changes (`compat-exceptions.md` section 6). Recipes of named shell
+commands; default route is the **stock recipe** (one `adb shell -n '<command>'` per command), `--via native` runs the same
+commands in one shell-v2 call (`via: "native"`, never stock), `--via stock` is the recipe by request, `--via agent` is usage.
+Default-route envelopes carry `fallback_reason`. Every envelope has the usual `schema`, `op`, `ok`, `via`, `serial`, `status`,
+`duration_ms`; failures use the typed `error.kind` and statuses of the table above (`--timeout` bounds the whole run).
+
+| op | extra fields | notes |
+|---|---|---|
+| `info` | `info`: `model`, `sdk`, `release`, `abi`, `locale`, `screen {width,height,density}`, `battery {level,status,powered}`, `foreground`, `ime`, `uptime_s`, `data_free_kb` | a field whose command failed or printed something unrecognised is `null`; the envelope is still `ok` |
+| `settings get <system\|secure\|global> <key>...` | `values`: object key -> string, or `null` for unset | `settings get` prints `null` for an unset key, so a key whose value is the text `null` reads as unset too |
+| `settings put <ns> <key>=<value>...` | `results`: array of `{key, value, ok}`; `value` is what a `settings get` right after the put returned | `ok` needs exit 0 **and** a read-back equal to the request; any `ok: false` makes the envelope `ok: false`, status 20 |
+
+Keys are `[A-Za-z0-9_.:@-]`, at most 128 bytes, no leading `-`; values may not contain NUL or a line break; a key twice,
+an unknown namespace and any option (`--save`, `--restore`: save/restore is #63) are usage errors (status 2) and nothing runs.
+Plain mode: `info` prints `key: value` lines (`unknown` for null); `settings get` prints one value per line (`null` as stock's tool
+does); `settings put` prints nothing and exits 0, or one `adb2: ...` line per mismatch and exits 1. Not answered under the name `adb`.
+Not yet in the route table (`help --json` does not list them) nor a `serve --stdio` method: both wait for #133 (same files).
+
 ## Registry
 
 Native ops are `adb2_core::ops::Op` implementations (`NAMES`): a typed request and response per op,
