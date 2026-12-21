@@ -1,0 +1,151 @@
+# svcthrottle.py log of the abandon probe (abandon-throttled-home.tsv): unix time, server connection, service (cut at 120 chars). Serial redacted.
+1797872058.007 conn 1: host-serial:<serial>:features
+1797872058.007 conn 2: host:version
+1797872058.008 conn 3: host:tport:serial:<serial>
+1797872058.008 conn 3: shell,v2,raw:[ "$(id -u 2>/dev/null || echo 0)" = 0 ] && { echo 'adb2: adbd is root' >&2; exit 98; }; if [ -O /data/loca
+1797872058.058 conn 4: host:version
+1797872058.058 conn 5: host:tport:serial:<serial>
+1797872058.059 conn 5: exec:getprop ro.product.cpu.abi
+1797872058.070 conn 6: host:version
+1797872058.070 conn 7: host:tport:serial:<serial>
+1797872058.071 conn 7: exec:screencap '-p'
+1797872058.106 conn 8: host:version
+1797872058.107 conn 9: host:tport:serial:<serial>
+1797872058.107 conn 9: exec:id -un; id -u; if command -v sha256sum >/dev/null 2>&1 && command -v stat >/dev/null 2>&1; then echo tools; sha256s
+1797872058.228 conn 10: host:version
+1797872058.228 conn 11: host:tport:serial:<serial>
+1797872058.229 conn 11: exec:find /data/local/tmp -maxdepth 1 -name 'adb2-agent-*.part.*' -mmin +10 -exec rm -f {} + 2>/dev/null; true
+1797872058.279 conn 12: host-serial:<serial>:features
+1797872058.280 conn 13: host:version
+1797872058.280 conn 14: host:tport:serial:<serial>
+1797872058.281 conn 14: shell,v2,raw:head -c 501592 > /data/local/tmp/adb2-agent-474c1c172b9e.part.78585.0.109c2ab0 && chmod 755 /data/local/tmp
+1797872058.281 conn 14: THROTTLED at 20000 B/s
+1797872059.647 conn 15: host:version
+1797872059.647 conn 16: host:tport:serial:<serial>
+1797872059.648 conn 16: exec:rm -f /data/local/tmp/adb2-agent-*.part.78585.*
+1797872059.698 conn 14: client closed; 26624 B forwarded, 468973 B dropped; closing server side
+1797872070.139 conn 17: host-serial:<serial>:features
+1797872070.140 conn 18: host:version
+1797872070.140 conn 19: host:tport:serial:<serial>
+1797872070.140 conn 19: shell,v2,raw:[ "$(id -u 2>/dev/null || echo 0)" = 0 ] && { echo 'adb2: adbd is root' >&2; exit 98; }; if [ -O /data/loca
+1797872070.192 conn 20: host:version
+1797872070.193 conn 21: host:tport:serial:<serial>
+1797872070.193 conn 21: exec:getprop ro.product.cpu.abi
+1797872070.205 conn 22: host:version
+1797872070.206 conn 23: host:tport:serial:<serial>
+1797872070.206 conn 23: exec:screencap '-p'
+1797872070.235 conn 24: host:version
+1797872070.235 conn 25: host:tport:serial:<serial>
+1797872070.236 conn 25: exec:id -un; id -u; if command -v sha256sum >/dev/null 2>&1 && command -v stat >/dev/null 2>&1; then echo tools; sha256s
+1797872070.357 conn 26: host:version
+1797872070.358 conn 27: host:tport:serial:<serial>
+1797872070.358 conn 27: exec:find /data/local/tmp -maxdepth 1 -name 'adb2-agent-*.part.*' -mmin +10 -exec rm -f {} + 2>/dev/null; true
+1797872070.408 conn 28: host-serial:<serial>:features
+1797872070.409 conn 29: host:version
+1797872070.409 conn 30: host:tport:serial:<serial>
+1797872070.410 conn 30: shell,v2,raw:head -c 501592 > /data/local/tmp/adb2-agent-474c1c172b9e.part.79389.0.184086d0 && chmod 755 /data/local/tmp
+1797872070.410 conn 30: THROTTLED at 20000 B/s
+1797872071.780 conn 31: host:version
+1797872071.782 conn 32: host:tport:serial:<serial>
+1797872071.782 conn 32: exec:rm -f /data/local/tmp/adb2-agent-*.part.79389.*
+1797872071.833 conn 30: client closed; 25600 B forwarded, 468973 B dropped; closing server side
+1797872082.334 conn 33: host-serial:<serial>:features
+1797872082.335 conn 34: host:version
+1797872082.336 conn 35: host:tport:serial:<serial>
+1797872082.336 conn 35: shell,v2,raw:[ "$(id -u 2>/dev/null || echo 0)" = 0 ] && { echo 'adb2: adbd is root' >&2; exit 98; }; if [ -O /data/loca
+1797872082.386 conn 36: host:version
+1797872082.387 conn 37: host:tport:serial:<serial>
+1797872082.387 conn 37: exec:getprop ro.product.cpu.abi
+1797872082.412 conn 38: host:version
+1797872082.413 conn 39: host:tport:serial:<serial>
+1797872082.413 conn 39: exec:screencap '-p'
+1797872082.433 conn 40: host:version
+1797872082.433 conn 41: host:tport:serial:<serial>
+1797872082.434 conn 41: exec:id -un; id -u; if command -v sha256sum >/dev/null 2>&1 && command -v stat >/dev/null 2>&1; then echo tools; sha256s
+1797872082.558 conn 42: host:version
+1797872082.559 conn 43: host:tport:serial:<serial>
+1797872082.559 conn 43: exec:find /data/local/tmp -maxdepth 1 -name 'adb2-agent-*.part.*' -mmin +10 -exec rm -f {} + 2>/dev/null; true
+1797872082.611 conn 44: host-serial:<serial>:features
+1797872082.612 conn 45: host:version
+1797872082.613 conn 46: host:tport:serial:<serial>
+1797872082.613 conn 46: shell,v2,raw:head -c 501592 > /data/local/tmp/adb2-agent-474c1c172b9e.part.79709.0.245bbd40 && chmod 755 /data/local/tmp
+1797872082.613 conn 46: THROTTLED at 20000 B/s
+1797872084.002 conn 47: host:version
+1797872084.003 conn 48: host:tport:serial:<serial>
+1797872084.004 conn 48: exec:rm -f /data/local/tmp/adb2-agent-*.part.79709.*
+1797872084.057 conn 46: client closed; 26624 B forwarded, 468973 B dropped; closing server side
+1797872094.460 conn 49: host-serial:<serial>:features
+1797872094.461 conn 50: host:version
+1797872094.462 conn 51: host:tport:serial:<serial>
+1797872094.462 conn 51: shell,v2,raw:[ "$(id -u 2>/dev/null || echo 0)" = 0 ] && { echo 'adb2: adbd is root' >&2; exit 98; }; if [ -O /data/loca
+1797872094.516 conn 52: host:version
+1797872094.517 conn 53: host:tport:serial:<serial>
+1797872094.517 conn 53: exec:getprop ro.product.cpu.abi
+1797872094.531 conn 54: host:version
+1797872094.531 conn 55: host:tport:serial:<serial>
+1797872094.531 conn 55: exec:screencap '-p'
+1797872094.561 conn 56: host:version
+1797872094.561 conn 57: host:tport:serial:<serial>
+1797872094.561 conn 57: exec:id -un; id -u; if command -v sha256sum >/dev/null 2>&1 && command -v stat >/dev/null 2>&1; then echo tools; sha256s
+1797872094.684 conn 58: host:version
+1797872094.684 conn 59: host:tport:serial:<serial>
+1797872094.684 conn 59: exec:find /data/local/tmp -maxdepth 1 -name 'adb2-agent-*.part.*' -mmin +10 -exec rm -f {} + 2>/dev/null; true
+1797872094.735 conn 60: host-serial:<serial>:features
+1797872094.735 conn 61: host:version
+1797872094.735 conn 62: host:tport:serial:<serial>
+1797872094.736 conn 62: shell,v2,raw:head -c 501592 > /data/local/tmp/adb2-agent-474c1c172b9e.part.80011.0.2bc07850 && chmod 755 /data/local/tmp
+1797872094.736 conn 62: THROTTLED at 20000 B/s
+1797872096.114 conn 63: host:version
+1797872096.115 conn 64: host:tport:serial:<serial>
+1797872096.115 conn 64: exec:rm -f /data/local/tmp/adb2-agent-*.part.80011.*
+1797872096.166 conn 62: client closed; 26624 B forwarded, 468973 B dropped; closing server side
+1797872106.599 conn 65: host-serial:<serial>:features
+1797872106.600 conn 66: host:version
+1797872106.601 conn 67: host:tport:serial:<serial>
+1797872106.601 conn 67: shell,v2,raw:[ "$(id -u 2>/dev/null || echo 0)" = 0 ] && { echo 'adb2: adbd is root' >&2; exit 98; }; if [ -O /data/loca
+1797872106.652 conn 68: host:version
+1797872106.652 conn 69: host:tport:serial:<serial>
+1797872106.652 conn 69: exec:getprop ro.product.cpu.abi
+1797872106.666 conn 70: host:version
+1797872106.667 conn 71: host:tport:serial:<serial>
+1797872106.667 conn 71: exec:screencap '-p'
+1797872106.693 conn 72: host:version
+1797872106.694 conn 73: host:tport:serial:<serial>
+1797872106.694 conn 73: exec:id -un; id -u; if command -v sha256sum >/dev/null 2>&1 && command -v stat >/dev/null 2>&1; then echo tools; sha256s
+1797872106.798 conn 74: host:version
+1797872106.799 conn 75: host:tport:serial:<serial>
+1797872106.799 conn 75: exec:find /data/local/tmp -maxdepth 1 -name 'adb2-agent-*.part.*' -mmin +10 -exec rm -f {} + 2>/dev/null; true
+1797872106.844 conn 76: host-serial:<serial>:features
+1797872106.845 conn 77: host:version
+1797872106.845 conn 78: host:tport:serial:<serial>
+1797872106.846 conn 78: shell,v2,raw:head -c 501592 > /data/local/tmp/adb2-agent-474c1c172b9e.part.83578.0.32390a58 && chmod 755 /data/local/tmp
+1797872106.846 conn 78: THROTTLED at 20000 B/s
+1797872108.222 conn 79: host:version
+1797872108.223 conn 80: host:tport:serial:<serial>
+1797872108.223 conn 80: exec:rm -f /data/local/tmp/adb2-agent-*.part.83578.*
+1797872108.276 conn 78: client closed; 25600 B forwarded, 436309 B dropped; closing server side
+1797872118.697 conn 81: host-serial:<serial>:features
+1797872118.698 conn 82: host:version
+1797872118.698 conn 83: host:tport:serial:<serial>
+1797872118.699 conn 83: shell,v2,raw:[ "$(id -u 2>/dev/null || echo 0)" = 0 ] && { echo 'adb2: adbd is root' >&2; exit 98; }; if [ -O /data/loca
+1797872118.746 conn 84: host:version
+1797872118.747 conn 85: host:tport:serial:<serial>
+1797872118.747 conn 85: exec:getprop ro.product.cpu.abi
+1797872118.763 conn 86: host:version
+1797872118.764 conn 87: host:tport:serial:<serial>
+1797872118.764 conn 87: exec:screencap '-p'
+1797872118.784 conn 88: host:version
+1797872118.785 conn 89: host:tport:serial:<serial>
+1797872118.785 conn 89: exec:id -un; id -u; if command -v sha256sum >/dev/null 2>&1 && command -v stat >/dev/null 2>&1; then echo tools; sha256s
+1797872118.891 conn 90: host:version
+1797872118.893 conn 91: host:tport:serial:<serial>
+1797872118.893 conn 91: exec:find /data/local/tmp -maxdepth 1 -name 'adb2-agent-*.part.*' -mmin +10 -exec rm -f {} + 2>/dev/null; true
+1797872118.937 conn 92: host-serial:<serial>:features
+1797872118.938 conn 93: host:version
+1797872118.939 conn 94: host:tport:serial:<serial>
+1797872118.939 conn 94: shell,v2,raw:head -c 501592 > /data/local/tmp/adb2-agent-474c1c172b9e.part.85529.0.37cf1048 && chmod 755 /data/local/tmp
+1797872118.940 conn 94: THROTTLED at 20000 B/s
+1797872120.288 conn 95: host:version
+1797872120.288 conn 96: host:tport:serial:<serial>
+1797872120.289 conn 96: exec:rm -f /data/local/tmp/adb2-agent-*.part.85529.*
+1797872120.341 conn 94: client closed; 25600 B forwarded, 452641 B dropped; closing server side

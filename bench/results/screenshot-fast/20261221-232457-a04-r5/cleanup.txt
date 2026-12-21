@@ -7,3 +7,9 @@ device processes matching adb2/screencap/head after: 0
 ls name-set diff (pre vs post):
 identical name set
 focus:   mCurrentFocus=Window{9bc15ab u0 com.sec.android.app.launcher/com.sec.android.app.launcher.activities.LauncherActivity}
+
+# second cleanup after the abandon probe 2026-12-21T16:55:49Z
+adb2 files and .part before rm: -rw-rw-rw- 1 shell shell 17519 2026-12-21 21:12 adb2-ui-dump.xml|
+device head/screencap/adb2 processes: 0
+entries 11 names_sha256 8394fffed2378285 (before the audit: entries 11 names_sha256 8394fffed2378285)
+focus:   mCurrentFocus=com.sec.android.app.launcher/com.sec.android.app.launcher.activities.LauncherActivity}
