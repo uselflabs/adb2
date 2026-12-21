@@ -1,0 +1,37 @@
+== run 1
+Samples: 267
+Event count: 26700000
+Overhead  Shared Object
+90.26%    /apex/com.android.runtime/bin/linker64
+3.00%     /apex/com.android.runtime/lib64/bionic/libc.so
+1.87%     /system/lib64/libjxl.so
+1.12%     /system/lib64/libcrypto.so
+0.75%     /system/lib64/libmediautils.so
+== run 2
+Samples: 235
+Event count: 23500000
+Overhead  Shared Object
+93.19%    /apex/com.android.runtime/bin/linker64
+1.70%     /apex/com.android.runtime/lib64/bionic/libc.so
+1.70%     /system/lib64/libjxl.so
+1.28%     /system/lib64/libcrypto.so
+0.43%     /system/lib64/android.hidl.memory@1.0.so
+== run 3
+Samples: 259
+Event count: 25900000
+Overhead  Shared Object
+90.35%    /apex/com.android.runtime/bin/linker64
+2.32%     /apex/com.android.runtime/lib64/bionic/libc.so
+1.16%     /system/lib64/libc++.so
+1.16%     /system/lib64/libcrypto.so
+1.16%     /system/lib64/libjxl.so
+Overhead  Symbol
+63.32%    [linker]elf64_sym const* soinfo_do_lookup_impl<false>(char const*, version_info const*, soinfo**, SymbolLookupList const&) (.__uni
+3.09%     [linker]soinfo::relocate(SymbolLookupList const&)
+2.70%     [linker]bool packed_relocate_impl<(RelocMode)1>(Relocator&, sleb128_decoder) (.__uniq.153370809355997480299804515629147722701)
+2.32%     [linker]__strcmp_aarch64
+1.93%     [linker]__memcmp_aarch64
+1.93%     [linker]__memset_aarch64
+1.93%     [linker]find_libraries(android_namespace_t*, soinfo*, char const* const*, unsigned long, soinfo**, std::__1::vector<soinfo*, std::
+1.54%     [linker]bool plain_relocate_impl<(RelocMode)0>(Relocator&, elf64_rela*, unsigned long) (.__uniq.1533708093559974802998045156291477
+1.54%     [linker]load_library(android_namespace_t*, LoadTask*, std::__1::vector<LoadTask*, std::__1::allocator<LoadTask*>>*, int, std::__1:
