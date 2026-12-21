@@ -1,0 +1,33 @@
+load1 9.052734375 serial emulator-5576
+== differential: stock-before / helper / stock-after on each screen (cmp)
+  settings: helper 29326 B, IDENTICAL to stock before and after (attempt 1)
+  network: helper 27750 B, IDENTICAL to stock before and after (attempt 1)
+  apps: helper 27661 B, IDENTICAL to stock before and after (attempt 1)
+  display: helper 26549 B, IDENTICAL to stock before and after (attempt 1)
+== across transitions: the helper stays up while the screen changes; its warm dump is bracketed by stock dumps
+  -> network: warm helper dump 101 ms (warm), 27750 B; stock 27750 B, stock twice stable=True: IDENTICAL
+  -> apps: warm helper dump 181 ms (warm), 27661 B; stock 27661 B, stock twice stable=True: IDENTICAL
+  -> display: warm helper dump 1121 ms (warm), 26549 B; stock 26549 B, stock twice stable=True: IDENTICAL
+  -> home: warm helper dump 2651 ms (warm), 0 B; stock 33755 B, stock twice stable=True: DIFFERENT
+  -> settings-again: warm helper dump 361 ms (warm), 29326 B; stock 29326 B, stock twice stable=True: IDENTICAL
+  differential verdict: MISMATCH
+== release frees the slot
+  release rc=0 (15 ms incl. process); stock dump issued right after: 'UI hierchary dumped to: /sdcard/slice1.xml\nrc=0'; helpers left: []
+  while a helper holds the slot, stock gives: rc=137
+== TTL: --ttl 8
+  after dump: []
+  at 5 s: []
+  at 11 s (past TTL): []
+  stock dump after TTL exit: UI hierchary dumped to: /sdcard/slice1.xml | rc=0
+== idle CPU of a resident helper
+  pid 10709: 0 and 0 clock ticks (10 ms each) in two idle 5 s windows
+== timings, host round trip, ms; load1 at start 7.73974609375
+  warm one-shot `ui dump` (new process, --idle 1000): median 9.9 min 8.8 max 14.0 (n=30)
+  warm one-shot `ui dump --idle 0`: median 9.0 min 8.6 max 10.3 (n=30)
+  serve ui.dump: first 7.7 ms, rest median 3.4 min 2.9 max 5.0 (n=59)
+  load1 now 7.73974609375
+  cold, jar on device: `ui dump` (starts helper): median 1206.0 min 1182.6 max 1256.0 (n=5)
+  cold, jar on device: stock recipe (interleaved): median 2040.1 min 2026.5 max 2048.0 (n=5)
+  cold, jar absent (push + start + dump): median 1430.8 min 1266.6 max 1573.1 (n=3)
+  load1 at end 6.42724609375
+== cleanup: helpers left on device: []

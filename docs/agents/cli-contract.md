@@ -340,3 +340,26 @@ Default route and `via`: native; the stock recipe, with `fallback_reason`, when 
 Native ops are `adb2_core::ops::Op` implementations (`NAMES`): a typed request and response per op,
 with output streamed into the writers of `Io`. Plain mode renders the result as stock does; JSON
 mode renders it as above. Both modes call the same `Op::run`.
+
+## `ui dump` and `ui release` (#73)
+
+`adb2 [-s S] [--json] [--via auto|agent|stock] ui dump [--idle MS] [--ttl SECS]` prints the UI tree XML:
+exactly the bytes `uiautomator dump <f>; cat <f>` gives, nothing else (plain mode). `ui release` frees the
+UiAutomation slot. Serve methods: `ui.dump` (`serial`, `idle_ms`, `via`, `ttl_secs`), `ui.release`.
+
+- **Helper route** (default, `--via agent`): a resident `app_process` (jar embedded in adb2, pushed on demand to
+  `/data/local/tmp/adb2-ui-<hash>/`, shell uid, no root, no APK) keeps one UiAutomation connection and answers over
+  the resident agent's authenticated session (`docs/agent-protocol.md`, "UI helper"). With no helper running, `ui dump`
+  starts one inline and leaves it for its idle TTL (120 s, `--ttl`, `ADB2_UI_TTL_SECS`). The TTL counts from the end of the last
+  request; an open silent connection does not extend it, because the helper owns the system's only UiAutomation slot.
+- **While it lives, stock `uiautomator dump` is killed (exit 137)** and so are Appium/instrumentation starts. `ui release`
+  (or the TTL) frees the slot before replying/exiting. Our own connect never kills an owner: "already registered" means
+  another client holds it, and the run takes the stock route.
+- **Stock route** (`--via stock`, and `auto` when the helper cannot be used): `uiautomator dump F` with a fresh `F`
+  per call, then `cat F`, in one `adb shell` call. Stock exits 0 with `ERROR: could not get idle state.` on stderr and
+  leaves the previous file; the recipe removes `F` first and checks the text, the status and the file header, so a stale
+  tree is never returned. `fallback_reason` names why stock ran (jar or API < 30 missing, root adbd, slot owned, bad proof).
+  Stock's wait is fixed at 1000 ms, so `--idle N` with N != 1000 is an error there, never a silent change.
+- Errors (`error.kind`, status): `ui_not_idle` 20, `ui_no_root` 20, `ui_slot_busy` 20, `ui_unavailable` 14, plus the usual `timeout` 30 and `usage` 2.
+- Envelope: `{"op":"ui dump","ok":true,"via":"agent"|"stock-adb","helper":"warm"|"started","fallback_reason"?,"idle_ms":N,"bytes":N,"xml"|"xml_b64":...}`
+  (`serve`: `via` `agent` or `shell-v2`).
