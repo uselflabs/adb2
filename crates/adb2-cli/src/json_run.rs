@@ -248,8 +248,11 @@ pub fn run(sp: &Split, budget: Option<Budget>, mode: Mode) -> ExitCode {
         via::note("stock-adb");
         passthrough(
             &sp.args,
-            word.unwrap_or_default(),
-            sp.serial.clone(),
+            word.clone().unwrap_or_default(),
+            // a host-only op selects no device, so a requested serial is not echoed (#144)
+            sp.serial
+                .clone()
+                .filter(|_| !is_host_only(word.as_deref(), &rest)),
             sp.transport_id,
             started,
             budget,
@@ -280,6 +283,43 @@ fn refusal_text(word: &str, what: &str) -> String {
         "'{word}' is {what} and does not end on its own, so --json mode refuses it; run it \
          without --json, or use a bounded form (docs/agents/cli-contract.md)"
     )
+}
+
+/// Stock commands that never select a transport (`client/commandline.cpp` at android-17.0.0_r2:
+/// no command :1724-1727, `devices` :1750, `connect` :1776, `disconnect` :1781, `pair` :1789,
+/// `kill-server` :1836, `mdns` :1960, `start-server` :2123, `keygen` :2134, `pubkey` :2139, `help`
+/// / `--help` / `/?` :2188, `version` / `--version` :2191, `host-features` :2204, `reconnect
+/// offline` :2215, `forward --list` :1917 (only those forms; bare `reconnect` and `reconnect device` select a device),
+/// `inc-server` :2221, `server-status` :2253). Their envelope has no `serial` even when `-s` /
+/// `ANDROID_SERIAL` is set (#144).
+fn is_host_only(word: Option<&str>, rest: &[String]) -> bool {
+    match word {
+        None => true,
+        Some("reconnect") => rest == ["offline"],
+        // `host:list-forward` (:1917-1919) is a host service without a transport switch
+        // (adb_client.cpp:171); the other forward forms and `reverse --list` select a device
+        Some("forward") => rest == ["--list"],
+        Some(w) => matches!(
+            w,
+            "version"
+                | "--version"
+                | "help"
+                | "--help"
+                | "/?"
+                | "devices"
+                | "start-server"
+                | "kill-server"
+                | "connect"
+                | "disconnect"
+                | "pair"
+                | "mdns"
+                | "keygen"
+                | "pubkey"
+                | "host-features"
+                | "server-status"
+                | "inc-server"
+        ),
+    }
 }
 
 fn id_of(sel: &Selector) -> Option<u64> {
