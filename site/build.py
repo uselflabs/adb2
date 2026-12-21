@@ -43,6 +43,11 @@ def ratio_fmt(r):
     return f"{r:.1f}" if r >= 2 else f"{r:.2f}"
 
 
+def row_range(r):
+    """showcase.json's pre-formatted range (the README prints the same text); numbers only for rows without it."""
+    return r.get("ratio_range_text") or range_fmt(*r["ratio_range"])
+
+
 def range_fmt(lo, hi):
     """'1.07–1.16' with two decimals, or one number when both ends print the same."""
     a, b = f"{lo:.2f}", f"{hi:.2f}"
@@ -82,10 +87,10 @@ def ratio_cell(r):
     if not a or (x is None and not rng):
         return '<td class="num na">not measured</td>'
     if a.get("passthrough"):
-        t = range_fmt(*rng) if rng else ratio_fmt(x)
+        t = row_range(r) if rng else ratio_fmt(x)
         return f'<td class="pass num">{e(t)}\u00d7 <span class="via">passthrough, not a speedup</span></td>'
     if rng:  # a range against every valid stock run of the session (or a bimodal workload), judged by its whole span
-        t = range_fmt(*rng) + "\u00d7"
+        t = row_range(r) + "\u00d7"
         if rng[0] >= WIN_AT:
             return f'<td class="win num">{t} faster</td>'
         if rng[1] < MISS_AT:
@@ -191,9 +196,9 @@ def verdict(ratio, passthrough):
     return "t-same", f"{r}\u00d7 about the same"
 
 
-def verdict_range(rng, passthrough):
+def verdict_range(rng, passthrough, text=None):
     """Like verdict, for a ratio range: a win only if the whole range is, a miss only if the whole range is."""
-    t = range_fmt(*rng)
+    t = text or range_fmt(*rng)
     if passthrough:
         return "t-pass", f"via stock, {t}\u00d7"
     if rng[0] >= WIN_AT:
@@ -245,8 +250,10 @@ def chart_hero(data):
                 vc = ""
                 if side == "adb2" and r.get("ratio") is not None:
                     # the stock bar is the nearest run; the label is the range over every valid stock run of the session
-                    vc, words = verdict_range(r["ratio_range"], pt) if r.get("ratio_range") else verdict(r["ratio"], pt)
+                    vc, words = verdict_range(r["ratio_range"], pt, r.get("ratio_range_text")) if r.get("ratio_range") else verdict(r["ratio"], pt)
                     label += f" \u00b7 {words}"
+                elif side == "adb2" and r.get("stock_drift_pct") is not None and r.get("ratio") is None and not r.get("ratio_range"):
+                    label += f" \u00b7 no ratio (stock drift {r['stock_drift_pct']:.1f}%)"
                 out.append(text(gx(ms) + 4, y + 10, label, vc or "vl"))
     out.append("</svg>")
     return "".join(out)

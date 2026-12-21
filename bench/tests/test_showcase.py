@@ -346,7 +346,7 @@ class Sessions(Base):
         r = self.row(self.build(), "d_uidump")
         self.assertIsNone(r["ratio"])
         self.assertEqual(r["ratio_range"], [2.104, 2.723])
-        self.assertEqual(r["ratio_text"], "2.1–2.7×")
+        self.assertEqual(r["ratio_text"], "2.10–2.72×")
         self.assertEqual(r["stock_range"]["min_ms"], 2104.0)
 
     def test_bimodal_with_one_stock_run_is_refused(self):
@@ -486,7 +486,7 @@ class StockDrift(Base):
 
     def test_bimodal_is_not_drift_gated(self):
         r = self.two_stock(2104.0, 2723.0, 1000.0, w="d_uidump")
-        self.assertEqual(r["ratio_text"], "2.1–2.7×")
+        self.assertEqual(r["ratio_text"], "2.10–2.72×")
 
     def test_equal_ends_collapse_to_one_number(self):
         r = self.two_stock(100.0, 100.4, 50.0)

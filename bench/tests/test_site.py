@@ -163,6 +163,41 @@ class Ranges(unittest.TestCase):
         self.assertIn(f"{lo}\u2013{hi}\u00d7 faster", svg)
 
 
+class SiteMatchesReadme(unittest.TestCase):
+    """The site and the README print the same ratio for a run pair: the expected text is cut from showcase.json's ratio_text."""
+    NUM = r"\d+\.\d+(?:\u2013\d+\.\d+)?\u00d7"
+
+    def rows(self):
+        return [r for c in SHOWCASE["classes"] for r in c["rows"] if r.get("adb2") and r.get("ratio_range")]
+
+    def test_every_ratio_cell_prints_the_readme_ratio(self):
+        import re
+        rows = self.rows()
+        self.assertGreater(len(rows), 20)
+        for r in rows:
+            want = re.match(self.NUM, r["ratio_text"]).group(0)
+            cell = re.sub(r"<[^>]+>", "", build.ratio_cell(r))
+            self.assertIn(want, cell, (r["workload"], r["transport"], r["ratio_text"], cell))
+
+    def test_every_hero_label_prints_the_readme_ratio(self):
+        import re
+        svg = build.chart_hero(SHOWCASE)
+        labels = re.findall(r'class="t-[a-z]+"[^>]*>([^<]*)</text>', svg)
+        hero = {(r["workload"], r["transport"]): r for r in self.rows()}
+        seen = 0
+        for (wl, t), r in hero.items():
+            if wl not in build.HERO or t not in ("emulator", "usb"):
+                continue
+            want = re.match(self.NUM, r["ratio_text"]).group(0)
+            self.assertTrue(any(want in l for l in labels), (wl, t, want, labels))
+            seen += 1
+        self.assertGreater(seen, 5)
+
+    def test_gated_hero_pair_says_why_it_has_no_ratio(self):
+        svg = build.chart_hero(SHOWCASE)
+        self.assertIn("86.4 ms \u00b7 no ratio (stock drift 39.6%)", svg)
+
+
 class Repo(unittest.TestCase):
     def test_committed_page_is_up_to_date_and_small(self):
         self.assertEqual(build.main(["--check"]), 0)
@@ -216,8 +251,7 @@ class Charts(unittest.TestCase):
         self.assertIn("via stock", svg)
         self.assertIn("log scale", svg)
         # USB pm list: its two stock runs drift 39.6% (> 15%), so no ratio is drawn for it, only the bare numbers
-        import re
-        self.assertRegex(svg, r'usb, adb2: 86\.4 ms</title></rect></a><text [^>]*class="vl"[^>]*>86\.4 ms</text>')
+        self.assertRegex(svg, r'usb, adb2: 86\.4 ms</title></rect></a><text [^>]*class="vl"[^>]*>86\.4 ms \u00b7 no ratio \(stock drift 39\.6%\)</text>')
 
     def test_every_svg_is_accessible_and_responsive(self):
         for svg in (build.chart_hero(SHOWCASE), build.chart_split(SHOWCASE), build.chart_session(build.load_session(ROOT))):

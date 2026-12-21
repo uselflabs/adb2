@@ -231,6 +231,13 @@ def target_ms(text):
     return float(m.group(2) or m.group(1)) if m else None
 
 
+def fmt_range(lo, hi):
+    """The one ratio formatter: '1.07–1.16' (two decimals, from the unrounded ratios), one number if both ends print the same.
+    Stored as `ratio_range_text`; the README and the site both print it, so they cannot round differently."""
+    a, b = f"{lo:.2f}", f"{hi:.2f}"
+    return a if a == b else f"{a}–{b}"
+
+
 def pairable(a, s, w):
     """Delta seconds if stock run s is provably the same session as adb2 run a for workload w, else None."""
     if w not in s["workloads"] or w not in a["workloads"]:
@@ -302,7 +309,7 @@ def build(results_root, plan_path):
                 if t not in baseline and not cands:
                     continue
                 row = {"workload": w, "title": title, "transport": t, "stock": None, "stock_range": None, "adb2": None,
-                       "ratio": None, "ratio_range": None, "stock_drift_pct": None, "session_stock": None, "ratio_kind": None, "ratio_text": "not measured", "pair": None,
+                       "ratio": None, "ratio_range": None, "ratio_range_text": None, "stock_drift_pct": None, "session_stock": None, "ratio_kind": None, "ratio_text": "not measured", "pair": None,
                        "caveats": [], "missed": None, "target_missed": None, "na": [], "unpaired_adb2_dirs": [],
                        "superseded_adb2_dirs": [c["dir"] for c in cands[1:]]}
                 caveats = []
@@ -336,7 +343,8 @@ def build(results_root, plan_path):
                                 lo, hi = min(meds) / am, max(meds) / am
                                 row["ratio_range"] = [round(lo, 3), round(hi, 3)]
                                 row["ratio_kind"] = "passthrough" if via == "stock-adb" else "native"
-                                row["ratio_text"] = f"{lo:.1f}–{hi:.1f}×" + (" (passthrough via stock adb)" if via == "stock-adb" else "")
+                                row["ratio_range_text"] = fmt_range(lo, hi)
+                                row["ratio_text"] = f"{row['ratio_range_text']}×" + (" (passthrough via stock adb)" if via == "stock-adb" else "")
                         else:
                             meds = [x["workloads"][w]["median_ms"] for _, x in pairs]
                             drift = (max(meds) / min(meds) - 1) * 100 if len(meds) > 1 else None
@@ -351,7 +359,8 @@ def build(results_root, plan_path):
                                 # every valid stock run of the session, not only the nearest: range, conservative end in `ratio`
                                 lo, hi = min(meds) / am, max(meds) / am
                                 row["ratio_range"], row["ratio"], row["ratio_kind"] = [round(lo, 3), round(hi, 3)], round(lo, 3), kind
-                                row["ratio_text"] = (f"{lo:.2f}×" if f"{lo:.2f}" == f"{hi:.2f}" else f"{lo:.2f}–{hi:.2f}×") + tag
+                                row["ratio_range_text"] = fmt_range(lo, hi)
+                                row["ratio_text"] = f"{row['ratio_range_text']}×" + tag
                             else:
                                 raw = sm / am
                                 row["ratio"], row["ratio_kind"] = round(raw, 3), kind
