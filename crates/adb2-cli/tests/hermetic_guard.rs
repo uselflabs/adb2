@@ -22,10 +22,7 @@ const BENIGN_PROGRAMS: &[&str] = &[
 /// match only. For a file whose migration is pending; the issue must be open. A single spawn that
 /// can never reach adb is marked on the spawn instead (`NO_ADB_MARK`), so the rest of its file is
 /// still scanned.
-const ALLOWLIST: &[(&str, &str, &str)] = &[
-    // crates/adb2-cli/tests/idle_timeout.rs lands with #155: migrate it, or list it here with its
-    // reason and issue, once that PR merges.
-];
+const ALLOWLIST: &[(&str, &str, &str)] = &[];
 
 /// A `//` comment `guard: no-adb (<reason>)`, trailing on the spawn's own line or alone on the
 /// line above it: this spawn runs neither adb2 nor adb, and says why. The marker is void when

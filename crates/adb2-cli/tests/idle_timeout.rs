@@ -7,8 +7,11 @@
 
 #[path = "../../adb2-core/tests/fake_server.rs"]
 mod fake_server;
+#[path = "support/hermetic.rs"]
+mod hermetic;
 
 use fake_server::*;
+use hermetic::Hermetic;
 use serde_json::Value;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -56,27 +59,12 @@ fn tripwire(dir: &Path) -> PathBuf {
     marker
 }
 
-/// A loopback port nothing listens on, the default server of every spawn here: a command that
-/// reaches a server by mistake (a regressed refusal) must never fall back to the shared server on
-/// 5037. Tests that need a live fake pass `-P`.
-fn closed_port() -> &'static str {
-    static PORT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    PORT.get_or_init(dead_port)
-}
-
 fn run(args: &[&str], stock_dir: &Path) -> (Output, Duration) {
     let mut c = Command::new(env!("CARGO_BIN_EXE_adb2"));
-    c.args(args)
-        .env_remove("ADB_SERVER_SOCKET")
-        .env_remove("ANDROID_ADB_SERVER_ADDRESS")
-        .env("ANDROID_ADB_SERVER_PORT", closed_port())
-        .env_remove("ANDROID_SERIAL")
-        .env_remove("ADB2_JSON")
-        .env_remove("ADB2_TIMEOUT_MS")
-        .env_remove("ADB2_STOCK_ADB")
-        .env("HOME", "/nonexistent-home")
-        .env_remove("ANDROID_HOME")
-        .env_remove("ANDROID_SDK_ROOT")
+    // the tripwire stand-in in `stock_dir` is the only stock adb the child can find
+    c.hermetic()
+        .path_stock()
+        .args(args)
         .env_remove("ADB2_VIA_LOG")
         .env("PATH", format!("{}:/bin:/usr/bin", stock_dir.display()))
         .env("TERM", "xterm")
@@ -345,19 +333,18 @@ fn stdin_that_keeps_flowing_is_not_idle() {
     let f = Fake::start_v(vec![vec![expect(FEATURES_REQ), send(FEATURES_OK)], s]);
     let port = f.addr.port().to_string();
     let mut c = Command::new(env!("CARGO_BIN_EXE_adb2"));
-    c.args(args(
-        &port,
-        &["--idle-timeout", "1"],
-        &["shell", "cat > /dev/null"],
-    ))
-    .env("ANDROID_ADB_SERVER_PORT", closed_port())
-    .env_remove("ADB2_JSON")
-    .env_remove("ANDROID_SERIAL")
-    .env("PATH", format!("{}:/bin:/usr/bin", t.display()))
-    .env("TERM", "xterm")
-    .stdin(Stdio::piped())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped());
+    c.hermetic()
+        .path_stock()
+        .args(args(
+            &port,
+            &["--idle-timeout", "1"],
+            &["shell", "cat > /dev/null"],
+        ))
+        .env("PATH", format!("{}:/bin:/usr/bin", t.display()))
+        .env("TERM", "xterm")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     let mut child = c.spawn().unwrap();
     let mut stdin = child.stdin.take().unwrap();
     for _ in 0..5 {
