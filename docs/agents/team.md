@@ -28,7 +28,7 @@ Every `STATUS` links evidence per CLAUDE.md's evidence rule.
 - perf-auditor: a `bench/results/<label>/<ts>/` dir, numbers tagged [M].
 
 ## WIP limit
-3 tickets in doing + review, and at most 3 worker sessions. Cause: one Mac running emulators on the team's ports (above), and the Windows GPU is shared with another project.
+3 tickets counted by `board.sh` as `wip` (held by a worker, or handed back and awaiting merge; PRs from outside the team don't count), and at most 3 worker sessions. Cause: one Mac running emulators on the team's ports (above), and the Windows GPU is shared with another project.
 
 ## Priority
 Bugs before features, then lowest issue number first, unless the founder's latest answer to an `ASK` sets an order.
@@ -45,4 +45,4 @@ Always an `ASK`:
 - Emulator or GPU work on the Windows machine.
 
 ## Stale window
-2 hours with no board line (`since`) and no new commit on the branch, for any ticket with an owner.
+2 hours with no board line (`since`) and no new commit on the branch, for a `doing` or `review` ticket with an owner. A `blocked` ticket waits for the founder and is never stale.

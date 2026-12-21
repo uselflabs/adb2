@@ -26,14 +26,14 @@ The tracker issue is the single source of truth: chat, memory and messages betwe
 | backlog | anything else that is open |
 | done | closed |
 
-Rows are checked top-down; the first match wins. `board.sh` also reports each ticket's `owner` (the oldest live claim), `since` (time of its newest board line, for the stale window) and, while blocked on the founder, the `ask` text. `board_test.sh` pins these rules offline.
+Rows are checked top-down; the first match wins. `board.sh` also reports each ticket's `owner` (the earliest live claim in comment order), `stage` and `evidence` (from the newest `STATUS`), `since` (time of its newest board line, for the stale window), the `ask` text while blocked on the founder, `team` (it has board lines), `assignable` and `wip`. Work outside the team has no board lines, so it is never assignable and never counts toward WIP. `board_test.sh` pins these rules offline.
 
 ## Board lines
 
 Every comment a team member writes has one of these as its first line, in exactly this form (anything else is prose and ignored), so `board.sh` and the lead read progress without reading prose:
 
 - `CLAIM <who> branch=<b> worktree=<path>`: ownership. `<who>` is the session name or agent id: every session shares one GitHub login, so the assignee field cannot say who holds a ticket.
-- `STATUS <stage> | done: <one line> | next: <one line> | evidence: <links>`: the async standup. Written only at a checkpoint: claim, PR opened, each pipeline stage handed back, done.
+- `STATUS <stage> | done: <one line> | next: <one line> | evidence: <links>`: the async standup. Written only at a checkpoint: each pipeline stage handed back (`<stage>-done`), blocked, `review-ready`, or `returned` when the lead sends a hand-back back.
 - `ASK <question> | options: <a / b> | recommend: <x> | default: <what happens if nobody answers by when>`: an escalation, posted together with the `needs-founder` label. The label is what blocks, so removing it is the answer's last step.
 - `RELEASE <who> reason=<why>`: ends `<who>`'s own claim (handed back, lost a race, stale). Only the claim's owner, or the lead reclaiming it, posts one, and it names the claim's owner.
 - `AGREE <peer> <what>`: a decision two workers reached about a shared seam. Both post it on their own issue. It records, it does not change state.
@@ -46,6 +46,6 @@ What the founder sees when they ask for progress, built from `board.sh --active`
 
 1. One line: counts per state, and what shipped since the last digest.
 2. `ASK`s waiting on the founder (the `ask` field), each with its recommendation and default.
-3. A table of `doing` / `review` / `blocked` tickets: `#n`, state, last board line, evidence link.
+3. A table of `doing` / `review` / `blocked` tickets: `#n`, state, owner, stage, evidence.
 
 At most about 15 lines. Ready and backlog tickets appear only as counts.

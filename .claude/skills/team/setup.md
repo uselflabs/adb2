@@ -8,7 +8,7 @@ Fill every heading below. A heading left blank is a decision the lead will guess
 # Team binding
 
 ## Tracker
-Where issues live and how to read them (or a pointer to the tracker doc). The ready label.
+Where issues live and how to read them (or a pointer to the tracker doc). The ready label, which the lead passes to `board.sh --ready`.
 
 ## Pipeline
 The ordered stages a ticket passes, each with the agent type (or skill) that runs it.
