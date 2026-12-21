@@ -58,6 +58,10 @@ fn run(args: &[&str], path: &str, envs: &[(&str, &str)]) -> Output {
 fn run_cmd(mut c: Command, path: &str, envs: &[(&str, &str)]) -> Output {
     c.env("PATH", path)
         .env_remove("ADB2_STOCK_ADB")
+        // no real SDK adb may be found (#105): CI runners have ANDROID_HOME set
+        .env_remove("ANDROID_HOME")
+        .env_remove("ANDROID_SDK_ROOT")
+        .env("LOCALAPPDATA", "C:\\nonexistent-localappdata")
         .env_remove("ADB2_PASSTHROUGH_DEPTH")
         // these tests are about passthrough: an unsupported socket spec keeps the native shell
         // path from ever touching a real adb server
