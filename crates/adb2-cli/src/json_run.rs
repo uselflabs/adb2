@@ -2,7 +2,7 @@
 //! same `adb2_core::ops` registry as plain mode; whatever adb2 does not serve natively runs stock
 //! with captured output and is labelled `via: "stock-adb"`. See `docs/agents/cli-contract.md`.
 
-use crate::budget::Budget;
+use crate::budget::{Budget, Idle};
 use crate::json::{self, Kind};
 use crate::opts::{self, NativeDevices, NativeExec, NativeShell, Plan, Split};
 use crate::refuse::refusal;
@@ -223,12 +223,21 @@ pub fn run(sp: &Split, budget: Option<Budget>, mode: Mode) -> ExitCode {
     }
     let env = |k: &str| std::env::var_os(k);
     let strict = mode.strict_native;
+    let mut mode = mode;
+    // a native attempt on a stream that had a limit: if it hands over, stock runs without it
+    let mut limit_applied = false;
     let native = if mode.force_stock {
         None
     } else {
         match opts::plan(&sp.args, &env) {
-            Plan::Shell(n) => shell(n, started, budget, strict),
-            Plan::ExecOut(n) => exec_out(n, started, budget, strict),
+            Plan::Shell(n) => {
+                limit_applied = sp.idle().limit.is_some();
+                shell(n, started, budget, sp.idle(), strict)
+            }
+            Plan::ExecOut(n) => {
+                limit_applied = sp.idle().limit.is_some();
+                exec_out(n, started, budget, sp.idle(), strict)
+            }
             Plan::Devices(n) => devices(n, started, budget, strict),
             Plan::Decline(why) if strict => {
                 return usage(
@@ -243,6 +252,8 @@ pub fn run(sp: &Split, budget: Option<Budget>, mode: Mode) -> ExitCode {
     };
     if native.is_some() {
         via::note("native");
+    } else if limit_applied && mode.reason.is_none() {
+        mode.reason = Some(Idle::DEFAULT_DROPPED.into());
     }
     native.unwrap_or_else(|| {
         via::note("stock-adb");
@@ -362,8 +373,15 @@ fn native_error_with(
     partial: Fields,
 ) -> Option<ExitCode> {
     let mut msg = String::from_utf8_lossy(&e.message_bytes()).into_owned();
+    let mut partial = partial;
     let kind = if e.is_timeout() {
-        if let Some(b) = budget.filter(|b| e.command_may_have_started() || b.expired()) {
+        if let Some(i) = e.idle_timeout() {
+            // the stream's no-progress timer, not the whole-run budget
+            msg = Idle::message(i.idle_ms);
+            partial.push(("phase", json::string("stream")));
+            partial.push(("idle_ms", i.idle_ms.to_string()));
+            partial.push(("bytes_received", i.bytes_received.to_string()));
+        } else if let Some(b) = budget.filter(|b| e.command_may_have_started() || b.expired()) {
             msg = b.message();
         }
         Kind::Timeout
@@ -389,6 +407,7 @@ fn shell(
     n: NativeShell,
     started: Instant,
     budget: Option<Budget>,
+    idle: Idle,
     strict: bool,
 ) -> Option<ExitCode> {
     let mut out = Out {
@@ -417,10 +436,10 @@ fn shell(
         stop_on_write_error: true,
         ..req
     };
-    let server = match budget {
+    let server = idle.apply(match budget {
         Some(b) => Server::new(n.server).with_deadline(b.deadline()),
         None => Server::new(n.server),
-    };
+    });
     match Shell::run(&server, &req, io) {
         Ok(_) if hit.get() => Some(output_limit(&out, cap, Vec::new())),
         Ok(r) => {
@@ -447,7 +466,7 @@ fn shell(
             ];
             native_error_with(&out, &e, budget, f)
         }
-        Err(e) => native_error(&out, &e, budget, strict),
+        Err(e) => native_error(&out, &e, budget, strict).or_else(|| refuse_decline(&out, &e, idle)),
     }
 }
 
@@ -455,6 +474,7 @@ fn exec_out(
     n: NativeExec,
     started: Instant,
     budget: Option<Budget>,
+    idle: Idle,
     strict: bool,
 ) -> Option<ExitCode> {
     let out = Out {
@@ -481,10 +501,10 @@ fn exec_out(
         stop_on_write_error: true,
         ..req
     };
-    let server = match budget {
+    let server = idle.apply(match budget {
         Some(b) => Server::new(n.server).with_deadline(b.deadline()),
         None => Server::new(n.server),
-    };
+    });
     match ExecOut::run(&server, &req, io) {
         Ok(_) if hit.get() => Some(output_limit(&out, cap, Vec::new())),
         Ok(r) => match r.read_error {
@@ -500,8 +520,26 @@ fn exec_out(
             let f = vec![text("stdout", &stdout.buf), ("truncated", "true".into())];
             native_error_with(&out, &e, budget, f)
         }
-        Err(e) => native_error(&out, &e, budget, strict),
+        Err(e) => native_error(&out, &e, budget, strict).or_else(|| refuse_decline(&out, &e, idle)),
     }
+}
+
+/// An explicit `--idle-timeout` and the native path declined before the stream opened: a usage
+/// error instead of an unbounded run through stock.
+fn refuse_decline(out: &Out, e: &Error, idle: Idle) -> Option<ExitCode> {
+    idle.explicit.then(|| {
+        let why = String::from_utf8_lossy(&e.message_bytes()).into_owned();
+        // nothing ran: shaped like every other refusal, no `via` and no `serial`
+        Out {
+            op: out.op.clone(),
+            via: None,
+            fallback_reason: None,
+            serial: None,
+            transport_id: None,
+            started: out.started,
+        }
+        .error(Kind::Usage, &Idle::declined(&why))
+    })
 }
 
 fn devices(

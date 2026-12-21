@@ -6,6 +6,8 @@ use adb2_proto::smart::{
 };
 use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 /// Bound on connecting and on each setup reply. Streaming a command's output has no bound.
@@ -63,6 +65,125 @@ impl Deadline {
     }
 }
 
+/// The no-progress timer of a stream ran out (see [`Server::with_idle_timeout`]). It is the
+/// payload of the `TimedOut` I/O error the stream returns; [`Error::idle_timeout`] finds it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IdleTimeout {
+    /// The limit that passed with nothing received and, for a shell, no stdin written.
+    pub idle_ms: u64,
+    /// Payload bytes delivered to the caller before the stream went silent: the exec stream's
+    /// bytes, or a shell's decoded stdout plus stderr (not the packet headers).
+    pub bytes_received: u64,
+}
+
+impl std::fmt::Display for IdleTimeout {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "no data for {} ms ({} bytes received)",
+            self.idle_ms, self.bytes_received
+        )
+    }
+}
+
+impl std::error::Error for IdleTimeout {}
+
+/// How long one pump write may block before it reports the bytes accepted so far.
+const WRITE_SLICE: Duration = Duration::from_millis(100);
+
+/// `write_all` that, with `slices`, calls `progress` after every write that moved bytes. `slices`
+/// means the socket has a send timeout ([`WRITE_SLICE`]), so a timed-out write is retried, not an
+/// error: a device that stops reading makes no progress and the idle timer, not this loop, ends
+/// the session. Without `slices` it is a plain `write_all` and `progress` is never called.
+fn write_counting_progress(
+    w: &mut TcpStream,
+    mut b: &[u8],
+    slices: bool,
+    progress: impl Fn(),
+) -> std::io::Result<()> {
+    if !slices {
+        return w.write_all(b);
+    }
+    while !b.is_empty() {
+        match w.write(b) {
+            Ok(0) => return Err(std::io::ErrorKind::WriteZero.into()),
+            Ok(n) => {
+                b = &b[n..];
+                progress();
+            }
+            Err(e) if is_timeout(&e) || e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
+/// Forward `stdin` to the device as STDIN packets and end it with CLOSE_STDIN at EOF. The end of
+/// input goes through the same retry loop as the data, so a send timeout cannot drop it.
+fn pump(mut stdin: impl Read, mut writer: TcpStream, track_writes: bool, stamp: impl Fn()) {
+    let mut buf = vec![0u8; 5 + 64 * 1024];
+    loop {
+        let n = match stdin.read(&mut buf[5..]) {
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => 0,
+        };
+        if n == 0 {
+            let mut p = Vec::with_capacity(5);
+            shell::encode_packet(shell::ID_CLOSE_STDIN, &[], &mut p);
+            let _ = write_counting_progress(&mut writer, &p, track_writes, &stamp);
+            return;
+        }
+        buf[0] = shell::ID_STDIN;
+        buf[1..5].copy_from_slice(&(n as u32).to_le_bytes());
+        if write_counting_progress(&mut writer, &buf[..5 + n], track_writes, &stamp).is_err() {
+            return;
+        }
+    }
+}
+
+/// Bound the next stream read by what is left of the deadline and by the idle limit, whichever is
+/// sooner. `Err(TimedOut)` once the deadline has passed. Best effort on the socket option: macOS
+/// refuses setsockopt (EINVAL) once the peer's RST has arrived, and a readable stream must not
+/// become an error.
+fn arm_read(
+    stream: &TcpStream,
+    deadline: Option<Deadline>,
+    idle: Option<Duration>,
+) -> std::io::Result<()> {
+    let left = match deadline {
+        Some(d) => Some(d.remaining()?),
+        None => None,
+    };
+    let t = match (left, idle) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    };
+    if t.is_some() {
+        let _ = stream.set_read_timeout(t.map(|t| t.max(Duration::from_millis(1))));
+    }
+    Ok(())
+}
+
+/// The error for a read that timed out: the deadline's plain `TimedOut` when it has passed, else
+/// the idle limit's [`IdleTimeout`].
+fn read_timeout_error(
+    deadline: Option<Deadline>,
+    idle: Option<Duration>,
+    received: u64,
+) -> std::io::Error {
+    match (deadline.map(|d| d.remaining()), idle) {
+        (Some(Err(_)), _) | (_, None) => std::io::ErrorKind::TimedOut.into(),
+        (_, Some(i)) => std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            IdleTimeout {
+                idle_ms: i.as_millis() as u64,
+                bytes_received: received,
+            },
+        ),
+    }
+}
+
 /// True for the errors a socket read or write returns when its timeout fires.
 pub fn is_timeout(e: &std::io::Error) -> bool {
     matches!(
@@ -96,6 +217,11 @@ pub enum Error {
     /// relays OKAY only after READY, sockets.cpp:620-624), so the command may be running: callers
     /// must not retry it by other means.
     ServiceRequested(Box<Error>),
+    /// Only from a [`Server::tag_feature_query_failures`] server: the failure is that of the
+    /// `host-serial:<s>:features` query that `shell` makes first. Stock reports it differently
+    /// from a later failure (`adb: <msg>` through `error_exit`, not `RemoteShell`'s `error: <msg>`),
+    /// so a caller that prints stock's wording needs the stage.
+    FeatureQuery(Box<Error>),
 }
 
 impl std::fmt::Display for Error {
@@ -109,7 +235,7 @@ impl std::fmt::Display for Error {
             Error::StaleServer(m) => write!(f, "{m}"),
             Error::Protocol(m) => write!(f, "protocol error: {m}"),
             Error::Unsupported(feat) => write!(f, "device lacks feature {feat}"),
-            Error::ServiceRequested(e) => write!(f, "{e}"),
+            Error::ServiceRequested(e) | Error::FeatureQuery(e) => write!(f, "{e}"),
         }
     }
 }
@@ -121,11 +247,21 @@ impl Error {
         matches!(self, Error::ServiceRequested(_))
     }
 
+    /// Set when the stream's no-progress timer ([`Server::with_idle_timeout`]) ended it, as
+    /// opposed to the whole-run deadline or a setup cap.
+    pub fn idle_timeout(&self) -> Option<IdleTimeout> {
+        match self {
+            Error::Io(e) => e.get_ref()?.downcast_ref::<IdleTimeout>().copied(),
+            Error::ServiceRequested(e) | Error::FeatureQuery(e) => e.idle_timeout(),
+            _ => None,
+        }
+    }
+
     /// True when a socket wait ran out (the request's deadline, or a setup cap).
     pub fn is_timeout(&self) -> bool {
         match self {
             Error::Io(e) | Error::Connect(e) => is_timeout(e),
-            Error::ServiceRequested(e) => e.is_timeout(),
+            Error::ServiceRequested(e) | Error::FeatureQuery(e) => e.is_timeout(),
             _ => false,
         }
     }
@@ -135,7 +271,7 @@ impl Error {
     pub fn message_bytes(&self) -> Vec<u8> {
         match self {
             Error::Fail(m) => m.clone(),
-            Error::ServiceRequested(e) => e.message_bytes(),
+            Error::ServiceRequested(e) | Error::FeatureQuery(e) => e.message_bytes(),
             other => other.to_string().into_bytes(),
         }
     }
@@ -168,6 +304,10 @@ pub struct Server {
     /// When set, every wait (connect, each reply, the service OKAY) is bounded by what is left of
     /// it, in addition to the usual setup cap. See [`Server::with_deadline`].
     deadline: Option<Deadline>,
+    /// No-progress limit on an open stream (exec / shell): see [`Server::with_idle_timeout`].
+    idle: Option<Duration>,
+    /// See [`Server::tag_feature_query_failures`].
+    tag_features: bool,
 }
 
 /// One connection plus bytes already read past the last decoded reply.
@@ -332,6 +472,8 @@ impl Server {
         Self {
             addr,
             deadline: None,
+            idle: None,
+            tag_features: false,
         }
     }
 
@@ -339,8 +481,29 @@ impl Server {
     /// Running out is a timeout error ([`Error::is_timeout`]), never a stale-server verdict.
     pub fn with_deadline(&self, d: Deadline) -> Server {
         Server {
-            addr: self.addr,
             deadline: Some(d),
+            ..self.clone()
+        }
+    }
+
+    /// The same server, with a no-progress limit on the streams it opens (`exec:`, shell): the
+    /// timer restarts on every read (and, for a shell, on every stdin write), and when `idle` passes with nothing received (and no stdin written) the socket is
+    /// shut down and the op fails with a timeout whose [`Error::idle_timeout`] is set. Independent
+    /// of [`Server::with_deadline`] (the earlier of the two ends the stream). Default: none, like
+    /// stock. Setup waits are not affected.
+    pub fn with_idle_timeout(&self, idle: Duration) -> Server {
+        Server {
+            idle: Some(idle),
+            ..self.clone()
+        }
+    }
+
+    /// The same server, where a failed feature query in [`Server::open_shell`] comes back as
+    /// [`Error::FeatureQuery`] so the caller can tell it from a failure of the service open.
+    pub fn tag_feature_query_failures(&self) -> Server {
+        Server {
+            tag_features: true,
+            ..self.clone()
         }
     }
 
@@ -420,7 +583,18 @@ impl Server {
         gate_on_features: bool,
     ) -> Result<ShellSession, Error> {
         self.check_version()?;
-        if gate_on_features && !smart::has_feature(&self.features(sel)?, FEATURE_SHELL_V2) {
+        if gate_on_features
+            && !smart::has_feature(
+                &self.features(sel).map_err(|e| {
+                    if self.tag_features {
+                        Error::FeatureQuery(Box::new(e))
+                    } else {
+                        e
+                    }
+                })?,
+                FEATURE_SHELL_V2,
+            )
+        {
             return Err(Error::Unsupported(FEATURE_SHELL_V2.into()));
         }
         let (c, transport_id) = self.open_service(sel, &shell::shell_service(term, command))?;
@@ -428,6 +602,7 @@ impl Server {
             conn: c,
             transport_id,
             deadline: self.deadline,
+            idle: self.idle,
         })
     }
 
@@ -468,6 +643,7 @@ impl Server {
         Ok(ExecSession {
             conn,
             deadline: self.deadline,
+            idle: self.idle,
         })
     }
 
@@ -505,6 +681,7 @@ pub struct ExecSession {
     conn: Conn,
     /// Inherited from the [`Server`] that opened it: the whole copy ends by then.
     deadline: Option<Deadline>,
+    idle: Option<Duration>,
 }
 
 impl ExecSession {
@@ -521,12 +698,14 @@ impl ExecSession {
     /// With a deadline (see [`Server::with_deadline`]) a silent device ends the copy with a
     /// `TimedOut` error at that moment, so a caller can tell it from a clean end.
     pub fn copy(self, out: &mut impl Write, stop_on_write_error: bool) -> std::io::Result<CopyEnd> {
-        let deadline = self.deadline;
+        let (deadline, idle) = (self.deadline, self.idle);
         let Conn {
             mut stream,
             pending,
             ..
         } = self.conn;
+        // bytes that arrived in the same read as the service's OKAY count too
+        let mut received = pending.len() as u64;
         // best effort: macOS refuses setsockopt (EINVAL) once the peer's RST has arrived, and a
         // stream that can still be read must not become an error. The deadline is also checked
         // against the clock before every read, and a dead socket fails its read at once.
@@ -540,20 +719,14 @@ impl ExecSession {
         }
         let mut buf = vec![0u8; 64 * 1024];
         loop {
-            if let Some(d) = deadline {
-                match d.remaining() {
-                    Ok(t) => {
-                        let _ = stream.set_read_timeout(Some(t)); // best effort, see above
-                    }
-                    Err(e) => {
-                        let _ = stream.shutdown(Shutdown::Both);
-                        return Err(e);
-                    }
-                }
+            if let Err(e) = arm_read(&stream, deadline, idle) {
+                let _ = stream.shutdown(Shutdown::Both);
+                return Err(e);
             }
             match stream.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => {
+                    received += n as u64;
                     if out.write_all(&buf[..n]).and_then(|()| out.flush()).is_err() {
                         end.write_failed = true;
                         if stop_on_write_error {
@@ -562,9 +735,9 @@ impl ExecSession {
                     }
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(e) if deadline.is_some() && is_timeout(&e) => {
+                Err(e) if (deadline.is_some() || idle.is_some()) && is_timeout(&e) => {
                     let _ = stream.shutdown(Shutdown::Both);
-                    return Err(std::io::ErrorKind::TimedOut.into());
+                    return Err(read_timeout_error(deadline, idle, received));
                 }
                 Err(e) => {
                     end.read_error = Some(e);
@@ -590,6 +763,7 @@ pub struct ShellSession {
     conn: Conn,
     transport_id: Option<u64>,
     deadline: Option<Deadline>,
+    idle: Option<Duration>,
 }
 
 impl ShellSession {
@@ -626,12 +800,17 @@ impl ShellSession {
     /// As [`ShellSession::run`], but says whether the code came from the device.
     pub fn run_outcome(
         self,
-        mut stdin: impl Read + Send + 'static,
+        stdin: impl Read + Send + 'static,
         out: &mut impl Write,
         err: &mut impl Write,
         stop_on_write_error: bool,
     ) -> std::io::Result<ShellOutcome> {
-        let ShellSession { conn, deadline, .. } = self;
+        let ShellSession {
+            conn,
+            deadline,
+            idle,
+            ..
+        } = self;
         let Conn {
             mut stream,
             pending,
@@ -641,39 +820,39 @@ impl ShellSession {
         let _ = stream.set_read_timeout(None);
         let _ = stream.set_write_timeout(None);
 
-        let mut writer = stream.try_clone()?;
+        // A command that reads stdin and prints nothing until EOF (`cat > f`) is making progress
+        // while the pump writes: the idle timer counts the last successful STDIN write too.
+        let base = Instant::now();
+        let stdin_progress = Arc::new(AtomicU64::new(0));
+        let pump_progress = stdin_progress.clone();
+        let track_writes = idle.is_some();
+        if track_writes {
+            // A blocking write of a 64 KiB packet returns only when the local kernel has accepted
+            // all of it, which hides a slow but steady reader from the idle timer. With a send
+            // timeout the write returns the bytes accepted so far. Only this clone writes; the reader sets
+            // read timeouts only.
+            let _ = stream.set_write_timeout(Some(WRITE_SLICE));
+        }
+
+        let writer = stream.try_clone()?;
         // Detached on purpose: it may sit in a blocking stdin read until the process exits
         // (stock does the same, `commandline.cpp:692`).
-        std::thread::spawn(move || {
-            let mut buf = vec![0u8; 5 + 64 * 1024];
-            loop {
-                let n = match stdin.read(&mut buf[5..]) {
-                    Ok(n) => n,
-                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                    Err(_) => 0,
-                };
-                if n == 0 {
-                    let mut p = Vec::with_capacity(5);
-                    shell::encode_packet(shell::ID_CLOSE_STDIN, &[], &mut p);
-                    let _ = writer.write_all(&p);
-                    return;
-                }
-                buf[0] = shell::ID_STDIN;
-                buf[1..5].copy_from_slice(&(n as u32).to_le_bytes());
-                if writer.write_all(&buf[..5 + n]).is_err() {
-                    return;
-                }
-            }
-        });
+        let stamp = move || {
+            pump_progress.store(base.elapsed().as_millis() as u64, Ordering::Relaxed);
+        };
+        std::thread::spawn(move || pump(stdin, writer, track_writes, stamp));
 
         let mut dec = Decoder::new();
         let mut code = NO_EXIT_PACKET;
         let mut exit_seen = false;
         let mut read_failed = false;
         let mut stopped = false;
+        // decoded stdout + stderr handed to the caller: what `IdleTimeout::bytes_received` reports
+        let delivered = std::cell::Cell::new(0u64);
         let mut handle = |chunk: &[u8]| {
             dec.feed(chunk, |id, data| match id {
                 shell::ID_STDOUT | shell::ID_STDERR => {
+                    delivered.set(delivered.get() + data.len() as u64);
                     let ok = if id == shell::ID_STDOUT {
                         out.write_all(data).and_then(|()| out.flush())
                     } else {
@@ -704,25 +883,34 @@ impl ShellSession {
             });
         }
         let mut buf = vec![0u8; 64 * 1024];
+        let mut last_read = Instant::now();
+        // time since the last sign of life in either direction
+        let quiet_for = |last_read: Instant| {
+            let stdin_at = base + Duration::from_millis(stdin_progress.load(Ordering::Relaxed));
+            Instant::now().saturating_duration_since(last_read.max(stdin_at))
+        };
         loop {
-            if let Some(d) = deadline {
-                match d.remaining() {
-                    Ok(t) => {
-                        let _ = stream.set_read_timeout(Some(t)); // best effort, see above
-                    }
-                    Err(e) => {
-                        let _ = stream.shutdown(Shutdown::Both);
-                        return Err(e);
-                    }
-                }
+            let idle_left = idle.map(|i| i.saturating_sub(quiet_for(last_read)));
+            if let Err(e) = arm_read(&stream, deadline, idle_left) {
+                let _ = stream.shutdown(Shutdown::Both);
+                return Err(e);
             }
             let n = match stream.read(&mut buf) {
                 Ok(0) => break,
-                Ok(n) => n,
+                Ok(n) => {
+                    last_read = Instant::now();
+                    n
+                }
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(e) if deadline.is_some() && is_timeout(&e) => {
+                Err(e) if (deadline.is_some() || idle.is_some()) && is_timeout(&e) => {
+                    // stdin moved while this read waited: not idle yet, wait for the rest of the window
+                    if idle.is_some_and(|i| quiet_for(last_read) < i)
+                        && deadline.is_none_or(|d| d.remaining().is_ok())
+                    {
+                        continue;
+                    }
                     let _ = stream.shutdown(Shutdown::Both);
-                    return Err(std::io::ErrorKind::TimedOut.into());
+                    return Err(read_timeout_error(deadline, idle, delivered.get()));
                 }
                 // stock: `Read()` false on error ends the loop (shell_service_protocol.cpp:33-36)
                 Err(_) => {
@@ -975,5 +1163,105 @@ impl Server {
         c.expect_okay()?;
         let mut d = LenDecoder::new();
         c.wait(|b| d.feed(b))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    /// A send timeout must not drop the data: with the peer not reading for longer than
+    /// [`WRITE_SLICE`] a plain `write_all` fails with `WouldBlock`, `write_counting_progress`
+    /// retries until the peer drains and every byte, the CLOSE_STDIN packet included, arrives.
+    #[test]
+    fn a_send_timeout_is_retried_not_dropped() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut w = TcpStream::connect(l.local_addr().unwrap()).unwrap();
+        let (mut peer, _) = l.accept().unwrap();
+        // fill both kernel buffers while the peer does not read
+        w.set_nonblocking(true).unwrap();
+        let chunk = vec![0u8; 65536];
+        let mut filled = 0usize;
+        loop {
+            let mut moved = 0;
+            while let Ok(n) = w.write(&chunk) {
+                moved += n;
+            }
+            while let Ok(n) = w.write(&chunk[..1]) {
+                moved += n;
+            }
+            filled += moved;
+            std::thread::sleep(Duration::from_millis(100));
+            if moved == 0 {
+                break;
+            }
+        }
+        w.set_nonblocking(false).unwrap();
+        w.set_write_timeout(Some(WRITE_SLICE)).unwrap();
+        // the plain call loses the packet's bytes to the timeout
+        assert!(w.write_all(b"\x04\0\0\0\0").is_err());
+        let mut close = Vec::new();
+        shell::encode_packet(shell::ID_CLOSE_STDIN, &[], &mut close);
+        // after four slices of silence the peer drains everything until EOF
+        let reader = std::thread::spawn(move || {
+            std::thread::sleep(WRITE_SLICE * 4);
+            let mut all = Vec::new();
+            peer.read_to_end(&mut all).unwrap();
+            all
+        });
+        let stamps = std::cell::Cell::new(0);
+        write_counting_progress(&mut w, &close, true, || stamps.set(stamps.get() + 1)).unwrap();
+        drop(w);
+        let all = reader.join().unwrap();
+        assert!(stamps.get() >= 1);
+        assert_eq!(&all[all.len() - close.len()..], &close[..]);
+        assert!(all.len() >= filled);
+    }
+
+    /// Fill both kernel buffers of a connected pair while the peer does not read; returns the
+    /// writer (with the pump's send timeout), the peer and the bytes queued.
+    fn full_pair() -> (TcpStream, TcpStream, usize) {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut w = TcpStream::connect(l.local_addr().unwrap()).unwrap();
+        let (peer, _) = l.accept().unwrap();
+        w.set_nonblocking(true).unwrap();
+        let chunk = vec![0u8; 65536];
+        let mut filled = 0usize;
+        loop {
+            let mut moved = 0;
+            while let Ok(n) = w.write(&chunk) {
+                moved += n;
+            }
+            while let Ok(n) = w.write(&chunk[..1]) {
+                moved += n;
+            }
+            filled += moved;
+            std::thread::sleep(Duration::from_millis(100));
+            if moved == 0 {
+                break;
+            }
+        }
+        w.set_nonblocking(false).unwrap();
+        w.set_write_timeout(Some(WRITE_SLICE)).unwrap();
+        (w, peer, filled)
+    }
+
+    /// The end of input must reach the device even when the first thing the pump writes meets a
+    /// full socket: with an empty stdin CLOSE_STDIN is that first write, and a plain `write_all`
+    /// at the call site would lose it to the send timeout.
+    #[test]
+    fn close_stdin_survives_a_full_socket() {
+        let (w, mut peer, filled) = full_pair();
+        let reader = std::thread::spawn(move || {
+            std::thread::sleep(WRITE_SLICE * 4);
+            let mut all = Vec::new();
+            peer.read_to_end(&mut all).unwrap();
+            all
+        });
+        pump(std::io::empty(), w, true, || {});
+        let all = reader.join().unwrap();
+        assert!(all.len() >= filled + 5);
+        assert_eq!(&all[all.len() - 5..], b"\x04\0\0\0\0");
     }
 }
