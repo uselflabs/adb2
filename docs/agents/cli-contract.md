@@ -512,6 +512,7 @@ and the stock recipe's dump are the same bytes, so `--via agent`, `auto` and `--
   `data` `{"kind":"ui_no_match","count":0,"matches":[]}`. `via` is `agent` or `shell-v2` (the recipe in the session).
 - **Stock recipe** (`--via stock`, runnable by hand): `adb shell 'uiautomator dump F; cat F'` (check stderr), then parse the XML.
   `--idle N` with N != 1000 is an error there, as for `ui dump`.
+- **Measured** (emulator Pixel_10_b, API 37, TCP, release build, same session as stock, drift between the two stock blocks <= 0.4% [M], `bench/results/ui-find/20261222-055214-emulator`): stock recipe 2030 ms; `ui dump` warm from a fresh process 9.7 ms through a bash wrapper (7.7 ms alone), `ui find` 9.5 ms (7.8 alone), the `exec-out uiautomator dump /dev/tty` passthrough served by the helper 9.5 ms against 2005 ms, `ui.dump` / `ui.find` inside one `serve` session 3.2 / 3.1 ms against 1995 ms for the same session's own shell-v2 recipe, cold (no helper process) `ui dump` 1239 ms. Helper idle CPU 0 clock ticks in each of two 30 s windows (slot held; slot dropped), process gone 303 s after its last request (TTL 300 s). The A04 (USB) run is pending: until it is saved the `ui` rows carry no `evidence` in `help --json`.
 
 ### `uiautomator` through `shell` / `exec-out` while our helper holds the slot (#73 slice 2)
 
