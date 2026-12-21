@@ -36,7 +36,9 @@ must be exactly `--adb2-version`, optionally followed by `--json`. Plain: one li
 JSON: `{"schema":1,"op":"adb2-version","ok":true,"via":"adb2","status":0,"duration_ms":0,"adb2":{"version":"0.1.0-alpha","git":"v0.1.0-alpha","target":"x86_64-unknown-linux-musl"}}`
 (field layout from `crates/adb2-cli/tests/version.rs`; the values are examples). `git` is `git describe --tags --always --dirty`
 at build time (`ADB2_GIT_DESCRIBE` in release CI), or `unknown`. After the subcommand the flag belongs to the command
-(`adb2 shell --adb2-version` runs it on the device). Under the name `adb` it is not answered (stock-identical).
+(`adb2 shell --adb2-version` is stock's, not adb2's: stock rejects it with `adb shell: illegal option -- -`; see
+[compat-exceptions.md](compat-exceptions.md) §5, evidence `bench/results/compat-audit-phase1/20261221-024218/special/av-after-subcmd`).
+Under the name `adb` it is not answered (stock-identical).
 Stock's `--version` and `version` still go to stock, byte-identical in plain mode.
 
 ### Detecting adb2 (#100)
