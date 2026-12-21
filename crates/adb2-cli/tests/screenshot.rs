@@ -103,7 +103,15 @@ fn decode(bytes: &[u8]) -> (u32, u32, Vec<u8>) {
     (i.width, i.height, buf)
 }
 
+/// A device that shows the 2x2 frame and already has the agent (a warm start).
 fn fake_with_frame() -> shot_device::Fake {
+    let f = cold_fake();
+    shot_device::preinstall(&f.dev);
+    f
+}
+
+/// The same device before the first shot: the agent is not installed.
+fn cold_fake() -> shot_device::Fake {
     let f = shot_device::start();
     *f.dev.raw.lock().unwrap() = shot_device::frame_2x2();
     f
@@ -112,12 +120,20 @@ fn fake_with_frame() -> shot_device::Fake {
 #[test]
 fn json_native_writes_the_png_and_reports_it() {
     let t = tempdir("native");
-    let f = fake_with_frame();
+    let f = cold_fake();
     let out = t.0.join("shot.png");
+    // --via native may not use stock: it installs the agent first, then shoots
     let o = adb2(
         &t.0,
         Some(f.addr.port()),
-        &["--json", "screenshot", "-o", out.to_str().unwrap()],
+        &[
+            "--json",
+            "--via",
+            "native",
+            "screenshot",
+            "-o",
+            out.to_str().unwrap(),
+        ],
     );
     assert_eq!(
         o.status.code(),
@@ -140,13 +156,19 @@ fn json_native_writes_the_png_and_reports_it() {
     assert_eq!(v["bytes"].as_u64(), Some(bytes.len() as u64));
     assert_eq!(decode(&bytes).2, shot_device::frame_2x2()[16..]);
     assert!(stock_calls(&t.0).is_empty(), "native must not start stock");
-    // the second shot finds the agent in place
+    // the second shot finds the agent in place: one device service in all
+    let before = shot_device::device_services(&f.dev).len();
     let o = adb2(
         &t.0,
         Some(f.addr.port()),
         &["--json", "screenshot", "-o", out.to_str().unwrap()],
     );
-    assert_eq!(json(&o)["agent_pushed"], false);
+    let v = json(&o);
+    assert_eq!(
+        (v["via"].clone(), v["agent_pushed"].clone()),
+        ("native".into(), false.into())
+    );
+    assert_eq!(shot_device::device_services(&f.dev).len() - before, 1);
 }
 
 #[test]
@@ -496,4 +518,86 @@ fn a_fifo_target_is_a_usage_error_before_any_device_work() {
     );
     assert_eq!(json(&o)["error"]["kind"], "usage");
     assert!(f.dev.log.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_cold_default_shot_is_stock_while_the_agent_installs_for_the_next_one() {
+    let t = tempdir("cold");
+    let f = cold_fake();
+    stock_stub(&t.0, &stock_png());
+    let out = t.0.join("shot.png");
+    let o = adb2(
+        &t.0,
+        Some(f.addr.port()),
+        &["--json", "screenshot", "-o", out.to_str().unwrap()],
+    );
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
+    let v = json(&o);
+    assert_eq!(v["via"], "stock-adb");
+    assert!(
+        v["fallback_reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("agent-installing"),
+        "{v}"
+    );
+    assert_eq!(v["agent_installed"], true);
+    assert_eq!(
+        std::fs::read(&out).unwrap(),
+        std::fs::read(t.0.join("answer")).unwrap()
+    );
+    assert_eq!(stock_calls(&t.0).len(), 1);
+    assert!(
+        f.dev
+            .fs
+            .lock()
+            .unwrap()
+            .contains_key(&adb2_core::agent::remote_path(shot_device::BIN))
+    );
+    // the next one is warm and never touches stock
+    let o = adb2(
+        &t.0,
+        Some(f.addr.port()),
+        &["--json", "screenshot", "-o", out.to_str().unwrap()],
+    );
+    assert_eq!(json(&o)["via"], "native");
+    assert_eq!(stock_calls(&t.0).len(), 1);
+}
+
+#[test]
+fn a_cold_shot_still_comes_when_the_agent_cannot_be_installed() {
+    let t = tempdir("cold-noagent");
+    let f = cold_fake();
+    *f.dev.abi.lock().unwrap() = Some("armeabi-v7a".into());
+    stock_stub(&t.0, &stock_png());
+    let out = t.0.join("shot.png");
+    let o = adb2(
+        &t.0,
+        Some(f.addr.port()),
+        &["--json", "screenshot", "-o", out.to_str().unwrap()],
+    );
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
+    let v = json(&o);
+    assert_eq!(
+        (v["via"].clone(), v["agent_installed"].clone()),
+        ("stock-adb".into(), false.into())
+    );
+    assert!(
+        v["fallback_reason"]
+            .as_str()
+            .unwrap()
+            .contains("armeabi-v7a"),
+        "{v}"
+    );
+    assert!(out.exists());
 }

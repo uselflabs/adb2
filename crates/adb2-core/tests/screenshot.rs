@@ -4,7 +4,7 @@
 mod shot_device;
 
 use adb2_core::agent::{AgentError, remote_path};
-use adb2_core::screenshot::{ShotError, capture_png};
+use adb2_core::screenshot::{ShotError, capture_png, capture_warm, load_bins, remove_own_parts};
 use adb2_core::transport::{Deadline, Server};
 use adb2_proto::smart::Selector;
 use shot_device::*;
@@ -47,11 +47,12 @@ fn a_cold_shot_deploys_the_agent_and_returns_the_frame_as_png() {
     let (w, h, px) = decode(&shot.png);
     assert_eq!((w, h), (2, 2));
     assert_eq!(px, frame_2x2()[16..]);
-    let want = format!(
-        "shell,v2,raw:screencap | {} encode png-fast",
-        remote_path(BIN)
+    let last = f.dev.log.lock().unwrap().last().unwrap().clone();
+    assert!(last.starts_with("shell,v2,raw:"), "{last}");
+    assert!(
+        last.contains(&format!("screencap | {} encode png-fast", remote_path(BIN))),
+        "{last}"
     );
-    assert_eq!(f.dev.log.lock().unwrap().last().unwrap(), &want);
 }
 
 #[test]
@@ -136,14 +137,8 @@ fn a_root_adbd_never_runs_the_agent() {
         capture_png(&Server::new(f.addr), &sel(), &bin_for, dl()),
         Err(ShotError::Agent(AgentError::Unsupported(_)))
     ));
-    assert!(
-        !f.dev
-            .log
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|s| s.contains("encode png-fast")),
-    );
+    // the guard is inside the one command: no ABI query, no deploy, no second service
+    assert_eq!(device_services(&f.dev).len(), 1);
 }
 
 #[test]
@@ -154,4 +149,84 @@ fn an_abi_without_an_agent_binary_is_no_binary() {
         capture_png(&Server::new(f.addr), &sel(), &bin_for, dl()),
         Err(ShotError::Agent(AgentError::NoBinary(a))) if a == "armeabi-v7a"
     ));
+}
+
+fn bins() -> Vec<Vec<u8>> {
+    load_bins(&bin_for)
+}
+
+#[test]
+fn a_warm_shot_is_one_device_service() {
+    let f = start();
+    *f.dev.raw.lock().unwrap() = frame_2x2();
+    preinstall(&f.dev);
+    let shot = capture_warm(&Server::new(f.addr), &sel(), &bins(), dl()).unwrap();
+    assert!(!shot.pushed);
+    let svc = device_services(&f.dev);
+    assert_eq!(svc.len(), 1, "{svc:?}");
+    assert!(svc[0].starts_with("shell,v2,raw:"), "{svc:?}");
+}
+
+#[test]
+fn a_missing_stale_or_foreign_agent_is_a_miss_and_nothing_of_it_runs() {
+    let f = start();
+    *f.dev.raw.lock().unwrap() = frame_2x2();
+    let srv = Server::new(f.addr);
+    assert!(matches!(
+        capture_warm(&srv, &sel(), &bins(), dl()),
+        Err(ShotError::AgentMissing { .. })
+    ));
+    // present but another size (truncated, or an older build under the same name)
+    f.dev
+        .fs
+        .lock()
+        .unwrap()
+        .insert(remote_path(BIN), b"short".to_vec());
+    assert!(matches!(
+        capture_warm(&srv, &sel(), &bins(), dl()),
+        Err(ShotError::AgentMissing { .. })
+    ));
+    // right size, owned by someone else
+    preinstall(&f.dev);
+    f.dev.foreign.lock().unwrap().push(remote_path(BIN));
+    assert!(matches!(
+        capture_warm(&srv, &sel(), &bins(), dl()),
+        Err(ShotError::AgentMissing { .. })
+    ));
+    // each miss was one service, and none produced output
+    assert_eq!(device_services(&f.dev).len(), 3);
+}
+
+#[test]
+fn a_root_adbd_is_refused_by_the_command_itself() {
+    let f = start();
+    preinstall(&f.dev);
+    *f.dev.uid0.lock().unwrap() = true;
+    assert!(matches!(
+        capture_warm(&Server::new(f.addr), &sel(), &bins(), dl()),
+        Err(ShotError::Agent(AgentError::Unsupported(_)))
+    ));
+}
+
+#[test]
+fn a_command_that_cannot_be_executed_counts_as_a_miss() {
+    let f = start();
+    preinstall(&f.dev);
+    *f.dev.force_exit.lock().unwrap() = Some(126);
+    assert!(matches!(
+        capture_warm(&Server::new(f.addr), &sel(), &bins(), dl()),
+        Err(ShotError::AgentMissing { exit: 126, .. })
+    ));
+}
+
+#[test]
+fn an_interrupted_install_removes_only_this_processs_part_files() {
+    let f = start();
+    remove_own_parts(&Server::new(f.addr), &sel(), dl());
+    let svc = device_services(&f.dev);
+    let want = format!("/data/local/tmp/adb2-agent-*.part.{}.*", std::process::id());
+    assert!(
+        svc.len() == 1 && svc[0].starts_with("exec:rm -f ") && svc[0].contains(&want),
+        "{svc:?}"
+    );
 }

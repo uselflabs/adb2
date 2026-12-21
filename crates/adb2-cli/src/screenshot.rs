@@ -9,9 +9,9 @@
 //! (the double-run rule of ADR-0004 point 2 concerns commands that change the device).
 //!
 //! Output is only ever a PNG that passed [`adb2_core::screenshot::check_png`], written to `-o`
-//! through a temporary file and a rename (a character device such as `/dev/null` is written
-//! directly; a pipe, socket or directory is a usage error), so a failure never leaves a truncated
-//! file behind and never loses the old one.
+//! through a temporary file and a rename (`/dev/null` is written directly; any other device, a pipe,
+//! socket or directory is a usage error), so a failure never leaves a truncated file behind and
+//! never loses the old one.
 //! Plain mode of `exec-out screencap -p` itself is untouched: it stays stock's bytes (ADR-0003).
 //! Every wait is bounded: `--timeout`, else [`DEFAULT_BUDGET_MS`] for the whole run.
 
@@ -156,6 +156,11 @@ pub fn try_run(
     Some(run.go())
 }
 
+/// The agent binary for a Rust target triple, from the agent folder.
+fn agent_file(triple: &str) -> Option<Vec<u8>> {
+    std::fs::read(crate::serve::agent_dir()?.join(format!("adb2-agent-{triple}"))).ok()
+}
+
 /// The PNG goes to stdout for no `-o` and for `-o -`.
 fn refuses_tty(output: Option<&OsStr>, stdout_is_tty: bool) -> bool {
     stdout_is_tty && output.is_none_or(|o| o == "-")
@@ -176,6 +181,11 @@ fn names_stdout(path: &Path, fd: i32) -> bool {
 }
 #[cfg(not(unix))]
 fn names_stdout(_path: &Path, _fd: i32) -> bool {
+    false
+}
+
+#[cfg(not(unix))]
+fn is_dev_null(_path: &Path) -> bool {
     false
 }
 
@@ -236,6 +246,8 @@ struct Done {
     via: &'static str,
     /// Native only: the agent had to be pushed first.
     pushed: Option<bool>,
+    /// Cold default route only: the agent was installed while stock took this shot.
+    installed: Option<bool>,
 }
 
 struct Failed {
@@ -267,6 +279,8 @@ impl Failed {
 
 /// What the native attempt left to decide.
 enum Native {
+    /// The agent is not on the device (or not usable): this shot goes to stock while it is installed.
+    NeedsAgent(String),
     Done(Done),
     /// Nothing usable came out of it; stock may take over, with this as the `fallback_reason`.
     Decline(String),
@@ -287,6 +301,7 @@ impl Run<'_> {
             via => match self.native() {
                 Native::Done(d) => (Ok(d), None),
                 Native::Fail(f) => (Err(f), None),
+                Native::NeedsAgent(why) => self.cold(&why),
                 Native::Decline(why) if via == Via::Native => (
                     Err(Failed::new(
                         Kind::Server,
@@ -315,23 +330,33 @@ impl Run<'_> {
         }
     }
 
-    fn native(&self) -> Native {
+    fn device(&self) -> Result<opts::NativeShell, String> {
         let mut probe: Vec<OsString> = self.split.args[..self.split.command.unwrap_or(0)].to_vec();
         probe.extend(["shell".into(), "true".into()]);
-        let n = match opts::plan(&probe, &|k| std::env::var_os(k)) {
-            Plan::Shell(n) => n,
-            Plan::Decline(why) => {
-                return Native::Decline(format!(
-                    "these global arguments have no native path: {why}"
-                ));
-            }
+        match opts::plan(&probe, &|k| std::env::var_os(k)) {
+            Plan::Shell(n) => Ok(n),
+            Plan::Decline(why) => Err(format!("these global arguments have no native path: {why}")),
             _ => unreachable!("a `shell true` plan is a shell plan or a decline"),
+        }
+    }
+
+    fn native(&self) -> Native {
+        let n = match self.device() {
+            Ok(n) => n,
+            Err(why) => return Native::Decline(why),
         };
         let server = Server::new(n.server).with_deadline(self.budget.deadline());
-        let bin_for = |triple: &str| {
-            std::fs::read(crate::serve::agent_dir()?.join(format!("adb2-agent-{triple}"))).ok()
+        let r = if self.split.via == Via::Native {
+            // may not use stock: install the agent first when it is missing, then shoot
+            screenshot::capture_png(&server, &n.selector, &agent_file, self.budget.deadline())
+        } else {
+            screenshot::capture_warm(
+                &server,
+                &n.selector,
+                &screenshot::load_bins(&agent_file),
+                self.budget.deadline(),
+            )
         };
-        let r = screenshot::capture_png(&server, &n.selector, &bin_for, self.budget.deadline());
         match r {
             Ok(Shot {
                 png,
@@ -345,9 +370,59 @@ impl Run<'_> {
                 height,
                 via: "native",
                 pushed: Some(pushed),
+                installed: None,
             }),
+            Err(ShotError::AgentMissing { exit, stderr }) => Native::NeedsAgent(format!(
+                "agent not usable on the device (exit {exit}{})",
+                if stderr.trim().is_empty() {
+                    String::new()
+                } else {
+                    format!(": {}", stderr.trim())
+                }
+            )),
             Err(e) => self.classify(e),
         }
+    }
+
+    /// The agent is missing: stock takes this shot (never slower than stock) while a second
+    /// connection installs the agent, so the next call is warm. The command ends when both are
+    /// done. That is deliberate: a process that left early would cut the push off, and the next
+    /// call would be cold again; the cost is `max(stock shot, push)`, not their sum. The install
+    /// is bounded by the run's budget minus a short reserve in which an unfinished push's
+    /// temporary file is removed, so nothing outlives `--timeout`.
+    fn cold(&self, why: &str) -> (Result<Done, Failed>, Option<String>) {
+        let Ok(n) = self.device() else {
+            return (
+                self.stock(),
+                Some(format!("native route declined ({why}); ran stock")),
+            );
+        };
+        let reserve = std::time::Duration::from_millis(300)
+            .min(self.budget.end().saturating_duration_since(Instant::now()) / 4);
+        let install_by = adb2_core::transport::Deadline::at(self.budget.end() - reserve);
+        let (addr, sel, end) = (n.server, n.selector.clone(), self.budget.deadline());
+        let installer = std::thread::spawn(move || {
+            let srv = Server::new(addr);
+            let r = screenshot::install_agent(&srv, &sel, &agent_file, install_by);
+            if r.is_err() {
+                screenshot::remove_own_parts(&srv, &sel, end);
+            }
+            r.map(|(_, pushed)| pushed).map_err(|e| e.to_string())
+        });
+        let shot = self.stock();
+        let installed = installer
+            .join()
+            .unwrap_or_else(|_| Err("the install thread panicked".into()));
+        let mut reason =
+            format!("agent-installing: {why}; this shot by stock `exec-out screencap -p`");
+        if let Err(e) = &installed {
+            reason.push_str(&format!("; agent install failed: {e}"));
+        }
+        let shot = shot.map(|mut d| {
+            d.installed = Some(installed.is_ok());
+            d
+        });
+        (shot, Some(reason))
     }
 
     fn classify(&self, e: ShotError) -> Native {
@@ -418,6 +493,7 @@ impl Run<'_> {
                 height,
                 via: "stock-adb",
                 pushed: None,
+                installed: None,
             }),
             // `exec-out` has no exit status: a failed `screencap` shows up as text on stdout
             Err(why) => {
@@ -470,6 +546,9 @@ impl Run<'_> {
             ));
             if let Some(p) = d.pushed {
                 s.push_str(&format!(",\"encoder\":\"png-fast\",\"agent_pushed\":{p}"));
+            }
+            if let Some(i) = d.installed {
+                s.push_str(&format!(",\"agent_installed\":{i}"));
             }
             return self.tail(s, 0);
         }
@@ -524,59 +603,157 @@ impl Run<'_> {
     }
 }
 
-/// Only a regular file (existing or new, also through a symlink or a dangling one) or a character
-/// device (`/dev/null`, a tty) can be `-o`. A FIFO, a socket, a directory or a block device is a
-/// usage error, so no device work starts for a target that could block or never work. A path that
-/// does not exist (or is a dangling link) is a new regular file.
+/// Only a regular file (existing or new, also through a symlink or a dangling one) or `/dev/null`
+/// can be `-o`. Any other character device (a tty can block a write past the budget), a pipe, a
+/// socket, a directory or a block device is a usage error, so no device work starts for a target
+/// that could block or never work. A path that does not exist (or is a dangling link) is a new
+/// regular file. This is an early answer only: [`write_output`] checks what it actually opened.
 fn check_target(path: &Path) -> Result<(), String> {
     let Ok(m) = std::fs::metadata(path) else {
         return Ok(());
     };
-    if m.is_file() || is_char_device(&m) {
+    if m.is_file() || is_dev_null(path) {
         return Ok(());
     }
     Err(format!(
-        "-o {}: only a regular file or a character device (such as /dev/null) can be written; a pipe, socket, directory or block device cannot",
+        "-o {}: only a regular file or /dev/null can be written; any other device, a pipe, a socket or a directory cannot",
         path.display()
     ))
 }
 
+/// Write `bytes` to `path`. A regular file is replaced whole or not at all: a new file with a random
+/// short name in the same directory (`O_CREAT|O_EXCL|O_NOFOLLOW`, so a planted symlink is never
+/// followed), then a rename onto the target. A symlink is resolved first, a dangling one to the
+/// path it points at, so the link stays a link and its target is created. A failure, including a
+/// directory where the temporary file cannot be made and a file that is not writable (shell `>`
+/// refuses that too), leaves the old file as it was and nothing partial. The replacement gets the
+/// old file's permission bits; it is a new inode, so hard links to the old file are not updated
+/// (as with every rename-based writer). `/dev/null` is written directly.
+///
+/// Every open is non-blocking and close-on-exec, and what was opened is checked with `fstat` on
+/// the descriptor itself, which is then the one written: the earlier [`check_target`] is not
+/// trusted, so a target swapped for a FIFO in between fails at once instead of hanging.
 #[cfg(unix)]
-fn is_char_device(m: &std::fs::Metadata) -> bool {
-    use std::os::unix::fs::FileTypeExt;
-    m.file_type().is_char_device()
-}
-#[cfg(not(unix))]
-fn is_char_device(_m: &std::fs::Metadata) -> bool {
-    false
+fn write_output(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let target = resolve(path)?;
+    let mut mode = None;
+    match open_nonblocking(&target, false) {
+        Ok(f) => match kind_of(&f)? {
+            OpenKind::DevNull => return blocking(f)?.write_all(bytes),
+            OpenKind::Regular(m) => mode = Some(m),
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    let dir = match target.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d,
+        _ => Path::new("."),
+    };
+    let (tmp, mut f) = create_temp(dir)?;
+    let r = (|| {
+        if let Some(m) = mode {
+            use std::os::unix::fs::PermissionsExt;
+            f.set_permissions(std::fs::Permissions::from_mode(m & 0o7777))?;
+        }
+        f.write_all(bytes)?;
+        drop(f);
+        std::fs::rename(&tmp, &target)
+    })();
+    if r.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    r
 }
 
-/// Write `bytes` to `path`. A regular file is replaced whole or not at all: a sibling temporary
-/// file, then a rename onto the file (a symlink is resolved first, a dangling one to the path it
-/// points at, so the link stays a link and its target is created). A failure, including a
-/// directory where the temporary file cannot be made and a file that is not writable (shell `>`
-/// refuses that too), leaves the old file as it was and nothing partial. A character device is
-/// written directly. The caller has passed [`check_target`].
+#[cfg(unix)]
+enum OpenKind {
+    DevNull,
+    Regular(u32),
+}
+
+/// What the open descriptor is. Anything but a regular file or `/dev/null` is `InvalidInput`.
+#[cfg(unix)]
+fn kind_of(f: &std::fs::File) -> std::io::Result<OpenKind> {
+    use std::os::unix::fs::MetadataExt;
+    let m = f.metadata()?;
+    if m.is_file() {
+        return Ok(OpenKind::Regular(m.mode()));
+    }
+    if let Ok(n) = std::fs::metadata("/dev/null")
+        && (n.dev(), n.ino()) == (m.dev(), m.ino())
+    {
+        return Ok(OpenKind::DevNull);
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::InvalidInput,
+        "the target is not a regular file or /dev/null",
+    ))
+}
+
+#[cfg(unix)]
+fn open_nonblocking(path: &Path, create_new: bool) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true);
+    if create_new {
+        o.create_new(true).mode(0o666);
+    }
+    // std adds O_CLOEXEC itself; O_NOFOLLOW only matters for a file we create (the target's own
+    // symlinks are resolved before this call, so the last component is never one)
+    o.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(path)
+}
+
+/// Back to blocking mode, after `fstat` said a write cannot stall on it.
+#[cfg(unix)]
+fn blocking(f: std::fs::File) -> std::io::Result<std::fs::File> {
+    use std::os::fd::AsRawFd;
+    let fd = f.as_raw_fd();
+    // SAFETY: fd is the open descriptor owned by `f`.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    // SAFETY: as above.
+    if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags & !libc::O_NONBLOCK) } < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(f)
+}
+
+/// Other hosts: a temporary file next to the target and a rename (no descriptor-level checks).
+#[cfg(not(unix))]
 fn write_output(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    if std::fs::metadata(path).is_ok_and(|m| is_char_device(&m)) {
-        return std::fs::OpenOptions::new()
-            .write(true)
-            .open(path)?
-            .write_all(bytes);
-    }
     let target = resolve(path)?;
-    if target.exists() {
-        // a rename would replace a file the caller may not write
-        drop(std::fs::OpenOptions::new().write(true).open(&target)?);
-    }
-    let mut tmp = target.as_os_str().to_owned();
-    tmp.push(format!(".adb2-tmp-{}", std::process::id()));
-    let tmp = PathBuf::from(tmp);
+    let tmp = target.with_file_name(temp_name());
     let r = std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, &target));
     if r.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
     r
+}
+
+/// `.adb2-` and 8 random hex digits: short (no `ENAMETOOLONG` for a long target) and not derived
+/// from the target. `RandomState` is seeded from the OS per process and per instance.
+fn temp_name() -> OsString {
+    use std::hash::{BuildHasher, Hasher};
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u32(std::process::id());
+    OsString::from(format!(".adb2-{:08x}", h.finish() as u32))
+}
+
+#[cfg(unix)]
+fn create_temp(dir: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
+    for _ in 0..16 {
+        let p = dir.join(temp_name());
+        match open_nonblocking(&p, true) {
+            Ok(f) => {
+                // a file we just created: regular by construction, checked all the same
+                kind_of(&f)?;
+                return Ok((p, f));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::other("no free temporary file name"))
 }
 
 /// `path` with symlinks followed, also when the last one dangles (its target need not exist yet).
@@ -602,6 +779,19 @@ mod tests {
     use super::*;
     use std::ffi::OsStr;
     use std::path::PathBuf;
+
+    /// `OpenOptions::custom_flags(O_NONBLOCK)` under a name that reads well in a test.
+    #[cfg(unix)]
+    trait NonblockOpen {
+        fn custom_flags_nonblock(&mut self) -> &mut Self;
+    }
+    #[cfg(unix)]
+    impl NonblockOpen for std::fs::OpenOptions {
+        fn custom_flags_nonblock(&mut self) -> &mut Self {
+            use std::os::unix::fs::OpenOptionsExt;
+            self.custom_flags(libc::O_NONBLOCK)
+        }
+    }
 
     fn p(r: &[&str]) -> Result<Args, String> {
         let v: Vec<&OsStr> = r.iter().map(OsStr::new).collect();
@@ -744,6 +934,66 @@ mod tests {
         std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o444)).unwrap();
         assert!(write_output(&ro, b"png").is_err());
         assert_eq!(std::fs::read(&ro).unwrap(), b"old");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_temporary_name_is_short_random_and_not_derived_from_the_target() {
+        let (a, b) = (temp_name(), temp_name());
+        assert_ne!(a, b);
+        let a = a.to_str().unwrap();
+        assert!(a.starts_with(".adb2-") && a.len() == 14, "{a}");
+        // a target at the file-name limit still works: a target-suffixed name would not fit
+        let dir = scratch("long-name");
+        let f = dir.join("n".repeat(250));
+        write_output(&f, b"png").unwrap();
+        assert_eq!(std::fs::read(&f).unwrap(), b"png");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_replaced_file_keeps_its_permission_bits() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("mode");
+        let f = dir.join("a.png");
+        std::fs::write(&f, b"old").unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o640)).unwrap();
+        write_output(&f, b"png").unwrap();
+        let m = std::fs::metadata(&f).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(m, 0o640);
+        assert_eq!(std::fs::read(&f).unwrap(), b"png");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_target_swapped_for_a_fifo_is_refused_without_blocking() {
+        let dir = scratch("swap");
+        let fifo = dir.join("pipe");
+        let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+        // SAFETY: c is a valid NUL-terminated path.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        // no reader: a non-blocking open fails at once
+        assert!(write_output(&fifo, b"png").is_err());
+        // a reader: the open succeeds, and fstat of the open descriptor refuses it
+        let _reader = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags_nonblock()
+            .open(&fifo)
+            .unwrap();
+        let e = write_output(&fifo, b"png").unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput, "{e}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dev_null_is_the_only_character_device() {
+        check_target(Path::new("/dev/null")).unwrap();
+        for dev in ["/dev/zero", "/dev/tty", "/dev/random"] {
+            if Path::new(dev).exists() {
+                assert!(check_target(Path::new(dev)).is_err(), "{dev}");
+            }
+        }
     }
 
     #[cfg(unix)]

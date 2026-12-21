@@ -26,6 +26,8 @@ pub struct Device {
     pub no_v2: Mutex<bool>,
     /// The shell ends the pipeline with this status whatever the encoder said (127: no such file).
     pub force_exit: Mutex<Option<u8>>,
+    /// Paths whose owner is not the shell user (`[ -O path ]` is false).
+    pub foreign: Mutex<Vec<String>>,
 }
 
 fn sha_hex(b: &[u8]) -> String {
@@ -80,23 +82,42 @@ fn serve_v2(dev: &Arc<Device>, cmd: &str, mut s: TcpStream) {
             .insert(dest.unwrap().to_string(), data);
         return finish_v2(&mut s, b"", b"", 0);
     }
-    // screencap | PATH encode png-fast
-    let path = cmd
-        .strip_prefix("screencap | ")
-        .and_then(|r| r.strip_suffix(" encode png-fast"))
-        .unwrap_or_else(|| panic!("unexpected v2 command {cmd}"));
-    let mut raw = dev.raw.lock().unwrap().clone();
+    // The warm command (`adb2_core::screenshot::warm_command`): root guard, then per candidate
+    // `[ -O P ] && [ -x P ] && [ "$(stat -c %s P 2>/dev/null)" = N ]` and the pipeline.
     let mut err = Vec::new();
     let mut out = Vec::new();
-    let mut code = if dev.fs.lock().unwrap().contains_key(path) {
-        let mut e = Vec::new();
-        let rc = pngenc::run(&mut raw.as_slice(), &mut out, &mut e);
-        err.extend(e);
-        rc as u8
+    let mut raw = dev.raw.lock().unwrap().clone();
+    let mut code: u8 = 97;
+    if *dev.uid0.lock().unwrap() {
+        err.extend(b"adb2: adbd is root\n");
+        code = 98;
     } else {
-        err.extend(format!("/system/bin/sh: {path}: not found\n").into_bytes());
-        127
-    };
+        for part in cmd.split("[ -O ").skip(1) {
+            let path = part.split_whitespace().next().unwrap();
+            let size: usize = part
+                .split(")\" = ")
+                .nth(1)
+                .unwrap()
+                .split_whitespace()
+                .next()
+                .unwrap()
+                .parse()
+                .unwrap();
+            let fs = dev.fs.lock().unwrap();
+            let ok = fs.get(path).is_some_and(|d| d.len() == size)
+                && !dev.foreign.lock().unwrap().iter().any(|f| f == path);
+            drop(fs);
+            if ok {
+                let mut e = Vec::new();
+                code = pngenc::run(&mut raw.as_slice(), &mut out, &mut e) as u8;
+                err.extend(e);
+                break;
+            }
+        }
+        if code == 97 {
+            err.extend(b"adb2: agent missing\n");
+        }
+    }
     err.splice(0..0, dev.screencap_stderr.lock().unwrap().iter().copied());
     if let Some(c) = *dev.force_exit.lock().unwrap() {
         code = c;
@@ -177,4 +198,24 @@ pub fn frame_2x2() -> Vec<u8> {
     let mut v = vec![2, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
     v.extend([9, 8, 7, 255, 1, 2, 3, 255, 4, 5, 6, 255, 0, 0, 0, 255]);
     v
+}
+
+/// The agent file as `deploy` leaves it, so a test starts warm.
+pub fn preinstall(dev: &Device) {
+    dev.fs
+        .lock()
+        .unwrap()
+        .insert(adb2_core::agent::remote_path(BIN), BIN.to_vec());
+}
+
+/// Device-touching services the client opened, in order (the `host:` queries are answered by the
+/// adb server itself and do not reach the device).
+pub fn device_services(dev: &Device) -> Vec<String> {
+    dev.log
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|s| s.starts_with("shell,") || s.starts_with("exec:"))
+        .cloned()
+        .collect()
 }

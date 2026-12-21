@@ -8,16 +8,50 @@
 //! guesses. A screenshot only reads the device, so running stock after a failed attempt is safe.
 
 use crate::agent::{
-    AgentError, PushRoute, capture, deploy, device_abi, remote_path, rust_triple_for_abi,
+    AgentError, PushRoute, SUPPORTED_ABIS, capture, deploy, device_abi, exec_capture, remote_path,
+    rust_triple_for_abi,
 };
 use crate::transport::{Deadline, Server};
 use adb2_proto::smart::Selector;
 
-/// The device command. No PTY (`shell,v2,raw:`), so the raw frame is not mangled by line
-/// discipline. `screencap`'s own exit status is hidden by the pipe: the encoder exits non-zero
-/// when the byte count is not `w*h*4` (`adb2_agent::pngenc`), which is what catches it.
-pub fn command(agent_path: &str) -> String {
-    format!("screencap | {agent_path} encode png-fast")
+/// Exit statuses of [`warm_command`] that are its own. The encoder uses 2, 3, 4 and 64, the shell
+/// 126/127; these cannot be mistaken for them.
+const EXIT_MISSING: u8 = 97;
+const EXIT_ROOT: u8 = 98;
+
+/// The one device command of a warm shot: no PTY (`shell,v2,raw:`), so the raw frame is not mangled.
+///
+/// It folds the agent's presence and identity check into the capture, so a warm shot is a single
+/// device round trip (an ABI query and a `sha256sum` check each cost one more on USB). The agent
+/// path is content-addressed (`adb2-agent-<12 hex of sha256>`), written only by [`deploy`]
+/// (temporary file, `chmod`, atomic `mv`, then verified by hash), so a file at that name is that
+/// content unless someone with the shell uid or root rewrote it. What the command checks is what
+/// can still go wrong after a verified deploy: the owner is the running user (`-O`: a file planted
+/// by another uid is not used), the file is executable, and its size is the binary's (truncation,
+/// an older build under the same name). The same-uid caller is outside the threat model, as for
+/// [`crate::agent::AgentSession::open`], which does not bind the running process to a hashed file
+/// either. A root adbd never runs anything (the same fail-closed `id -u` guard as
+/// [`crate::agent::agent_cmd`]). `screencap`'s own status is hidden by the pipe; the encoder's
+/// non-zero exit on a wrong byte count is what catches it.
+///
+/// `candidates` is `(device path, byte size)` per agent binary the host has, likeliest ABI first.
+/// A miss prints a line on stderr and exits [`EXIT_MISSING`]; the caller goes to the cold path.
+pub fn warm_command(candidates: &[(String, usize)]) -> String {
+    let mut c = String::from(
+        "[ \"$(id -u 2>/dev/null || echo 0)\" = 0 ] && { echo 'adb2: adbd is root' >&2; exit 98; }; ",
+    );
+    for (i, (p, n)) in candidates.iter().enumerate() {
+        c.push_str(if i == 0 { "if " } else { "elif " });
+        c.push_str(&format!(
+            "[ -O {p} ] && [ -x {p} ] && [ \"$(stat -c %s {p} 2>/dev/null)\" = {n} ]; then screencap | {p} encode png-fast; exit $?; "
+        ));
+    }
+    if candidates.is_empty() {
+        c.push_str("echo 'adb2: agent missing' >&2; exit 97");
+    } else {
+        c.push_str("else echo 'adb2: agent missing' >&2; exit 97; fi");
+    }
+    c
 }
 
 #[derive(Debug)]
@@ -36,6 +70,9 @@ pub enum ShotError {
     NoShellV2,
     /// No agent for this ABI, cannot deploy, root adbd, or a transport failure on the way.
     Agent(AgentError),
+    /// The agent is not on the device, is not the file that was deployed (size, owner), or cannot
+    /// be executed: nothing was captured. `install_agent`, then try again, or use stock.
+    AgentMissing { exit: u8, stderr: String },
     /// The shell ran, but the pipeline did not end 0: `screencap` failed or was cut short, the
     /// frame is of a format the encoder is not verified for, or the agent cannot execute.
     Encoder { exit: Option<u8>, stderr: String },
@@ -48,6 +85,13 @@ impl std::fmt::Display for ShotError {
         match self {
             ShotError::NoShellV2 => f.write_str("the device does not advertise shell_v2"),
             ShotError::Agent(e) => write!(f, "{e}"),
+            ShotError::AgentMissing { exit, stderr } => {
+                write!(
+                    f,
+                    "the agent is not usable on the device (exit {exit}): {}",
+                    stderr.trim()
+                )
+            }
             ShotError::Encoder { exit, stderr } => {
                 match exit {
                     Some(c) => write!(f, "screencap | encoder exited {c}")?,
@@ -65,13 +109,56 @@ impl std::fmt::Display for ShotError {
     }
 }
 
-/// Capture one screenshot. `bin_for(triple)` returns the agent binary for a Rust target triple.
-pub fn capture_png(
+/// The agent binaries the host has, one per supported ABI (likeliest first).
+pub fn load_bins(bin_for: &dyn Fn(&str) -> Option<Vec<u8>>) -> Vec<Vec<u8>> {
+    SUPPORTED_ABIS
+        .iter()
+        .filter_map(|abi| rust_triple_for_abi(abi))
+        .filter_map(bin_for)
+        .collect()
+}
+
+/// Put the agent on the device: the ABI query, then [`deploy`] (verify by hash, push when needed).
+/// Returns its path and whether a push happened.
+pub fn install_agent(
     server: &Server,
     sel: &Selector,
     bin_for: &dyn Fn(&str) -> Option<Vec<u8>>,
     deadline: Deadline,
+) -> Result<(String, bool), AgentError> {
+    let abi = device_abi(server, sel, deadline)?;
+    let bin = rust_triple_for_abi(&abi)
+        .and_then(bin_for)
+        .ok_or_else(|| AgentError::NoBinary(abi.clone()))?;
+    deploy(server, sel, &bin, deadline)
+}
+
+/// After an install that did not finish (the run's deadline, a lost connection): remove the
+/// temporary files this process's [`deploy`] may have left (`adb2-agent-<hash>.part.<pid>.*`), so
+/// nothing of a cut-off push stays on the device. Best effort, bounded by `deadline`; the final
+/// `mv` of a push is atomic, so the agent file itself is never half written.
+pub fn remove_own_parts(server: &Server, sel: &Selector, deadline: Deadline) {
+    let cmd = format!(
+        "rm -f /data/local/tmp/adb2-agent-*.part.{}.*",
+        std::process::id()
+    );
+    let _ = exec_capture(server, sel, &cmd, None, deadline);
+}
+
+/// A warm shot: one `shell,v2` call that checks the agent and captures ([`warm_command`]).
+/// [`ShotError::AgentMissing`] when the agent has to be installed first.
+pub fn capture_warm(
+    server: &Server,
+    sel: &Selector,
+    bins: &[Vec<u8>],
+    deadline: Deadline,
 ) -> Result<Shot, ShotError> {
+    if bins.is_empty() {
+        return Err(ShotError::Agent(AgentError::NoBinary(
+            "no adb2-agent file".into(),
+        )));
+    }
+    // `host:features` is answered by the adb server from what the device announced: no device I/O
     let srv = server.with_deadline(deadline);
     if !srv
         .supports_shell_v2(sel)
@@ -80,35 +167,66 @@ pub fn capture_png(
     {
         return Err(ShotError::NoShellV2);
     }
-    let abi = device_abi(server, sel, deadline).map_err(ShotError::Agent)?;
-    let bin = rust_triple_for_abi(&abi)
-        .and_then(bin_for)
-        .ok_or_else(|| ShotError::Agent(AgentError::NoBinary(abi.clone())))?;
-    let (path, pushed) = deploy(server, sel, &bin, deadline).map_err(ShotError::Agent)?;
-    debug_assert_eq!(path, remote_path(&bin));
+    let cands: Vec<(String, usize)> = bins.iter().map(|b| (remote_path(b), b.len())).collect();
     let c = capture(
         server,
         sel,
-        &command(&path),
+        &warm_command(&cands),
         None,
         deadline,
         PushRoute::ShellV2,
     )
     .map_err(ShotError::Agent)?;
-    if c.exit != Some(0) {
-        return Err(ShotError::Encoder {
-            exit: c.exit,
-            stderr: String::from_utf8_lossy(&c.stderr).into_owned(),
-        });
+    let stderr = String::from_utf8_lossy(&c.stderr).into_owned();
+    match c.exit {
+        Some(0) => {}
+        Some(e @ (EXIT_MISSING | 126 | 127)) => {
+            return Err(ShotError::AgentMissing { exit: e, stderr });
+        }
+        Some(EXIT_ROOT) => {
+            return Err(ShotError::Agent(AgentError::Unsupported(
+                "adbd runs as root".into(),
+            )));
+        }
+        exit => return Err(ShotError::Encoder { exit, stderr }),
     }
     let (width, height) = check_png(&c.stdout).map_err(ShotError::BadOutput)?;
     Ok(Shot {
         png: c.stdout,
         width,
         height,
-        pushed,
-        agent_path: path,
+        pushed: false,
+        agent_path: String::new(),
     })
+}
+
+/// A shot that installs the agent first when it is missing (the `--via native` route, which may
+/// not use stock): [`capture_warm`], on a miss [`install_agent`], then once more. A second miss is
+/// an encoder error: the agent was verified on the device and still cannot run.
+pub fn capture_png(
+    server: &Server,
+    sel: &Selector,
+    bin_for: &dyn Fn(&str) -> Option<Vec<u8>>,
+    deadline: Deadline,
+) -> Result<Shot, ShotError> {
+    let bins = load_bins(bin_for);
+    match capture_warm(server, sel, &bins, deadline) {
+        Err(ShotError::AgentMissing { .. }) => {}
+        r => return r,
+    }
+    let (path, pushed) = install_agent(server, sel, bin_for, deadline).map_err(ShotError::Agent)?;
+    match capture_warm(server, sel, &bins, deadline) {
+        Ok(mut s) => {
+            s.pushed = pushed;
+            s.agent_path = path;
+            Ok(s)
+        }
+        Err(ShotError::AgentMissing { exit, stderr }) => Err(ShotError::Encoder {
+            exit: Some(exit),
+            stderr,
+        }),
+        e => e,
+    }
 }
 
 const MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
@@ -163,10 +281,14 @@ mod tests {
     }
 
     #[test]
-    fn the_command_is_screencap_piped_into_the_encoder() {
-        assert_eq!(
-            command("/data/local/tmp/adb2-agent-0123456789ab"),
-            "screencap | /data/local/tmp/adb2-agent-0123456789ab encode png-fast"
+    fn the_warm_command_checks_owner_mode_and_size_before_it_runs_the_agent() {
+        let c = warm_command(&[("/d/a1".into(), 10), ("/d/a2".into(), 20)]);
+        assert!(c.contains("[ -O /d/a1 ] && [ -x /d/a1 ] && [ \"$(stat -c %s /d/a1 2>/dev/null)\" = 10 ]; then screencap | /d/a1 encode png-fast; exit $?; "));
+        assert!(c.contains("elif [ -O /d/a2 ]"));
+        assert!(
+            c.starts_with("[ \"$(id -u"),
+            "the root guard comes first: {c}"
         );
+        assert!(c.ends_with("exit 97; fi"));
     }
 }

@@ -351,14 +351,26 @@ Default route and `via`: native; the stock recipe, with `fallback_reason`, when 
   when the device lacks `shell_v2`, no agent exists for the ABI, adbd runs as root, the global arguments have no native path, the
   encoder exited non-zero, or `screenshot` got arguments other than `-o` (they go to `screencap -p` as written: `-d <id>`). A screenshot
   only reads the device, so stock may run after a failed attempt. `--via stock` runs it directly. `--via agent` is a usage error.
-- **Output**: `-o FILE`. Only a regular file or a character device can be a target; a pipe, socket, directory or block device is a usage
-  error before any device work. A regular file, existing or new, also through a symlink or a dangling one (written at the path the link
-  points to), goes through a temporary file in the same directory and a rename: a failure (a directory where the temporary file cannot be
-  made, a file that is not writable, as shell `>` refuses too) exits 1 and never leaves a partial file or loses the old one. A character
-  device (`/dev/null`, a tty) is written directly. The PNG goes to stdout in plain mode with no `-o` or `-o -` (refused when stdout is a
-  terminal). The file name is kept as bytes, not text. `--json` needs `-o` (the envelope owns stdout) and refuses an `-o` that is its own
+- **Output**: `-o FILE`. Only a regular file or `/dev/null` can be a target; any other device (a tty can block a write), a pipe,
+  socket, directory or block device is a usage error before any device work, and again if the target changes between that check and the
+  write (every open is non-blocking and checked with `fstat` on the descriptor that is written, so a swap fails at once, never hangs).
+  A regular file, existing or new, also through a symlink or a dangling one (written at the path the link points to), is replaced through
+  a new file with a short random name (`.adb2-XXXXXXXX`, `O_EXCL|O_NOFOLLOW`) in the same directory and a rename. The replacement keeps the
+  old file's permission bits and is a new inode, so hard links to the old file are not updated. A failure (a directory where the temporary
+  file cannot be made, a file that is not writable, as shell `>` refuses too, a full disk) never leaves a partial file or loses the old one:
+  plain mode `adb2: cannot write '<file>': <error>` on stderr, exit 1; `--json` `error.kind` `server`, status 14. `/dev/null` is written
+  directly. The PNG goes to stdout in plain mode with no `-o` or `-o -` (refused when stdout is a terminal). The file name is kept as
+  bytes, not text. `--json` needs `-o` (the envelope owns stdout) and refuses an `-o` that is its own
   stdout (same device and inode as descriptor 1, or `/dev/stdout`, `/dev/fd/1`), unless that is `/dev/null`, as a usage error before any
-  device work. Success envelope: the usual fields plus
+  device work.
+- **Warm and cold.** A warm shot is one device round trip: one `shell,v2` command that checks the agent (owner `-O`, executable, size of the
+  content-addressed file, and a root-adbd guard) and runs `screencap | agent encode png-fast`; the ABI is not queried and nothing is hashed
+  on the device (the file name is the content hash and was verified when it was pushed). When the agent is missing or not that file,
+  the default route takes this shot with stock `exec-out screencap -p` while a second connection installs the agent, so the next call is
+  warm; the command ends when both are done (the push is bounded by `--timeout`, minus a short reserve in which an unfinished push's
+  temporary file is removed). `--json`: `via: "stock-adb"`, `fallback_reason` starting `agent-installing`, and `agent_installed`
+  (true/false; a failed install is named in `fallback_reason`). `--via native` never uses stock: with no agent it installs first, then
+  captures natively, which can be slower than stock once. Success envelope: the usual fields plus
   `path`, `bytes`, `width`, `height`, `format: "png"`, and on the native route `encoder: "png-fast"`, `agent_pushed`.
 - **Failures** (JSON): `usage` 2; device selection errors typed as for `shell` (10-13); `timeout` 30 (`--timeout`, else a 30 s default for the
   whole run, so no wait is unbounded); `protocol` 14 when stock printed text instead of a PNG (`exec-out` has no exit status; the text, e.g.
