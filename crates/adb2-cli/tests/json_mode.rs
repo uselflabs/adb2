@@ -7,7 +7,10 @@
 #[path = "../../adb2-core/tests/fake_server.rs"]
 mod fake_server;
 
+#[path = "support/hermetic.rs"]
+mod hermetic;
 use fake_server::*;
+use hermetic::Hermetic;
 use serde_json::{Value, json};
 use std::io::Write;
 #[cfg(unix)]
@@ -67,13 +70,13 @@ fn fake_stock(dir: &Path, code: i32) {
 
 fn adb2(args: &[&str], envs: &[(&str, &str)], stdin: &[u8], stock_dir: &Path) -> Output {
     let mut c = Command::new(env!("CARGO_BIN_EXE_adb2"));
+    c.hermetic();
     c.args(args)
         .env_remove("ADB_SERVER_SOCKET")
         .env_remove("ANDROID_ADB_SERVER_ADDRESS")
-        .env_remove("ANDROID_ADB_SERVER_PORT")
         .env_remove("ANDROID_SERIAL")
         .env_remove("ADB2_JSON")
-        .env_remove("ADB2_STOCK_ADB")
+        .path_stock()
         .env("HOME", "/nonexistent-home") // no real SDK adb may be found (#105)
         .env_remove("ANDROID_HOME")
         .env("LOCALAPPDATA", "/nonexistent-localappdata")
@@ -1016,6 +1019,8 @@ fn adb2_json_is_ignored_when_installed_as_adb_but_the_flag_still_works() {
     fake_stock(&stock, 9);
     let run = |args: &[&str], envs: &[(&str, &str)]| {
         Command::new(bin.join("adb"))
+            .hermetic()
+            .path_stock()
             .args(args)
             .env("PATH", &stock)
             .env("ADB2_JSON", "1")
@@ -1034,6 +1039,8 @@ fn adb2_json_is_ignored_when_installed_as_adb_but_the_flag_still_works() {
     // also under the name adb.exe's basename logic: any other name honours the variable
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_adb2"), bin.join("adb2x")).unwrap();
     let o = Command::new(bin.join("adb2x"))
+        .hermetic()
+        .path_stock()
         .args(["install", "x"])
         .env("PATH", &stock)
         .env("ADB2_JSON", "1")
@@ -1061,6 +1068,8 @@ fn sigterm_to_adb2_is_forwarded_to_the_captured_stock() {
     .unwrap();
     std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
     let child = Command::new(env!("CARGO_BIN_EXE_adb2"))
+        .hermetic()
+        .path_stock()
         .args(["--json", "install", "x"])
         .env("PATH", format!("{}:/bin:/usr/bin", t.display()))
         .env_remove("ADB2_JSON")
@@ -1221,6 +1230,8 @@ fn json_is_found_after_a_non_utf8_attached_value() {
     .unwrap();
     std::fs::set_permissions(t.join("adb"), std::fs::Permissions::from_mode(0o755)).unwrap();
     let o = Command::new(env!("CARGO_BIN_EXE_adb2"))
+        .hermetic()
+        .path_stock()
         .arg(std::ffi::OsStr::from_bytes(b"-H\xff"))
         .args(["--json", "install", "x"])
         .env("PATH", &*t)
@@ -1250,6 +1261,8 @@ fn an_inherited_sig_ign_is_kept_like_stock_and_plain_mode() {
     let t = tempdir("nohup");
     slow_stock(&t, "echo started\n/bin/sleep 1\necho done");
     let child = Command::new("/bin/sh")
+        .hermetic()
+        .path_stock()
         .args([
             "-c",
             "trap '' HUP; exec \"$0\" --json install x",
@@ -1280,6 +1293,8 @@ fn a_signal_after_stock_exited_is_still_reported_promptly() {
     let t = tempdir("late");
     slow_stock(&t, "/bin/sleep 4 &\necho done\nexit 0");
     let child = Command::new(env!("CARGO_BIN_EXE_adb2"))
+        .hermetic()
+        .path_stock()
         .args(["--json", "install", "x"])
         .env("PATH", format!("{}:/bin:/usr/bin", t.display()))
         .env_remove("ADB2_JSON")

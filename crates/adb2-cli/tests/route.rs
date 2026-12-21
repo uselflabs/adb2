@@ -3,6 +3,9 @@
 //! named `adb` records the argv stock would have received.
 #![cfg(unix)]
 
+#[path = "support/hermetic.rs"]
+mod hermetic;
+use hermetic::Hermetic;
 use serde_json::Value;
 use std::io::Write;
 use std::net::TcpListener;
@@ -50,11 +53,12 @@ fn counting_server() -> (u16, Arc<AtomicUsize>) {
 
 fn adb2(args: &[&str], port: u16, stock: &Path) -> Output {
     Command::new(env!("CARGO_BIN_EXE_adb2"))
+        .hermetic()
         .args(args)
         .env_remove("ADB_SERVER_SOCKET")
         .env_remove("ANDROID_SERIAL")
         .env_remove("ADB2_JSON")
-        .env_remove("ADB2_STOCK_ADB")
+        .path_stock()
         .env("HOME", "/nonexistent-home") // no real SDK adb may be found (#105)
         .env_remove("ANDROID_HOME")
         .env("LOCALAPPDATA", "/nonexistent-localappdata")
@@ -302,6 +306,7 @@ fn json_help_is_the_same_document_and_plain_help_is_still_stock() {
 fn serve_answers_rpc_discover_with_the_same_commands() {
     let (_, j) = help_doc();
     let mut c = Command::new(env!("CARGO_BIN_EXE_adb2"))
+        .hermetic()
         .args(["serve", "--stdio"])
         .env("ANDROID_ADB_SERVER_PORT", "1")
         .stdin(Stdio::piped())
@@ -377,6 +382,7 @@ fn the_stock_recipe_refuses_names_it_would_drop_and_keeps_the_ones_init_allows()
     );
     use std::os::unix::ffi::OsStrExt;
     let o = Command::new(env!("CARGO_BIN_EXE_adb2"))
+        .hermetic()
         .args(["agent", "getprop"])
         .arg(std::ffi::OsStr::from_bytes(b"a\xffb"))
         .env("PATH", &s.0)

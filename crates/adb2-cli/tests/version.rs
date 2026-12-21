@@ -1,12 +1,16 @@
 //! `adb2 --adb2-version [--json]`: who built this binary (for bug reports). Plain `--version` and
 //! `version` stay stock's, so plain mode is still byte-identical to stock adb.
 
+#[path = "support/hermetic.rs"]
+mod hermetic;
+use hermetic::Hermetic;
 use std::process::Command;
 
 const VER: &str = env!("CARGO_PKG_VERSION");
 
 fn run_env(args: &[&str], env: &[(&str, &str)]) -> std::process::Output {
     let mut c = Command::new(env!("CARGO_BIN_EXE_adb2"));
+    c.hermetic();
     c.args(args)
         .env_remove("ADB2_JSON")
         .env_remove("ADB2_TIMEOUT_MS")
@@ -97,6 +101,7 @@ fn under_the_name_adb_it_is_stock_identical_and_not_intercepted() {
     let _ = std::fs::remove_file(&link);
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_adb2"), &link).unwrap();
     let o = Command::new(&link)
+        .hermetic()
         .arg("--adb2-version")
         .env("PATH", "/nonexistent")
         .env("HOME", "/nonexistent-home") // no real SDK adb may be found (#105)

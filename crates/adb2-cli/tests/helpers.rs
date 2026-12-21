@@ -10,9 +10,12 @@ mod envelope;
 #[path = "../../adb2-core/tests/fake_server.rs"]
 mod fake_server;
 
+#[path = "support/hermetic.rs"]
+mod hermetic;
 use adb2_core::helper::script;
 use adb2_core::info::SECTIONS;
 use fake_server::*;
+use hermetic::Hermetic;
 use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -81,13 +84,13 @@ fn calls(dir: &Path) -> Vec<String> {
 
 fn adb2(args: &[&str], stock_dir: &Path, envs: &[(&str, &str)]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_adb2"))
+        .hermetic()
         .args(args)
         .env_remove("ADB_SERVER_SOCKET")
         .env_remove("ANDROID_ADB_SERVER_ADDRESS")
-        .env_remove("ANDROID_ADB_SERVER_PORT")
         .env_remove("ANDROID_SERIAL")
         .env_remove("ADB2_JSON")
-        .env_remove("ADB2_STOCK_ADB")
+        .path_stock()
         .env("HOME", "/nonexistent-home")
         .env_remove("ANDROID_HOME")
         .env_remove("ANDROID_SDK_ROOT")
@@ -1356,9 +1359,10 @@ fn l1_a_signal_during_the_stock_recipe_is_128_plus_n() {
         }
         args.push("info");
         let child = Command::new(env!("CARGO_BIN_EXE_adb2"))
+            .hermetic()
             .args(&args)
             .env_remove("ADB2_JSON")
-            .env_remove("ADB2_STOCK_ADB")
+            .path_stock()
             .env("PATH", &*t)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

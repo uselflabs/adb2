@@ -48,6 +48,7 @@ fn the_script_round_trips_through_a_real_shell() {
         ("four", "true"),
         ("five", "printf 'a\\n\\nb'"),
     ];
+    // guard: no-adb (printf/true section script; no adb on any path)
     let sh = std::process::Command::new("/bin/sh")
         .arg("-c")
         .arg(script(S, &cmds))
