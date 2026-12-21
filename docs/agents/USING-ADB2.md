@@ -110,7 +110,7 @@ A device `exit 255` is still 20. Failures printed by stock in a passthrough run 
 
 ## Discover what adb2 can do: `adb2 help --json`
 
-One call, no server needed, at most 8 KiB: every command and helper with its `args`, default `route` (`native`, `agent` or `stock`), accepted `--via` values, the saved benchmark that justifies a non-stock default (`evidence`), JSON exit statuses, an example, whether it changes the device, and its `stock` recipe; plus the global options and the exit-code table. `adb2 --json help` is the same. Plain `adb2 help` (no `--json`) is stock's usage text. The `*` row stands for every other adb command, which runs through stock.
+One call, no server needed, at most 13 KiB (a smaller tiered index is planned, #173): every command and helper with its `args`, default `route` (`native`, `agent` or `stock`), accepted `--via` values, the saved benchmark that justifies a non-stock default (`evidence`), JSON exit statuses, an example, whether it changes the device, and its `stock` recipe; plus the global options and the exit-code table. `adb2 --json help` is the same. Plain `adb2 help` (no `--json`) is stock's usage text. The `*` row stands for every other adb command, which runs through stock.
 
 ```
 $ adb2 help --json        # abridged: `...` marks omitted rows and fields
