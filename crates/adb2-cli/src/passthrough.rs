@@ -321,6 +321,8 @@ pub struct Captured {
     pub stderr: Vec<u8>,
     /// The signal adb2 itself received and forwarded to stock, if any.
     pub signal: Option<i32>,
+    /// The signal that killed stock itself (Unix), whoever sent it; `signal` is only what adb2 got.
+    pub died_of: Option<i32>,
     /// More than `cap` bytes came out: stock was killed and the output is not kept.
     pub over_cap: bool,
     /// The budget ran out and stock was stopped; the output is what it had written by then.
@@ -458,18 +460,20 @@ pub fn run_captured(
     }
     let signal = sys::signal_received();
     #[cfg(unix)]
-    let sig_exit = {
+    let died_of = {
         use std::os::unix::process::ExitStatusExt;
-        status.signal().map(|s| 128 + s)
+        status.signal()
     };
     #[cfg(not(unix))]
-    let sig_exit = None;
+    let died_of: Option<i32> = None;
+    let sig_exit = died_of.map(|s| 128 + s);
     let take = |b: &Arc<Mutex<Vec<u8>>>| std::mem::take(&mut *b.lock().unwrap());
     Ok(Captured {
         code: status.code().or(sig_exit).unwrap_or(255),
         stdout: take(&out_buf),
         stderr: take(&err_buf),
         signal,
+        died_of,
         over_cap: over.load(SeqCst),
         timed_out,
         stock,

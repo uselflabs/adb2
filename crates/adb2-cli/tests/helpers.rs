@@ -1385,6 +1385,53 @@ fn l1_a_signal_during_the_stock_recipe_is_128_plus_n() {
     }
 }
 
+/// O1: stock killed by a signal adb2 did not send (OOM kill, a crash) is not an empty device:
+/// the recipe stops at that call (one call, never a second run) and reports it, as `shell --json`
+/// does (status 20, `exit_code` 128+n); plain mode dies as passthrough does.
+#[test]
+fn o1_stock_dying_of_its_own_signal_stops_the_recipe_with_a_typed_failure() {
+    for (sig, name, n) in [("SEGV", "SIGSEGV", 11), ("TERM", "SIGTERM", 15)] {
+        let t = tempdir("o1");
+        let log = t.join("calls.log");
+        exe_stub(
+            &t,
+            &format!("#!/bin/sh\necho x >> '{}'\nkill -{sig} $$\n", log.display()),
+        );
+        for req in [
+            vec!["info"],
+            vec!["settings", "get", "global", "k"],
+            vec!["settings", "put", "global", "k=v"],
+        ] {
+            std::fs::remove_file(&log).ok();
+            let mut a = vec!["--via", "stock", "-s", "emu-1", "--json"];
+            a.extend(&req);
+            let o = adb2(&a, &t, &[]);
+            let v = env_json(&o);
+            let code = 128 + n;
+            assert_eq!(v["ok"], false, "{sig} {req:?}: {v}");
+            assert_eq!(v["status"], 20, "{sig} {req:?}: {v}");
+            assert_eq!(o.status.code(), Some(20), "{sig} {req:?}");
+            assert_eq!(v["exit_code"], code, "{sig} {req:?}: {v}");
+            assert_eq!(v["error"]["kind"], "stock_adb", "{sig} {req:?}: {v}");
+            assert!(
+                v["error"]["message"].as_str().unwrap().contains(name),
+                "{v}"
+            );
+            let calls = std::fs::read_to_string(&log).unwrap();
+            assert_eq!(calls.lines().count(), 1, "{sig} {req:?}: stock ran twice");
+            // plain: nothing on stdout, a line on stderr, a non-zero exit; never ok
+            let mut p = vec!["--via", "stock", "-s", "emu-1"];
+            p.extend(&req);
+            std::fs::remove_file(&log).ok();
+            let o = adb2(&p, &t, &[]);
+            assert!(o.stdout.is_empty(), "{sig} {req:?}: {:?}", o.stdout);
+            assert!(!o.status.success(), "{sig} {req:?}: {:?}", o.status);
+            assert!(String::from_utf8_lossy(&o.stderr).contains(name));
+            assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
+        }
+    }
+}
+
 /// N2: plain mode with no `--timeout` hands a setup timeout to the stock recipe (as plain `shell`
 /// does); only JSON mode reports status 30.
 #[test]

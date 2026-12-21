@@ -193,6 +193,9 @@ struct Failed {
     handoff: bool,
     /// Stock's exit status and the signal that ended the run, for `128+n` and `exit_code`.
     signal: Option<(i32, i32)>,
+    /// Stock itself was killed by this signal, which adb2 did not send: JSON status 20 and
+    /// `exit_code` 128+n as `shell --json`; plain mode ends as passthrough does.
+    died: Option<i32>,
 }
 
 struct Done {
@@ -252,6 +255,7 @@ impl Run<'_> {
                     ),
                     handoff: true,
                     signal: None,
+                    died: None,
                 });
             }
             _ => unreachable!("a `shell true` plan is a shell plan or a decline"),
@@ -289,6 +293,7 @@ impl Run<'_> {
                 message: "the device printed more than the helper's output cap".into(),
                 handoff: false,
                 signal: None,
+                died: None,
             });
         }
         if !r.exit_seen {
@@ -298,6 +303,7 @@ impl Run<'_> {
                     .into(),
                 handoff: false,
                 signal: None,
+                died: None,
             });
         }
         let names: Vec<&str> = self.cmds.iter().map(|c| c.0.as_str()).collect();
@@ -306,6 +312,7 @@ impl Run<'_> {
             message: m,
             handoff: false,
             signal: None,
+            died: None,
         })?;
         Ok(Done {
             sections,
@@ -331,6 +338,7 @@ impl Run<'_> {
                 message,
                 handoff: !ours,
                 signal: None,
+                died: None,
             };
         } else {
             match e {
@@ -351,6 +359,7 @@ impl Run<'_> {
             message,
             handoff: !started && !reported,
             signal: None,
+            died: None,
         }
     }
 
@@ -368,6 +377,7 @@ impl Run<'_> {
                     message: m,
                     handoff: false,
                     signal: None,
+                    died: None,
                 })?;
             if c.timed_out {
                 return Err(Failed {
@@ -375,6 +385,7 @@ impl Run<'_> {
                     message: self.budget.map_or_else(String::new, |b| b.message()),
                     handoff: false,
                     signal: None,
+                    died: None,
                 });
             }
             if let Some(sig) = c.signal {
@@ -383,6 +394,16 @@ impl Run<'_> {
                     message: format!("interrupted by signal {sig}"),
                     handoff: false,
                     signal: Some((sig, c.code)),
+                    died: None,
+                });
+            }
+            if let Some(n) = c.died_of {
+                return Err(Failed {
+                    kind: Kind::StockAdb,
+                    message: format!("stock adb was killed by signal {n}{}", signal_name(n)),
+                    handoff: false,
+                    signal: None,
+                    died: Some(n),
                 });
             }
             if c.over_cap {
@@ -391,6 +412,7 @@ impl Run<'_> {
                     message: "stock printed more than the helper's output cap".into(),
                     handoff: false,
                     signal: None,
+                    died: None,
                 });
             }
             // stock names its errors with its own basename (`adb: `, `adb.exe: `)
@@ -403,6 +425,7 @@ impl Run<'_> {
                     message,
                     handoff: false,
                     signal: None,
+                    died: None,
                 });
             }
             if stock_itself_failed(c.code, &c.stdout, &stderr) {
@@ -413,6 +436,7 @@ impl Run<'_> {
                     message: String::from_utf8_lossy(&stderr).trim_end().to_owned(),
                     handoff: false,
                     signal: None,
+                    died: None,
                 });
             }
             sections.push(Section {
@@ -435,6 +459,7 @@ impl Run<'_> {
             message: "passthrough is not supported on this platform".into(),
             handoff: false,
             signal: None,
+            died: None,
         })
     }
 
@@ -482,13 +507,18 @@ impl Run<'_> {
                 // as passthrough: stock's own status rides along
                 s.push_str(&format!(",\"exit_code\":{code}"));
             }
-            let status = f
-                .signal
-                .map_or_else(|| f.kind.exit(), |(n, _)| (128 + n) as u8);
+            if let Some(n) = f.died {
+                s.push_str(&format!(",\"exit_code\":{}", 128 + n));
+            }
+            let status = match (f.signal, f.died) {
+                (Some((n, _)), _) => (128 + n) as u8,
+                (None, Some(_)) => 20,
+                (None, None) => f.kind.exit(),
+            };
             return self.tail(s, status);
         }
         let _ = writeln!(std::io::stderr(), "adb2: {}", f.message);
-        if let Some((n, _)) = f.signal {
+        if let Some(n) = f.signal.map(|(n, _)| n).or(f.died) {
             return crate::passthrough::die_of_signal(n);
         }
         match f.kind {
@@ -631,6 +661,21 @@ fn stock_itself_failed(code: i32, stdout: &[u8], stderr: &[u8]) -> bool {
             .lines()
             .rfind(|l| !l.trim().is_empty())
             .is_some_and(|l| l.starts_with("adb: ") || l.starts_with("error: "))
+}
+
+/// ` (SIGSEGV)` for the common signals, empty otherwise (numbers are the Linux/macOS common ones).
+fn signal_name(n: i32) -> &'static str {
+    match n {
+        1 => " (SIGHUP)",
+        2 => " (SIGINT)",
+        3 => " (SIGQUIT)",
+        6 => " (SIGABRT)",
+        9 => " (SIGKILL)",
+        11 => " (SIGSEGV)",
+        13 => " (SIGPIPE)",
+        15 => " (SIGTERM)",
+        _ => "",
+    }
 }
 
 fn opt_str(v: Option<&str>) -> String {
