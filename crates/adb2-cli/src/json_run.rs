@@ -610,7 +610,23 @@ fn passthrough(
             if c.code != 0 {
                 let device_op = ["shell", "exec-out", "exec-in"].contains(&out.op.as_str());
                 let hit = if device_op {
-                    autostart_selection_failure(args, &c.stdout, &c.stderr)
+                    match selection_failure(args, &c.stdout, &c.stderr, budget) {
+                        Selection::Failed(k, m) => Some((k, m)),
+                        Selection::TimedOut => {
+                            let msg = budget.map_or_else(String::new, |b| b.message());
+                            let mut f = fields;
+                            f.insert(0, ("exit_code", c.code.to_string()));
+                            return out.error_with(
+                                Kind::Timeout,
+                                &format!(
+                                    "{msg}; the device selection stock reported was being checked"
+                                ),
+                                Kind::Timeout.exit(),
+                                f,
+                            );
+                        }
+                        Selection::Other => None,
+                    }
                 } else {
                     json::classify_stock_stderr(&c.stderr)
                 };
@@ -642,47 +658,87 @@ fn passthrough(
     }
 }
 
-/// The device-selection failure of a `shell` / `exec-out` / `exec-in` that stock itself served
-/// while it started the server (#91), so that the first call after a cold start reports what a
-/// native run against the running server does.
+/// What the selection check of a stock-served device command found.
+enum Selection {
+    /// Stock's line is its own: the server fails the selector the same way.
+    Failed(Kind, String),
+    /// `--timeout` ran out during the check.
+    TimedOut,
+    /// Not stock's failure, or not provably so: the run stays a plain command failure (status 20).
+    Other,
+}
+
+/// Cap on the selection check when no `--timeout` is given.
+const SELECTION_PROBE_CAP: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The device-selection failure of a `shell` / `exec-out` / `exec-in` that stock served (#91), so
+/// that it reports what a native run against the running server does, cold or warm.
 ///
 /// The device's stderr is the command's own and may print any text, so the line alone is never
-/// trusted; all of these must hold:
-/// - stock's autostart banner (`adb_client.cpp:260,277`) leads stderr: the server was down, so
-///   this call is the one that could not have been served natively;
-/// - stdout is empty and what follows the banner is one stock error line (or the unauthorized
-///   block): `adb_connect` failed, and `shell`/`exec-*` then print `error: <msg>` and exit 1
-///   (`commandline.cpp:649-652`, `:1385-1388`, `:1431-1435`);
-/// - the server stock started, asked a read-only host query for the same selector
-///   (`host[-serial:S]:features`, which sends nothing to a device), answers with the same failure.
+/// trusted. All of these must hold:
+/// - stdout is empty, and stderr is, after stock's autostart banner if the server was down
+///   (`adb_client.cpp:260,277`), exactly one stock error line (or the 4-line unauthorized block):
+///   stock's failure shapes (`adb: <msg>`, exit 1, from `adb_get_feature_set_or_die`:
+///   `commandline.cpp:709` -> `:1464-1469` -> `adb_client.cpp:436`, `error_exit` at `:449`; or
+///   `error: <msg>`, exit 255, `commandline.cpp:1824-1828` for exec-in/exec-out);
+/// - the server, asked a read-only host query for the same selector (`host[-serial:S]:features`,
+///   answered from the server's own transport state, `adb.cpp:1434-1443`, nothing sent to a
+///   device), fails with the same kind.
 ///
-/// Nothing ran on any device: `_adb_connect` returns on a failed `host:tport:` switch
-/// (`adb_client.cpp:171-175`) before the service request is sent (`:179`). No device command is
-/// re-run, so ADR-0004 point 2 holds.
-fn autostart_selection_failure(
+/// Nothing ran on any device: stock fails on that selection before it sends the service
+/// (`adb_client.cpp:182`). No device command is re-run (ADR-0004 point 2). A device command that
+/// prints such a line and whose device vanishes before the query is still misreported; the
+/// version-mismatch banner and Windows output (`\r\n`, `adb.exe:`) are not recognised, which
+/// leaves status 20.
+fn selection_failure(
     args: &[OsString],
     stdout: &[u8],
     stderr: &[u8],
-) -> Option<(Kind, String)> {
+    budget: Option<Budget>,
+) -> Selection {
     const SPAWN: &[u8] = b"* daemon not running; starting now at ";
     const STARTED: &[u8] = b"* daemon started successfully\n";
-    if !stdout.is_empty() || !stderr.starts_with(SPAWN) {
-        return None;
+    if !stdout.is_empty() {
+        return Selection::Other;
     }
-    let after_spawn = &stderr[stderr.iter().position(|&b| b == b'\n')? + 1..];
-    let rest = after_spawn.strip_prefix(STARTED)?;
-    let (kind, msg) = json::classify_stock_stderr(rest)?;
-    if kind != Kind::Unauthorized && rest.iter().filter(|&&b| b == b'\n').count() != 1 {
-        return None;
+    let rest = if stderr.starts_with(SPAWN) {
+        let Some(nl) = stderr.iter().position(|&b| b == b'\n') else {
+            return Selection::Other;
+        };
+        match stderr[nl + 1..].strip_prefix(STARTED) {
+            Some(r) => r,
+            None => return Selection::Other,
+        }
+    } else {
+        stderr
+    };
+    let Some((kind, msg)) = json::classify_stock_stderr(rest) else {
+        return Selection::Other;
+    };
+    let lines = rest.iter().filter(|&&b| b == b'\n').count();
+    if lines != if kind == Kind::Unauthorized { 4 } else { 1 } {
+        return Selection::Other;
     }
-    let argv: Vec<&str> = args.iter().map(|a| a.to_str()).collect::<Option<_>>()?;
-    let g = opts::parse_globals(&argv, &|k| std::env::var_os(k)).ok()?;
-    let server = Server::new(g.server.ok()?).with_deadline(adb2_core::transport::Deadline::after(
-        std::time::Duration::from_secs(5),
-    ));
+    let Some(argv) = args
+        .iter()
+        .map(|a| a.to_str())
+        .collect::<Option<Vec<&str>>>()
+    else {
+        return Selection::Other;
+    };
+    let Ok(g) = opts::parse_globals(&argv, &|k| std::env::var_os(k)) else {
+        return Selection::Other;
+    };
+    let Ok(addr) = g.server else {
+        return Selection::Other;
+    };
+    let cap = Instant::now() + SELECTION_PROBE_CAP;
+    let end = budget.map_or(cap, |b| b.end().min(cap));
+    let server = Server::new(addr).with_deadline(adb2_core::transport::Deadline::at(end));
     match server.features(&g.selector) {
-        Err(Error::Fail(m)) if json::classify_fail(&m) == kind => Some((kind, msg)),
-        _ => None,
+        Err(Error::Fail(m)) if json::classify_fail(&m) == kind => Selection::Failed(kind, msg),
+        Err(e) if e.is_timeout() && budget.is_some_and(|b| b.expired()) => Selection::TimedOut,
+        _ => Selection::Other,
     }
 }
 
