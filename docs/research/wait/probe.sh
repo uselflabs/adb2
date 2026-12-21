@@ -1,6 +1,6 @@
 #!/bin/bash
 # Read-only probe of the facts `adb2 wait boot|log` relies on (#35 step 0). Changes nothing on the
-# device except two `log -t` lines. Usage: ANDROID_ADB_SERVER_PORT=<private port> SERIAL=<serial> probe.sh
+# device except two `log -t` lines (PR 2 adds read-only probes at the end). Usage: ANDROID_ADB_SERVER_PORT=<private port> SERIAL=<serial> probe.sh
 set -u
 : "${ANDROID_ADB_SERVER_PORT:?set a private server port (5130-5199), never 5037}"
 : "${SERIAL:?set SERIAL}"
@@ -23,3 +23,13 @@ ok=0; for i in 1 2 3 4 5 6; do M=trial$RANDOM
 echo "blocking logcat saw $ok/6"; rm -f /tmp/adb2-probe-t.txt
 echo "## a poll sees its own service request in the log (the reason untagged waits pass adbd:S)"
 T=$(S shell 'date +%s.%N'); S shell "logcat -d -T '$T' -e printf -m 1"
+
+# ---- PR 2: ready, wait gone, wait activity, wait cool (read-only) ----
+echo "## ready: df -k /data (column 4 is Available)"; S shell 'df -k /data'
+echo "## ready: keyguard line"; S shell 'dumpsys window | grep isKeyguardShowing | head -1' | od -c | head -3
+echo "## gone: pidof of a running and of a missing name (exit 0 + pids / exit 1 + nothing)"
+S shell 'pidof system_server; echo rc=$?; pidof no.such.pkg.adb2; echo rc=$?'
+echo "## activity: first ResumedActivity lines"; S shell 'dumpsys activity activities | grep ResumedActivity | head -2'
+echo "## cool: cmd battery get temp (tenths of a degree C), then the dumpsys fallback line"
+S shell 'cmd battery get temp; echo rc=$?; dumpsys battery | grep temperature'
+echo "## cool: thermalservice status and the mType=3 lines"; S shell 'dumpsys thermalservice' | grep -E "Thermal Status|Current temperatures from HAL|mType=3"

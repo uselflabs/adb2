@@ -38,7 +38,7 @@ pub struct LogSpec {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
     Boot,
-    /// Booted, and (when set) `/data` has `min_free_mb` available and (with `unlocked`) the
+    /// Booted, the package manager answers (`pm path android`), and (when set) `/data` has `min_free_mb` available and (with `unlocked`) the
     /// keyguard is not showing. Reports the keyguard either way; never dismisses it.
     Ready {
         min_free_mb: Option<u64>,
@@ -142,6 +142,9 @@ impl Kind {
             Kind::Log { spec, since } => vec![("log".into(), log_poll_cmd(spec, since))],
             Kind::Ready { .. } => vec![
                 ("boot".into(), "getprop sys.boot_completed".into()),
+                // installs fail late on a device whose package manager is not up yet, though
+                // `sys.boot_completed` is already 1
+                ("pm".into(), "pm path android".into()),
                 ("data_df".into(), "df -k /data".into()),
                 (
                     "keyguard".into(),
@@ -220,6 +223,7 @@ fn section<'a>(s: &'a [Section], name: &str) -> Option<&'a Section> {
 
 fn ready_obs(s: &[Section], min_free_mb: Option<u64>, unlocked: bool) -> Obs {
     let booted = section(s, "boot").is_some_and(|b| b.text().trim() == "1");
+    let pm = section(s, "pm").is_some_and(|p| p.text().starts_with("package:"));
     let free_kb = section(s, "data_df").and_then(|d| crate::info::free_kb(&d.text()));
     // `isKeyguardShowing=true|false` is a line of `dumpsys window` ([M] A04 and the emulator)
     let locked = section(s, "keyguard").and_then(|k| {
@@ -234,9 +238,10 @@ fn ready_obs(s: &[Section], min_free_mb: Option<u64>, unlocked: bool) -> Obs {
     let enough = min_free_mb.is_none_or(|m| free_kb.is_some_and(|k| k >= m.saturating_mul(1024)));
     let open = !unlocked || locked == Some(false);
     Obs {
-        done: booted && enough && open,
+        done: booted && pm && enough && open,
         fields: vec![
             ("boot_completed", Val::Bool(booted)),
+            ("package_manager", Val::Bool(pm)),
             (
                 "data_free_mb",
                 free_kb.map_or(Val::Null, |k| Val::Int((k / 1024) as i64)),

@@ -1675,6 +1675,11 @@ mod tests {
                 section_rounds(
                     vec![vec![
                         ("boot", "1".into(), 0),
+                        (
+                            "pm",
+                            "package:/system/framework/framework-res.apk".into(),
+                            0,
+                        ),
                         ("data_df", a04("data_df.txt"), 0),
                         ("keyguard", a04("keyguard.txt"), 0),
                     ]],
@@ -1683,6 +1688,7 @@ mod tests {
                 180,
                 vec![
                     ("boot_completed", true.into()),
+                    ("package_manager", true.into()),
                     ("data_free_mb", 11307.into()),
                     ("min_free_mb", 1000.into()),
                     ("keyguard_locked", true.into()),
@@ -1756,6 +1762,11 @@ mod tests {
             section_rounds(
                 vec![vec![
                     ("boot", "1".into(), 0),
+                    (
+                        "pm",
+                        "package:/system/framework/framework-res.apk".into(),
+                        0,
+                    ),
                     ("data_df", a04("data_df.txt"), 0),
                     ("keyguard", a04("keyguard.txt"), 0),
                 ]],
@@ -1788,6 +1799,7 @@ mod tests {
             watch: Some(section_rounds(
                 vec![vec![
                     ("boot", "0".into(), 0),
+                    ("pm", String::new(), 20),
                     ("data_df", a04("data_df.txt"), 0),
                     ("keyguard", a04("keyguard.txt"), 0),
                 ]],
@@ -1829,6 +1841,11 @@ mod tests {
             section_rounds(
                 vec![vec![
                     ("boot", "1".into(), 0),
+                    (
+                        "pm",
+                        "package:/system/framework/framework-res.apk".into(),
+                        0,
+                    ),
                     ("data_df", a04("data_df.txt"), 0),
                     ("keyguard", a04("keyguard.txt"), 0),
                 ]],

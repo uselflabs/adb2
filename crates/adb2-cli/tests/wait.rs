@@ -1177,6 +1177,8 @@ fn log_native_timeout_and_a_failing_logcat_end_the_wait_without_stock() {
 
 // ---- ready, wait gone, wait activity, wait cool (PR 2) ----
 
+const PM: &str = "package:/system/framework/framework-res.apk\n";
+
 /// A stock `adb` whose Nth call gets answer `(N-1) % len`: one answer per section of a round, so
 /// every round repeats the same scene.
 fn cycle_stub(dir: &Path, answers: &[Answer]) {
@@ -1314,9 +1316,11 @@ fn ready_polls_boot_df_and_keyguard_each_round_and_reports_them() {
         &t,
         &[
             ("0\n", "", 0),
+            ("", "", 20),
             (&df, "", 0),
             (&kg, "", 0),
             ("1\n", "", 0),
+            (PM, "", 0),
             (&df, "", 0),
             (&kg, "", 0),
         ],
@@ -1360,6 +1364,7 @@ fn ready_polls_boot_df_and_keyguard_each_round_and_reports_them() {
     // the stock recipe, pinned: one `adb shell -n` per probe per round
     let want = [
         "-s|emu-1|shell|-n|getprop sys.boot_completed",
+        "-s|emu-1|shell|-n|pm path android",
         "-s|emu-1|shell|-n|df -k /data",
         "-s|emu-1|shell|-n|dumpsys window | grep isKeyguardShowing | head -1",
     ];
@@ -1379,7 +1384,7 @@ fn ready_polls_boot_df_and_keyguard_each_round_and_reports_them() {
     );
     assert_eq!(
         stdout(&o),
-        "boot_completed: true\ndata_free_mb: 11307\nmin_free_mb: null\nkeyguard_locked: true\n"
+        "boot_completed: true\npackage_manager: true\ndata_free_mb: 11307\nmin_free_mb: null\nkeyguard_locked: true\n"
     );
 }
 
@@ -1388,7 +1393,10 @@ fn ready_below_the_minimum_at_the_deadline_is_status_20_with_a_reason() {
     let t = tempdir("r2");
     let df = text("a04/data_df.txt");
     let kg = text("a04/keyguard.txt");
-    cycle_stub(&t, &[("1\n", "", 0), (&df, "", 0), (&kg, "", 0)]);
+    cycle_stub(
+        &t,
+        &[("1\n", "", 0), (PM, "", 0), (&df, "", 0), (&kg, "", 0)],
+    );
     let o = adb2(
         &[
             "--json",
@@ -1448,7 +1456,10 @@ fn ready_that_never_boots_or_stays_locked_is_a_plain_timeout() {
     let df = text("a04/data_df.txt");
     let kg = text("a04/keyguard.txt");
     // never booted, however little space there is
-    cycle_stub(&t, &[("0\n", "", 0), (&df, "", 0), (&kg, "", 0)]);
+    cycle_stub(
+        &t,
+        &[("0\n", "", 0), (PM, "", 0), (&df, "", 0), (&kg, "", 0)],
+    );
     let o = adb2(
         &[
             "--json",
@@ -1469,7 +1480,10 @@ fn ready_that_never_boots_or_stays_locked_is_a_plain_timeout() {
     assert_eq!(v["error"]["kind"], "timeout");
     assert!(v.get("reason").is_none());
     // booted and roomy, but the opt-in gate waits for a keyguard that never goes away
-    cycle_stub(&t, &[("1\n", "", 0), (&df, "", 0), (&kg, "", 0)]);
+    cycle_stub(
+        &t,
+        &[("1\n", "", 0), (PM, "", 0), (&df, "", 0), (&kg, "", 0)],
+    );
     let o = adb2(
         &[
             "--json",
@@ -1860,14 +1874,26 @@ fn ready_gone_and_activity_native_give_the_envelope_of_stock() {
             },
             vec!["ready", "--min-free-mb", "1000"],
             vec![
-                multi_round(&[("boot", "0", 0), ("data_df", &df, 0), ("keyguard", &kg, 0)]),
-                multi_round(&[("boot", "1", 0), ("data_df", &df, 0), ("keyguard", &kg, 0)]),
+                multi_round(&[
+                    ("boot", "0", 0),
+                    ("pm", "", 20),
+                    ("data_df", &df, 0),
+                    ("keyguard", &kg, 0),
+                ]),
+                multi_round(&[
+                    ("boot", "1", 0),
+                    ("pm", PM, 0),
+                    ("data_df", &df, 0),
+                    ("keyguard", &kg, 0),
+                ]),
             ],
             vec![
                 ("0\n", "", 0),
+                ("", "", 20),
                 (&df, "", 0),
                 (&kg, "", 0),
                 ("1\n", "", 0),
+                (PM, "", 0),
                 (&df, "", 0),
                 (&kg, "", 0),
             ],
@@ -1969,6 +1995,7 @@ fn ready_waits_out_a_device_that_is_not_there_yet_but_gone_does_not() {
         &[
             ("", "adb: device 'emu-1' not found\n", 1),
             ("1\n", "", 0),
+            (PM, "", 0),
             (&df, "", 0),
             (&kg, "", 0),
         ],
@@ -2002,5 +2029,67 @@ fn ready_waits_out_a_device_that_is_not_there_yet_but_gone_does_not() {
         a.extend(w);
         let o = adb2(&a, &t);
         assert_eq!(o.status.code(), Some(10), "{a:?}: {}", stdout(&o));
+    }
+}
+
+#[test]
+fn ready_boot_is_the_default_spelled_out_and_only_ready_takes_it() {
+    let t = tempdir("r6");
+    let df = text("a04/data_df.txt");
+    let kg = text("a04/keyguard.txt");
+    cycle_stub(
+        &t,
+        &[("1\n", "", 0), (PM, "", 0), (&df, "", 0), (&kg, "", 0)],
+    );
+    let o = adb2(
+        &[
+            "--json",
+            "-s",
+            "emu-1",
+            "--timeout",
+            "5000",
+            "ready",
+            "--boot",
+            "--min-free-mb",
+            "100",
+        ],
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(0), "{}", stdout(&o));
+    let v = env_json(&o);
+    assert_eq!(
+        (v["package_manager"].clone(), v["min_free_mb"].clone()),
+        (json!(true), json!(100))
+    );
+    // the package manager is part of ready, not of the flag: a `pm` that fails keeps it waiting
+    cycle_stub(
+        &t,
+        &[
+            ("1\n", "", 0),
+            ("cmd: Can't find service: package\n", "", 20),
+            (&df, "", 0),
+            (&kg, "", 0),
+        ],
+    );
+    let o = adb2(
+        &[
+            "--json",
+            "-s",
+            "emu-1",
+            "--timeout",
+            "400",
+            "ready",
+            "--boot",
+            "--interval-ms",
+            "100",
+        ],
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(30), "{}", stdout(&o));
+    let v = env_json(&o);
+    assert_eq!(v["last"]["package_manager"], false);
+    assert_eq!(v["last"]["boot_completed"], true);
+    for args in [["wait", "boot", "--boot"], ["wait", "cool", "--boot"]] {
+        assert_eq!(adb2(&args, &t).status.code(), Some(2), "{args:?}");
     }
 }

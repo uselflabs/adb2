@@ -24,7 +24,7 @@ use std::io::Write;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-pub(crate) const USAGE: &str = "usage: wait boot | wait log <regex> [--tag TAG] | wait gone <package[:process]> | wait activity <pkg[/activity]> | wait cool [--max-temp C]  (each takes [--interval-ms N]);  ready [--min-free-mb N] [--unlocked] [--interval-ms N]";
+pub(crate) const USAGE: &str = "usage: wait boot | wait log <regex> [--tag TAG] | wait gone <package[:process]> | wait activity <pkg[/activity]> | wait cool [--max-temp C]  (each takes [--interval-ms N]);  ready [--boot] [--min-free-mb N] [--unlocked] [--interval-ms N]";
 /// Lowest `--interval-ms`: below this the stock route would spend its time spawning `adb`.
 const MIN_INTERVAL_MS: u64 = 50;
 const MAX_INTERVAL_MS: u64 = 3_600_000;
@@ -135,6 +135,8 @@ pub(crate) fn parse(rest: &[&str]) -> Result<Params, String> {
                 })?);
             }
             ("--unlocked", None) if *sub == "ready" => unlocked = true,
+            // the default spelled out: `ready` always includes the boot flag
+            ("--boot", None) if *sub == "ready" => {}
             _ => {
                 return Err(format!(
                     "{label}: unknown option '{a}' (global options such as --timeout go before `{}`). {USAGE}",

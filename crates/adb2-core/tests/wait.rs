@@ -425,6 +425,7 @@ fn ready_kind(min: Option<u64>, unlocked: bool) -> Kind {
 fn a04_ready_round(boot: &[u8]) -> Vec<Section> {
     vec![
         sec("boot", boot, 0),
+        sec("pm", &fixture("emulator/pm_path_android.txt"), 0),
         sec("data_df", &fixture("a04/data_df.txt"), 0),
         sec("keyguard", &fixture("a04/keyguard.txt"), 0),
     ]
@@ -440,6 +441,7 @@ fn ready_reads_boot_free_space_and_the_keyguard_from_the_a04_captures() {
         o.fields,
         vec![
             ("boot_completed", Val::Bool(true)),
+            ("package_manager", Val::Bool(true)),
             ("data_free_mb", Val::Int(11307)), // 11578608 KiB / 1024
             ("min_free_mb", Val::Null),
             ("keyguard_locked", Val::Bool(true)),
@@ -464,10 +466,10 @@ fn ready_gates_on_min_free_and_on_unlocked_only_when_asked() {
     assert!(at(None, false));
     assert!(!at(None, true));
     let mut open = round.clone();
-    open[2] = sec("keyguard", b"    isKeyguardShowing=false\n", 0);
+    open[3] = sec("keyguard", b"    isKeyguardShowing=false\n", 0);
     assert!(ready_kind(None, true).evaluate(&open).unwrap().done);
     // a keyguard probe that printed nothing is unknown, which never satisfies the gate
-    open[2] = sec("keyguard", b"", 0);
+    open[3] = sec("keyguard", b"", 0);
     let o = ready_kind(None, true).evaluate(&open).unwrap();
     assert!(!o.done);
     assert_eq!(field(&o, "keyguard_locked"), &Val::Null);
@@ -478,7 +480,7 @@ fn the_minimum_is_inclusive_at_the_exact_kilobyte() {
     let df =
         b"Filesystem 1K-blocks Used Available Use% Mounted on\n/dev/x 9999999 1 2048 1% /data\n";
     let mut round = a04_ready_round(b"1\n");
-    round[1] = sec("data_df", df, 0);
+    round[2] = sec("data_df", df, 0);
     assert!(ready_kind(Some(2), false).evaluate(&round).unwrap().done);
     assert!(!ready_kind(Some(3), false).evaluate(&round).unwrap().done);
 }
@@ -486,7 +488,7 @@ fn the_minimum_is_inclusive_at_the_exact_kilobyte() {
 #[test]
 fn ready_with_an_unreadable_df_is_not_done_when_a_minimum_is_set() {
     let mut round = a04_ready_round(b"1\n");
-    round[1] = sec("data_df", b"", 1);
+    round[2] = sec("data_df", b"", 1);
     assert!(ready_kind(None, false).evaluate(&round).unwrap().done);
     let o = ready_kind(Some(1), false).evaluate(&round).unwrap();
     assert!(!o.done);
@@ -657,13 +659,15 @@ fn the_watcher_cuts_a_multi_section_round_like_the_stock_rounds() {
     use adb2_core::wait::Watcher;
     use std::io::Write;
     let kind = ready_kind(Some(100), false);
-    let names = ["boot", "data_df", "keyguard"];
+    let names = ["boot", "pm", "data_df", "keyguard"];
+    let pm = fixture("emulator/pm_path_android.txt");
     let df = fixture("a04/data_df.txt");
     let kg = fixture("a04/keyguard.txt");
     let mk = |boot: &str| -> Vec<u8> {
         let mut r = Vec::new();
         for (n, body) in [
             ("boot", boot.as_bytes()),
+            ("pm", &pm[..]),
             ("data_df", &df[..]),
             ("keyguard", &kg[..]),
         ] {
@@ -691,4 +695,28 @@ fn the_watcher_cuts_a_multi_section_round_like_the_stock_rounds() {
         assert!(stopped, "size {size}");
         assert_eq!((w.rounds(), w.verdict()), (3, Some(&want)), "size {size}");
     }
+}
+
+#[test]
+fn ready_waits_for_the_package_manager_not_only_the_boot_flag() {
+    let k = ready_kind(None, false);
+    let mut round = a04_ready_round(b"1\n");
+    assert!(k.evaluate(&round).unwrap().done);
+    // `pm` before the service is up: exit 20 and a message, or an empty answer
+    for (out, code) in [
+        (&b"cmd: Can't find service: package\n"[..], 20),
+        (b"", 0),
+        (b"package:/x\n", 1),
+        (b"Error: Could not access the Package Manager\n", 0),
+    ] {
+        round[1] = sec("pm", out, code);
+        let o = k.evaluate(&round).unwrap();
+        assert!(!o.done, "{out:?} {code}");
+        assert_eq!(field(&o, "package_manager"), &Val::Bool(false));
+        assert_eq!(field(&o, "boot_completed"), &Val::Bool(true));
+    }
+    assert_eq!(
+        k.probes()[1],
+        ("pm".to_owned(), "pm path android".to_owned())
+    );
 }

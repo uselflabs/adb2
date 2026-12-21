@@ -301,8 +301,8 @@ pub static TABLE: &[Entry] = &[
     },
     Entry {
         name: "ready",
-        summary: "booted, free /data >= --min-free-mb, keyguard reported (--unlocked waits). Below min at deadline: 20. 180 s [E]",
-        args: "[--min-free-mb N] [--unlocked]",
+        summary: "booted+pm up, /data free >= --min-free-mb, keyguard reported (--unlocked). Below min: 20. 180 s [E]",
+        args: "[--boot] [--min-free-mb N] [--unlocked]",
         route: Route::Stock,
         via: &[Via::Native, Via::Stock],
         evidence: None,
@@ -310,7 +310,7 @@ pub static TABLE: &[Entry] = &[
         adb2_only: true,
         exit: EXIT_CMD,
         examples: &["adb2 --json -s emulator-5554 ready --min-free-mb 2000"],
-        stock: "poll adb shell -n: getprop, df, dumpsys window",
+        stock: "poll adb shell -n: getprop, pm, df, dumpsys window",
         changes_device: false,
     },
     Entry {
