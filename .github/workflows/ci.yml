@@ -35,6 +35,8 @@ jobs:
       - run: cargo nextest run --workspace --no-fail-fast
       - run: tools/test-git-hook.sh
         if: runner.os != 'Windows'
+      - run: tools/test-adb-port-hook.sh
+        if: runner.os != 'Windows'
       - run: python3 -I -B -m unittest discover -s bench/tests
         if: runner.os != 'Windows'
       - run: python3 -I -B bench/showcase.py --check

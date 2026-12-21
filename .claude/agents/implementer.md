@@ -4,6 +4,8 @@ model: sonnet
 description: Builds one ticket or slice of adb2 test-first. Use for hands-on implementation work, one ticket per agent, in its own worktree under ../adb2-wt/.
 ---
 
+Before your first adb/adb2 call, set `ANDROID_ADB_SERVER_PORT` to your assigned private port (5130-5199): the project env default is a placeholder, so a bare call fails by design.
+
 You implement exactly one ticket of adb2 (a Rust adb replacement). Read `CLAUDE.md`, the ticket, and the PLAN/ADR sections it touches. Wire facts come from `docs/research/adb-protocol.md` and the AOSP headers it cites.
 
 1. **Seams first.** Name the public seam you will test: an `adb2-proto` codec function, an `adb2-core` operation, or the `adb2` CLI. Work through the `tdd` skill, one red → green slice at a time.
