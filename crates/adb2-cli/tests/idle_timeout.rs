@@ -56,12 +56,20 @@ fn tripwire(dir: &Path) -> PathBuf {
     marker
 }
 
+/// A loopback port nothing listens on, the default server of every spawn here: a command that
+/// reaches a server by mistake (a regressed refusal) must never fall back to the shared server on
+/// 5037. Tests that need a live fake pass `-P`.
+fn closed_port() -> &'static str {
+    static PORT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    PORT.get_or_init(dead_port)
+}
+
 fn run(args: &[&str], stock_dir: &Path) -> (Output, Duration) {
     let mut c = Command::new(env!("CARGO_BIN_EXE_adb2"));
     c.args(args)
         .env_remove("ADB_SERVER_SOCKET")
         .env_remove("ANDROID_ADB_SERVER_ADDRESS")
-        .env_remove("ANDROID_ADB_SERVER_PORT")
+        .env("ANDROID_ADB_SERVER_PORT", closed_port())
         .env_remove("ANDROID_SERIAL")
         .env_remove("ADB2_JSON")
         .env_remove("ADB2_TIMEOUT_MS")
@@ -342,7 +350,7 @@ fn stdin_that_keeps_flowing_is_not_idle() {
         &["--idle-timeout", "1"],
         &["shell", "cat > /dev/null"],
     ))
-    .env_remove("ANDROID_ADB_SERVER_PORT")
+    .env("ANDROID_ADB_SERVER_PORT", closed_port())
     .env_remove("ADB2_JSON")
     .env_remove("ANDROID_SERIAL")
     .env("PATH", format!("{}:/bin:/usr/bin", t.display()))
@@ -664,6 +672,17 @@ fn an_explicit_limit_is_refused_before_every_early_route() {
                 "{cmd:?} json={json}: {}",
                 stderr(&o)
             );
+            // the refusal itself, not an argument error of the command (valid arguments above)
+            let want = "--idle-timeout bounds the native exec-out and shell streams only; this command cannot enforce it (stock adb, devices, agent and serve have no idle timer). Use --timeout <ms> to bound the whole run, or --idle-timeout 0";
+            if json {
+                assert_eq!(
+                    envelope(&o)["error"]["message"],
+                    want,
+                    "{cmd:?} json={json}"
+                );
+            } else {
+                assert_eq!(stderr(&o), format!("adb2: {want}\n"), "{cmd:?}");
+            }
             assert!(!marker.exists(), "{cmd:?} json={json}: stock ran");
         }
     }
