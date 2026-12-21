@@ -36,9 +36,9 @@ const DEFAULT_BUDGET_MS: u64 = 30_000;
 /// that is already in its last moments (the agent is ~1 MB; the emulator and fast USB finish it
 /// while stock is still encoding) completes inside this; anything slower would cost the caller
 /// more than the next call saves, so it is abandoned (then remembered: see `SLOW_LINK_MEMORY`).
-/// A cold call costs at most stock + this (this is also cut at `--timeout`), and the cleanup
-/// of an abandoned push ends by `--timeout` too; the one exception is the call after an
-/// abandoned push, which waits for the install, bounded by `--timeout`.
+/// An inline install costs stock + this (also cut at `--timeout`) + the cleanup of an abandoned
+/// push, which the run's `--timeout` deadline bounds. The exceptions wait for the install
+/// instead: see [`Run::cold`].
 const INSTALL_GRACE: Duration = Duration::from_millis(200);
 
 /// How long an abandoned push is remembered: the next cold call for that device (and agent
@@ -88,6 +88,21 @@ struct Args {
 
 const USAGE: &str = "usage: screenshot [-o FILE|-]  (other arguments go to `screencap -p` and force the stock route)";
 
+/// Global options that `screencap` has no use for, so that after `screenshot` they can only be a
+/// mistake. `-d` and `-P` are left out on purpose: they are real `screencap` arguments.
+fn is_global_option(w: &OsStr) -> bool {
+    let b = w.as_encoded_bytes();
+    [
+        &b"--json"[..],
+        b"--via",
+        b"--timeout",
+        b"--idle-timeout",
+        b"-s",
+    ]
+    .iter()
+    .any(|g| b == *g || (b.starts_with(g) && b.get(g.len()) == Some(&b'=')))
+}
+
 fn parse(rest: &[&OsStr]) -> Result<Args, String> {
     let mut a = Args {
         output: None,
@@ -111,6 +126,12 @@ fn parse(rest: &[&OsStr]) -> Result<Args, String> {
             // SAFETY: `v` is what follows an ASCII prefix of an OsStr's encoded bytes, a split the
             // `OsStr::from_encoded_bytes_unchecked` contract allows.
             a.output = Some(unsafe { OsStr::from_encoded_bytes_unchecked(v) }.to_owned());
+        } else if is_global_option(w) {
+            return Err(format!(
+                "'{}' is a global option: put it before `screenshot` (adb2 {} screenshot ...), or it would be passed to screencap. {USAGE}",
+                w.to_string_lossy(),
+                w.to_string_lossy()
+            ));
         } else {
             a.extra.push(w.to_owned());
         }
@@ -680,9 +701,10 @@ impl Run<'_> {
     /// delivered, the install gets [`INSTALL_GRACE`] more (never past `--timeout`); a push still
     /// running is then abandoned (the process exit closes its connection), the temporary file it
     /// may have left is removed by a command that is itself cut at `--timeout`, and the
-    /// abandonment is remembered. Cost: at most stock + [`INSTALL_GRACE`]. Two cases wait for the
+    /// abandonment is remembered. Cost: stock + [`INSTALL_GRACE`] + that cleanup, which `--timeout`'s deadline bounds. Three cases wait for the
     /// install instead, bounded by `--timeout` minus a reserve for that cleanup: stock cannot run
-    /// at all (the install is the only way to a shot), and the next inline call after an
+    /// at all (the install is the only way to a shot), no writable state directory (nothing could
+    /// remember an abandoned push, so every probe miss completes), and the next inline call after an
     /// abandoned push (a slow link then costs one slow call, not a loop; if that call's
     /// `--timeout` is too short for the push, the flag is kept and `fallback_reason` says
     /// `agent-install-timeout`).
@@ -705,7 +727,9 @@ impl Run<'_> {
             })
             .clone()
             .map(|d| d.1);
-        let slow = flagged(&key, "slowpush", SLOW_LINK_MEMORY);
+        // no writable state directory means no slow-link memory, so every probe miss completes
+        let remembered = flagged(&key, "slowpush", SLOW_LINK_MEMORY);
+        let slow = remembered || self.no_state.get();
         std::thread::spawn(move || {
             let srv = Server::new(addr);
             let r =
@@ -742,21 +766,23 @@ impl Run<'_> {
         };
         let mut reason = format!(
             "{}: {why}; this shot by stock `exec-out screencap -p`",
-            if slow {
+            if self.no_state.get() {
+                "agent-installing-complete"
+            } else if slow {
                 "agent-installing-slow-link"
             } else {
                 "agent-installing"
             }
         );
         if self.no_state.get() {
-            reason.push_str("; no writable adb2 state directory, so no background install");
+            reason.push_str("; no writable adb2 state directory, so no background helper and no slow-link memory: the install runs to completion after this shot");
         }
         let mut installed = false;
         let mut pushed = false;
         match waited {
             Some(Install::Done(p)) => {
                 (installed, pushed) = (true, p);
-                if slow {
+                if remembered {
                     unflag(&key, "slowpush");
                 }
                 flag(&key, "installed");
@@ -764,7 +790,7 @@ impl Run<'_> {
             Some(Install::TimedOut) => {
                 reason = format!(
                     "agent-install-timeout: the install did not finish within --timeout; this shot by stock `exec-out screencap -p`{}",
-                    if slow {
+                    if remembered {
                         " (the slow-link flag is kept: the next call tries the same way)"
                     } else {
                         ""

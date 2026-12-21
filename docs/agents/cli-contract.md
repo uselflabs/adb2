@@ -376,15 +376,16 @@ Default route and `via`: native; the stock recipe, with `fallback_reason`, when 
   record. Its hard deadline is 30 s (`HELPER_DEADLINE`); it prints nothing, changes no device setting, and when the server or device is
   gone or the deadline passes it removes its own `.part` file (only if a push had started) and exits quietly. `ADB2_BG_DEADLINE_MS` can shorten the deadline in debug builds only. At most one helper is started per device per 30 s, so a
   helper that keeps failing is not respawned on every call. If stock cannot run at all, the call installs inline and captures natively.
-  **No writable state directory** (`$ADB2_STATE_DIR`, `$XDG_STATE_HOME`, `$HOME` unset or read-only): no record can prove an install, so the call probes and installs inline as below, and `fallback_reason` (`agent-installing:`) says so. **Opt-out:** `ADB2_NO_BACKGROUND=1` leaves no process behind: call 1 is pure stock (`fallback_reason` starting `agent-install-deferred`)
-  and records the device as seen; the next call installs inline (below). If there is a record but the probe misses (a wiped or reflashed
+  **No writable state directory** (`$ADB2_STATE_DIR`, `$XDG_STATE_HOME`, `$HOME` unset or read-only): no record can prove an install, so the call probes and installs inline as below, and `fallback_reason` (`agent-installing:`) says so. **Global options go before `screenshot`:** `--json`, `--via`, `--timeout`, `--idle-timeout`, `-s` after it are a usage error (exit 2) with that hint, not screencap arguments; real `screencap` arguments such as `-d ID` still take the stock route. **Opt-out:** `ADB2_NO_BACKGROUND=1` leaves no process behind: call 1 is pure stock (`fallback_reason` starting `agent-install-deferred`)
+  and records the device as seen; call 2 still serves stock while it installs inline (below), so the agent is used from call 3. If there is a record but the probe misses (a wiped or reflashed
   device) the record is cleared and that call does the inline install: stock takes the shot while a second connection installs the agent
   (`fallback_reason` starting `agent-installing:`). Once stock has delivered, that install gets 200 ms more; a push still running is
-  abandoned (its connection closes with the process) and this process's temporary files are removed, so the call costs at most stock +
-  200 ms (cut at `--timeout`), and that cleanup is itself cut at `--timeout`. An abandoned push is remembered per server, device serial
+  abandoned (its connection closes with the process) and this process's temporary files are removed, so the call costs stock + the grace (up to 200 ms,
+  cut at `--timeout`) + that cleanup, which the run's `--timeout` deadline bounds. An abandoned push is remembered per server, device serial
   and agent build, and the next inline install lets the install finish after stock's shot, bounded by `--timeout` (`fallback_reason` starts
   `agent-installing-slow-link`; if `--timeout` is too short for the push the flag stays and `fallback_reason` starts
-  `agent-install-timeout`). An install must finish by `--timeout` minus a short reserve on both routes; a `--via native` install cut off
+  `agent-install-timeout`). With no writable state directory nothing can remember an abandoned push, so every probe miss does this complete install
+  (`fallback_reason` starts `agent-installing-complete`): one slow call, then native, because every call probes. An install must finish by `--timeout` minus a short reserve on both routes; a `--via native` install cut off
   by it gets the same cleanup, sent only when that call started a push. `agent_installed` is true only after the pushed agent was run
   once and started. An agent that is on the device but cannot be executed
   (exit 126/127) is not "missing": `fallback_reason` starts `agent-exec-failed`, `agent_installed` is false, and later calls skip the

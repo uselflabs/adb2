@@ -1322,7 +1322,7 @@ fn without_a_writable_state_dir_the_call_probes_and_installs_inline() {
     assert_eq!(v["via"], "stock-adb", "{v}");
     let why = v["fallback_reason"].as_str().unwrap();
     assert!(
-        why.starts_with("agent-installing:") && why.contains("state"),
+        why.starts_with("agent-installing-complete") && why.contains("state"),
         "{v}"
     );
     assert_eq!(v["agent_installed"], true, "{v}");
@@ -1359,14 +1359,15 @@ fn a_running_helper_does_not_hold_the_resident_agents_start_lock() {
 fn a_warm_native_shot_keeps_the_full_timeout() {
     let t = tempdir("native-warm-budget");
     let f = fake_with_frame();
-    *f.dev.capture_delay_ms.lock().unwrap() = 850;
+    // 95% of the timeout: past the install reserve (300 ms short of it), inside the budget
+    *f.dev.capture_delay_ms.lock().unwrap() = 2850;
     let out = t.0.join("shot.png");
     let o = adb2(
         &t.0,
         Some(f.addr.port()),
         &[
             "--timeout",
-            "1000",
+            "3000",
             "--via",
             "native",
             "--json",
@@ -1398,4 +1399,91 @@ fn the_helper_sends_no_cleanup_when_no_push_started() {
         "{:?}",
         shot_device::device_services(&f.dev)
     );
+}
+
+/// No state dir means no slow-link memory: a probe miss completes the install after stock's shot
+/// (one slow call), and the next call is native with no second push.
+#[test]
+fn without_a_state_dir_a_slow_push_is_completed_once() {
+    let t = tempdir("no-state-slow");
+    let f = cold_fake();
+    *f.dev.push_delay_ms.lock().unwrap() = 700;
+    stock_stub(&t.0, &stock_png());
+    std::fs::write(t.0.join("a-file"), b"").unwrap();
+    let state = t.0.join("a-file").join("state");
+    let out = t.0.join("shot.png");
+    let run = || {
+        let started = std::time::Instant::now();
+        let v = json(&adb2_env(
+            &t.0,
+            Some(f.addr.port()),
+            true,
+            Some("fake"),
+            &[("ADB2_STATE_DIR", state.to_str().unwrap())],
+            &["--json", "screenshot", "-o", out.to_str().unwrap()],
+        ));
+        (v, started.elapsed())
+    };
+    let (v, took) = run();
+    assert!(
+        v["fallback_reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("agent-installing-complete"),
+        "{v}"
+    );
+    assert_eq!(v["agent_installed"], true, "{v}");
+    assert!(took >= std::time::Duration::from_millis(600), "{took:?}");
+    let (v, _) = run();
+    assert_eq!(v["via"], "native", "{v}");
+    assert_eq!(pushes(&f), 1);
+}
+
+/// Nothing to remove when the install never reached a push: the inline path sends no `rm`, whether
+/// the install failed early or was still asking for the ABI when it was abandoned.
+#[test]
+fn the_inline_install_sends_no_cleanup_before_a_push_starts() {
+    for abandoned in [false, true] {
+        let t = tempdir(&format!("inline-nopush-{abandoned}"));
+        let f = cold_fake();
+        seen(&t.0, f.addr.port());
+        stock_stub(&t.0, &stock_png());
+        if abandoned {
+            *f.dev.getprop_delay_ms.lock().unwrap() = 1500;
+        } else {
+            *f.dev.abi.lock().unwrap() = Some("armeabi-v7a".into());
+        }
+        let out = t.0.join("shot.png");
+        adb2(
+            &t.0,
+            Some(f.addr.port()),
+            &["--json", "screenshot", "-o", out.to_str().unwrap()],
+        );
+        assert_eq!(
+            rm_requests(&f),
+            0,
+            "abandoned={abandoned}: {:?}",
+            shot_device::device_services(&f.dev)
+        );
+    }
+}
+
+/// Global options go before the subcommand; after it they would be handed to `screencap`.
+#[test]
+fn a_global_option_after_screenshot_is_a_usage_error_with_a_hint() {
+    let t = tempdir("late-global");
+    let f = fake_with_frame();
+    stock_stub(&t.0, &stock_png());
+    for late in [&["--json"][..], &["--via", "stock"], &["--timeout=5"]] {
+        let mut args = vec!["screenshot"];
+        args.extend(late);
+        let o = adb2(&t.0, Some(f.addr.port()), &args);
+        assert_eq!(o.status.code(), Some(2), "{late:?}");
+        assert!(
+            String::from_utf8_lossy(&o.stderr).contains("before `screenshot`"),
+            "{}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+    }
+    assert!(stock_calls(&t.0).is_empty());
 }

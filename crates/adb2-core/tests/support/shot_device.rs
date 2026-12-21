@@ -41,6 +41,8 @@ pub struct Device {
     pub drop_push: Mutex<bool>,
     /// The warm command (`screencap | encoder`) answers this long (ms) after it was sent.
     pub capture_delay_ms: Mutex<u64>,
+    /// `getprop ro.product.cpu.abi` answers this long (ms) after it was sent.
+    pub getprop_delay_ms: Mutex<u64>,
 }
 
 fn sha_hex(b: &[u8]) -> String {
@@ -184,6 +186,9 @@ fn serve_v2(dev: &Arc<Device>, cmd: &str, mut s: TcpStream) {
 fn serve_exec(dev: &Arc<Device>, cmd: &str, mut s: TcpStream) {
     s.write_all(b"OKAY").unwrap();
     if cmd == "getprop ro.product.cpu.abi" {
+        std::thread::sleep(std::time::Duration::from_millis(
+            *dev.getprop_delay_ms.lock().unwrap(),
+        ));
         let abi = dev.abi.lock().unwrap().clone();
         writeln!(s, "{}", abi.unwrap_or("arm64-v8a".into())).unwrap();
     } else if cmd.starts_with("id -un; id -u;") {
