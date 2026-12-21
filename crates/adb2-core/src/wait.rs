@@ -65,7 +65,7 @@ pub enum Kind {
 }
 
 /// `wait cool` threshold without `--max-temp`, degrees C. [E] chosen on #35, not measured: a
-/// phone idling on USB power can read above it (A04: 36.3 by `dumpsys battery`, 35.6 by `cmd battery get temp` [M]).
+/// phone idling on USB power can read above it (A04 [M]: 36.3 C in the first probe (`dumpsys battery`), 35.6 C in the PR-2 probe, where `cmd battery get temp` and `dumpsys battery` both read 356).
 pub const DEFAULT_MAX_TEMP_C: f64 = 35.0;
 
 /// The device clock with a fraction, the form `logcat -T` reads as a time. A bare integer would be
