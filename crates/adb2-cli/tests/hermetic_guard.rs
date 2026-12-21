@@ -28,8 +28,9 @@ const ALLOWLIST: &[(&str, &str, &str)] = &[
 ];
 
 /// A `//` comment `guard: no-adb (<reason>)`, trailing on the spawn's own line or alone on the
-/// line above it: this spawn runs neither adb2 nor adb, and says why. It does not exempt a spawn
-/// whose program name contains "adb", the programs the claim is about.
+/// line above it: this spawn runs neither adb2 nor adb, and says why. The marker is void when
+/// "adb" appears anywhere on the spawn line after `Command::new(`, since that text may name the
+/// program; a program held in a variable or on the next line is not seen, so the reason must be true.
 const NO_ADB_MARK: &str = "guard: no-adb (";
 
 /// The text of the real `//` comment on `line`, ignoring `//` inside a string literal.
@@ -290,8 +291,7 @@ fn exemptions_are_scoped_to_one_spawn_or_one_exact_path() {
 #[test]
 fn the_no_adb_marker_is_narrow() {
     let spawn_x = "Command::new(\"/bin/sh\").output(); // guard: no-adb (printf)";
-    let trailing_leak =
-        format!("fn t() {{\n    {spawn_x}\n    Command::new(adb2_bin()).output();\n}}\n");
+    let trailing_leak = format!("fn t() {{\n    {spawn_x}\n    Command::new(x).output();\n}}\n");
     assert_eq!(
         violations("a.rs", &trailing_leak).len(),
         1,
@@ -302,8 +302,7 @@ fn the_no_adb_marker_is_narrow() {
     assert_eq!(violations("a.rs", on_adb).len(), 1);
     let on_stock = "fn t() {\n    Command::new(\"adb\").output(); // guard: no-adb (x)\n}\n";
     assert_eq!(violations("a.rs", on_stock).len(), 1);
-    let in_str =
-        "fn t() {\n    let s = \"// guard: no-adb (x)\";\n    Command::new(x).output();\n}\n";
+    let in_str = "fn t() {\n    Command::new(x).arg(\"// guard: no-adb (x)\").output();\n}\n";
     assert_eq!(
         violations("a.rs", in_str).len(),
         1,
