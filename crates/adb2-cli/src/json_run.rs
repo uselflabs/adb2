@@ -607,13 +607,34 @@ fn passthrough(
             // same failure, same code: a device-selection error line of stock's gets the typed
             // status a native run would have reported; exit_code stays stock's
             // (not for commands whose stderr is the device's)
-            if c.code != 0
-                && !["shell", "exec-out", "exec-in"].contains(&out.op.as_str())
-                && let Some((kind, msg)) = json::classify_stock_stderr(&c.stderr)
-            {
-                let mut f = fields;
-                f.insert(0, ("exit_code", c.code.to_string()));
-                return out.error_with(kind, &msg, kind.exit(), f);
+            if c.code != 0 {
+                let device_op = ["shell", "exec-out", "exec-in"].contains(&out.op.as_str());
+                let hit = if device_op {
+                    match selection_failure(args, &out.op, c.code, &c.stdout, &c.stderr, budget) {
+                        Selection::Failed(k, m) => Some((k, m)),
+                        Selection::TimedOut => {
+                            let msg = budget.map_or_else(String::new, |b| b.message());
+                            let mut f = fields;
+                            f.insert(0, ("exit_code", c.code.to_string()));
+                            return out.error_with(
+                                Kind::Timeout,
+                                &format!(
+                                    "{msg}; the device selection stock reported was being checked"
+                                ),
+                                Kind::Timeout.exit(),
+                                f,
+                            );
+                        }
+                        Selection::Other => None,
+                    }
+                } else {
+                    json::classify_stock_stderr(&c.stderr)
+                };
+                if let Some((kind, msg)) = hit {
+                    let mut f = fields;
+                    f.insert(0, ("exit_code", c.code.to_string()));
+                    return out.error_with(kind, &msg, kind.exit(), f);
+                }
             }
             if let (Some(rc), 0) = (&mode.getprop, c.code) {
                 let sentinel = rc.sentinel.as_deref().unwrap_or_default();
@@ -634,6 +655,107 @@ fn passthrough(
             out.ran(c.code, fields)
         }
         Err(msg) => out.error_with(Kind::StockAdb, &msg, Kind::StockAdb.exit(), adb2),
+    }
+}
+
+/// What the selection check of a stock-served device command found.
+enum Selection {
+    /// Stock's line is its own: the server fails the selector the same way.
+    Failed(Kind, String),
+    /// `--timeout` ran out during the check.
+    TimedOut,
+    /// Not stock's failure, or not provably so: the run stays a plain command failure (status 20).
+    Other,
+}
+
+/// Cap on the selection check when no `--timeout` is given.
+const SELECTION_PROBE_CAP: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The device-selection failure of a `shell` / `exec-out` / `exec-in` that stock served (#91), so
+/// that it reports what a native run against the running server does, cold or warm.
+///
+/// The device's stderr is the command's own and may print any text, so the line alone is never
+/// trusted. All of these must hold:
+/// - stock's exit code is its own failure code: 1 for `shell` (`exit(EXIT_FAILURE)`,
+///   `adb_client.cpp:460`, `commandline.cpp:652`), 255 for exec-in/exec-out (`return -1`,
+///   `commandline.cpp:1824-1828`; connected, they return 0, `:1835`). A shell that ran and lost its
+///   device exits 255 (`commandline.cpp:299`) and is never reclassified;
+/// - stdout is empty, and stderr is, after stock's autostart banner if the server was down
+///   (`adb_client.cpp:260,277`), whole lines with no blank one: exactly one stock error line (or
+///   the 4-line unauthorized block): `adb: <msg>` for `shell`, from `adb_get_feature_set_or_die`
+///   (`commandline.cpp:709` -> `:1464-1471`; the FAIL arrives at `adb_status`, `adb_client.cpp:187`,
+///   on the `features` query at `:436`; `error_exit` prints at `:449`), or `error: <msg>` for exec;
+/// - the server, asked a read-only host query for the same selector (`host[-serial:S]:features`,
+///   answered by `acquire_one_transport`, `adb.cpp:1434-1443`, nothing sent to a device), fails
+///   with the same kind.
+///
+/// Nothing ran on any device: stock fails on that selection before it sends the service
+/// (`adb_client.cpp:182`). No device command is re-run (ADR-0004 point 2). Remaining limit: a
+/// command that prints a selection-shaped line and exits 1 (shell) / 255 (exec) cleanly is
+/// misreported if (a) its device vanishes between stock exiting and the probe (about 3.5 ms
+/// measured), or (b) for multiple-devices, a second device attaches during the command. The
+/// version-mismatch banner and the Windows `adb.exe:` prefix are not recognised and leave status
+/// 20; `\r\n` is (the classifier reads lines).
+fn selection_failure(
+    args: &[OsString],
+    op: &str,
+    code: i32,
+    stdout: &[u8],
+    stderr: &[u8],
+    budget: Option<Budget>,
+) -> Selection {
+    const SPAWN: &[u8] = b"* daemon not running; starting now at ";
+    const STARTED: &[u8] = b"* daemon started successfully\n";
+    // stock's own failure exits 1 for `shell` (`exit(EXIT_FAILURE)`, adb_client.cpp:460) and 255 for
+    // exec-in/exec-out (`return -1`); a shell that ran and lost its device exits 255
+    // (commandline.cpp:299), so that is the device's, whatever it printed
+    let stock_code = if op == "shell" { 1 } else { 255 };
+    if code != stock_code || !stdout.is_empty() {
+        return Selection::Other;
+    }
+    let rest = if stderr.starts_with(SPAWN) {
+        let Some(nl) = stderr.iter().position(|&b| b == b'\n') else {
+            return Selection::Other;
+        };
+        match stderr[nl + 1..].strip_prefix(STARTED) {
+            Some(r) => r,
+            None => return Selection::Other,
+        }
+    } else {
+        stderr
+    };
+    let Some((kind, msg)) = json::classify_stock_stderr(rest) else {
+        return Selection::Other;
+    };
+    // whole lines only: it ends in a newline and has one line (4 for unauthorized), which also
+    // rules out blank lines
+    let pieces: Vec<&[u8]> = rest.split(|&b| b == b'\n').collect();
+    let Some((last, lines)) = pieces.split_last() else {
+        return Selection::Other;
+    };
+    if !last.is_empty() || lines.len() != if kind == Kind::Unauthorized { 4 } else { 1 } {
+        return Selection::Other;
+    }
+    let Some(argv) = args
+        .iter()
+        .map(|a| a.to_str())
+        .collect::<Option<Vec<&str>>>()
+    else {
+        return Selection::Other;
+    };
+    let Ok(g) = opts::parse_globals(&argv, &|k| std::env::var_os(k)) else {
+        return Selection::Other;
+    };
+    let Ok(addr) = g.server else {
+        return Selection::Other;
+    };
+    let cap = Instant::now() + SELECTION_PROBE_CAP;
+    let end = budget.map_or(cap, |b| b.end().min(cap));
+    let server = Server::new(addr).with_deadline(adb2_core::transport::Deadline::at(end));
+    match server.features(&g.selector) {
+        Err(Error::Fail(m)) if json::classify_fail(&m) == kind => Selection::Failed(kind, msg),
+        Err(e) if e.is_timeout() && budget.is_some_and(|b| b.expired()) => Selection::TimedOut,
+        _ => Selection::Other,
     }
 }
 

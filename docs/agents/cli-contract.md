@@ -209,8 +209,25 @@ failed and printed a device-selection error line (`adb: <msg>` or `error: <msg>`
 texts of the table above), the run gets the same `error.kind` and `status` as a native failure
 (no device 10, not found 10, multiple 11, unauthorized 12, offline 13), so one failure has one code
 whichever path served it. `exit_code` stays stock's own. Success is never reclassified. Only the final non-empty stderr line counts (stock's multi-line
-unauthorized hint is recognised as a block), and never for `shell`, `exec-out` or `exec-in`, whose
-stderr belongs to the device.
+unauthorized hint is recognised as a block), and for `shell`, `exec-out` and `exec-in`, whose stderr may belong to the device, only under the
+check below (#91). Stock's line counts for those when stock exited with its own selection-failure code
+(1 for `shell`, `exit(EXIT_FAILURE)`, `adb_client.cpp:460`; 255 for `exec-in`/`exec-out`,
+`commandline.cpp:1824-1828`; a shell that ran and lost its device exits 255, `commandline.cpp:299`, and
+is never reclassified), stdout is empty, stderr is whole lines holding that one line (the 4-line
+unauthorized block for status 12), optionally behind stock's `* daemon not running` /
+`* daemon started successfully` banner, and a read-only `host[-serial:S]:features` query to the
+server (answered by `acquire_one_transport`, `adb.cpp:1434-1443`, nothing sent to a device) fails
+with the same kind, so cold and warm calls agree, including `exec-in` and `shell -t/-x`, which have
+no native path. The query obeys `--timeout` (status 30 if the budget ends in it) and is capped at 5 s.
+Nothing ran on a device: stock fails before it sends the service (`adb_client.cpp:182`): `shell` in
+`adb_get_feature_set_or_die` (`commandline.cpp:709`, `:1464-1471`; the FAIL arrives at `adb_status`,
+`adb_client.cpp:187`, on the `features` query, `:436`; `error_exit` prints `adb: <msg>` at `:449`),
+`exec-in`/`exec-out` at `commandline.cpp:1824-1828` (`error: <msg>`). Limits: stock's version-mismatch
+banner and the Windows `adb.exe:` prefix are not recognised, which fails safe at status 20 (`\r\n` is
+recognised). A device command can still be misreported if it prints a selection-shaped line and exits
+1 (shell) or 255 (exec) cleanly, and either (a) its device vanishes between stock exiting and the query
+(about 3.5 ms measured), or (b) for multiple-devices, a second device attaches at any time during the
+command; its output stays in `stdout`/`stderr` of the envelope.
 A SIGINT, SIGTERM or SIGHUP to adb2 is forwarded to stock, unless that signal was ignored when adb2
 started (`nohup`): it then stays ignored, as for stock (Unix; on Windows stock is in a job object
 and sees the Ctrl-C itself), so a cancelled run leaves no orphan.
