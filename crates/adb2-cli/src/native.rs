@@ -127,9 +127,17 @@ fn shell(n: NativeShell, budget: Option<Budget>, idle: Idle, strict: bool) -> Op
             Some(ExitCode::from(1))
         }
         Err(e) if strict => Some(strict_fail(&e)),
-        Err(e) if idle.explicit => Some(refuse_decline(&e)),
+        Err(e) if idle.explicit && refusable(&e) => Some(refuse_decline(&e)),
         Err(_) => None,
     }
+}
+
+/// Whether a decline before the stream opened is one where stock would have run the command
+/// (server down, stale server, no `shell_v2`, a protocol failure). A server `FAIL` (wrong serial,
+/// device offline) and a setup timeout are the call's own errors, with or without the limit, so
+/// they keep their usual handling.
+fn refusable(e: &Error) -> bool {
+    !matches!(e, Error::Fail(_)) && !e.is_timeout()
 }
 
 /// An explicit `--idle-timeout` and the native path declined before the stream opened: stock
@@ -176,7 +184,7 @@ fn exec_out(n: NativeExec, budget: Option<Budget>, idle: Idle, strict: bool) -> 
             Some(ExitCode::from(255))
         }
         Err(e) if strict => Some(strict_fail(&e)),
-        Err(e) if idle.explicit => Some(refuse_decline(&e)),
+        Err(e) if idle.explicit && refusable(&e) => Some(refuse_decline(&e)),
         Err(_) => None,
     }
 }

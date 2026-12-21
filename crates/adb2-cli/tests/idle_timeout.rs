@@ -404,9 +404,20 @@ fn an_explicit_limit_is_refused_on_every_route_that_cannot_enforce_it() {
     assert_ne!(o.status.code(), Some(2), "{}", stderr(&o));
 }
 
-/// Native declines at runtime before the stream opens (a device without `shell_v2`): an explicit
-/// limit is refused (status 2), never run unbounded through stock; the JSON default hands over and
-/// says so in `fallback_reason` (review N2 of #155).
+fn fail(msg: &str) -> Vec<u8> {
+    format!("FAIL{:04x}{msg}", msg.len()).into_bytes()
+}
+
+/// A port nothing listens on: the server is down.
+fn dead_port() -> String {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    l.local_addr().unwrap().port().to_string()
+}
+
+/// Native declines at runtime before the stream opens (no `shell_v2`, server down): an explicit
+/// limit is refused (status 2, a `usage` envelope with no `via` and no `serial`, as a static
+/// refusal), never run unbounded through stock; the JSON default hands over and says so in
+/// `fallback_reason` (review N2, L1, L2 of #155).
 #[test]
 fn a_runtime_decline_refuses_an_explicit_limit_and_names_the_default_hand_over() {
     let t = tempdir("nov2");
@@ -417,40 +428,108 @@ fn a_runtime_decline_refuses_an_explicit_limit_and_names_the_default_hand_over()
             send(b"OKAY000fcmd,stat_v2,abb"),
         ]]);
         let port = f.addr.port().to_string();
-        (f, port)
+        (Some(f), port)
     };
-    let (_f, port) = no_v2();
-    let (o, _) = run(&args(&port, &["--idle-timeout", "5"], &["shell", "ls"]), &t);
-    assert_eq!(o.status.code(), Some(2), "{}", stderr(&o));
-    assert!(stderr(&o).contains("cannot be enforced"), "{}", stderr(&o));
-    let (_f, port) = no_v2();
-    let (o, _) = run(
-        &args(&port, &["--json", "--idle-timeout", "5"], &["shell", "ls"]),
-        &t,
-    );
-    assert_eq!(o.status.code(), Some(2));
-    let v = envelope(&o);
-    assert_eq!(v["error"]["kind"], "usage");
-    assert!(
-        v["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("cannot be enforced")
-    );
-    assert!(!marker.exists(), "stock ran with an explicit limit");
-    // no explicit flag: stock takes the command, and the envelope says the 60 s limit was not applied
-    let (_f, port) = no_v2();
-    let (o, _) = run(&args(&port, &["--json"], &["shell", "ls"]), &t);
-    let v: Value = serde_json::from_slice(&o.stdout).unwrap();
-    assert_eq!(v["via"], "stock-adb");
-    assert!(
-        v["fallback_reason"]
-            .as_str()
-            .is_some_and(|r| r.contains("idle")),
-        "{v}"
-    );
-    // `--idle-timeout 0` and plain mode without the flag keep handing over silently
-    let (_f, port) = no_v2();
-    let (o, _) = run(&args(&port, &["--idle-timeout", "0"], &["shell", "ls"]), &t);
-    assert_eq!(o.status.code(), Some(9));
+    let down = || (None, dead_port());
+    // (what declines, command)
+    type Setup<'a> = &'a dyn Fn() -> (Option<Fake>, String);
+    let cases: [(&str, Setup, &[&str]); 3] = [
+        ("shell without shell_v2", &no_v2, &["shell", "ls"]),
+        ("shell, server down", &down, &["shell", "ls"]),
+        ("exec-out, server down", &down, &["exec-out", "ls"]),
+    ];
+    for (name, mk, cmd) in cases {
+        let (_f, port) = mk();
+        let (o, _) = run(&args(&port, &["--idle-timeout", "5"], cmd), &t);
+        assert_eq!(o.status.code(), Some(2), "{name}: {}", stderr(&o));
+        assert!(
+            stderr(&o).contains("cannot be enforced"),
+            "{name}: {}",
+            stderr(&o)
+        );
+        let (_f, port) = mk();
+        let (o, _) = run(&args(&port, &["--json", "--idle-timeout", "5"], cmd), &t);
+        assert_eq!(o.status.code(), Some(2), "{name}");
+        let v = envelope(&o);
+        assert_eq!(v["error"]["kind"], "usage", "{name}");
+        assert!(
+            v["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("cannot be enforced")
+        );
+        // nothing ran: like the static refusal there is no `via` and no `serial`
+        assert!(
+            v.get("via").is_none() && v.get("serial").is_none(),
+            "{name}: {v}"
+        );
+        assert!(!marker.exists(), "{name}: stock ran with an explicit limit");
+        // no explicit flag: stock takes the command, and the envelope says the 60 s limit was not applied
+        let (_f, port) = mk();
+        let (o, _) = run(&args(&port, &["--json"], cmd), &t);
+        let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+        assert_eq!(v["via"], "stock-adb", "{name}");
+        assert!(
+            v["fallback_reason"]
+                .as_str()
+                .is_some_and(|r| r.contains("idle")),
+            "{name}: {v}"
+        );
+        let _ = std::fs::remove_file(&marker);
+        // `--idle-timeout 0` keeps handing over silently
+        let (_f, port) = mk();
+        let (o, _) = run(&args(&port, &["--idle-timeout", "0"], cmd), &t);
+        assert_eq!(o.status.code(), Some(9), "{name}");
+        let _ = std::fs::remove_file(&marker);
+    }
+}
+
+/// A real device error is that error with or without the flag, not an "idle limit" refusal:
+/// a wrong serial (`FAIL` to `host:tport:`) gives what the call gives without the flag (review L2).
+#[test]
+fn a_device_error_is_reported_as_itself_with_an_explicit_limit() {
+    let t = tempdir("deverr");
+    tripwire(&t); // stock stand-in: exits 9
+    let nf = fail("device 'emulator-5572' not found");
+    let shell_nf = || {
+        Fake::start_v(vec![
+            vec![expect(FEATURES_REQ), send(FEATURES_OK)],
+            vec![expect(TPORT_REQ), send(&nf)],
+        ])
+    };
+    let exec_nf = || Fake::start_v(vec![vec![expect(TPORT_REQ), send(&nf)]]);
+    for (name, mk, cmd) in [
+        (
+            "shell",
+            &shell_nf as &dyn Fn() -> Fake,
+            &["shell", "ls"][..],
+        ),
+        ("exec-out", &exec_nf, &["exec-out", "ls"]),
+    ] {
+        for json in [false, true] {
+            let pre: &[&str] = if json { &["--json"] } else { &[] };
+            let flagged: &[&str] = if json {
+                &["--json", "--idle-timeout", "5"]
+            } else {
+                &["--idle-timeout", "5"]
+            };
+            let f = mk();
+            let port = f.addr.port().to_string();
+            let (plain, _) = run(&args(&port, pre, cmd), &t);
+            let f2 = mk();
+            let port2 = f2.addr.port().to_string();
+            let (with, _) = run(&args(&port2, flagged, cmd), &t);
+            assert_eq!(
+                with.status.code(),
+                plain.status.code(),
+                "{name} json={json}"
+            );
+            assert_ne!(with.status.code(), Some(2), "{name} json={json}");
+            assert!(
+                !stderr(&with).contains("cannot be enforced"),
+                "{name}: {}",
+                stderr(&with)
+            );
+        }
+    }
 }

@@ -529,7 +529,16 @@ fn exec_out(
 fn refuse_decline(out: &Out, e: &Error, idle: Idle) -> Option<ExitCode> {
     idle.explicit.then(|| {
         let why = String::from_utf8_lossy(&e.message_bytes()).into_owned();
-        out.error(Kind::Usage, &Idle::declined(&why))
+        // nothing ran: shaped like every other refusal, no `via` and no `serial`
+        Out {
+            op: out.op.clone(),
+            via: None,
+            fallback_reason: None,
+            serial: None,
+            transport_id: None,
+            started: out.started,
+        }
+        .error(Kind::Usage, &Idle::declined(&why))
     })
 }
 

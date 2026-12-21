@@ -91,9 +91,10 @@ impl std::error::Error for IdleTimeout {}
 /// How long one pump write may block before it reports the bytes accepted so far.
 const WRITE_SLICE: Duration = Duration::from_millis(100);
 
-/// `write_all` that calls `progress` after every write that moved bytes. With `slices` the socket
-/// has a send timeout ([`WRITE_SLICE`]), so a timed-out write is retried, not an error: a device
-/// that stops reading makes no progress and the idle timer, not this loop, ends the session.
+/// `write_all` that, with `slices`, calls `progress` after every write that moved bytes. `slices`
+/// means the socket has a send timeout ([`WRITE_SLICE`]), so a timed-out write is retried, not an
+/// error: a device that stops reading makes no progress and the idle timer, not this loop, ends
+/// the session. Without `slices` it is a plain `write_all` and `progress` is never called.
 fn write_counting_progress(
     w: &mut TcpStream,
     mut b: &[u8],
@@ -774,9 +775,9 @@ impl ShellSession {
         let pump_progress = stdin_progress.clone();
         let track_writes = idle.is_some();
         if track_writes {
-            // A blocking write of a 64 KiB packet returns only when the device has drained all of
-            // it, which hides a slow but steady reader from the idle timer. With a send timeout the
-            // write returns the bytes accepted so far. Only this clone writes; the reader sets
+            // A blocking write of a 64 KiB packet returns only when the local kernel has accepted
+            // all of it, which hides a slow but steady reader from the idle timer. With a send
+            // timeout the write returns the bytes accepted so far. Only this clone writes; the reader sets
             // read timeouts only.
             let _ = stream.set_write_timeout(Some(WRITE_SLICE));
         }
@@ -786,6 +787,9 @@ impl ShellSession {
         // (stock does the same, `commandline.cpp:692`).
         std::thread::spawn(move || {
             let mut buf = vec![0u8; 5 + 64 * 1024];
+            let stamp = || {
+                pump_progress.store(base.elapsed().as_millis() as u64, Ordering::Relaxed);
+            };
             loop {
                 let n = match stdin.read(&mut buf[5..]) {
                     Ok(n) => n,
@@ -793,16 +797,14 @@ impl ShellSession {
                     Err(_) => 0,
                 };
                 if n == 0 {
+                    // through the retry loop: a send timeout must not drop the end of input
                     let mut p = Vec::with_capacity(5);
                     shell::encode_packet(shell::ID_CLOSE_STDIN, &[], &mut p);
-                    let _ = writer.write_all(&p);
+                    let _ = write_counting_progress(&mut writer, &p, track_writes, stamp);
                     return;
                 }
                 buf[0] = shell::ID_STDIN;
                 buf[1..5].copy_from_slice(&(n as u32).to_le_bytes());
-                let stamp = || {
-                    pump_progress.store(base.elapsed().as_millis() as u64, Ordering::Relaxed);
-                };
                 if write_counting_progress(&mut writer, &buf[..5 + n], track_writes, stamp).is_err()
                 {
                     return;

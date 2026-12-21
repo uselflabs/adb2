@@ -223,16 +223,19 @@ command to stock: the command may be running, the same final rule as a `--timeou
   `idle_ms`, `bytes_received`, the partial `stdout` / `stderr` and `truncated: true`.
 
 The timer counts progress in both directions: for `shell`, a successful write of stdin to the device re-arms it too, so
-an upload through `cat > f` that prints nothing until stdin closes is not idle while stdin keeps flowing. Partial writes count (a device that reads stdin slowly is progressing); The host sees only the bytes its kernel accepts, and a slow reader's window reopens in bursts (about 3 s apart at 20 KiB/s on macOS loopback [M], `crates/adb2-core/tests/idle_slow_drain.rs`), so a limit below that grain can still fire on a very slow reader. A write that
+an upload through `cat > f` that prints nothing until stdin closes is not idle while stdin keeps flowing. Partial writes count (a device that reads stdin slowly is progressing). The host sees only the bytes its own kernel accepts, and how often that happens for a slow reader depends on the OS and the socket buffers (measured at a 20 KiB/s drain: accepted every 5.0-5.1 s on macOS loopback, every 0.2 s on Linux 6.12 with a small receive buffer, `crates/adb2-core/tests/idle_slow_drain.rs`), so a limit shorter than that interval can still fire on a very slow reader. A write that
 moves no bytes for the whole window (the device stopped reading) is no progress.
 
 One rule for every route: an explicit `--idle-timeout <s>` with `s > 0` on a route that cannot enforce it is a usage error
 (status 2), checked before anything runs and never silently dropped. That is every route except native `shell` and
 `exec-out`: stock passthrough (`logcat`, `pull`, `install`, ...), `--via stock`, `devices`, `agent *` (including
 `agent status`, `agent getprop`), `serve`. `--idle-timeout 0` is accepted everywhere. Use `--timeout <ms>` to bound those. If the native
-attempt declines before the stream opens (server not running, stale server, no `shell_v2`, a FAIL from `host:tport:`, a setup timeout) an explicit
-limit is refused too: status 2, `usage` under `--json`, message `--idle-timeout cannot be enforced: ...`, and stock does not run the command.
-Without an explicit flag (plain mode, or the JSON 60 s default) that hand-over stays as it was and stock runs it with no idle limit; the JSON envelope
+attempt declines before the stream opens in a way where stock would have run the command (server not running, stale
+server, no `shell_v2`, a protocol failure) an explicit limit is refused too: status 2, `usage` under `--json` (no `via`, no
+`serial`, like the static refusal), message `--idle-timeout cannot be enforced: ...`, and stock does not run the command. A real
+device error keeps its own handling, with or without the flag: a `FAIL` from `host:tport:` (wrong serial, device offline) is
+`device_not_found` (10) under `--json` and what stock reports in plain mode (`exec-out`: `error: ...`, 255), and a setup timeout is
+`timeout` (30) under `--json`. Without an explicit flag (plain mode, or the JSON 60 s default) that hand-over stays as it was and stock runs it with no idle limit; the JSON envelope
 says so in `fallback_reason`. Why this exists: a stalled adbd to server flow-control ack leaves a stream open and silent
 forever ([docs/research/exec-out-stall/README.md](../research/exec-out-stall/README.md)), and "every wait has a timeout" is the agent contract.
 

@@ -1,10 +1,15 @@
+#![cfg(unix)]
 //! A device that keeps reading stdin slowly is making progress (#124, review N1): the idle timer
 //! must see partial writes, not only whole STDIN packets. Not on the scripted fake: it needs a
 //! reader that drains 2 KiB per 100 ms (20 KiB/s) while the host has far more queued than the
-//! socket holds. Measured on macOS loopback, the kernel then accepts new bytes only in bursts about
-//! 3 s apart (the receiver reopens its window in big steps), so a 64 KiB packet takes ~10 s to be
-//! accepted whole, longer than the 7 s limit, while the gaps between accepted bytes stay under it.
-//! A slow reader cannot be observed from the host at a finer grain than those bursts.
+//! socket holds.
+//!
+//! What the host can observe depends on the OS and the buffer sizes. Measured with this drain and
+//! a 4 KiB receive buffer: on macOS loopback the kernel accepted new bytes about 3 s after the
+//! initial fill and then every 5.0-5.1 s [M]; on the Android emulator's Linux 6.12 every 0.2 s [M].
+//! With default buffers on that Linux kernel the first acceptance came 16 s in [M]. The 7 s limit
+//! is above the macOS gap, and below the time a 64 KiB packet needs to be accepted whole, so the
+//! test fails without per-write progress and passes with it.
 
 use adb2_core::ops::{Io, Op, Shell, ShellRequest};
 use adb2_core::transport::Server;
@@ -20,7 +25,6 @@ fn read_n(s: &mut std::net::TcpStream, n: usize) -> Vec<u8> {
 }
 
 /// `SO_RCVBUF` on the listener is inherited by the accepted sockets.
-#[cfg(unix)]
 fn shrink_rcvbuf(l: &TcpListener) {
     use std::os::fd::AsRawFd;
     let v: libc::c_int = 4096;
@@ -37,7 +41,6 @@ fn shrink_rcvbuf(l: &TcpListener) {
     assert_eq!(rc, 0);
 }
 
-#[cfg(unix)]
 #[test]
 fn a_device_that_reads_stdin_slowly_is_not_idle() {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
