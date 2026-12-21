@@ -610,7 +610,7 @@ fn passthrough(
             if c.code != 0 {
                 let device_op = ["shell", "exec-out", "exec-in"].contains(&out.op.as_str());
                 let hit = if device_op {
-                    match selection_failure(args, &c.stdout, &c.stderr, budget) {
+                    match selection_failure(args, &out.op, c.code, &c.stdout, &c.stderr, budget) {
                         Selection::Failed(k, m) => Some((k, m)),
                         Selection::TimedOut => {
                             let msg = budget.map_or_else(String::new, |b| b.message());
@@ -676,29 +676,41 @@ const SELECTION_PROBE_CAP: std::time::Duration = std::time::Duration::from_secs(
 ///
 /// The device's stderr is the command's own and may print any text, so the line alone is never
 /// trusted. All of these must hold:
+/// - stock's exit code is its own failure code: 1 for `shell` (`exit(EXIT_FAILURE)`,
+///   `adb_client.cpp:460`, `commandline.cpp:652`), 255 for exec-in/exec-out (`return -1`,
+///   `commandline.cpp:1824-1828`; connected, they return 0, `:1835`). A shell that ran and lost its
+///   device exits 255 (`commandline.cpp:299`) and is never reclassified;
 /// - stdout is empty, and stderr is, after stock's autostart banner if the server was down
-///   (`adb_client.cpp:260,277`), exactly one stock error line (or the 4-line unauthorized block):
-///   stock's failure shapes (`adb: <msg>`, exit 1, from `adb_get_feature_set_or_die`:
-///   `commandline.cpp:709` -> `:1464-1469` -> `adb_client.cpp:436`, `error_exit` at `:449`; or
-///   `error: <msg>`, exit 255, `commandline.cpp:1824-1828` for exec-in/exec-out);
+///   (`adb_client.cpp:260,277`), whole lines with no blank one: exactly one stock error line (or
+///   the 4-line unauthorized block): `adb: <msg>` for `shell`, from `adb_get_feature_set_or_die`
+///   (`commandline.cpp:709` -> `:1464-1471`; the FAIL arrives at `adb_status`, `adb_client.cpp:187`,
+///   on the `features` query at `:436`; `error_exit` prints at `:449`), or `error: <msg>` for exec;
 /// - the server, asked a read-only host query for the same selector (`host[-serial:S]:features`,
-///   answered from the server's own transport state, `adb.cpp:1434-1443`, nothing sent to a
-///   device), fails with the same kind.
+///   answered by `acquire_one_transport`, `adb.cpp:1434-1443`, nothing sent to a device), fails
+///   with the same kind.
 ///
 /// Nothing ran on any device: stock fails on that selection before it sends the service
-/// (`adb_client.cpp:182`). No device command is re-run (ADR-0004 point 2). A device command that
-/// prints such a line and whose device vanishes before the query is still misreported; the
-/// version-mismatch banner and Windows output (`\r\n`, `adb.exe:`) are not recognised, which
-/// leaves status 20.
+/// (`adb_client.cpp:182`). No device command is re-run (ADR-0004 point 2). Remaining limit: a
+/// command that prints a selection-shaped line and exits 1 (shell) / 255 (exec) cleanly is
+/// misreported if (a) its device vanishes between stock exiting and the probe (about 3.5 ms
+/// measured), or (b) for multiple-devices, a second device attaches during the command. The
+/// version-mismatch banner and the Windows `adb.exe:` prefix are not recognised and leave status
+/// 20; `\r\n` is (the classifier reads lines).
 fn selection_failure(
     args: &[OsString],
+    op: &str,
+    code: i32,
     stdout: &[u8],
     stderr: &[u8],
     budget: Option<Budget>,
 ) -> Selection {
     const SPAWN: &[u8] = b"* daemon not running; starting now at ";
     const STARTED: &[u8] = b"* daemon started successfully\n";
-    if !stdout.is_empty() {
+    // stock's own failure exits 1 for `shell` (`exit(EXIT_FAILURE)`, adb_client.cpp:460) and 255 for
+    // exec-in/exec-out (`return -1`); a shell that ran and lost its device exits 255
+    // (commandline.cpp:299), so that is the device's, whatever it printed
+    let stock_code = if op == "shell" { 1 } else { 255 };
+    if code != stock_code || !stdout.is_empty() {
         return Selection::Other;
     }
     let rest = if stderr.starts_with(SPAWN) {
@@ -715,8 +727,13 @@ fn selection_failure(
     let Some((kind, msg)) = json::classify_stock_stderr(rest) else {
         return Selection::Other;
     };
-    let lines = rest.iter().filter(|&&b| b == b'\n').count();
-    if lines != if kind == Kind::Unauthorized { 4 } else { 1 } {
+    // whole lines only: it ends in a newline and has one line (4 for unauthorized), which also
+    // rules out blank lines
+    let pieces: Vec<&[u8]> = rest.split(|&b| b == b'\n').collect();
+    let Some((last, lines)) = pieces.split_last() else {
+        return Selection::Other;
+    };
+    if !last.is_empty() || lines.len() != if kind == Kind::Unauthorized { 4 } else { 1 } {
         return Selection::Other;
     }
     let Some(argv) = args
