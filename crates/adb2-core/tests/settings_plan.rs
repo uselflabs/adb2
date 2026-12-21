@@ -34,6 +34,7 @@ fn keys_and_values_are_validated() {
 #[cfg(unix)]
 fn argv_under_sh(cmd: &str) -> String {
     let script = format!("settings() {{ for a in \"$@\"; do printf '<%s>' \"$a\"; done; }}; {cmd}");
+    // guard: no-adb (a settings() shell function stub; no adb on any path)
     let o = std::process::Command::new("/bin/sh")
         .arg("-c")
         .arg(script)

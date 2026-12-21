@@ -18,22 +18,27 @@ const BENIGN_PROGRAMS: &[&str] = &[
     "\"git\"",
 ];
 
-/// Files exempt from the scan, each with a reason. Add a row only with a follow-up to remove it.
-const ALLOWLIST: &[(&str, &str)] = &[
-    // crates/adb2-cli/tests/idle_timeout.rs lands with #155: migrate it (or list it here with a
-    // reason) once that PR merges.
-    (
-        "settings_plan.rs",
-        "adb2-core test: /bin/sh runs a settings() shell function stub, no adb on any path",
-    ),
-    (
-        "helper_sections.rs",
-        "adb2-core test: /bin/sh runs a generated section script of printf/true commands, no adb",
-    ),
+/// Whole files exempt from the scan, as (repo-relative path, reason, tracking issue). Exact path
+/// match only. For a file whose migration is pending; the issue must be open. A single spawn that
+/// can never reach adb is marked on the spawn instead (`NO_ADB_MARK`), so the rest of its file is
+/// still scanned.
+const ALLOWLIST: &[(&str, &str, &str)] = &[
+    // crates/adb2-cli/tests/idle_timeout.rs lands with #155: migrate it, or list it here with its
+    // reason and issue, once that PR merges.
 ];
 
+/// On the spawn line or the line above it: this spawn runs no adb2 or adb, and says why.
+const NO_ADB_MARK: &str = "guard: no-adb";
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap()
+}
+
 fn test_files() -> Vec<PathBuf> {
-    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let crates = root().join("crates");
     let mut out = Vec::new();
     for krate in std::fs::read_dir(crates).unwrap() {
         let tests = krate.unwrap().path().join("tests");
@@ -51,7 +56,7 @@ fn test_files() -> Vec<PathBuf> {
     out
 }
 
-/// `fn`, `pub fn`, `pub(crate) fn`, `async fn`: where one function's spawns end.
+/// `fn` with any of pub(..), const, async, unsafe: where one function's spawns end.
 fn is_fn(line: &str) -> bool {
     let mut t = line.trim_start();
     if let Some(r) = t.strip_prefix("pub") {
@@ -60,16 +65,24 @@ fn is_fn(line: &str) -> bool {
             .map_or_else(|| r.split_once(')').map_or(r, |x| x.1), |_| r);
         t = t.trim_start();
     }
-    t = t.strip_prefix("async ").unwrap_or(t);
+    for q in ["const ", "async ", "unsafe ", "extern \"C\" "] {
+        t = t.strip_prefix(q).unwrap_or(t);
+    }
     t.starts_with("fn ")
 }
 
 /// Spawn sites in `src` that skip the builder. Each is "line N: text".
 fn violations(file: &str, src: &str) -> Vec<String> {
-    if file.ends_with("hermetic.rs") || file.ends_with("hermetic_guard.rs") {
+    violations_with(file, src, ALLOWLIST)
+}
+
+fn violations_with(file: &str, src: &str, allow: &[(&str, &str, &str)]) -> Vec<String> {
+    if file == "crates/adb2-cli/tests/support/hermetic.rs"
+        || file == "crates/adb2-cli/tests/hermetic_guard.rs"
+    {
         return Vec::new();
     }
-    if ALLOWLIST.iter().any(|(f, _)| file.ends_with(f)) {
+    if allow.iter().any(|(f, _, _)| file == *f) {
         return Vec::new();
     }
     let mut bad = Vec::new();
@@ -98,7 +111,10 @@ fn violations(file: &str, src: &str) -> Vec<String> {
             continue;
         };
         let arg = &code[at + "Command::new(".len()..];
-        if BENIGN_PROGRAMS.iter().any(|p| arg.starts_with(p)) {
+        if BENIGN_PROGRAMS.iter().any(|p| arg.starts_with(p))
+            || line.contains(NO_ADB_MARK)
+            || (i > 0 && lines[i - 1].contains(NO_ADB_MARK))
+        {
             continue;
         }
         // This spawn's builder call must appear before the next spawn or the next function, so a
@@ -110,7 +126,7 @@ fn violations(file: &str, src: &str) -> Vec<String> {
             .map(|(_, l)| l.split("//").next().unwrap())
             .collect::<Vec<_>>()
             .join("\n");
-        match (rest.find(".hermetic()"), rest.find(".env_clear()")) {
+        match (rest.find(".hermetic()"), rest.rfind(".env_clear()")) {
             (None, _) => bad.push(format!(
                 "{file}:{}: spawn without .hermetic(): {}",
                 i + 1,
@@ -131,7 +147,7 @@ fn violations(file: &str, src: &str) -> Vec<String> {
 fn every_spawn_goes_through_the_hermetic_env() {
     let mut bad = Vec::new();
     for p in test_files() {
-        let name = p.display().to_string();
+        let name = p.strip_prefix(root()).unwrap().display().to_string();
         bad.extend(violations(&name, &std::fs::read_to_string(&p).unwrap()));
     }
     assert!(
@@ -182,4 +198,49 @@ fn scanner_flags_a_bare_spawn_and_accepts_a_hermetic_one() {
     );
     let raw = "fn t() { c.env_remove(\"ADB2_STOCK_ADB\"); }\n";
     assert_eq!(violations("a.rs", raw).len(), 1);
+
+    let again = "fn t() {\n    let mut c = Command::new(x);\n    c.env_clear().hermetic();\n    c.env_clear();\n}\n";
+    assert_eq!(
+        violations("a.rs", again).len(),
+        1,
+        "a second clear drops the pin too"
+    );
+    for kw in [
+        "unsafe fn",
+        "const fn",
+        "pub unsafe fn",
+        "pub(crate) const fn",
+    ] {
+        let src = format!(
+            "fn t() {{\n    Command::new(x).output();\n}}\n{kw} u() {{\n    c.hermetic();\n}}\n"
+        );
+        assert_eq!(
+            violations("a.rs", &src).len(),
+            1,
+            "{kw} is a function boundary"
+        );
+    }
+}
+
+#[test]
+fn exemptions_are_scoped_to_one_spawn_or_one_exact_path() {
+    let marked = "fn t() {\n    // guard: no-adb (runs printf)\n    Command::new(x).output();\n    Command::new(y).output();\n}\n";
+    assert_eq!(
+        violations("a.rs", marked).len(),
+        1,
+        "only the marked spawn is exempt"
+    );
+    let same_line = "fn t() {\n    Command::new(x).output(); // guard: no-adb\n}\n";
+    assert!(violations("a.rs", same_line).is_empty());
+    let bare = "fn t() {\n    Command::new(adb2_bin()).output();\n}\n";
+    let allow = [("crates/adb2-core/tests/a.rs", "pending", "#1")];
+    assert!(violations_with("crates/adb2-core/tests/a.rs", bare, &allow).is_empty());
+    assert_eq!(
+        violations_with("crates/adb2-cli/tests/a.rs", bare, &allow).len(),
+        1
+    );
+    assert_eq!(
+        violations_with("crates/adb2-core/tests/xa.rs", bare, &allow).len(),
+        1
+    );
 }
