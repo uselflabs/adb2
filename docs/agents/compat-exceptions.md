@@ -54,12 +54,12 @@ instead of as a regression. Nothing else may differ.
   (stock: `adb: device 'nosuch' not found`); with two devices and no `-s`: `...: more than one device/emulator; not handed to stock`
   (stock: `adb: more than one device/emulator`). stdout is empty and rc is 1 in both, only stderr differs.
   Evidence: `bench/results/compat-audit-phase1/20261221-024218/special/via-native-nodev` and `via-native-multi` (`err.adb2` / `err.stock`; `special/results.tsv`
-  marks them `SAME+DIFF-stderr rc=1/1`; the matrix reports them as INTENDED-DIFF in `REPORT.md`).
+  marks them `SAME+DIFF-stderr rc=1/1`; they come from `special.sh`, not the 481-case matrix, whose 4 intended diffs are the `p-json-*` cases of section 4).
 
 ## 4. `adb2 --json <cmd>` in plain position (adb2-only)
 
 - **Stock:** `adb --json -s S shell true` and `adb -s S --json shell echo hi` print `adb: unknown command --json`, exit 1, empty stdout.
-- **adb2:** `--json` among the global options (or `ADB2_JSON=1`, under the name `adb2` only) makes the command print one JSON
+- **adb2:** `--json` among the global options (or `ADB2_JSON=1`, which is ignored only under the name `adb`/`adb.exe`) makes the command print one JSON
   envelope (ADR-0003 section 2, `cli-contract.md` "Modes"), exit status per PLAN section 4 (`shell 'exit 7'` gives status 20, not 7).
   Under the name `adb`, `--json` is still honoured and `ADB2_JSON` is ignored.
 - **Scope:** `--json` before the subcommand only. `--json` after the subcommand (`adb2 shell --json ...`) is an argument of
@@ -72,10 +72,10 @@ instead of as a regression. Nothing else may differ.
 ## 5. `adb2 --adb2-version` (adb2-only)
 
 - **Stock:** `adb --adb2-version` prints `adb: unknown command --adb2-version`, exit 1.
-- **adb2:** `--adb2-version` among the global options prints `adb2 <version> (<git>)` and exits 0 without contacting a server
+- **adb2:** `--adb2-version` as the command, after any global options and optionally followed by `--json`, prints `adb2 <version> (<git>)` and exits 0 without contacting a server
   (works on a dead port); with `--json` (before or after) or `ADB2_JSON=1` it prints one JSON envelope.
-- **Scope:** not answered under the name `adb`, after the subcommand (`shell --adb2-version` goes to the device), or with an
+- **Scope:** not answered under the name `adb`, after the subcommand (`shell --adb2-version` goes to stock, which rejects it: `adb shell: illegal option -- -`), or with an
   extra argument (goes to stock); `version` and `--version` are stock's, byte for byte.
 - **Evidence:** `bench/results/compat-audit-phase1/20261221-024218/special/`: `av-plain` (`adb2 0.1.0-alpha (959353d)`), `av-json`, `av-json-pre`, `av-env-json`,
   `av-no-server-needed` (rc 0 on a dead port), `av-named-adb` (`err.adb2` = `err.stock` = `adb: unknown command --adb2-version`),
-  `av-after-subcmd`, `av-extra-arg`, `av-version`, `av-dashdash-version` (SAME as stock).
+  `av-after-subcmd`, `av-version`, `av-dashdash-version` (SAME as stock); `av-extra-arg` (rc 1, no stock run).
