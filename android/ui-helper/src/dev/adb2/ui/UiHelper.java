@@ -325,12 +325,12 @@ public final class UiHelper {
     }
 
     /**
-     * Quits the queue, so that a late post is dropped instead of waking a destroyed native queue,
-     * then disposes it directly: its looper thread is gone, which is the case dispose() allows
-     * besides the finalizer (MessageQueue.java dispose(), all three variants under
-     * frameworks/base/core/java/android/os/, android-17.0.0_r2). Calling next() instead could
-     * block under {@link #lock}. The main queue is created with quitting not allowed, hence the
-     * flag. True when the native queue is gone (mPtr == 0).
+     * Quits the queue (a late post is then dropped, not sent to a destroyed native queue) and
+     * disposes it directly: a deliberate departure, as dispose() is meant for the looper thread or
+     * the finalizer (MessageQueue.java, all three variants, android-17.0.0_r2). That thread is gone,
+     * next() could block under {@link #lock}, and the concurrent variants' teardown wait
+     * (setMptrTeardownAndWaitForRefsToDrop) is skipped. The main queue is created with quitting not
+     * allowed, hence the flag. True when the native queue is gone (mPtr == 0).
      */
     static boolean disposeQueue(android.os.Looper l) {
         try {

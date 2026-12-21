@@ -390,12 +390,20 @@ enum Helper {
     Busy,
     /// ours and current (the embedded jar), and every dump fails with the helper's own `other`
     Other,
+    /// ours and current: every dump answers OK, and its request payload is recorded
+    Ok,
 }
+
+type Payloads = std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>;
 
 /// An adb server whose device runs a UI helper in `mode`. The helper reads the host secret from
 /// `state` when a client arrives (the first `adb2` run creates it).
 fn helper_server(mode: Helper, state: PathBuf) -> u16 {
-    use adb2_proto::agent::STATUS_ERR;
+    helper_server_logged(mode, state).0
+}
+
+fn helper_server_logged(mode: Helper, state: PathBuf) -> (u16, Payloads) {
+    use adb2_proto::agent::{STATUS_ERR, STATUS_OK};
     use adb2_proto::auth::{Server as AuthServer, ServerHello};
     use sha2::Digest;
     use std::io::{Read, Write};
@@ -409,10 +417,13 @@ fn helper_server(mode: Helper, state: PathBuf) -> u16 {
     }
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = l.local_addr().unwrap().port();
+    let payloads = Payloads::default();
+    let log = payloads.clone();
     std::thread::spawn(move || {
         for s in l.incoming() {
             let Ok(mut s) = s else { return };
             let state = state.clone();
+            let log = log.clone();
             std::thread::spawn(move || {
                 if !req(&mut s).is_some_and(|r| r.starts_with("host:tport:")) {
                     return;
@@ -467,20 +478,26 @@ fn helper_server(mode: Helper, state: PathBuf) -> u16 {
                     }
                     for f in reqs {
                         let mut out = Vec::new();
-                        chan.seal(
-                            STATUS_ERR,
-                            f.id,
-                            b"other\njava.lang.IllegalStateException: the dumper wrote no file",
-                            &mut out,
-                        )
-                        .unwrap();
+                        if matches!(mode, Helper::Ok) {
+                            log.lock().unwrap().push(f.payload.clone());
+                            chan.seal(STATUS_OK, f.id, b"<hierarchy/>", &mut out)
+                                .unwrap();
+                        } else {
+                            chan.seal(
+                                STATUS_ERR,
+                                f.id,
+                                b"other\njava.lang.IllegalStateException: the dumper wrote no file",
+                                &mut out,
+                            )
+                            .unwrap();
+                        }
                         s.write_all(&out).unwrap();
                     }
                 }
             });
         }
     });
-    port
+    (port, payloads)
 }
 
 #[test]
@@ -589,4 +606,69 @@ fn serve_reads_a_full_helper_as_busy_too() {
     // serve's recipe goes through the adb server, which this fake does not serve beyond the
     // helper: reaching its `host:version` is the proof that auto went to the stock route
     assert_eq!(r[1]["error"]["data"]["kind"], "server_version", "{r:?}");
+}
+
+#[test]
+fn every_ttl_source_rides_in_the_dump_request_and_none_leaves_it_out() {
+    // u32le idle_ms 1000 = e8030000, then u32le ttl_secs (docs/agent-protocol.md, dump payload)
+    let t = tempdir("p");
+    stock_stub(&t, b"unused");
+    let (port, sent) = helper_server_logged(Helper::Ok, t.join("state"));
+    let dump = |extra: &[&str], env: Option<&str>| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_adb2"));
+        c.hermetic()
+            .args([
+                "-P",
+                &port.to_string(),
+                "-s",
+                "emu-1",
+                "--via",
+                "agent",
+                "ui",
+                "dump",
+            ])
+            .args(extra)
+            .path_stock()
+            .env("PATH", &*t)
+            .env("ADB2_TEST_SENTINEL", SENTINEL)
+            .env("ADB2_STATE_DIR", t.join("state"))
+            .env_remove("ADB2_RESIDENT")
+            .env_remove("ADB2_UI_TTL_SECS")
+            .stdin(Stdio::null());
+        if let Some(v) = env {
+            c.env("ADB2_UI_TTL_SECS", v);
+        }
+        let o = c.output().unwrap();
+        assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+        assert_eq!(o.stdout, b"<hierarchy/>");
+    };
+    dump(&["--ttl", "7"], None);
+    dump(&[], Some("9"));
+    dump(&[], None);
+    dump(&["--ttl", "7"], Some("9"));
+    let r = serve_on(
+        port,
+        &t,
+        concat!(
+            r#"{"jsonrpc":"2.0","id":1,"method":"ui.dump","params":{"serial":"emu-1","via":"agent","ttl_secs":5}}"#,
+            "\n"
+        ),
+    );
+    assert_eq!(r[0]["result"]["via"], "agent", "{r:?}");
+    let hex: Vec<String> = sent
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|p| p.iter().map(|b| format!("{b:02x}")).collect())
+        .collect();
+    assert_eq!(
+        hex,
+        [
+            "e803000007000000", // --ttl 7
+            "e803000009000000", // ADB2_UI_TTL_SECS=9
+            "e8030000",         // none: the helper keeps its TTL
+            "e803000007000000", // the flag beats the variable
+            "e803000005000000", // serve ttl_secs
+        ]
+    );
 }

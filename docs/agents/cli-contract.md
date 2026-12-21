@@ -385,7 +385,8 @@ UiAutomation slot. Serve methods: `ui.dump` (`serial`, `idle_ms`, `via`, `ttl_se
 - **Stock route** (`--via stock`, and `auto` when the helper cannot be used): `uiautomator dump F` with a fresh `F`
   per call, then `cat F`, in one `adb shell` call. Stock exits 0 with `ERROR: could not get idle state.` on stderr and
   leaves the previous file; the recipe removes `F` first and checks the text, the status and the file header, so a stale
-  tree is never returned. `fallback_reason` names why stock ran (jar or API < 30 missing, root adbd, bad proof, no state dir).
+  tree is never returned. `fallback_reason` names why stock ran (jar or API < 30 missing, root adbd, bad proof, a full helper, the helper's own
+  `other` error, no state dir).
   Stock's wait is fixed at 1000 ms, so `--idle N` with N != 1000 is an error there, never a silent change.
 - **Typed errors are the same on both routes** (`error.kind`, status):
 
@@ -394,6 +395,7 @@ UiAutomation slot. Serve methods: `ui.dump` (`serial`, `idle_ms`, `via`, `ttl_se
   | `ui_not_idle` | 20 | `not_idle` | `ERROR: could not get idle state.` |
   | `ui_no_root` | 20 | `no_root` | `ERROR: null root node returned by UiTestAutomationBridge.` |
   | `ui_slot_busy` | 20 | `already_registered` (a foreign owner, left alone) | `uiautomator` killed, exit 137 |
+  | `ui_busy` | 20 | our own helper at its 16-connection limit (`--via agent`, `ui release`) | not used: `auto` runs the recipe |
   | `ui_unavailable` | 14 | helper could not be used (`--via agent`) | the recipe failed otherwise |
   | `device_not_found`, `no_device`, ... | 10-13 | device selection failed (any route, `--json`) | same |
   | `timeout` / `usage` | 30 / 2 | | |
