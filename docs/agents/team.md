@@ -6,7 +6,7 @@ How the `/team` skill (`.claude/skills/team/`) runs on this repo. The skill is g
 GitHub Issues on `USelfLabs/adb2`, per `docs/agents/issue-tracker.md`. Ready label: `ready-for-agent`. Escalation label: `needs-founder`.
 
 ## Sessions
-Lead and workers open in the main checkout (`/Users/tronglb/Task/adb2`), on `main`, and never switch branches there. Each worker builds in its own worktree under `/Users/tronglb/Task/adb2-wt/<short-branch>` (absolute path), and owns its own emulator on a private port in 5130-5199 (device-lab skill).
+Lead and workers open in the main checkout (`/Users/tronglb/Task/adb2`), on `main`, and never switch branches there. Each worker builds in its own worktree under `/Users/tronglb/Task/adb2-wt/<short-branch>` (absolute path), and owns its own emulator on a private port (device-lab skill). Team workers use ports 5130-5149 only; 5150-5199 belong to sessions outside the team, port 5146 is the A32's server, and 5037 is never used. The lead puts this range in every assignment, so subagents inherit it from their first prompt.
 
 ## Pipeline
 The worker session runs each stage as a fresh subagent, so no one judges their own work (CLAUDE.md, Workflow):
