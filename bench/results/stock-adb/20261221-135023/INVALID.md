@@ -1,0 +1,1 @@
+Invalid under adb-bench: compare.py stock1 stock2 --max-drift 15 exits 1 (d_getprop +15.1%, d_push_1000x4k -20.3%), and stock1 started at device uptime 300 s, before the 5-minute settle after sys.boot_completed. Session rebase-20261221-134902-emulator-5570. Superseded by a re-run.

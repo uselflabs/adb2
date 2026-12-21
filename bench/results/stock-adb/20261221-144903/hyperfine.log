@@ -1,0 +1,86 @@
+Benchmark 1: adb version (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     13.1 ms  ±     0.7 ms      12.0 ms  …    14.4 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb devices (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     13.3 ms  ±     0.5 ms      12.4 ms  …    14.5 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s emulator-5572 shell true (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     20.5 ms  ±    10.7 ms      17.2 ms  …    77.1 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+  Warning: The first benchmarking run for this command was significantly slower than the rest (77.1 ms). This could be caused by (filesystem) caches that were not filled until after the first run. You are already using the '--warmup' option which helps to fill these caches before the actual benchmark. You can either try to increase the warmup count further or re-run this benchmark on a quiet system in case it was a random outlier. Alternatively, consider using the '--prepare' option to clear the caches before each timing run.
+ 
+Benchmark 1: adb -s emulator-5572 shell getprop ro.product.model (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     20.3 ms  ±     0.9 ms      18.6 ms  …    22.7 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s emulator-5572 exec-out true (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     18.0 ms  ±     0.8 ms      16.1 ms  …    19.4 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: bash (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      1.6 ms  ±     0.2 ms       1.4 ms  …     2.0 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: Command took less than 5 ms to complete. Note that the wall-clock measurements might be inaccurate because hyperfine can not calibrate the shell startup time much more precise than this limit. You can try to use the `-N`/`--shell=none` option to disable the shell completely.
+ 
+Benchmark 2: for i in $(seq 50); do adb -s emulator-5572 shell getprop ro.product.model >/dev/null; done (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   1044.3 ms  ±     6.6 ms    1035.8 ms  …  1052.4 ms        +63398.6%  (635.0x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +364.1%  (4.6x more)
+ 
+Benchmark 1: adb -s emulator-5572 shell 'for i in $(seq 50); do getprop ro.product.model; done' (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    141.5 ms  ±     4.8 ms     136.3 ms  …   152.2 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s emulator-5572 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    193.8 ms  ±     6.6 ms     183.1 ms  …   200.7 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s emulator-5572 pull /data/local/tmp/adb2-bench/big.bin bench/results/stock-adb/20261221-144903/pulled.bin (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    454.8 ms  ±    23.5 ms     428.0 ms  …   474.6 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s emulator-5572 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    210.6 ms  ±     2.9 ms     206.3 ms  …   213.8 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: bash (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      1.8 ms  ±     0.2 ms       1.6 ms  …     2.1 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: Command took less than 5 ms to complete. Note that the wall-clock measurements might be inaccurate because hyperfine can not calibrate the shell startup time much more precise than this limit. You can try to use the `-N`/`--shell=none` option to disable the shell completely.
+ 
+Benchmark 2: adb -s emulator-5572 exec-out screencap -p > bench/results/stock-adb/20261221-144903/s.png (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    601.8 ms  ±    14.4 ms     584.3 ms  …   630.8 ms        +32612.9%  (327.1x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +362.1%  (4.6x more)
+ 
+Benchmark 1: adb -s emulator-5572 shell pm list packages (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     26.9 ms  ±     0.9 ms      25.8 ms  …    28.5 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s emulator-5572 exec-out uiautomator dump /dev/tty (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    2.064 s   ±   0.020 s      2.041 s   …   2.089 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s emulator-5572 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     27.9 ms  ±     2.3 ms      25.2 ms  …    32.4 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
