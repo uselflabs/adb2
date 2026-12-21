@@ -15,7 +15,6 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-const DEVICES_C2S: &[u8] = include_bytes!("../../../bench/probes/captures/c/conn2.c2s");
 const DEVICES_S2C: &[u8] = include_bytes!("../../../bench/probes/captures/c/conn2.s2c");
 const DEVICES_L_C2S: &[u8] = include_bytes!("../../../bench/probes/captures/d/conn2.c2s");
 const DEVICES_L_S2C: &[u8] = include_bytes!("../../../bench/probes/captures/d/conn2.s2c");
@@ -331,7 +330,7 @@ fn device_selection_failures_are_typed() {
         // devices: the server's own FAIL
         C {
             name: "devfail",
-            script: vec![expect(DEVICES_C2S), send(&fail("unknown svc"))],
+            script: vec![expect(DEVICES_L_C2S), send(&fail("unknown svc"))],
             args: vec!["devices"],
             kind: "server",
             status: 14,
@@ -465,9 +464,74 @@ fn exec_out_envelope_carries_the_bytes() {
 }
 
 #[test]
+fn json_devices_without_l_asks_for_devices_l_and_fills_info() {
+    // #99: `--json devices` sends host:devices-l (adb.cpp:1402-1412) so `info` carries
+    // model/product/device/transport_id; `raw` is the long-form reply it got.
+    let t = tempdir("d99");
+    let f = Fake::start_v(vec![vec![expect(DEVICES_L_C2S), send(DEVICES_L_S2C)]]);
+    let port = f.addr.port().to_string();
+    let o = adb2(&["--json", "-P", &port, "devices"], &[], b"", &t);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let v = envelope(&o);
+    assert_eq!(
+        v["devices"][0]["info"],
+        json!({"product":"sdk_gphone64_arm64","model":"sdk_gphone64_arm64","device":"emu64a","transport_id":1})
+    );
+    assert_eq!(v["raw"].as_str().unwrap().as_bytes(), &DEVICES_L_S2C[8..]);
+    f.finish();
+}
+
+fn review_long(line: &str) -> Value {
+    let t = tempdir("r120");
+    let reply = format!("OKAY{:04x}{line}\n", line.len() + 1);
+    let f = Fake::start_v(vec![vec![expect(DEVICES_L_C2S), send(reply.as_bytes())]]);
+    let port = f.addr.port().to_string();
+    let o = adb2(&["--json", "-P", &port, "devices"], &[], b"", &t);
+    f.finish();
+    envelope(&o)
+}
+
+#[test]
+fn json_devices_long_form_edge_lines() {
+    // serial with a space (usb_linux.cpp:548-559 only trims)
+    let v = review_long(&format!("{:<22} device usb:1-1 transport_id:3", "ABC 123"));
+    let d = &v["devices"][0];
+    assert_eq!(
+        (&d["serial"], &d["state"]),
+        (&json!("ABC 123"), &json!("device"))
+    );
+    assert_eq!(d["info"], json!({"usb":"usb:1-1","transport_id":3}));
+    // values with spaces (transport.cpp:1402-1407 sanitizes only '\n')
+    let v = review_long(&format!(
+        "{:<22} device product:my prod model:M device:d transport_id:1",
+        "emulator-5554"
+    ));
+    let d = &v["devices"][0];
+    assert_eq!(d["state"], "device");
+    assert_eq!(d["info"]["product"], "my prod");
+    // macOS: devpath == serial, no usb: prefix
+    let v = review_long(&format!(
+        "{:<22} device XYZ product:p model:M device:d transport_id:2",
+        "XYZ"
+    ));
+    let d = &v["devices"][0];
+    assert_eq!(
+        (&d["serial"], &d["state"]),
+        (&json!("XYZ"), &json!("device"))
+    );
+    assert_eq!(d["info"]["usb"], "XYZ");
+}
+
+#[test]
 fn devices_envelope_lists_entries() {
     let t = tempdir("d1");
-    let f = Fake::start_v(vec![vec![expect(DEVICES_C2S), send(DEVICES_S2C)]]);
+    // a server that answers devices-l with the short form: parsed, info stays empty
+    let f = Fake::start_v(vec![vec![expect(DEVICES_L_C2S), send(DEVICES_S2C)]]);
     let port = f.addr.port().to_string();
     let o = adb2(&["--json", "-P", &port, "devices"], &[], b"", &t);
     assert_eq!(o.status.code(), Some(0));
@@ -527,7 +591,7 @@ fn devices_envelope_lists_entries() {
 
     // a reply that is not UTF-8 keeps its bytes under raw_b64
     let f = Fake::start_v(vec![vec![
-        expect(DEVICES_C2S),
+        expect(DEVICES_L_C2S),
         send(b"OKAY0004\xff\xfe\xfd\n"),
     ]]);
     let port = f.addr.port().to_string();
@@ -537,7 +601,7 @@ fn devices_envelope_lists_entries() {
     f.finish();
 
     // no device: an empty list, not an error (stock prints just the header)
-    let f = Fake::start_v(vec![vec![expect(DEVICES_C2S), send(b"OKAY0000")]]);
+    let f = Fake::start_v(vec![vec![expect(DEVICES_L_C2S), send(b"OKAY0000")]]);
     let port = f.addr.port().to_string();
     let v = envelope(&adb2(&["--json", "-P", &port, "devices"], &[], b"", &t));
     assert_eq!((&v["ok"], &v["devices"]), (&json!(true), &json!([])));

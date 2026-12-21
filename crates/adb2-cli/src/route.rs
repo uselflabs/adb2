@@ -173,7 +173,7 @@ pub static TABLE: &[Entry] = &[
     },
     Entry {
         name: "agent getprop",
-        summary: "read properties, one value per line. Default: the stock recipe, because a cold agent start from a one-shot is 0.36-0.67x of stock [M, perf-audit-pr24]; --via agent uses the agent; for many reads use serve",
+        summary: "read properties, one value per line. Default: the stock recipe, because a cold agent start from a one-shot is 0.36-0.67x of stock [M, perf-audit-pr24]; --via agent uses the agent (with -s SERIAL and a daemon from `agent up`: a connect, no process start; no daemon: shell v2 now and a background start for the next call); for many reads use serve",
         args: "<name>...",
         route: Route::Stock,
         via: &[Via::Agent, Via::Stock],
@@ -183,6 +183,48 @@ pub static TABLE: &[Entry] = &[
         exit: &[0, 2, 10, 11, 12, 13, 14, 30],
         examples: &["adb2 -s emulator-5554 agent getprop ro.build.id ro.product.model"],
         stock: "adb -s SERIAL shell 'getprop N1; getprop N2'",
+        changes_device: false,
+    },
+    Entry {
+        name: "agent up",
+        summary: "make sure a resident adb2-agent daemon runs on the device (authenticated abstract socket, 10 min idle TTL); `agent getprop --via agent` then connects to it instead of starting a process. Needs -s SERIAL; adbd must not be root",
+        args: "[--background]",
+        route: Route::Agent,
+        via: &[Via::Agent],
+        evidence: None,
+        meta: true,
+        adb2_only: true,
+        exit: &[0, 2, 10, 11, 12, 13, 14, 30],
+        examples: &["adb2 -s emulator-5554 agent up"],
+        stock: "none: stock adb has no resident helper",
+        changes_device: true,
+    },
+    Entry {
+        name: "agent down",
+        summary: "stop the resident daemon (authenticated SHUTDOWN) and forget its host record; `stopped` says whether one was running",
+        args: "",
+        route: Route::Agent,
+        via: &[Via::Agent],
+        evidence: None,
+        meta: true,
+        adb2_only: true,
+        exit: &[0, 2, 10, 11, 12, 13, 14, 30],
+        examples: &["adb2 -s emulator-5554 agent down"],
+        stock: "none: stock adb has no resident helper",
+        changes_device: true,
+    },
+    Entry {
+        name: "agent status",
+        summary: "is the recorded resident daemon reachable and the one that was verified? `running` and, when not, `reason` (the same text as a `fallback_reason`). Exit 0 either way",
+        args: "",
+        route: Route::Agent,
+        via: &[Via::Agent],
+        evidence: None,
+        meta: true,
+        adb2_only: true,
+        exit: &[0, 2, 10, 11, 12, 13, 14, 30],
+        examples: &["adb2 --json -s emulator-5554 agent status"],
+        stock: "none: stock adb has no resident helper",
         changes_device: false,
     },
     Entry {
@@ -227,7 +269,12 @@ fn entry(name: &str) -> &'static Entry {
 /// `help` has a row only for its `--json` form: plain `adb2 help` is stock's.
 pub fn entry_for(word: Option<&str>, rest: &[String], json: bool) -> &'static Entry {
     match word {
-        Some("agent") => entry("agent getprop"),
+        Some("agent") => match rest.first().map(String::as_str) {
+            Some("up") => entry("agent up"),
+            Some("down") => entry("agent down"),
+            Some("status") => entry("agent status"),
+            _ => entry("agent getprop"),
+        },
         Some("help") if rest == ["--json"] || (json && rest.is_empty()) => entry("help"),
         Some(w @ ("shell" | "exec-out" | "devices" | "serve")) => entry(w),
         _ => entry("*"),
@@ -328,6 +375,7 @@ pub fn help_fields() -> Vec<(&'static str, Value)> {
         .map(|(c, m)| json!({"status": c, "meaning": m}))
         .collect();
     vec![
+        ("adb2_version", crate::selfversion::VERSION.into()),
         ("help_schema", HELP_SCHEMA.into()),
         (
             "global_options",

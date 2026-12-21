@@ -1,0 +1,1074 @@
+Benchmark 1: bash (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      5.9 ms  ±     0.0 ms       5.9 ms  …     6.0 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+Benchmark 2: for i in $(seq 50); do adb -s usb-a32 shell getprop ro.product.model >/dev/null; done (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   2663.5 ms  ±   115.9 ms    2581.7 ms  …  2796.2 ms        +44772.8%  (448.7x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +361.4%  (4.6x more)
+ 
+Benchmark 3: for i in $(seq 50); do target/release/adb2 -s usb-a32 shell getprop ro.product.model >/dev/null; done (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   1758.6 ms  ±     7.2 ms    1750.8 ms  …  1765.0 ms        +29527.2%  (296.3x slower)
+  Memory         2.3 MiB ±     0.0 MiB      2.3 MiB …     2.3 MiB           +6.0%
+ 
+Benchmark 1: adb -s usb-a32 shell 'for i in $(seq 50); do getprop ro.product.model; done' (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    759.3 ms  ±    15.4 ms     734.7 ms  …   776.5 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 shell 'for i in $(seq 50); do getprop ro.product.model; done' (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    745.8 ms  ±    15.2 ms     728.0 ms  …   767.4 ms            -1.8%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -79.7%  (4.9x less)
+ 
+Benchmark 1: adb -s usb-a32 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     77.8 ms  ±     6.9 ms      68.3 ms  …    88.7 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     73.7 ms  ±    43.7 ms      55.2 ms  …   197.5 ms            -5.2%
+  Memory         2.1 MiB ±     0.0 MiB      2.0 MiB …     2.1 MiB          -79.6%  (4.9x less)
+ 
+Benchmark 1: adb -s usb-a32 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.650 s   ±   0.025 s      4.632 s   …   4.668 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.666 s   ±   0.042 s      4.636 s   …   4.695 s             +0.3%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: adb -s usb-a32 pull /data/local/tmp/adb2-bench/src.bin /var/folders/wt/mx82dgzx6v91c65shpjg5g1h0000gn/T/tmp.1VA1OdpUqg/p.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    3.785 s   ±   0.005 s      3.781 s   …   3.788 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 pull /data/local/tmp/adb2-bench/src.bin /var/folders/wt/mx82dgzx6v91c65shpjg5g1h0000gn/T/tmp.1VA1OdpUqg/p.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    3.965 s   ±   0.258 s      3.782 s   …   4.147 s             +4.8%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: adb -s usb-a32 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    805.5 ms  ±    18.2 ms     786.8 ms  …   823.1 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    783.5 ms  ±    19.5 ms     761.0 ms  …   795.0 ms            -2.7%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: bash (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.1 ms  ±     0.5 ms       1.6 ms  …     2.6 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: Command took less than 5 ms to complete. Note that the wall-clock measurements might be inaccurate because hyperfine can not calibrate the shell startup time much more precise than this limit. You can try to use the `-N`/`--shell=none` option to disable the shell completely.
+ 
+Benchmark 2: for i in $(seq 50); do target/release/adb2 -s usb-a32 shell getprop ro.product.model >/dev/null; done (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   1829.7 ms  ±    31.9 ms    1793.1 ms  …  1851.8 ms        +88655.0%  (887.5x slower)
+  Memory         2.3 MiB ±     0.0 MiB      2.3 MiB …     2.3 MiB           +4.0%
+ 
+Benchmark 3: for i in $(seq 50); do adb -s usb-a32 shell getprop ro.product.model >/dev/null; done (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   2418.5 ms  ±    55.1 ms    2357.2 ms  …  2464.1 ms       +117217.1%  (1173.2x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +360.3%  (4.6x more)
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 shell 'for i in $(seq 50); do getprop ro.product.model; done' (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    772.2 ms  ±    13.1 ms     750.8 ms  …   786.7 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: adb -s usb-a32 shell 'for i in $(seq 50); do getprop ro.product.model; done' (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    791.9 ms  ±    15.3 ms     771.5 ms  …   809.8 ms            +2.5%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +393.1%  (4.9x more)
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     61.8 ms  ±     5.7 ms      55.3 ms  …    71.4 ms
+  Memory         2.1 MiB ±     0.0 MiB      2.1 MiB …     2.1 MiB
+ 
+Benchmark 2: adb -s usb-a32 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     90.6 ms  ±    24.0 ms      75.5 ms  …   157.8 ms           +46.7%  (1.5x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +387.5%  (4.9x more)
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.672 s   ±   0.022 s      4.657 s   …   4.687 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: adb -s usb-a32 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.681 s   ±   0.003 s      4.679 s   …   4.683 s             +0.2%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 pull /data/local/tmp/adb2-bench/src.bin /var/folders/wt/mx82dgzx6v91c65shpjg5g1h0000gn/T/tmp.1VA1OdpUqg/p.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    3.784 s   ±   0.010 s      3.777 s   …   3.791 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: adb -s usb-a32 pull /data/local/tmp/adb2-bench/src.bin /var/folders/wt/mx82dgzx6v91c65shpjg5g1h0000gn/T/tmp.1VA1OdpUqg/p.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    3.942 s   ±   0.214 s      3.790 s   …   4.093 s             +4.2%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    834.9 ms  ±    32.1 ms     814.6 ms  …   871.9 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+  Warning: The first benchmarking run for this command was significantly slower than the rest (871.9 ms). This could be caused by (filesystem) caches that were not filled until after the first run. You are already using the '--prepare' option which can be used to clear caches. If you did not use a cache-clearing command with '--prepare', you can either try that or consider using the '--warmup' option to fill those caches before the actual benchmark.
+ 
+Benchmark 2: adb -s usb-a32 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    795.9 ms  ±    12.0 ms     782.7 ms  …   806.1 ms            -4.7%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: bash (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      1.7 ms  ±     0.1 ms       1.6 ms  …     1.7 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: Command took less than 5 ms to complete. Note that the wall-clock measurements might be inaccurate because hyperfine can not calibrate the shell startup time much more precise than this limit. You can try to use the `-N`/`--shell=none` option to disable the shell completely.
+ 
+Benchmark 2: for i in $(seq 50); do adb -s usb-a32 shell getprop ro.product.model >/dev/null; done (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   2417.9 ms  ±    11.5 ms    2405.2 ms  …  2427.8 ms       +143983.5%  (1440.8x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +361.4%  (4.6x more)
+ 
+Benchmark 3: for i in $(seq 50); do target/release/adb2 -s usb-a32 shell getprop ro.product.model >/dev/null; done (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   1819.1 ms  ±    48.5 ms    1776.0 ms  …  1871.6 ms       +108302.8%  (1084.0x slower)
+  Memory         2.3 MiB ±     0.0 MiB      2.3 MiB …     2.3 MiB           +4.3%
+ 
+Benchmark 1: adb -s usb-a32 shell 'for i in $(seq 50); do getprop ro.product.model; done' (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    767.1 ms  ±    12.8 ms     747.7 ms  …   779.5 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 shell 'for i in $(seq 50); do getprop ro.product.model; done' (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    753.3 ms  ±     7.3 ms     745.4 ms  …   762.3 ms            -1.8%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -79.7%  (4.9x less)
+ 
+Benchmark 1: adb -s usb-a32 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     88.3 ms  ±    34.3 ms      67.9 ms  …   185.0 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     65.1 ms  ±     4.5 ms      59.6 ms  …    72.4 ms           -26.3%
+  Memory         2.1 MiB ±     0.0 MiB      2.1 MiB …     2.1 MiB          -79.3%  (4.8x less)
+ 
+Benchmark 1: adb -s usb-a32 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.734 s   ±   0.103 s      4.661 s   …   4.806 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.652 s   ±   0.015 s      4.641 s   …   4.663 s             -1.7%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: adb -s usb-a32 pull /data/local/tmp/adb2-bench/src.bin /var/folders/wt/mx82dgzx6v91c65shpjg5g1h0000gn/T/tmp.1VA1OdpUqg/p.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    3.783 s   ±   0.030 s      3.762 s   …   3.804 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 pull /data/local/tmp/adb2-bench/src.bin /var/folders/wt/mx82dgzx6v91c65shpjg5g1h0000gn/T/tmp.1VA1OdpUqg/p.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    3.783 s   ±   0.003 s      3.782 s   …   3.785 s              0.0%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: adb -s usb-a32 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    760.9 ms  ±     7.0 ms     753.2 ms  …   766.9 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    756.8 ms  ±    10.1 ms     749.8 ms  …   768.4 ms            -0.5%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: bash (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      1.5 ms  ±     0.0 ms       1.5 ms  …     1.5 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: Command took less than 5 ms to complete. Note that the wall-clock measurements might be inaccurate because hyperfine can not calibrate the shell startup time much more precise than this limit. You can try to use the `-N`/`--shell=none` option to disable the shell completely.
+ 
+Benchmark 2: for i in $(seq 50); do target/release/adb2 -s usb-a32 shell getprop ro.product.model >/dev/null; done (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   1801.1 ms  ±    45.0 ms    1752.8 ms  …  1841.7 ms       +119301.9%  (1194.0x slower)
+  Memory         2.3 MiB ±     0.0 MiB      2.3 MiB …     2.3 MiB           +6.7%
+ 
+Benchmark 3: for i in $(seq 50); do adb -s usb-a32 shell getprop ro.product.model >/dev/null; done (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   2344.5 ms  ±    86.4 ms    2279.4 ms  …  2442.6 ms       +155325.2%  (1554.3x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +364.7%  (4.6x more)
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 shell 'for i in $(seq 50); do getprop ro.product.model; done' (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    752.1 ms  ±    16.5 ms     727.4 ms  …   764.4 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: adb -s usb-a32 shell 'for i in $(seq 50); do getprop ro.product.model; done' (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    782.0 ms  ±    22.9 ms     762.8 ms  …   812.8 ms            +4.0%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +393.1%  (4.9x more)
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     62.0 ms  ±     7.0 ms      54.4 ms  …    73.6 ms
+  Memory         2.1 MiB ±     0.0 MiB      2.1 MiB …     2.1 MiB
+ 
+Benchmark 2: adb -s usb-a32 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     96.3 ms  ±    38.3 ms      72.3 ms  …   203.6 ms           +55.4%  (1.6x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +388.3%  (4.9x more)
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.673 s   ±   0.013 s      4.664 s   …   4.682 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: adb -s usb-a32 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.693 s   ±   0.009 s      4.687 s   …   4.700 s             +0.4%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 pull /data/local/tmp/adb2-bench/src.bin /var/folders/wt/mx82dgzx6v91c65shpjg5g1h0000gn/T/tmp.1VA1OdpUqg/p.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    3.815 s   ±   0.041 s      3.787 s   …   3.844 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: adb -s usb-a32 pull /data/local/tmp/adb2-bench/src.bin /var/folders/wt/mx82dgzx6v91c65shpjg5g1h0000gn/T/tmp.1VA1OdpUqg/p.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    3.754 s   ±   0.017 s      3.742 s   …   3.766 s             -1.6%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    749.3 ms  ±     7.0 ms     744.6 ms  …   757.3 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: adb -s usb-a32 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    743.2 ms  ±     7.2 ms     734.9 ms  …   747.4 ms            -0.8%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: bash (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      1.5 ms  ±     0.3 ms       1.2 ms  …     1.7 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: Command took less than 5 ms to complete. Note that the wall-clock measurements might be inaccurate because hyperfine can not calibrate the shell startup time much more precise than this limit. You can try to use the `-N`/`--shell=none` option to disable the shell completely.
+ 
+Benchmark 2: for i in $(seq 50); do adb -s usb-a32 shell getprop ro.product.model >/dev/null; done (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   2451.1 ms  ±    43.2 ms    2423.7 ms  …  2500.8 ms       +168387.3%  (1684.9x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +362.5%  (4.6x more)
+ 
+Benchmark 3: for i in $(seq 50); do target/release/adb2 -s usb-a32 shell getprop ro.product.model >/dev/null; done (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   1798.0 ms  ±    30.0 ms    1769.5 ms  …  1829.2 ms       +123494.0%  (1235.9x slower)
+  Memory         2.3 MiB ±     0.0 MiB      2.3 MiB …     2.3 MiB           +4.5%
+ 
+Benchmark 1: adb -s usb-a32 shell 'for i in $(seq 50); do getprop ro.product.model; done' (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    789.5 ms  ±    14.8 ms     774.2 ms  …   806.8 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 shell 'for i in $(seq 50); do getprop ro.product.model; done' (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    732.3 ms  ±    20.5 ms     708.2 ms  …   764.2 ms            -7.2%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -79.8%  (4.9x less)
+ 
+Benchmark 1: adb -s usb-a32 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     78.7 ms  ±     4.1 ms      73.6 ms  …    86.5 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     75.3 ms  ±    19.3 ms      61.6 ms  …   128.0 ms            -4.4%
+  Memory         2.1 MiB ±     0.0 MiB      2.0 MiB …     2.1 MiB          -79.5%  (4.9x less)
+ 
+Benchmark 1: adb -s usb-a32 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.665 s   ±   0.017 s      4.653 s   …   4.677 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.719 s   ±   0.112 s      4.640 s   …   4.798 s             +1.2%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: adb -s usb-a32 pull /data/local/tmp/adb2-bench/src.bin /var/folders/wt/mx82dgzx6v91c65shpjg5g1h0000gn/T/tmp.1VA1OdpUqg/p.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.053 s   ±   0.264 s      3.867 s   …   4.240 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 pull /data/local/tmp/adb2-bench/src.bin /var/folders/wt/mx82dgzx6v91c65shpjg5g1h0000gn/T/tmp.1VA1OdpUqg/p.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    3.995 s   ±   0.253 s      3.816 s   …   4.174 s             -1.4%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: adb -s usb-a32 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    764.9 ms  ±    21.7 ms     742.2 ms  …   785.4 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    757.7 ms  ±     4.1 ms     754.1 ms  …   762.1 ms            -0.9%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: bash (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.0 ms  ±     0.4 ms       1.6 ms  …     2.4 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: Command took less than 5 ms to complete. Note that the wall-clock measurements might be inaccurate because hyperfine can not calibrate the shell startup time much more precise than this limit. You can try to use the `-N`/`--shell=none` option to disable the shell completely.
+ 
+Benchmark 2: for i in $(seq 50); do target/release/adb2 -s usb-a32 shell getprop ro.product.model >/dev/null; done (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   1824.1 ms  ±    17.9 ms    1806.3 ms  …  1842.1 ms        +91240.5%  (913.4x slower)
+  Memory         2.3 MiB ±     0.0 MiB      2.3 MiB …     2.3 MiB           +5.0%
+ 
+Benchmark 3: for i in $(seq 50); do adb -s usb-a32 shell getprop ro.product.model >/dev/null; done (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   2469.8 ms  ±    45.6 ms    2420.1 ms  …  2509.7 ms       +123572.0%  (1236.7x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +362.5%  (4.6x more)
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 shell 'for i in $(seq 50); do getprop ro.product.model; done' (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    763.3 ms  ±     7.7 ms     754.1 ms  …   775.2 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: adb -s usb-a32 shell 'for i in $(seq 50); do getprop ro.product.model; done' (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    778.2 ms  ±    14.9 ms     757.1 ms  …   799.3 ms            +2.0%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +393.1%  (4.9x more)
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     73.5 ms  ±    19.1 ms      58.8 ms  …   124.4 ms
+  Memory         2.1 MiB ±     0.0 MiB      2.0 MiB …     2.1 MiB
+ 
+Benchmark 2: adb -s usb-a32 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     77.6 ms  ±     5.8 ms      69.0 ms  …    88.4 ms            +5.7%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +387.9%  (4.9x more)
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.718 s   ±   0.014 s      4.708 s   …   4.728 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: adb -s usb-a32 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.683 s   ±   0.028 s      4.662 s   …   4.703 s             -0.8%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 pull /data/local/tmp/adb2-bench/src.bin /var/folders/wt/mx82dgzx6v91c65shpjg5g1h0000gn/T/tmp.1VA1OdpUqg/p.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    3.784 s   ±   0.018 s      3.771 s   …   3.797 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: adb -s usb-a32 pull /data/local/tmp/adb2-bench/src.bin /var/folders/wt/mx82dgzx6v91c65shpjg5g1h0000gn/T/tmp.1VA1OdpUqg/p.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    3.801 s   ±   0.005 s      3.797 s   …   3.805 s             +0.5%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    763.5 ms  ±    27.4 ms     747.0 ms  …   795.1 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+  Warning: The first benchmarking run for this command was significantly slower than the rest (795.1 ms). This could be caused by (filesystem) caches that were not filled until after the first run. You are already using the '--prepare' option which can be used to clear caches. If you did not use a cache-clearing command with '--prepare', you can either try that or consider using the '--warmup' option to fill those caches before the actual benchmark.
+ 
+Benchmark 2: adb -s usb-a32 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    756.4 ms  ±     3.3 ms     753.3 ms  …   759.8 ms            -0.9%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: bash (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      1.5 ms  ±     0.1 ms       1.4 ms  …     1.6 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: Command took less than 5 ms to complete. Note that the wall-clock measurements might be inaccurate because hyperfine can not calibrate the shell startup time much more precise than this limit. You can try to use the `-N`/`--shell=none` option to disable the shell completely.
+ 
+Benchmark 2: for i in $(seq 50); do adb -s usb-a32 shell getprop ro.product.model >/dev/null; done (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   2429.3 ms  ±    29.2 ms    2408.0 ms  …  2462.6 ms       +165490.4%  (1655.9x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +363.6%  (4.6x more)
+ 
+Benchmark 3: for i in $(seq 50); do target/release/adb2 -s usb-a32 shell getprop ro.product.model >/dev/null; done (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   1849.2 ms  ±    68.4 ms    1770.7 ms  …  1896.2 ms       +125949.1%  (1260.5x slower)
+  Memory         2.3 MiB ±     0.0 MiB      2.3 MiB …     2.3 MiB           +5.3%
+ 
+Benchmark 1: adb -s usb-a32 shell 'for i in $(seq 50); do getprop ro.product.model; done' (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    770.0 ms  ±    16.5 ms     741.5 ms  …   782.1 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 shell 'for i in $(seq 50); do getprop ro.product.model; done' (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    745.1 ms  ±    16.1 ms     725.8 ms  …   764.8 ms            -3.2%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.1 MiB          -79.7%  (4.9x less)
+ 
+Benchmark 1: adb -s usb-a32 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     75.6 ms  ±     5.6 ms      66.8 ms  …    84.3 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     56.1 ms  ±     4.2 ms      51.9 ms  …    66.6 ms           -25.8%
+  Memory         2.1 MiB ±     0.0 MiB      2.1 MiB …     2.1 MiB          -79.5%  (4.9x less)
+ 
+Benchmark 1: adb -s usb-a32 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.677 s   ±   0.022 s      4.662 s   …   4.692 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.681 s   ±   0.017 s      4.670 s   …   4.693 s             +0.1%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: adb -s usb-a32 pull /data/local/tmp/adb2-bench/src.bin /var/folders/wt/mx82dgzx6v91c65shpjg5g1h0000gn/T/tmp.1VA1OdpUqg/p.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    3.779 s   ±   0.003 s      3.778 s   …   3.781 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 pull /data/local/tmp/adb2-bench/src.bin /var/folders/wt/mx82dgzx6v91c65shpjg5g1h0000gn/T/tmp.1VA1OdpUqg/p.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    3.785 s   ±   0.010 s      3.778 s   …   3.792 s             +0.1%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: adb -s usb-a32 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    751.4 ms  ±    14.0 ms     740.7 ms  …   767.3 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    785.4 ms  ±    62.6 ms     741.2 ms  …   857.1 ms            +4.5%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: bash (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.3 ms  ±     1.4 ms       1.5 ms  …     3.9 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: Command took less than 5 ms to complete. Note that the wall-clock measurements might be inaccurate because hyperfine can not calibrate the shell startup time much more precise than this limit. You can try to use the `-N`/`--shell=none` option to disable the shell completely.
+ 
+Benchmark 2: for i in $(seq 50); do target/release/adb2 -s usb-a32 shell getprop ro.product.model >/dev/null; done (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   1833.6 ms  ±    40.0 ms    1791.6 ms  …  1871.1 ms        +79338.4%  (794.4x slower)
+  Memory         2.3 MiB ±     0.0 MiB      2.3 MiB …     2.3 MiB           +4.8%
+ 
+Benchmark 3: for i in $(seq 50); do adb -s usb-a32 shell getprop ro.product.model >/dev/null; done (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   2392.1 ms  ±    27.1 ms    2363.5 ms  …  2417.4 ms       +103535.2%  (1036.4x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +361.4%  (4.6x more)
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 shell 'for i in $(seq 50); do getprop ro.product.model; done' (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    737.2 ms  ±    30.4 ms     697.9 ms  …   774.3 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: adb -s usb-a32 shell 'for i in $(seq 50); do getprop ro.product.model; done' (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    756.3 ms  ±    20.5 ms     737.0 ms  …   787.4 ms            +2.6%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +393.1%  (4.9x more)
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     61.8 ms  ±     4.9 ms      55.5 ms  …    71.7 ms
+  Memory         2.1 MiB ±     0.0 MiB      2.1 MiB …     2.1 MiB
+ 
+Benchmark 2: adb -s usb-a32 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     91.5 ms  ±    16.4 ms      70.8 ms  …   126.7 ms           +48.1%  (1.5x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +387.5%  (4.9x more)
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.691 s   ±   0.010 s      4.683 s   …   4.698 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: adb -s usb-a32 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.705 s   ±   0.008 s      4.700 s   …   4.711 s             +0.3%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 pull /data/local/tmp/adb2-bench/src.bin /var/folders/wt/mx82dgzx6v91c65shpjg5g1h0000gn/T/tmp.1VA1OdpUqg/p.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    3.782 s   ±   0.003 s      3.780 s   …   3.784 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: adb -s usb-a32 pull /data/local/tmp/adb2-bench/src.bin /var/folders/wt/mx82dgzx6v91c65shpjg5g1h0000gn/T/tmp.1VA1OdpUqg/p.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    3.980 s   ±   0.262 s      3.795 s   …   4.165 s             +5.2%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    750.7 ms  ±     5.5 ms     745.3 ms  …   756.4 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: adb -s usb-a32 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    751.6 ms  ±     7.7 ms     743.6 ms  …   759.1 ms            +0.1%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: bash (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      1.3 ms  ±     0.1 ms       1.3 ms  …     1.4 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: Command took less than 5 ms to complete. Note that the wall-clock measurements might be inaccurate because hyperfine can not calibrate the shell startup time much more precise than this limit. You can try to use the `-N`/`--shell=none` option to disable the shell completely.
+ 
+Benchmark 2: for i in $(seq 50); do adb -s usb-a32 shell getprop ro.product.model >/dev/null; done (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   2447.7 ms  ±    27.0 ms    2419.7 ms  …  2473.7 ms       +183088.6%  (1831.9x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +361.4%  (4.6x more)
+ 
+Benchmark 3: for i in $(seq 50); do target/release/adb2 -s usb-a32 shell getprop ro.product.model >/dev/null; done (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   1874.2 ms  ±    48.0 ms    1833.6 ms  …  1927.2 ms       +140167.0%  (1402.7x slower)
+  Memory         2.3 MiB ±     0.0 MiB      2.3 MiB …     2.3 MiB           +5.2%
+ 
+Benchmark 1: adb -s usb-a32 shell 'for i in $(seq 50); do getprop ro.product.model; done' (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    783.6 ms  ±     8.4 ms     770.7 ms  …   793.4 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 shell 'for i in $(seq 50); do getprop ro.product.model; done' (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    757.6 ms  ±    14.8 ms     737.6 ms  …   777.0 ms            -3.3%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -79.7%  (4.9x less)
+ 
+Benchmark 1: adb -s usb-a32 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     80.4 ms  ±     6.7 ms      70.4 ms  …    90.6 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     82.2 ms  ±    47.1 ms      60.1 ms  …   214.6 ms            +2.2%
+  Memory         2.1 MiB ±     0.0 MiB      2.1 MiB …     2.1 MiB          -79.4%  (4.9x less)
+ 
+Benchmark 1: adb -s usb-a32 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.695 s   ±   0.005 s      4.691 s   …   4.699 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.697 s   ±   0.026 s      4.679 s   …   4.715 s              0.0%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: adb -s usb-a32 pull /data/local/tmp/adb2-bench/src.bin /var/folders/wt/mx82dgzx6v91c65shpjg5g1h0000gn/T/tmp.1VA1OdpUqg/p.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.087 s   ±   0.029 s      4.067 s   …   4.107 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 pull /data/local/tmp/adb2-bench/src.bin /var/folders/wt/mx82dgzx6v91c65shpjg5g1h0000gn/T/tmp.1VA1OdpUqg/p.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    3.766 s   ±   0.020 s      3.752 s   …   3.780 s             -7.9%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: adb -s usb-a32 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    752.0 ms  ±    10.5 ms     740.2 ms  …   760.0 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    747.2 ms  ±     2.1 ms     744.9 ms  …   749.2 ms            -0.6%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: bash (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      1.8 ms  ±     0.4 ms       1.5 ms  …     2.2 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: Command took less than 5 ms to complete. Note that the wall-clock measurements might be inaccurate because hyperfine can not calibrate the shell startup time much more precise than this limit. You can try to use the `-N`/`--shell=none` option to disable the shell completely.
+ 
+Benchmark 2: for i in $(seq 50); do target/release/adb2 -s usb-a32 shell getprop ro.product.model >/dev/null; done (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   1831.8 ms  ±    33.3 ms    1797.2 ms  …  1863.7 ms       +100799.3%  (1009.0x slower)
+  Memory         2.3 MiB ±     0.0 MiB      2.3 MiB …     2.3 MiB           +5.5%
+ 
+Benchmark 3: for i in $(seq 50); do adb -s usb-a32 shell getprop ro.product.model >/dev/null; done (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   2455.5 ms  ±    42.1 ms    2427.6 ms  …  2503.9 ms       +135153.8%  (1352.5x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +362.5%  (4.6x more)
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 shell 'for i in $(seq 50); do getprop ro.product.model; done' (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    768.1 ms  ±     5.1 ms     760.1 ms  …   774.3 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: adb -s usb-a32 shell 'for i in $(seq 50); do getprop ro.product.model; done' (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    785.4 ms  ±    20.4 ms     753.9 ms  …   805.5 ms            +2.2%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +393.1%  (4.9x more)
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     65.2 ms  ±     5.9 ms      55.8 ms  …    72.4 ms
+  Memory         2.1 MiB ±     0.0 MiB      2.1 MiB …     2.1 MiB
+ 
+Benchmark 2: adb -s usb-a32 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     91.4 ms  ±    47.8 ms      71.0 ms  …   226.8 ms           +40.1%  (1.4x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +389.0%  (4.9x more)
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.683 s   ±   0.004 s      4.680 s   …   4.686 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: adb -s usb-a32 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.686 s   ±   0.010 s      4.679 s   …   4.693 s             +0.1%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 pull /data/local/tmp/adb2-bench/src.bin /var/folders/wt/mx82dgzx6v91c65shpjg5g1h0000gn/T/tmp.1VA1OdpUqg/p.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    3.792 s   ±   0.005 s      3.788 s   …   3.796 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: adb -s usb-a32 pull /data/local/tmp/adb2-bench/src.bin /var/folders/wt/mx82dgzx6v91c65shpjg5g1h0000gn/T/tmp.1VA1OdpUqg/p.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    3.780 s   ±   0.002 s      3.779 s   …   3.782 s             -0.3%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    771.0 ms  ±    24.2 ms     752.1 ms  …   798.2 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: adb -s usb-a32 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    756.5 ms  ±    10.3 ms     748.3 ms  …   768.0 ms            -1.9%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: bash (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.0 ms  ±     0.7 ms       1.3 ms  …     2.6 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: Command took less than 5 ms to complete. Note that the wall-clock measurements might be inaccurate because hyperfine can not calibrate the shell startup time much more precise than this limit. You can try to use the `-N`/`--shell=none` option to disable the shell completely.
+ 
+Benchmark 2: for i in $(seq 50); do adb -s usb-a32 shell getprop ro.product.model >/dev/null; done (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   2456.8 ms  ±    32.5 ms    2431.3 ms  …  2493.4 ms       +125878.7%  (1259.8x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +363.6%  (4.6x more)
+ 
+Benchmark 3: for i in $(seq 50); do target/release/adb2 -s usb-a32 shell getprop ro.product.model >/dev/null; done (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   1863.3 ms  ±    13.3 ms    1848.4 ms  …  1873.7 ms        +95447.0%  (955.5x slower)
+  Memory         2.3 MiB ±     0.0 MiB      2.3 MiB …     2.3 MiB           +5.5%
+ 
+Benchmark 1: adb -s usb-a32 shell 'for i in $(seq 50); do getprop ro.product.model; done' (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    783.9 ms  ±    16.0 ms     764.9 ms  …   802.1 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 shell 'for i in $(seq 50); do getprop ro.product.model; done' (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    761.3 ms  ±    10.3 ms     750.1 ms  …   771.2 ms            -2.9%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -79.7%  (4.9x less)
+ 
+Benchmark 1: adb -s usb-a32 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     84.3 ms  ±    19.7 ms      71.9 ms  …   139.2 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     70.8 ms  ±    10.7 ms      58.2 ms  …    91.3 ms           -16.0%
+  Memory         2.1 MiB ±     0.0 MiB      2.0 MiB …     2.1 MiB          -79.6%  (4.9x less)
+ 
+Benchmark 1: adb -s usb-a32 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.706 s   ±   0.027 s      4.687 s   …   4.725 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.711 s   ±   0.000 s      4.711 s   …   4.711 s             +0.1%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: adb -s usb-a32 pull /data/local/tmp/adb2-bench/src.bin /var/folders/wt/mx82dgzx6v91c65shpjg5g1h0000gn/T/tmp.1VA1OdpUqg/p.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    3.796 s   ±   0.021 s      3.781 s   …   3.811 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 pull /data/local/tmp/adb2-bench/src.bin /var/folders/wt/mx82dgzx6v91c65shpjg5g1h0000gn/T/tmp.1VA1OdpUqg/p.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    3.801 s   ±   0.004 s      3.798 s   …   3.804 s             +0.1%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: adb -s usb-a32 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    754.4 ms  ±     4.2 ms     750.1 ms  …   758.5 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    768.8 ms  ±    10.6 ms     759.9 ms  …   780.5 ms            +1.9%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: bash (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.0 ms  ±     0.3 ms       1.8 ms  …     2.3 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: Command took less than 5 ms to complete. Note that the wall-clock measurements might be inaccurate because hyperfine can not calibrate the shell startup time much more precise than this limit. You can try to use the `-N`/`--shell=none` option to disable the shell completely.
+ 
+Benchmark 2: for i in $(seq 50); do target/release/adb2 -s usb-a32 shell getprop ro.product.model >/dev/null; done (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   1876.8 ms  ±    41.2 ms    1847.3 ms  …  1923.8 ms        +92412.9%  (925.1x slower)
+  Memory         2.3 MiB ±     0.0 MiB      2.3 MiB …     2.3 MiB           +5.0%
+ 
+Benchmark 3: for i in $(seq 50); do adb -s usb-a32 shell getprop ro.product.model >/dev/null; done (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   2481.5 ms  ±    39.8 ms    2447.3 ms  …  2525.2 ms       +122219.3%  (1223.2x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +361.4%  (4.6x more)
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 shell 'for i in $(seq 50); do getprop ro.product.model; done' (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    745.0 ms  ±    30.8 ms     714.3 ms  …   791.1 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: adb -s usb-a32 shell 'for i in $(seq 50); do getprop ro.product.model; done' (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    769.4 ms  ±    19.7 ms     742.6 ms  …   795.9 ms            +3.3%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +393.1%  (4.9x more)
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     66.9 ms  ±     5.2 ms      59.1 ms  …    74.9 ms
+  Memory         2.1 MiB ±     0.0 MiB      2.0 MiB …     2.1 MiB
+ 
+Benchmark 2: adb -s usb-a32 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     78.3 ms  ±     7.3 ms      72.4 ms  …    97.0 ms           +17.0%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +387.5%  (4.9x more)
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.702 s   ±   0.001 s      4.702 s   …   4.703 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: adb -s usb-a32 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.695 s   ±   0.007 s      4.690 s   …   4.700 s             -0.1%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 pull /data/local/tmp/adb2-bench/src.bin /var/folders/wt/mx82dgzx6v91c65shpjg5g1h0000gn/T/tmp.1VA1OdpUqg/p.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    3.950 s   ±   0.245 s      3.777 s   …   4.123 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: adb -s usb-a32 pull /data/local/tmp/adb2-bench/src.bin /var/folders/wt/mx82dgzx6v91c65shpjg5g1h0000gn/T/tmp.1VA1OdpUqg/p.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    3.791 s   ±   0.004 s      3.788 s   …   3.794 s             -4.0%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    757.2 ms  ±     5.5 ms     750.9 ms  …   760.3 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: adb -s usb-a32 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    767.6 ms  ±    41.7 ms     739.5 ms  …   815.5 ms            +1.4%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: bash (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      1.5 ms  ±     0.1 ms       1.4 ms  …     1.6 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: Command took less than 5 ms to complete. Note that the wall-clock measurements might be inaccurate because hyperfine can not calibrate the shell startup time much more precise than this limit. You can try to use the `-N`/`--shell=none` option to disable the shell completely.
+ 
+Benchmark 2: for i in $(seq 50); do adb -s usb-a32 shell getprop ro.product.model >/dev/null; done (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   2441.5 ms  ±    28.0 ms    2419.7 ms  …  2473.1 ms       +165215.3%  (1653.2x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +361.4%  (4.6x more)
+ 
+Benchmark 3: for i in $(seq 50); do target/release/adb2 -s usb-a32 shell getprop ro.product.model >/dev/null; done (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   1812.3 ms  ±     7.0 ms    1804.2 ms  …  1816.6 ms       +122609.6%  (1227.1x slower)
+  Memory         2.3 MiB ±     0.0 MiB      2.3 MiB …     2.3 MiB           +4.5%
+ 
+Benchmark 1: adb -s usb-a32 shell 'for i in $(seq 50); do getprop ro.product.model; done' (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    777.5 ms  ±    27.0 ms     744.1 ms  …   817.7 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 shell 'for i in $(seq 50); do getprop ro.product.model; done' (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    752.1 ms  ±     9.8 ms     744.0 ms  …   768.2 ms            -3.3%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -79.7%  (4.9x less)
+ 
+Benchmark 1: adb -s usb-a32 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     75.8 ms  ±     4.1 ms      66.6 ms  …    80.8 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     69.8 ms  ±    10.6 ms      58.4 ms  …    87.9 ms            -8.0%
+  Memory         2.1 MiB ±     0.0 MiB      2.0 MiB …     2.1 MiB          -79.6%  (4.9x less)
+ 
+Benchmark 1: adb -s usb-a32 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.681 s   ±   0.002 s      4.680 s   …   4.682 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.662 s   ±   0.001 s      4.661 s   …   4.663 s             -0.4%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: adb -s usb-a32 pull /data/local/tmp/adb2-bench/src.bin /var/folders/wt/mx82dgzx6v91c65shpjg5g1h0000gn/T/tmp.1VA1OdpUqg/p.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    3.940 s   ±   0.209 s      3.792 s   …   4.087 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 pull /data/local/tmp/adb2-bench/src.bin /var/folders/wt/mx82dgzx6v91c65shpjg5g1h0000gn/T/tmp.1VA1OdpUqg/p.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    3.941 s   ±   0.233 s      3.776 s   …   4.106 s              0.0%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: adb -s usb-a32 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    744.0 ms  ±     6.7 ms     737.4 ms  …   750.7 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    757.4 ms  ±    14.4 ms     740.8 ms  …   765.8 ms            +1.8%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: bash (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      1.7 ms  ±     0.2 ms       1.6 ms  …     2.0 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: Command took less than 5 ms to complete. Note that the wall-clock measurements might be inaccurate because hyperfine can not calibrate the shell startup time much more precise than this limit. You can try to use the `-N`/`--shell=none` option to disable the shell completely.
+ 
+Benchmark 2: for i in $(seq 50); do target/release/adb2 -s usb-a32 shell getprop ro.product.model >/dev/null; done (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   1804.9 ms  ±    18.2 ms    1784.3 ms  …  1818.7 ms       +104862.8%  (1049.6x slower)
+  Memory         2.3 MiB ±     0.0 MiB      2.3 MiB …     2.3 MiB           +5.0%
+ 
+Benchmark 3: for i in $(seq 50); do adb -s usb-a32 shell getprop ro.product.model >/dev/null; done (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   2367.8 ms  ±   105.2 ms    2291.5 ms  …  2487.8 ms       +137603.4%  (1377.0x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +362.5%  (4.6x more)
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 shell 'for i in $(seq 50); do getprop ro.product.model; done' (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    767.7 ms  ±    10.2 ms     755.5 ms  …   780.2 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: adb -s usb-a32 shell 'for i in $(seq 50); do getprop ro.product.model; done' (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    781.8 ms  ±    22.0 ms     757.4 ms  …   811.7 ms            +1.8%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +393.1%  (4.9x more)
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     75.3 ms  ±    16.2 ms      59.4 ms  …   102.8 ms
+  Memory         2.1 MiB ±     0.0 MiB      2.0 MiB …     2.1 MiB
+ 
+Benchmark 2: adb -s usb-a32 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     77.4 ms  ±     4.6 ms      71.9 ms  …    83.9 ms            +2.8%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +388.7%  (4.9x more)
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.687 s   ±   0.002 s      4.685 s   …   4.688 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: adb -s usb-a32 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.652 s   ±   0.025 s      4.634 s   …   4.670 s             -0.7%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 pull /data/local/tmp/adb2-bench/src.bin /var/folders/wt/mx82dgzx6v91c65shpjg5g1h0000gn/T/tmp.1VA1OdpUqg/p.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    3.954 s   ±   0.126 s      3.865 s   …   4.043 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: adb -s usb-a32 pull /data/local/tmp/adb2-bench/src.bin /var/folders/wt/mx82dgzx6v91c65shpjg5g1h0000gn/T/tmp.1VA1OdpUqg/p.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.238 s   ±   0.073 s      4.187 s   …   4.290 s             +7.2%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    730.3 ms  ±    25.2 ms     702.3 ms  …   751.1 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: adb -s usb-a32 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    737.5 ms  ±    37.4 ms     707.2 ms  …   779.3 ms            +1.0%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: bash (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.1 ms  ±     0.6 ms       1.6 ms  …     2.7 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: Command took less than 5 ms to complete. Note that the wall-clock measurements might be inaccurate because hyperfine can not calibrate the shell startup time much more precise than this limit. You can try to use the `-N`/`--shell=none` option to disable the shell completely.
+ 
+Benchmark 2: for i in $(seq 50); do adb -s usb-a32 shell getprop ro.product.model >/dev/null; done (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   2404.7 ms  ±     5.1 ms    2399.0 ms  …  2409.0 ms       +115682.6%  (1157.8x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +363.6%  (4.6x more)
+ 
+Benchmark 3: for i in $(seq 50); do target/release/adb2 -s usb-a32 shell getprop ro.product.model >/dev/null; done (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   1825.7 ms  ±    40.9 ms    1779.2 ms  …  1855.9 ms        +87803.1%  (879.0x slower)
+  Memory         2.3 MiB ±     0.0 MiB      2.3 MiB …     2.3 MiB           +5.0%
+ 
+Benchmark 1: adb -s usb-a32 shell 'for i in $(seq 50); do getprop ro.product.model; done' (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    764.9 ms  ±    11.5 ms     753.4 ms  …   780.0 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 shell 'for i in $(seq 50); do getprop ro.product.model; done' (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    749.1 ms  ±    13.2 ms     738.1 ms  …   771.9 ms            -2.1%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -79.7%  (4.9x less)
+ 
+Benchmark 1: adb -s usb-a32 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     79.2 ms  ±     6.5 ms      71.7 ms  …    89.8 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     79.2 ms  ±    31.2 ms      60.9 ms  …   166.6 ms             0.0%
+  Memory         2.1 MiB ±     0.0 MiB      2.0 MiB …     2.1 MiB          -79.6%  (4.9x less)
+ 
+Benchmark 1: adb -s usb-a32 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.692 s   ±   0.005 s      4.689 s   …   4.696 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.693 s   ±   0.001 s      4.692 s   …   4.694 s              0.0%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: adb -s usb-a32 pull /data/local/tmp/adb2-bench/src.bin /var/folders/wt/mx82dgzx6v91c65shpjg5g1h0000gn/T/tmp.1VA1OdpUqg/p.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    3.783 s   ±   0.002 s      3.782 s   …   3.784 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 pull /data/local/tmp/adb2-bench/src.bin /var/folders/wt/mx82dgzx6v91c65shpjg5g1h0000gn/T/tmp.1VA1OdpUqg/p.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    3.954 s   ±   0.237 s      3.786 s   …   4.121 s             +4.5%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: adb -s usb-a32 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    752.2 ms  ±     1.2 ms     750.9 ms  …   753.3 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    756.4 ms  ±    17.2 ms     745.9 ms  …   776.3 ms            +0.6%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: bash (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      1.6 ms  ±     0.1 ms       1.6 ms  …     1.8 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: Command took less than 5 ms to complete. Note that the wall-clock measurements might be inaccurate because hyperfine can not calibrate the shell startup time much more precise than this limit. You can try to use the `-N`/`--shell=none` option to disable the shell completely.
+ 
+Benchmark 2: for i in $(seq 50); do target/release/adb2 -s usb-a32 shell getprop ro.product.model >/dev/null; done (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   1857.7 ms  ±    26.6 ms    1837.3 ms  …  1887.9 ms       +112805.1%  (1129.1x slower)
+  Memory         2.3 MiB ±     0.0 MiB      2.3 MiB …     2.3 MiB           +4.5%
+ 
+Benchmark 3: for i in $(seq 50); do adb -s usb-a32 shell getprop ro.product.model >/dev/null; done (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   2387.4 ms  ±   141.0 ms    2225.5 ms  …  2482.9 ms       +144996.4%  (1451.0x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +360.3%  (4.6x more)
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 shell 'for i in $(seq 50); do getprop ro.product.model; done' (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    740.9 ms  ±    16.2 ms     722.0 ms  …   758.0 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: adb -s usb-a32 shell 'for i in $(seq 50); do getprop ro.product.model; done' (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    750.3 ms  ±    25.5 ms     721.8 ms  …   777.9 ms            +1.3%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +393.1%  (4.9x more)
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     62.1 ms  ±     2.9 ms      58.5 ms  …    67.0 ms
+  Memory         2.1 MiB ±     0.0 MiB      2.1 MiB …     2.1 MiB
+ 
+Benchmark 2: adb -s usb-a32 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     84.5 ms  ±    20.6 ms      66.6 ms  …   138.5 ms           +36.0%  (1.4x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +386.8%  (4.9x more)
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.726 s   ±   0.060 s      4.684 s   …   4.769 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: adb -s usb-a32 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.675 s   ±   0.016 s      4.664 s   …   4.687 s             -1.1%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 pull /data/local/tmp/adb2-bench/src.bin /var/folders/wt/mx82dgzx6v91c65shpjg5g1h0000gn/T/tmp.1VA1OdpUqg/p.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    3.919 s   ±   0.185 s      3.788 s   …   4.050 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: adb -s usb-a32 pull /data/local/tmp/adb2-bench/src.bin /var/folders/wt/mx82dgzx6v91c65shpjg5g1h0000gn/T/tmp.1VA1OdpUqg/p.bin (2 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    3.949 s   ±   0.247 s      3.774 s   …   4.123 s             +0.8%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    758.5 ms  ±     4.2 ms     754.2 ms  …   762.6 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: adb -s usb-a32 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (3 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    753.7 ms  ±    11.8 ms     741.3 ms  …   764.9 ms            -0.6%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 

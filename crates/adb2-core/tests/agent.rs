@@ -54,6 +54,9 @@ struct Device {
     v2_stall: Mutex<bool>,
     /// odd endings of a `shell,v2` push: "no_exit", "mid_packet", "never_reads", "early_exit"
     v2_mode: Mutex<&'static str>,
+    /// abstract socket name -> filesystem socket of a daemon that stands in for it
+    #[cfg(unix)]
+    socks: Mutex<HashMap<String, std::path::PathBuf>>,
 }
 
 fn sha(b: &[u8]) -> [u8; 32] {
@@ -134,7 +137,15 @@ fn serve_v2_push(dev: &Arc<Device>, cmd: &str, mut s: TcpStream) {
         }
         _ => {}
     }
-    let n: usize = cmd.split_whitespace().nth(2).unwrap().parse().unwrap();
+    let n: usize = cmd
+        .split("head -c ")
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
     let (mut data, mut closed, mut dec, mut buf) = (Vec::new(), false, Decoder::new(), [0u8; 8192]);
     while !closed {
         let k = s.read(&mut buf).unwrap();
@@ -188,8 +199,12 @@ fn serve_v2_push(dev: &Arc<Device>, cmd: &str, mut s: TcpStream) {
 
 fn serve_service(dev: &Arc<Device>, svc: &str, mut s: TcpStream) {
     dev.log.lock().unwrap().push(svc.to_string());
+    #[cfg(unix)]
+    if let Some(name) = svc.strip_prefix("localabstract:") {
+        return serve_abstract(dev, name, s);
+    }
     if let Some(cmd) = svc.strip_prefix("shell,v2,raw:") {
-        assert!(cmd.starts_with("head -c "), "unexpected v2 service {svc}");
+        assert!(cmd.contains("head -c "), "unexpected v2 service {svc}");
         return serve_v2_push(dev, cmd, s);
     }
     let cmd = svc.strip_prefix("exec:").unwrap();
@@ -275,6 +290,9 @@ fn serve_service(dev: &Arc<Device>, svc: &str, mut s: TcpStream) {
                 owner: "shell",
             },
         );
+    } else if cfg!(unix) && cmd.starts_with("if [ \"$(id -u") && cmd.contains("--listen") {
+        #[cfg(unix)]
+        resident_start(dev, cmd, s);
     } else if cmd.starts_with("if [ \"$(id -u") {
         // the guarded start: `... else exec <path>; fi`
         if *dev.uid0.lock().unwrap() {
@@ -349,6 +367,101 @@ fn serve_service(dev: &Arc<Device>, svc: &str, mut s: TcpStream) {
         let r = s.try_clone().unwrap();
         let _ = serve(r, s, &mut Be(sha(&data), false));
     }
+}
+
+#[cfg(unix)]
+/// adbd's `localabstract:` service: connect to the daemon's socket and relay both ways. A name
+/// nobody listens on answers what a real server did on the emulator: `FAIL0006closed`.
+fn serve_abstract(dev: &Arc<Device>, name: &str, mut s: TcpStream) {
+    let path = dev.socks.lock().unwrap().get(name).cloned();
+    let Some(Ok(u)) = path.map(std::os::unix::net::UnixStream::connect) else {
+        s.write_all(b"FAIL0006closed").unwrap();
+        return;
+    };
+    s.write_all(b"OKAY").unwrap();
+    let (mut u2, mut s2) = (u.try_clone().unwrap(), s.try_clone().unwrap());
+    std::thread::spawn(move || {
+        let _ = std::io::copy(&mut u2, &mut s2);
+        let _ = s2.shutdown(std::net::Shutdown::Both);
+    });
+    let mut u = u;
+    let _ = std::io::copy(&mut s, &mut u);
+}
+
+#[cfg(unix)]
+fn sock_dir(tag: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!(
+        "adb2-core-res-{}-{tag}-{:x}",
+        std::process::id(),
+        {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static N: AtomicU64 = AtomicU64::new(0);
+            N.fetch_add(1, Ordering::Relaxed)
+        }
+    ));
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+#[cfg(unix)]
+const DEV_BOOT: &str = "boot-A";
+
+#[cfg(unix)]
+fn daemon_cfg(secret: [u8; 32], data_sha: [u8; 32]) -> adb2_agent::listen::Config {
+    adb2_agent::listen::Config {
+        secret,
+        ttl: Duration::from_secs(30),
+        handshake_timeout: Duration::from_secs(1),
+        // SAFETY: geteuid has no preconditions.
+        allowed_uids: vec![unsafe { libc::geteuid() }],
+        hello: adb2_proto::auth::ServerHello {
+            version: PROTOCOL_VERSION,
+            sha256: data_sha,
+            boot_id: DEV_BOOT.into(),
+            abi: "x86_64-linux-android".into(),
+        },
+    }
+}
+
+#[cfg(unix)]
+/// A resident daemon (the real listen loop) registered on the device under `name`.
+fn daemon(dev: &Arc<Device>, name: &str, secret: [u8; 32], data_sha: [u8; 32]) {
+    let path = sock_dir("d").join("s");
+    let l = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    dev.socks.lock().unwrap().insert(name.into(), path);
+    std::thread::spawn(move || {
+        let _ = adb2_agent::listen::run(l, daemon_cfg(secret, data_sha), move || {
+            Box::new(Be(data_sha, false))
+        });
+    });
+}
+
+#[cfg(unix)]
+/// `if [ id -u ... ]; then echo ROOT; else stat -c ..; exec <path> --listen <secret> [--ttl N]; fi`
+fn resident_start(dev: &Arc<Device>, cmd: &str, mut s: TcpStream) {
+    s.write_all(b"OKAY").unwrap();
+    if *dev.uid0.lock().unwrap() {
+        s.write_all(b"ROOT\n").unwrap();
+        return;
+    }
+    let after = cmd.split("exec ").nth(1).unwrap();
+    let mut t = after.split_whitespace();
+    let path = t.next().unwrap();
+    assert_eq!(t.next(), Some("--listen"));
+    let secret_path = t.next().unwrap().trim_end_matches(';');
+    let (data, secret) = {
+        let fs = dev.fs.lock().unwrap();
+        (
+            fs.get(path).expect("agent deployed").data.clone(),
+            fs.get(secret_path).expect("secret pushed").data.clone(),
+        )
+    };
+    let hash = sha(&data);
+    let name = format!("adb2-{}-0011223344556677", &hexs(&hash)[..12]);
+    dev.log.lock().unwrap().push("daemon:started".into());
+    daemon(dev, &name, secret.try_into().unwrap(), hash);
+    writeln!(s, "4242 1700000000 {}", data.len()).unwrap();
+    writeln!(s, "adb2-agent listening {name} {DEV_BOOT} {}", hexs(&hash)).unwrap();
 }
 
 struct Fake {
@@ -993,4 +1106,771 @@ fn device_text_containing_closed_does_not_trigger_the_postmortem() {
     let pm = log.iter().filter(|l| l.contains("echo rc=$?")).count();
     eprintln!("post-mortem runs: {pm}");
     assert_eq!(pm, 0, "a BadMagic text containing 'closed' re-ran the file");
+}
+
+// ---- resident agent on `localabstract:` (docs/agent-protocol.md, "Resident agent") ----
+
+#[cfg(unix)]
+use adb2_core::agent::resident::{ConnectError, Miss, Record, StateDir};
+
+#[cfg(unix)]
+const SECRET: [u8; 32] = [0x42; 32];
+#[cfg(unix)]
+const NAME: &str = "adb2-aaaaaaaaaaaa-0011223344556677";
+
+#[cfg(unix)]
+fn bin_stat(_: &str) -> Option<(u64, u128)> {
+    Some((BIN.len() as u64, 111))
+}
+
+#[cfg(unix)]
+fn record(name: &str, sha_hex: &str) -> Record {
+    Record {
+        serial: "fake".into(),
+        name: name.into(),
+        boot_id: DEV_BOOT.into(),
+        sha256: sha_hex.into(),
+        triple: "x86_64-linux-android".into(),
+        bin_size: BIN.len() as u64,
+        bin_mtime_ns: 111,
+        dev_path: "/data/local/tmp/adb2-agent-x".into(),
+        dev_stat: "4242 1700000000 22".into(),
+    }
+}
+
+#[cfg(unix)]
+fn state_with(rec: &Record) -> StateDir {
+    let st = StateDir::at(sock_dir("state"));
+    std::fs::write(st.secret_path(), SECRET).unwrap();
+    std::fs::set_permissions(
+        st.secret_path(),
+        std::os::unix::fs::PermissionsExt::from_mode(0o600),
+    )
+    .unwrap();
+    st.store(rec).unwrap();
+    st
+}
+
+#[cfg(unix)]
+fn connect(f: &Fake, st: &StateDir) -> Result<AgentSession, ConnectError> {
+    AgentSession::connect_resident(&Server::new(f.addr), &sel(), "fake", st, &bin_stat, dl())
+}
+
+#[cfg(unix)]
+fn miss(r: Result<AgentSession, ConnectError>) -> Miss {
+    match r {
+        Err(ConnectError::Miss(m)) => m,
+        Err(ConnectError::Fatal(e)) => panic!("fatal {e}"),
+        Ok(_) => panic!("connected"),
+    }
+}
+
+#[cfg(unix)]
+fn device_log(f: &Fake) -> Vec<String> {
+    f.dev.log.lock().unwrap().clone()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_hit_is_one_localabstract_open_and_no_other_device_service() {
+    let f = start();
+    let sha_hex = hexs(&sha(BIN));
+    daemon(&f.dev, NAME, SECRET, sha(BIN));
+    let st = state_with(&record(NAME, &sha_hex));
+    let mut s = connect(&f, &st).unwrap();
+    assert_eq!(s.getprop("ro.x").unwrap(), b"val-ro.x");
+    assert_eq!(s.getprop("ro.y").unwrap(), b"val-ro.y");
+    assert_eq!(device_log(&f), vec![format!("localabstract:{NAME}")]);
+}
+
+#[cfg(unix)]
+#[test]
+fn no_record_is_a_miss_without_touching_the_device() {
+    let f = start();
+    let st = StateDir::at(sock_dir("state"));
+    assert!(matches!(miss(connect(&f, &st)), Miss::NoRecord));
+    assert!(device_log(&f).is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn nothing_listening_is_a_miss_with_a_reason() {
+    let f = start();
+    let st = state_with(&record(NAME, &hexs(&sha(BIN))));
+    let m = miss(connect(&f, &st));
+    assert!(matches!(m, Miss::NoSocket(_)), "{m:?}");
+    assert!(m.to_string().contains("no resident agent"), "{m}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_daemon_of_another_host_is_a_bad_proof_and_nothing_is_sent_after_it() {
+    let f = start();
+    daemon(&f.dev, NAME, [0x99; 32], sha(BIN)); // another host's secret
+    let st = state_with(&record(NAME, &hexs(&sha(BIN))));
+    let m = miss(connect(&f, &st));
+    assert!(matches!(m, Miss::BadProof), "{m:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_squatter_on_the_name_is_rejected_and_sees_only_the_client_hello() {
+    let f = start();
+    let path = sock_dir("squat").join("s");
+    let l = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    f.dev.socks.lock().unwrap().insert(NAME.into(), path);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let seen2 = seen.clone();
+    let h = std::thread::spawn(move || {
+        let (mut c, _) = l.accept().unwrap();
+        // a plausible greeting, then a proof made without the secret
+        let mut g = b"A2AL\x01\x00".to_vec();
+        g.extend_from_slice(&[1u8; 16]);
+        c.write_all(&g).unwrap();
+        c.set_read_timeout(Some(Duration::from_millis(500)))
+            .unwrap();
+        let mut b = [0u8; 4096];
+        let n = c.read(&mut b).unwrap();
+        seen2.lock().unwrap().extend_from_slice(&b[..n]);
+        let mut reply = vec![0u8, 0];
+        reply.extend_from_slice(&[0u8; 32]);
+        c.write_all(&reply).unwrap();
+        // keep reading: anything the client sends after this is what a squatter would learn
+        while let Ok(n) = c.read(&mut b) {
+            if n == 0 {
+                break;
+            }
+            seen2.lock().unwrap().extend_from_slice(&b[..n]);
+        }
+    });
+    let st = state_with(&record(NAME, &hexs(&sha(BIN))));
+    let m = miss(connect(&f, &st));
+    assert!(matches!(m, Miss::BadProof), "{m:?}");
+    assert!(m.to_string().contains("squatted"), "{m}");
+    h.join().unwrap();
+    assert_eq!(
+        seen.lock().unwrap().len(),
+        48,
+        "nonce_c + proof, nothing else"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_daemon_that_is_not_the_recorded_binary_or_boot_is_a_mismatch() {
+    let f = start();
+    daemon(&f.dev, NAME, SECRET, [0xee; 32]); // right secret, different executable
+    let st = state_with(&record(NAME, &hexs(&sha(BIN))));
+    assert!(matches!(miss(connect(&f, &st)), Miss::Mismatch(_)));
+    let mut r = record(NAME, &hexs(&[0xee; 32]));
+    r.boot_id = "boot-OLD".into();
+    let st = state_with(&r);
+    assert!(matches!(miss(connect(&f, &st)), Miss::Mismatch(_)));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_changed_host_binary_means_a_new_version_so_the_old_name_is_not_used() {
+    let f = start();
+    daemon(&f.dev, NAME, SECRET, sha(BIN));
+    let st = state_with(&record(NAME, &hexs(&sha(BIN))));
+    let newer = |_: &str| Some((BIN.len() as u64 + 1, 111u128));
+    let r = AgentSession::connect_resident(&Server::new(f.addr), &sel(), "fake", &st, &newer, dl());
+    assert!(matches!(miss(r), Miss::BinaryChanged));
+    assert!(
+        device_log(&f).is_empty(),
+        "decided before touching the device"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn start_pushes_the_secret_by_stdin_into_a_private_dir_then_the_next_call_hits() {
+    let f = start();
+    let srv = Server::new(f.addr);
+    let st = StateDir::at(sock_dir("state"));
+    let rec = adb2_core::agent::resident::start(
+        &srv,
+        &sel(),
+        "fake",
+        &st,
+        &bin_for,
+        &bin_stat,
+        dl(),
+        None,
+    )
+    .unwrap();
+    assert!(
+        rec.name
+            .starts_with(&format!("adb2-{}-", &hexs(&sha(BIN))[..12]))
+    );
+    assert_eq!(rec.boot_id, DEV_BOOT);
+    assert_eq!(st.load("fake").unwrap(), rec);
+    let log = device_log(&f).join("\n");
+    assert!(log.contains("umask 077"), "{log}");
+    assert!(log.contains("chmod 700"), "{log}");
+    // concurrent starters must not share a temp name (one's failure cleanup deleted the other's file)
+    assert!(log.contains("secret.part.$$"), "{log}");
+    assert!(
+        !log.contains("secret.part ") && !log.contains("secret.part;"),
+        "{log}"
+    );
+    // the secret never appears in a command line
+    let secret = std::fs::read(st.secret_path()).unwrap();
+    assert!(
+        !f.dev
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.as_bytes().windows(32).any(|w| w == secret.as_slice()))
+    );
+    let mut s = connect(&f, &st).unwrap();
+    assert_eq!(s.getprop("ro.a").unwrap(), b"val-ro.a");
+}
+
+#[cfg(unix)]
+#[test]
+fn start_on_a_root_adbd_runs_nothing_and_says_unsupported() {
+    let f = start();
+    *f.dev.uid0.lock().unwrap() = true;
+    let st = StateDir::at(sock_dir("state"));
+    let e = adb2_core::agent::resident::start(
+        &Server::new(f.addr),
+        &sel(),
+        "fake",
+        &st,
+        &bin_for,
+        &bin_stat,
+        dl(),
+        None,
+    )
+    .unwrap_err();
+    assert!(matches!(e, AgentError::Unsupported(_)), "{e:?}");
+    assert!(st.load("fake").is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn stop_sends_an_authenticated_shutdown_and_forgets_the_record() {
+    let f = start();
+    let srv = Server::new(f.addr);
+    let st = StateDir::at(sock_dir("state"));
+    adb2_core::agent::resident::start(&srv, &sel(), "fake", &st, &bin_for, &bin_stat, dl(), None)
+        .unwrap();
+    adb2_core::agent::resident::stop(&srv, &sel(), "fake", &st, dl()).unwrap();
+    assert!(st.load("fake").is_none());
+    // down removes the secret directory it owns, and only that (the binary is shared)
+    let log = device_log(&f).join("\n");
+    assert!(log.contains("rm -rf /data/local/tmp/adb2-s-"), "{log}");
+    assert!(!log.contains("rm -rf /data/local/tmp/adb2-agent"), "{log}");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_host_secret_is_created_once_0600_and_concurrent_creators_agree() {
+    let dir = sock_dir("secret");
+    let hs: Vec<_> = (0..8)
+        .map(|_| {
+            let st = StateDir::at(dir.clone());
+            std::thread::spawn(move || st.secret().unwrap())
+        })
+        .collect();
+    let all: Vec<[u8; 32]> = hs.into_iter().map(|h| h.join().unwrap()).collect();
+    assert!(all.iter().all(|s| *s == all[0]));
+    assert_ne!(all[0], [0u8; 32]);
+    let mode = std::os::unix::fs::PermissionsExt::mode(
+        &std::fs::metadata(StateDir::at(dir.clone()).secret_path())
+            .unwrap()
+            .permissions(),
+    );
+    assert_eq!(mode & 0o777, 0o600);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_background_start_lock_admits_one_starter_and_remembers_an_unsupported_device() {
+    use adb2_core::agent::resident::StartOutcome;
+    let st = StateDir::at(sock_dir("lock"));
+    let w = Duration::from_secs(30);
+    assert!(st.lock_start("d", w), "first caller starts");
+    assert!(!st.lock_start("d", w), "second one sees the lock");
+    assert!(st.lock_start("other", w), "per device");
+    st.finish_start("d", StartOutcome::Started);
+    assert!(st.lock_start("d", w), "a finished start releases it");
+    st.finish_start("d", StartOutcome::Unsupported);
+    assert!(
+        !st.lock_start("d", w),
+        "an unsupported device is not retried"
+    );
+    // an old lock (a start that died) expires
+    assert!(st.lock_start("e", Duration::ZERO) && st.lock_start("e", Duration::ZERO));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_getprop_rides_with_the_handshake_and_the_hit_is_still_one_device_service() {
+    let f = start();
+    daemon(&f.dev, NAME, SECRET, sha(BIN));
+    let st = state_with(&record(NAME, &hexs(&sha(BIN))));
+    let (mut s, vals) = AgentSession::connect_resident_getprop(
+        &Server::new(f.addr),
+        &sel(),
+        "fake",
+        &st,
+        &bin_stat,
+        dl(),
+        &["ro.x", "ro.y"],
+    )
+    .unwrap_or_else(|_| panic!("miss"));
+    assert_eq!(vals, vec![b"val-ro.x".to_vec(), b"val-ro.y".to_vec()]);
+    // the session keeps going on the same channel (counter continues after the early frame)
+    assert_eq!(s.getprop("ro.z").unwrap(), b"val-ro.z");
+    assert_eq!(device_log(&f), vec![format!("localabstract:{NAME}")]);
+}
+
+#[cfg(unix)]
+#[test]
+fn what_a_squatter_sees_of_a_pipelined_getprop_is_the_property_names_only() {
+    let f = start();
+    let path = sock_dir("squat2").join("s");
+    let l = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    f.dev.socks.lock().unwrap().insert(NAME.into(), path);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let seen2 = seen.clone();
+    let h = std::thread::spawn(move || {
+        let (mut c, _) = l.accept().unwrap();
+        let mut g = b"A2AL\x01\x00".to_vec();
+        g.extend_from_slice(&[1u8; 16]);
+        c.write_all(&g).unwrap();
+        c.set_read_timeout(Some(Duration::from_millis(500)))
+            .unwrap();
+        let mut b = [0u8; 4096];
+        let n = c.read(&mut b).unwrap();
+        seen2.lock().unwrap().extend_from_slice(&b[..n]);
+        c.write_all(&[0u8; 34]).unwrap();
+        while let Ok(n) = c.read(&mut b) {
+            if n == 0 {
+                break;
+            }
+            seen2.lock().unwrap().extend_from_slice(&b[..n]);
+        }
+    });
+    let st = state_with(&record(NAME, &hexs(&sha(BIN))));
+    let r = AgentSession::connect_resident_getprop(
+        &Server::new(f.addr),
+        &sel(),
+        "fake",
+        &st,
+        &bin_stat,
+        dl(),
+        &["ro.x"],
+    );
+    assert!(matches!(r, Err(ConnectError::Miss(Miss::BadProof))));
+    h.join().unwrap();
+    let seen = seen.lock().unwrap().clone();
+    // nonce_c + proof (48) + one GETPROP_MANY frame + tag; never the secret
+    assert!(
+        seen.len() > 48 && seen.len() < 48 + 64,
+        "{} bytes",
+        seen.len()
+    );
+    assert!(!seen.windows(32).any(|w| w == SECRET));
+}
+
+// ---- reviewer repros ----
+
+#[cfg(unix)]
+/// A daemon built on `auth::Server` that answers the early GETPROP_MANY in the SAME write as its
+/// proof (what the emulator showed). `split`: write only the first `split` bytes of the reply with
+/// the proof, the rest 50 ms later (reply cut mid-frame).
+fn coalescing_daemon(
+    dev: &Arc<Device>,
+    name: &str,
+    secret: [u8; 32],
+    data_sha: [u8; 32],
+    split: Option<usize>,
+) {
+    let path = sock_dir("coal").join("s");
+    let l = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    dev.socks.lock().unwrap().insert(name.into(), path);
+    std::thread::spawn(move || {
+        let (mut c, _) = l.accept().unwrap();
+        let mut srv =
+            adb2_proto::auth::Server::new(secret, [9; 16], &daemon_cfg(secret, data_sha).hello);
+        c.write_all(&srv.greeting()).unwrap();
+        let mut b = [0u8; 4096];
+        let (mut proof, mut est) = (Vec::new(), None);
+        while est.is_none() {
+            let n = c.read(&mut b).unwrap();
+            est = srv.feed(&b[..n], &mut proof).unwrap();
+        }
+        let mut ch = est.unwrap().channel;
+        let mut req = None;
+        ch.feed(&[], |f| req = Some(f)).unwrap();
+        while req.is_none() {
+            let n = c.read(&mut b).unwrap();
+            ch.feed(&b[..n], |f| req = Some(f)).unwrap();
+        }
+        let req = req.unwrap();
+        let names = decode_names(&req.payload).unwrap();
+        let vals: Vec<Vec<u8>> = names.iter().map(|n| [b"val-", &n[..]].concat()).collect();
+        let mut p = Vec::new();
+        encode_values(&vals, &mut p);
+        let mut reply = Vec::new();
+        ch.seal(STATUS_OK, req.id, &p, &mut reply).unwrap();
+        match split {
+            None => c.write_all(&[proof, reply].concat()).unwrap(),
+            Some(k) => {
+                c.write_all(&[proof, reply[..k].to_vec()].concat()).unwrap();
+                std::thread::sleep(Duration::from_millis(50));
+                c.write_all(&reply[k..]).unwrap();
+            }
+        }
+        let _ = c.read(&mut b);
+    });
+}
+
+#[cfg(unix)]
+fn coalesced(split: Option<usize>) {
+    let f = start();
+    coalescing_daemon(&f.dev, NAME, SECRET, sha(BIN), split);
+    let st = state_with(&record(NAME, &hexs(&sha(BIN))));
+    let r = AgentSession::connect_resident_getprop(
+        &Server::new(f.addr),
+        &sel(),
+        "fake",
+        &st,
+        &bin_stat,
+        Deadline::after(Duration::from_secs(3)),
+        &["ro.x", "ro.y"],
+    );
+    match r {
+        Ok((_, vals)) => assert_eq!(vals, vec![b"val-ro.x".to_vec(), b"val-ro.y".to_vec()]),
+        Err(ConnectError::Miss(m)) => panic!("miss: {m:?}"),
+        Err(ConnectError::Fatal(e)) => panic!("fatal: {e:?}"),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn rv_proof_and_early_reply_in_one_write() {
+    coalesced(None);
+}
+
+#[cfg(unix)]
+#[test]
+fn rv_proof_and_half_the_early_reply_then_the_rest() {
+    coalesced(Some(7));
+}
+
+#[cfg(unix)]
+#[test]
+fn rv_a_squatter_that_stalls_after_its_greeting_is_a_fallback_not_a_timeout() {
+    // #59: "Any failure before the request (... squatted name) falls back silently".
+    let f = start();
+    let path = sock_dir("stall").join("s");
+    let l = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    f.dev.socks.lock().unwrap().insert(NAME.into(), path);
+    std::thread::spawn(move || {
+        let (mut c, _) = l.accept().unwrap();
+        let mut g = b"A2AL\x01\x00".to_vec();
+        g.extend_from_slice(&[1u8; 16]);
+        c.write_all(&g).unwrap();
+        std::thread::sleep(Duration::from_secs(5)); // never proves
+    });
+    let st = state_with(&record(NAME, &hexs(&sha(BIN))));
+    let t = std::time::Instant::now();
+    // a one-shot with `--timeout 1000` (well above the ~10 ms a hit or native call takes)
+    let r = AgentSession::connect_resident(
+        &Server::new(f.addr),
+        &sel(),
+        "fake",
+        &st,
+        &bin_stat,
+        Deadline::after(Duration::from_millis(1000)),
+    );
+    let el = t.elapsed();
+    match r {
+        Err(ConnectError::Miss(m)) => eprintln!("miss after {el:?}: {m}"),
+        Err(ConnectError::Fatal(e)) => panic!(
+            "Fatal({e:?}) after {el:?}: the whole budget went to the squatter, nothing left to fall back"
+        ),
+        Ok(_) => panic!("connected"),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn rv_store_follows_a_planted_symlink_in_a_shared_state_dir() {
+    use std::os::unix::fs::PermissionsExt;
+    // ADB2_STATE_DIR pointing at a directory others can write (or ~/.local/state/adb2 created
+    // earlier by something else with 0755/0777): create_dir() never checks or fixes its mode.
+    let d = sock_dir("shared");
+    std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o777)).unwrap();
+    let victim = sock_dir("victim").join("important");
+    std::fs::write(&victim, b"user data\n").unwrap();
+    for n in 0..64u64 {
+        let _ = std::os::unix::fs::symlink(
+            &victim,
+            d.join(format!("rec.tmp.{}.{n:x}", std::process::id())),
+        );
+    }
+    let st = StateDir::at(&d);
+    st.store(&record(NAME, &hexs(&sha(BIN)))).unwrap();
+    let mode = std::fs::metadata(&d).unwrap().permissions().mode() & 0o777;
+    let now = std::fs::read_to_string(&victim).unwrap();
+    assert!(
+        now == "user data\n" && mode == 0o700,
+        "state dir mode {mode:o}; victim file now:\n{now}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_stalled_squatter_with_a_3s_budget_is_a_miss_after_the_handshake_budget() {
+    let f = start();
+    let path = sock_dir("stall3").join("s");
+    let l = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    f.dev.socks.lock().unwrap().insert(NAME.into(), path);
+    std::thread::spawn(move || {
+        let (mut c, _) = l.accept().unwrap();
+        let mut g = b"A2AL\x01\x00".to_vec();
+        g.extend_from_slice(&[1u8; 16]);
+        c.write_all(&g).unwrap();
+        std::thread::sleep(Duration::from_secs(5));
+    });
+    let st = state_with(&record(NAME, &hexs(&sha(BIN))));
+    let t = std::time::Instant::now();
+    let r = AgentSession::connect_resident(
+        &Server::new(f.addr),
+        &sel(),
+        "fake",
+        &st,
+        &bin_stat,
+        Deadline::after(Duration::from_secs(3)),
+    );
+    let el = t.elapsed();
+    match r {
+        Err(ConnectError::Miss(m)) => eprintln!("miss after {el:?}: {m}"),
+        Err(ConnectError::Fatal(e)) => panic!("Fatal({e:?}) after {el:?}"),
+        Ok(_) => panic!("connected"),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn rv_down_while_all_16_slots_are_busy_forgets_a_daemon_that_is_still_running() {
+    let f = start();
+    let path = sock_dir("busy").join("s");
+    let l = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    f.dev
+        .socks
+        .lock()
+        .unwrap()
+        .insert(NAME.into(), path.clone());
+    std::thread::spawn(move || {
+        let _ = adb2_agent::listen::run(l, daemon_cfg(SECRET, sha(BIN)), move || {
+            Box::new(Be(sha(BIN), false))
+        });
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    // 16 open connections (e.g. 16 `serve` sessions or slow peers)
+    let mut held = Vec::new();
+    for _ in 0..16 {
+        let mut c = std::os::unix::net::UnixStream::connect(&path).unwrap();
+        let mut g = [0u8; 22];
+        c.read_exact(&mut g).unwrap();
+        held.push(c);
+    }
+    let st = state_with(&record(NAME, &hexs(&sha(BIN))));
+    let r = adb2_core::agent::resident::stop(&Server::new(f.addr), &sel(), "fake", &st, dl());
+    let record_kept = st.load("fake").is_some();
+    drop(held);
+    std::thread::sleep(Duration::from_millis(1200)); // connections' handshake timeouts pass
+    let alive = std::os::unix::net::UnixStream::connect(&path).is_ok();
+    eprintln!("stop() = {r:?}; record kept = {record_kept}; daemon still accepting = {alive}");
+    assert!(
+        record_kept || !alive,
+        "the host forgot a daemon that is still running (no way to `down` it now)"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fresh_state_dir_and_its_files_are_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = sock_dir("fresh").join("nested").join("adb2");
+    let st = StateDir::at(&d);
+    st.store(&record(NAME, &hexs(&sha(BIN)))).unwrap();
+    st.lock_start("fake", Duration::from_secs(30));
+    let _ = st.secret().unwrap();
+    let mut seen = 0;
+    for e in std::fs::read_dir(&d).unwrap() {
+        let e = e.unwrap();
+        let m = e.metadata().unwrap().permissions().mode() & 0o777;
+        assert_eq!(m & 0o077, 0, "{} is {m:o}", e.file_name().to_string_lossy());
+        seen += 1;
+    }
+    assert!(
+        seen >= 3,
+        "expected a record, a lock and a secret, saw {seen}"
+    );
+    assert_eq!(
+        std::fs::metadata(&d).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn parallel_starts_leave_exactly_one_daemon_and_one_says_started() {
+    let f = start();
+    let dir = sock_dir("par");
+    let started: Vec<bool> = (0..6)
+        .map(|_| {
+            let (addr, dir) = (f.addr, dir.clone());
+            std::thread::spawn(move || {
+                adb2_core::agent::resident::start_exclusive(
+                    &Server::new(addr),
+                    &sel(),
+                    "fake",
+                    &StateDir::at(dir),
+                    &bin_for,
+                    &bin_stat,
+                    Deadline::after(Duration::from_secs(10)),
+                    None,
+                )
+                .unwrap()
+                .1
+            })
+        })
+        .collect::<Vec<_>>()
+        .into_iter()
+        .map(|h| h.join().unwrap())
+        .collect();
+    let daemons = device_log(&f)
+        .iter()
+        .filter(|l| *l == "daemon:started")
+        .count();
+    assert_eq!(
+        (daemons, started.iter().filter(|s| **s).count()),
+        (1, 1),
+        "{started:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn down_while_the_device_is_offline_keeps_the_record() {
+    let addr = failing_server("device offline");
+    let st = state_with(&record(NAME, &hexs(&sha(BIN))));
+    let r = adb2_core::agent::resident::stop(&Server::new(addr), &sel(), "fake", &st, dl());
+    assert!(st.load("fake").is_some() && r.is_err(), "stop() = {r:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn down_with_no_adb_server_keeps_the_record() {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    drop(l);
+    let st = state_with(&record(NAME, &hexs(&sha(BIN))));
+    let r = adb2_core::agent::resident::stop(&Server::new(addr), &sel(), "fake", &st, dl());
+    assert!(st.load("fake").is_some() && r.is_err(), "stop() = {r:?}");
+}
+
+#[cfg(unix)]
+fn failing_server(msg: &'static str) -> SocketAddr {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for c in l.incoming() {
+            let Ok(mut s) = c else { break };
+            std::thread::spawn(move || {
+                if let Some(req) = read_request(&mut s) {
+                    if req == "host:version" {
+                        let _ = s.write_all(b"OKAY00040029");
+                    } else {
+                        let _ = s.write_all(format!("FAIL{:04x}{msg}", msg.len()).as_bytes());
+                    }
+                }
+            });
+        }
+    });
+    addr
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_state_dir_is_refused_and_its_target_left_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let target = sock_dir("lnk-target");
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let link = sock_dir("lnk").join("adb2");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let r = StateDir::at(&link).store(&record(NAME, &hexs(&sha(BIN))));
+    assert!(r.is_err(), "{r:?}");
+    assert_eq!(
+        std::fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+        0o755
+    );
+    assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn down_when_adbd_fails_the_socket_open_for_a_lost_transport_keeps_the_record() {
+    // only "closed" (sockets.cpp:635) means nothing listens; "device offline (transport offline)"
+    // (sockets.cpp:946) is a transport loss and proves nothing about the daemon
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for c in l.incoming() {
+            let Ok(mut s) = c else { break };
+            std::thread::spawn(move || {
+                while let Some(req) = read_request(&mut s) {
+                    if req == "host:version" {
+                        let _ = s.write_all(b"OKAY00040029");
+                        return;
+                    } else if req.starts_with("host:tport:") {
+                        let _ = s.write_all(b"OKAY\x01\0\0\0\0\0\0\0");
+                    } else {
+                        let m = "device offline (transport offline)";
+                        let _ = s.write_all(format!("FAIL{:04x}{m}", m.len()).as_bytes());
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    let st = state_with(&record(NAME, &hexs(&sha(BIN))));
+    let r = adb2_core::agent::resident::stop(&Server::new(addr), &sel(), "fake", &st, dl());
+    assert!(st.load("fake").is_some() && r.is_err(), "stop() = {r:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_bounded_start_gives_up_on_a_held_lock_quickly_and_starts_nothing() {
+    let f = start();
+    let st = StateDir::at(sock_dir("bound"));
+    let _held = st.start_guard("fake", dl()).unwrap();
+    let t = std::time::Instant::now();
+    let r = adb2_core::agent::resident::start_bounded(
+        &Server::new(f.addr),
+        &sel(),
+        "fake",
+        &st,
+        &bin_for,
+        &bin_stat,
+        Deadline::after(Duration::from_secs(10)),
+        None,
+        Some(Duration::from_millis(100)),
+    );
+    assert!(
+        matches!(&r, Err(AgentError::Protocol(m)) if m.contains("in progress")),
+        "{r:?}"
+    );
+    assert!(t.elapsed() < Duration::from_secs(2));
+    assert!(!device_log(&f).iter().any(|l| l == "daemon:started"));
 }

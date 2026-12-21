@@ -9,6 +9,8 @@ use std::io::{Read, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+pub mod resident;
+
 const REMOTE_DIR: &str = "/data/local/tmp";
 /// Requests per write in a pipelined batch: small enough that the whole write fits the socket
 /// buffers, so a writer never blocks behind responses it is not reading yet.
@@ -382,12 +384,26 @@ const HELLO_BUDGET: Duration = Duration::from_millis(1500);
 
 const LIKELY_TRIPLE: &str = "aarch64-linux-android";
 
-pub fn rust_triple_for_abi(abi: &str) -> Option<&'static str> {
-    match abi {
-        "arm64-v8a" => Some("aarch64-linux-android"),
-        "x86_64" => Some("x86_64-linux-android"),
-        _ => None,
+/// Device ABIs the agent is built for, with the Rust target triple of each: the one table behind
+/// [`rust_triple_for_abi`] and the `agents` list of `--json version`.
+const ABI_TRIPLES: [(&str, &str); 2] = [
+    ("arm64-v8a", "aarch64-linux-android"),
+    ("x86_64", "x86_64-linux-android"),
+];
+
+/// `ro.product.cpu.abi` values [`rust_triple_for_abi`] maps.
+pub const SUPPORTED_ABIS: [&str; ABI_TRIPLES.len()] = {
+    let mut out = [""; ABI_TRIPLES.len()];
+    let mut i = 0;
+    while i < out.len() {
+        out[i] = ABI_TRIPLES[i].0;
+        i += 1;
     }
+    out
+};
+
+pub fn rust_triple_for_abi(abi: &str) -> Option<&'static str> {
+    ABI_TRIPLES.iter().find(|(a, _)| *a == abi).map(|(_, t)| *t)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -408,6 +424,8 @@ pub struct AgentSession {
     pub path: String,
     pub abi: String,
     pub pushed: bool,
+    /// Resident agent: every frame is MAC'd (`adb2_proto::auth`).
+    chan: Option<adb2_proto::auth::Channel>,
 }
 
 impl AgentSession {
@@ -534,6 +552,7 @@ impl AgentSession {
             path: path.to_string(),
             abi: String::new(),
             pushed: false,
+            chan: None,
         };
         let hello = match s.recv() {
             Err(AgentError::Timeout) if hello_budget.is_some() && deadline.remaining().is_ok() => {
@@ -592,7 +611,10 @@ impl AgentSession {
     fn push(&mut self, op: u8, payload: &[u8], out: &mut Vec<u8>) -> Result<u32, AgentError> {
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1);
-        encode_frame(op, id, payload, out)?;
+        match &mut self.chan {
+            Some(c) => c.seal(op, id, payload, out)?,
+            None => encode_frame(op, id, payload, out)?,
+        }
         Ok(id)
     }
 
@@ -608,7 +630,12 @@ impl AgentSession {
                 return Err(AgentError::Closed);
             }
             let ready = &mut self.ready;
-            self.dec.feed(&buf[..n], |f| ready.push_back(f))?;
+            match &mut self.chan {
+                Some(c) => c
+                    .feed(&buf[..n], |f| ready.push_back(f))
+                    .map_err(|e| AgentError::Protocol(format!("resident agent: {e:?}")))?,
+                None => self.dec.feed(&buf[..n], |f| ready.push_back(f))?,
+            }
         }
     }
 

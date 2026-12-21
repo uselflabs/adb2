@@ -1,0 +1,1 @@
+Headline stock run 1 of triple 2 (session audit-a32-20261221-095251). In-run host load1 max 3.56, no rustc seen by the 1 s watcher. Drift vs stock-adb-usb-a32/20261221-100108: max 8.5% (exec_out_true), compare.py --max-drift 15 exit 0. See bench/results/perf-audit-a32/AUDIT-A32.md.

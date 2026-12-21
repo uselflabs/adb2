@@ -1,0 +1,84 @@
+Benchmark 1: target/release/adb2 version (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     17.6 ms  ±     1.5 ms      15.9 ms  …    22.4 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: target/release/adb2 devices (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.7 ms  ±     0.3 ms       2.3 ms  …     3.5 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 shell true (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     21.4 ms  ±     3.4 ms      17.7 ms  …    32.4 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.1 MiB
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 shell getprop ro.product.model (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     36.0 ms  ±     3.7 ms      30.7 ms  …    42.9 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.1 MiB
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 exec-out true (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     22.9 ms  ±     3.8 ms      17.9 ms  …    37.3 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 1: bash (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      1.8 ms  ±     1.7 ms       0.0 ms  …     3.4 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: Command took less than 5 ms to complete. Note that the wall-clock measurements might be inaccurate because hyperfine can not calibrate the shell startup time much more precise than this limit. You can try to use the `-N`/`--shell=none` option to disable the shell completely.
+ 
+Benchmark 2: for i in $(seq 50); do target/release/adb2 -s usb-a32 shell getprop ro.product.model >/dev/null; done (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   1881.2 ms  ±    40.6 ms    1824.6 ms  …  1935.2 ms       +105783.7%  (1058.8x slower)
+  Memory         2.3 MiB ±     0.0 MiB      2.3 MiB …     2.3 MiB           +6.2%
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 shell 'for i in $(seq 50); do getprop ro.product.model; done' (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    731.8 ms  ±    14.9 ms     704.9 ms  …   757.2 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.1 MiB
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.675 s   ±   0.020 s      4.658 s   …   4.700 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 pull /data/local/tmp/adb2-bench/big.bin bench/results/adb2-usb-a32/20261221-100833/pulled.bin (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    3.963 s   ±   0.183 s      3.760 s   …   4.121 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    777.1 ms  ±    47.8 ms     749.8 ms  …   862.4 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: bash (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      1.1 ms  ±     0.4 ms       0.4 ms  …     1.9 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: Command took less than 5 ms to complete. Note that the wall-clock measurements might be inaccurate because hyperfine can not calibrate the shell startup time much more precise than this limit. You can try to use the `-N`/`--shell=none` option to disable the shell completely.
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 exec-out screencap -p > bench/results/adb2-usb-a32/20261221-100833/s.png (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    675.5 ms  ±     5.3 ms     662.4 ms  …   680.7 ms        +59990.6%  (600.9x slower)
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB           +3.1%
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 shell pm list packages (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     75.0 ms  ±     7.0 ms      66.9 ms  …    90.6 ms
+  Memory         2.1 MiB ±     0.0 MiB      2.0 MiB …     2.1 MiB
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 exec-out uiautomator dump /dev/tty (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    2.508 s   ±   0.025 s      2.487 s   …   2.547 s
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     66.4 ms  ±     3.7 ms      59.4 ms  …    70.7 ms
+  Memory         2.1 MiB ±     0.0 MiB      2.1 MiB …     2.1 MiB
+ 

@@ -259,7 +259,9 @@ fn help_json_is_a_small_stable_schema_versioned_document() {
         ] {
             assert!(c.get(k).is_some(), "{} lacks {k}", c["name"]);
         }
-        if c["route"] != "stock" && c["name"] != "help" {
+        // `help` and the agent lifecycle controls have no stock counterpart to be faster than
+        let lifecycle = ["help", "agent up", "agent down", "agent status"];
+        if c["route"] != "stock" && !lifecycle.contains(&c["name"].as_str().unwrap()) {
             let ev = &c["evidence"];
             for k in ["emulator", "usb"] {
                 assert!(
@@ -537,4 +539,28 @@ fn property_names_follow_inits_dot_rules() {
     }
     let o = adb2(&["agent", "getprop", "a.b.c"], port, &s.0);
     assert!(out(&o).contains("arg:getprop a.b.c"), "{o:?}");
+}
+
+#[path = "support/envelope.rs"]
+mod envelope;
+
+/// Stock-recipe rows only (default, `--via stock`; `--via agent|native` fail early against this
+/// stub server). The agent/native success envelope is covered in tests/serve.rs.
+#[test]
+fn agent_getprop_stock_recipe_envelope_has_no_duplicate_keys() {
+    let s = getprop_stock("dupkeys");
+    let (port, _) = counting_server();
+    let routes: [&[&str]; 4] = [
+        &[],
+        &["--via", "stock"],
+        &["--via", "agent"],
+        &["--via", "native"],
+    ];
+    for via in routes {
+        let mut args = vec!["--json", "-s", "X"];
+        args.extend_from_slice(via);
+        args.extend(["agent", "getprop", "ro.a"]);
+        let o = adb2(&args, port, &s.0);
+        envelope::assert_no_duplicate_keys(&o.stdout, &format!("{args:?}"));
+    }
 }

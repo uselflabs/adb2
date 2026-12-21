@@ -149,7 +149,7 @@ impl Write for Capped {
     }
 }
 
-fn output_limit(out: &Out, cap: usize) -> ExitCode {
+fn output_limit(out: &Out, cap: usize, extra: Fields) -> ExitCode {
     out.error_with(
         Kind::OutputLimit,
         &format!(
@@ -157,7 +157,10 @@ fn output_limit(out: &Out, cap: usize) -> ExitCode {
              (stdout to a file) for large output"
         ),
         Kind::OutputLimit.exit(),
-        vec![("truncated", "true".into())],
+        [("truncated", "true".into())]
+            .into_iter()
+            .chain(extra)
+            .collect(),
     )
 }
 
@@ -377,7 +380,7 @@ fn shell(
         None => Server::new(n.server),
     };
     match Shell::run(&server, &req, io) {
-        Ok(_) if hit.get() => Some(output_limit(&out, cap)),
+        Ok(_) if hit.get() => Some(output_limit(&out, cap, Vec::new())),
         Ok(r) => {
             let mut f: Fields = Vec::new();
             out.transport_id = r.transport_id.or(out.transport_id);
@@ -441,7 +444,7 @@ fn exec_out(
         None => Server::new(n.server),
     };
     match ExecOut::run(&server, &req, io) {
-        Ok(_) if hit.get() => Some(output_limit(&out, cap)),
+        Ok(_) if hit.get() => Some(output_limit(&out, cap, Vec::new())),
         Ok(r) => match r.read_error {
             None => Some(out.emit(true, vec![text("stdout", &stdout.buf)], 0)),
             Some(e) => Some(out.error_with(
@@ -483,7 +486,10 @@ fn devices(
         Some(b) => Server::new(n.server).with_deadline(b.deadline()),
         None => Server::new(n.server),
     };
-    match Devices::run(&server, &DevicesRequest { long: n.long }, io) {
+    // JSON mode always asks for the long form (`host:devices-l`, `adb.cpp:1402-1412`): same single
+    // round trip, and `info` then carries model/product/device/transport_id (#99). `raw` is the
+    // long-form reply whether or not the user passed `-l`.
+    match Devices::run(&server, &DevicesRequest { long: true }, io) {
         Ok(r) => {
             let raw = match text("stdout", &r.raw) {
                 ("stdout", v) => ("raw", v),
@@ -495,8 +501,9 @@ fn devices(
     }
 }
 
-/// `host:devices[-l]` text to a JSON array, parsed by `adb2_proto::smart::parse_devices` (from the
-/// right, so a state with spaces such as kCsNoPerm survives). `info` holds only what the line
+/// `host:devices[-l]` text to a JSON array, parsed by `adb2_proto::smart::parse_devices` (the state
+/// is found as a closed-set word after the 22-byte serial padding, so serials, values and a
+/// state with spaces such as kCsNoPerm survive). `info` holds only what the line
 /// carries: `usb` (the device path), `product`, `model`, `device` as strings, `transport_id` as a
 /// number.
 fn device_list(raw: &[u8]) -> String {
@@ -554,8 +561,19 @@ fn passthrough(
         started,
     };
     let cap = max_output();
-    match crate::passthrough::run_captured(args, cap, budget.map(|b| b.end())) {
-        Ok(c) if c.over_cap => output_limit(&out, cap),
+    let res = crate::passthrough::run_captured(args, cap, budget.map(|b| b.end()));
+    // `version` (and `--version`) always say which adb2 answered and which stock adb ran
+    let adb2: Fields = if matches!(out.op.as_str(), "version" | "--version") {
+        let stock = match &res {
+            Ok(c) => Ok((c.stock.as_path(), c.via)),
+            Err(msg) => Err(msg.as_str()),
+        };
+        vec![("adb2", crate::selfversion::envelope_object(stock))]
+    } else {
+        Vec::new()
+    };
+    match res {
+        Ok(c) if c.over_cap => output_limit(&out, cap, adb2),
         Ok(c) if c.timed_out => {
             let msg = budget.map_or_else(String::new, |b| b.message());
             out.error_with(
@@ -566,11 +584,15 @@ fn passthrough(
                     text("stdout", &c.stdout),
                     text("stderr", &c.stderr),
                     ("truncated", "true".into()),
-                ],
+                ]
+                .into_iter()
+                .chain(adb2)
+                .collect(),
             )
         }
         Ok(c) => {
-            let fields = vec![text("stdout", &c.stdout), text("stderr", &c.stderr)];
+            let mut fields = vec![text("stdout", &c.stdout), text("stderr", &c.stderr)];
+            fields.extend(adb2.clone());
             if let Some(n) = c.signal {
                 let status = (128 + n) as u8;
                 let mut f = fields;
@@ -597,10 +619,8 @@ fn passthrough(
                 let sentinel = rc.sentinel.as_deref().unwrap_or_default();
                 return match parse_recipe_output(&c.stdout, rc.names.len(), sentinel) {
                     Some((vals, raw)) => {
-                        let mut f = getprop_fields(&rc.names, &vals, &raw);
-                        if let Some(why) = mode.reason {
-                            f.push(("fallback_reason", json::string(why)));
-                        }
+                        // `emit` writes `fallback_reason` from `out`: adding it here made it twice (#93)
+                        let f = getprop_fields(&rc.names, &vals, &raw);
                         out.emit(true, f, 0)
                     }
                     None => out.error_with(
@@ -613,7 +633,7 @@ fn passthrough(
             }
             out.ran(c.code, fields)
         }
-        Err(msg) => out.error(Kind::StockAdb, &msg),
+        Err(msg) => out.error_with(Kind::StockAdb, &msg, Kind::StockAdb.exit(), adb2),
     }
 }
 
@@ -721,6 +741,27 @@ fn parse_recipe_output(
         }
     }
     (vals.len() == names && acc.is_empty()).then_some((vals, raw))
+}
+
+/// `--json agent up|down|status`: `via` is `agent`; failures are typed like the other commands.
+pub fn agent_ctl(
+    op: &str,
+    selector: &Selector,
+    started: Instant,
+    r: Result<Fields, (Kind, String)>,
+) -> ExitCode {
+    let out = Out {
+        op: op.into(),
+        via: Some("agent"),
+        fallback_reason: None,
+        serial: serial_of(selector),
+        transport_id: id_of(selector),
+        started,
+    };
+    match r {
+        Ok(f) => out.emit(true, f, 0),
+        Err((kind, message)) => out.error(kind, &message),
+    }
 }
 
 /// `--json agent getprop`: the values as an object keyed by name (`values_b64` for any that is not

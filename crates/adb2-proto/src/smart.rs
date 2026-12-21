@@ -278,14 +278,15 @@ pub struct DeviceEntry {
     pub transport_id: Option<u64>,
 }
 
-const NO_SERIAL: &str = "(no serial number)";
+/// `%-22s`: the serial is padded to at least 22 bytes, so the state never starts before byte 23.
+const PAD: usize = 22;
 
 /// Parse the server's device list (`append_transport`, `transport.cpp:1478-1505` at
 /// android-17.0.0_r2). Short form: `serial\tstate`. Long form: `%-22s %s` then optional devpath,
 /// `product:`, `model:`, `device:` and always ` transport_id:<n>`. Blank lines are skipped.
 pub fn parse_devices(text: &str) -> Vec<DeviceEntry> {
     let mut out = Vec::new();
-    for line in text.lines().filter(|l| !l.trim().is_empty()) {
+    for line in text.lines().map(str::trim_end).filter(|l| !l.is_empty()) {
         let entry = |serial: &str, state: &str| DeviceEntry {
             serial: serial.to_owned(),
             state: state.to_owned(),
@@ -299,42 +300,117 @@ pub fn parse_devices(text: &str) -> Vec<DeviceEntry> {
             out.push(entry(serial, state.trim()));
             continue;
         }
-        let (serial, rest) = match line.strip_prefix(NO_SERIAL) {
-            Some(r) => (NO_SERIAL, r),
-            None => match line.split_once(' ') {
-                Some((s, r)) => (s, r),
-                None => (line, ""),
-            },
-        };
-        // Right to left: the state may contain spaces (kCsNoPerm), the tail is fixed.
-        let mut rest = rest.trim();
-        let mut e = entry(serial, "");
-        if let Some((head, id)) = rest.rsplit_once(" transport_id:") {
-            e.transport_id = id.parse().ok();
-            rest = head;
+        if let Some((serial, state, rest)) = split_long(line) {
+            let mut e = entry(serial, state);
+            fill_long_tail(&mut e, rest);
+            out.push(e);
+            continue;
         }
-        for (key, slot) in [
-            ("device:", &mut e.device),
-            ("model:", &mut e.model),
-            ("product:", &mut e.product),
-        ] {
-            if let Some((head, v)) = rest.rsplit_once(' ')
-                && let Some(v) = v.strip_prefix(key)
-            {
-                *slot = Some(v.to_owned());
-                rest = head.trim_end();
+        // Unknown state word (a newer server): the first word after the padding is the state,
+        // the rest is parsed like any long-form tail.
+        let (serial, state, rest) = match line.match_indices(' ').find(|(i, _)| *i >= PAD) {
+            Some((i, _)) => {
+                let t = line[i + 1..].trim_start();
+                let (st, rest) = t.split_once(' ').map_or((t, ""), |(a, b)| (a, b));
+                (
+                    line[..i].trim_end(),
+                    st,
+                    if rest.is_empty() { "" } else { &t[st.len()..] },
+                )
             }
-        }
-        if let Some((head, last)) = rest.rsplit_once(' ')
-            && last.starts_with("usb:")
-        {
-            e.devpath = Some(last.to_owned());
-            rest = head.trim_end();
-        }
-        e.state = rest.to_owned();
+            None => (line, "", ""),
+        };
+        let mut e = entry(serial, state);
+        fill_long_tail(&mut e, rest);
         out.push(e);
     }
     out
+}
+
+/// The closed set of state words, `to_string(ConnectionState)` (`adb.cpp:144-173` at
+/// android-17.0.0_r2). `kCsNoPerm` is handled apart (`UsbNoPermissionsShortHelpText`,
+/// `system/core/diagnose_usb/diagnose_usb.cpp:83-90`).
+const STATES: [&str; 11] = [
+    "offline",
+    "bootloader",
+    "device",
+    "host",
+    "recovery",
+    "rescue",
+    "sideload",
+    "unauthorized",
+    "authorizing",
+    "connecting",
+    "detached",
+];
+
+/// Split a long-form line (`"%-22s %s"`, `transport.cpp:1487-1488`) into serial, state and the
+/// tail after the state. The serial may contain spaces (USB serial descriptors are only trimmed,
+/// `usb_linux.cpp:548-559`), so the state is the leftmost closed-set token that follows a space
+/// and ends at a space or the end of the line; what precedes it, minus the padding, is the serial.
+fn split_long(line: &str) -> Option<(&str, &str, &str)> {
+    let mut best: Option<(usize, usize)> = None; // (start of state, end of state)
+    for (i, _) in line.match_indices(' ').filter(|(i, _)| *i >= PAD) {
+        let t = &line[i + 1..];
+        let end = if t.starts_with("no permissions") {
+            t.find("; see [")
+                .and_then(|k| t[k..].find(']').map(|c| k + c + 1))
+        } else {
+            STATES.iter().find_map(|s| {
+                t.strip_prefix(s)
+                    .filter(|r| r.is_empty() || r.starts_with(' '))
+                    .map(|_| s.len())
+            })
+        };
+        if let Some(end) = end
+            && !line[..i].trim().is_empty()
+        {
+            best = Some((i + 1, i + 1 + end));
+            break;
+        }
+    }
+    let (s, e) = best?;
+    Some((line[..s].trim_end(), &line[s..e], &line[e..]))
+}
+
+/// Fill devpath, `product:`, `model:`, `device:` and `transport_id:` from the tail of a long-form
+/// line by splitting on the keys, not on spaces (values may contain spaces; only `\n` is
+/// sanitized, `transport.cpp:1402-1407`). A bare word before the first key is the devpath (`usb:`
+/// on Linux, the serial itself on macOS).
+fn fill_long_tail(e: &mut DeviceEntry, tail: &str) {
+    // `transport_id` is last "so that anyone parsing can always find it by scanning backwards"
+    // (`transport.cpp:1497-1498`); `model` is sanitized to `[A-Za-z0-9_]` (`:1402-1407`, `:1494`) so
+    // the last ` model:` is the real one even when `product` holds the text.
+    let mut tail = tail;
+    if let Some(k) = tail.rfind(" transport_id:") {
+        e.transport_id = tail[k + " transport_id:".len()..].trim().parse().ok();
+        tail = &tail[..k];
+    }
+    let model_at = tail.rfind(" model:");
+    let before = model_at.map_or(tail, |k| &tail[..k]);
+    let product_at = before.find(" product:");
+    let head_end = product_at
+        .or(model_at)
+        .unwrap_or_else(|| tail.find(" device:").unwrap_or(tail.len()));
+    let devpath = tail[..head_end].trim();
+    if !devpath.is_empty() {
+        e.devpath = Some(devpath.to_owned());
+    }
+    let device_from = model_at.unwrap_or(product_at.unwrap_or(head_end));
+    let device_at = tail[device_from..]
+        .find(" device:")
+        .map(|k| device_from + k);
+    if let Some(p) = product_at {
+        let end = model_at.or(device_at).unwrap_or(tail.len());
+        e.product = Some(tail[p + " product:".len()..end].trim_end().to_owned());
+    }
+    if let Some(m) = model_at {
+        let end = device_at.unwrap_or(tail.len());
+        e.model = Some(tail[m + " model:".len()..end].trim_end().to_owned());
+    }
+    if let Some(d) = device_at {
+        e.device = Some(tail[d + " device:".len()..].trim_end().to_owned());
+    }
 }
 
 #[cfg(test)]
@@ -606,5 +682,51 @@ mod tests {
         assert_eq!(l[0].model.as_deref(), Some("M"));
         assert_eq!(l[0].device.as_deref(), Some("d"));
         assert_eq!(l[0].transport_id, Some(5));
+    }
+
+    // Long form is `%-22s %s` + devpath/product/model/device + ` transport_id:` (transport.cpp:1478-1505);
+    // the states come from `to_string(ConnectionState)` (adb.cpp:144-173).
+    fn long(line: &str) -> DeviceEntry {
+        parse_devices(line).remove(0)
+    }
+
+    #[test]
+    fn long_form_serial_may_contain_spaces() {
+        let e = long("ABC 123                device usb:1-1 transport_id:3");
+        assert_eq!((e.serial.as_str(), e.state.as_str()), ("ABC 123", "device"));
+        assert_eq!(e.devpath.as_deref(), Some("usb:1-1"));
+        assert_eq!(e.transport_id, Some(3));
+    }
+
+    #[test]
+    fn long_form_values_may_contain_spaces() {
+        // transport.cpp:1402-1407 only sanitizes '\n'
+        let e =
+            long("emulator-5554          device product:my prod model:M device:d transport_id:1");
+        assert_eq!(
+            (e.serial.as_str(), e.state.as_str()),
+            ("emulator-5554", "device")
+        );
+        assert_eq!(e.product.as_deref(), Some("my prod"));
+        assert_eq!(
+            (e.model.as_deref(), e.device.as_deref()),
+            (Some("M"), Some("d"))
+        );
+        assert_eq!(e.transport_id, Some(1));
+    }
+
+    #[test]
+    fn long_form_bare_devpath_is_kept_not_taken_for_state() {
+        // macOS: devpath equals the serial and has no `usb:` prefix
+        let e = long("XYZ                    device XYZ product:p model:M device:d transport_id:2");
+        assert_eq!((e.serial.as_str(), e.state.as_str()), ("XYZ", "device"));
+        assert_eq!(e.devpath.as_deref(), Some("XYZ"));
+        assert_eq!(e.product.as_deref(), Some("p"));
+    }
+
+    #[test]
+    fn long_form_serial_named_like_a_state() {
+        let e = long("device                 offline transport_id:9");
+        assert_eq!((e.serial.as_str(), e.state.as_str()), ("device", "offline"));
     }
 }

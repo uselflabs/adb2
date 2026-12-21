@@ -37,7 +37,19 @@ JSON: `{"schema":1,"op":"adb2-version","ok":true,"via":"adb2","status":0,"durati
 (field layout from `crates/adb2-cli/tests/version.rs`; the values are examples). `git` is `git describe --tags --always --dirty`
 at build time (`ADB2_GIT_DESCRIBE` in release CI), or `unknown`. After the subcommand the flag belongs to the command
 (`adb2 shell --adb2-version` runs it on the device). Under the name `adb` it is not answered (stock-identical).
-Stock's `--version` and `version` still go to stock.
+Stock's `--version` and `version` still go to stock, byte-identical in plain mode.
+
+### Detecting adb2 (#100)
+
+Under `--json`, `version` and `--version` are stock's passthrough envelope plus an `adb2` object next to stock's `stdout`:
+`{"schema":1,"op":"version","ok":true,"via":"stock-adb","exit_code":0,"stdout":"Android Debug Bridge version 1.0.41\nVersion 37.0.0-14910828\n","stderr":"","adb2":{"version":"0.1.0-alpha","git":"v0.1.0-alpha","agents":["aarch64-linux-android"],"stock":{"path":"/usr/bin/adb","via":"path"}},"status":0,"duration_ms":12}`
+(an example; values vary). The object is on **every** `version` / `--version` envelope: success, a non-zero stock exit, the
+classified device errors, `timeout`, `output_limit`, `interrupted`, and the `stock_adb` error.
+- `agents`: the target triples of the ABIs `serve` can deploy (`adb2_core::agent::SUPPORTED_ABIS`, mapped by `rust_triple_for_abi`; today arm64-v8a and x86_64) whose `adb2-agent-<triple>` regular file is in the agent folder (`$ADB2_AGENT_DIR`, else beside the binary), sorted; `[]` when there are none. Directories, `.bak` files and other names are not listed.
+- `stock`: the stock adb that **ran**, taken from the run itself: `path` and `via`, the candidate that won (`env`, `path`, `android_home`, `android_sdk_root`, `default_sdk`). When no stock was started (not found, depth guard, cannot spawn) it is `{"path":null,"via":null,"error":"<why>"}` inside the usual `stock_adb` error envelope. On `timeout` and `interrupted` it names the adb that was started and then stopped.
+- `adb2 help --json` carries only `adb2_version` (the semver string) beside `help_schema`.
+- The `adb2-version` op (`--adb2-version --json`) has its own `adb2` object, `{version, git, target}`: it has no stock and no agent list. The two shapes share `version` and `git`.
+Covered by `crates/adb2-cli/tests/version_json.rs` and `tests/version.rs`.
 
 ## Envelope (`schema` 1)
 
@@ -60,9 +72,10 @@ Stock's `--version` and `version` still go to stock.
 | `truncated` | `true` when output was cut: a stream reset mid-output (`protocol`), the cap (`output_limit`), or a `--timeout` that ran out (`timeout`, partial output kept). |
 | `status` | adb2's own process exit code (table below). Always present, so a caller that lost the process status can still read it. |
 | `duration_ms` | Wall time of the operation. |
+| `adb2` | `version` / `--version` only, also on their `stock_adb` error: `{version, git, agents, stock}` (see Detecting adb2). |
 | `stdout`, `stderr` | Command output. See the `_b64` rule. `exec-out` has `stdout` only (the service has no stderr and no exit code). |
-| `devices` | `devices` only: list of `{"serial","state","info"}`, parsed by `adb2_proto::smart::parse_devices` (from the right, so a state with spaces such as `no permissions (...); see [url]` is kept whole). `info` holds only what the line has: `usb` (device path), `product`, `model`, `device` (strings), `transport_id` (number). |
-| `raw`, `raw_b64` | `devices` only: the server's reply text, or its base64 under `raw_b64` when it is not valid UTF-8 (same rule as `stdout`). |
+| `devices` | `devices` only: list of `{"serial","state","info"}`, parsed by `adb2_proto::smart::parse_devices` (the state is found from the closed set of `to_string(ConnectionState)`, `adb.cpp:144-173`, so a serial with spaces, `product:` / `model:` / `device:` values with spaces, and a state with spaces such as `no permissions (...); see [url]` is kept whole). In JSON mode `devices` always sends `host:devices-l` (one round trip, same as `devices -l`; `adb.cpp:1402-1412` at android-17.0.0_r2), with or without `-l`, so `info` carries what the server reports. `info` holds only what the line has: `usb` (the devpath word of the long form, usually `usb:...`; on macOS `usb:<locationId>X`, `usb_osx.cpp:235`, the bare serial only when there is no location id, `:296-297`; absent on Windows, `usb_windows.cpp:613`), `product`, `model`, `device` (strings), `transport_id` (number). |
+| `raw`, `raw_b64` | `devices` only: the server's `host:devices-l` reply text (always the long form in JSON mode, whether or not `-l` was passed), or its base64 under `raw_b64` when it is not valid UTF-8 (same rule as `stdout`). |
 
 **`_b64` rule.** `stdout` / `stderr` are JSON strings when the bytes are valid UTF-8. Otherwise the
 text field is absent and `stdout_b64` / `stderr_b64` carries the standard base64 (RFC 4648, padded)
@@ -73,7 +86,7 @@ Examples:
 
 ```
 $ adb2 --json devices
-{"schema":1,"op":"devices","ok":true,"via":"native","devices":[{"serial":"emulator-5568","state":"device","info":{}},{"serial":"emulator-5574","state":"device","info":{}}],"raw":"emulator-5568\tdevice\nemulator-5574\tdevice\n","status":0,"duration_ms":0}
+{"schema":1,"op":"devices","ok":true,"via":"native","devices":[{"serial":"emulator-5578","state":"device","info":{"product":"sdk_gphone64_arm64","model":"sdk_gphone64_arm64","device":"emu64a","transport_id":1}}],"raw":"emulator-5578          device product:sdk_gphone64_arm64 model:sdk_gphone64_arm64 device:emu64a transport_id:1\n","status":0,"duration_ms":1}
 
 $ adb2 --json -s emulator-5574 exec-out 'head -c 8 /dev/urandom'
 {"schema":1,"op":"exec-out","ok":true,"via":"native","serial":"emulator-5574","stdout_b64":"IBUalbf6LAE=","status":0,"duration_ms":11}
@@ -118,7 +131,7 @@ Once the service request is written, adb2 waits for the device command like stoc
 | `auto` | the table: native where adb2 serves it, else stock |
 | `stock` | the stock recipe, no native attempt (no connection to the server from adb2); JSON `via: "stock-adb"` plus `fallback_reason: "--via stock"` when stock is not that command's default route (the field is absent otherwise) |
 | `native` | native only. No native path (`install`, `shell` forms stock must handle, a server spec adb2 cannot use): usage, status 2, nothing runs. Native attempt fails before anything ran: plain exit 1 with `adb2: --via native: ...`; JSON `server`, status 14. Never stock. |
-| `agent` | `serve`, `agent getprop` only; any other command is usage, status 2 |
+| `agent` | `serve`, `agent getprop`, `agent up|down|status` only; any other command is usage, status 2 |
 
 A bad, missing or repeated value (`--via`, `--timeout`) is a usage error in both modes, checked before anything (even `help --json`) runs. `agent getprop` (adb2-only) defaults to its stock recipe with `fallback_reason` explaining it, and its `--json` envelope has one shape on every route (`op: "agent getprop"`, `values` object keyed by name, missing property = empty string as `getprop` prints it; in JSON mode the recipe puts a sentinel line after each value so multi-line values split exactly); `--via agent` opts in. `serve`'s default per-request deadline comes from the explicit `--timeout` flag only, never from `ADB2_TIMEOUT_MS`. `serve` and `help` have no stock recipe, so `--via stock` on them is usage too. Envelope shape is unchanged: `via` is still `native` or `stock-adb`.
 

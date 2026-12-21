@@ -1,0 +1,133 @@
+session audit-a32-20261221-100552
+gate ok 10:05:52 load={ 1.75 2.89 3.45 } 5037-listeners=1
+STEP stock3 pre server5146=30843, tid=transport_id:3 screen= mWakefulness=Awake isKeyguardShowing=false 
+STEP stock3 start 10:05:53
+verified: 14
+# 20261221-100553
+
+```
+date: 2026-12-21T03:05:53Z
+bin: adb label: stock-adb-usb-a32
+Android Debug Bridge version 1.0.41
+Version 37.0.0-14910828
+serial: usb-a32
+transport: USB (usb:2-1)
+usb-link: 480 Mb/s
+session: audit-a32-20261221-100552
+boot_id: 2457c617-d13c-42f4-82a0-2627e860fd91
+bin-sha256: 5759ea07285e5a5b66d84f489c118a3fa3998e69cd37725e5a3dc7cbe0597278
+stock-sha256: 5759ea07285e5a5b66d84f489c118a3fa3998e69cd37725e5a3dc7cbe0597278
+android: 13
+uptime: 3631102.24s
+host: Apple M2 Pro, loadavg { 1.75 2.89 3.45 }
+```
+
+| bench | mean ms | stddev | median | min | max | runs |
+|---|---:|---:|---:|---:|---:|---:|
+| d_dumpsys_window | 73.1 | 7.5 | 70.9 | 66.6 | 92.9 | 10 |
+| d_exec_out_true | 35.3 | 2.7 | 35.3 | 30.4 | 40.0 | 30 |
+| d_getprop | 46.5 | 3.1 | 45.9 | 40.7 | 53.9 | 30 |
+| d_pm_list | 83.7 | 5.9 | 84.0 | 73.8 | 91.4 | 10 |
+| d_pull_100m | 3810.4 | 128.9 | 3752.2 | 3749.6 | 4040.8 | 5 |
+| d_push_1000x4k | 741.6 | 58.0 | 720.9 | 684.9 | 813.7 | 5 |
+| d_push_100m | 4694.2 | 79.8 | 4674.6 | 4630.1 | 4830.5 | 5 |
+| d_screencap | 690.5 | 14.1 | 689.6 | 672.2 | 712.1 | 10 |
+| d_shell_batch50 | 746.7 | 14.3 | 749.9 | 724.2 | 765.0 | 10 |
+| d_shell_true | 33.7 | 3.0 | 32.5 | 30.0 | 42.1 | 30 |
+| d_shell_x50 | 2355.6 | 57.8 | 2348.6 | 2294.2 | 2432.7 | 5 |
+| d_uidump | 2519.6 | 34.9 | 2524.3 | 2471.9 | 2557.7 | 5 |
+| h_devices | 12.4 | 0.5 | 12.3 | 11.7 | 13.8 | 30 |
+| h_version | 12.3 | 0.6 | 12.2 | 11.5 | 14.4 | 30 |
+STEP stock3 end 10:08:02 load={ 5.35 4.06 3.86 } inrun-max-load1=7.13 rustc-1s-hits=8
+STEP stock3 post server5146=30843, tid=transport_id:3 screen= mWakefulness=Awake isKeyguardShowing=false 
+gate wait 10:08:03 load1=5.35 rustc=0 hyperfine=0 5037=1 phone-tid3=1
+gate ok 10:08:33 load={ 4.30 3.92 3.82 } 5037-listeners=1
+STEP adb2b pre server5146=30843, tid=transport_id:3 screen= mWakefulness=Awake isKeyguardShowing=false 
+STEP adb2b start 10:08:33
+verified: 14
+# 20261221-100833
+
+```
+date: 2026-12-21T03:08:34Z
+bin: target/release/adb2 label: adb2-usb-a32
+Android Debug Bridge version 1.0.41
+Version 37.0.0-14910828
+serial: usb-a32
+transport: USB (usb:2-1)
+usb-link: 480 Mb/s
+session: audit-a32-20261221-100552
+boot_id: 2457c617-d13c-42f4-82a0-2627e860fd91
+bin-sha256: f7792de56e67f13741d797272281a1297b3b6b3191599d499062d3e91613a034
+stock-sha256: 5759ea07285e5a5b66d84f489c118a3fa3998e69cd37725e5a3dc7cbe0597278
+android: 13
+uptime: 3631262.73s
+host: Apple M2 Pro, loadavg { 4.30 3.92 3.82 }
+```
+
+| bench | mean ms | stddev | median | min | max | runs |
+|---|---:|---:|---:|---:|---:|---:|
+| d_dumpsys_window | 66.4 | 3.7 | 66.6 | 59.4 | 70.7 | 10 |
+| d_exec_out_true | 22.9 | 3.8 | 22.5 | 17.9 | 37.3 | 30 |
+| d_getprop | 36.0 | 3.7 | 36.1 | 30.7 | 42.9 | 30 |
+| d_pm_list | 75.0 | 7.0 | 73.3 | 66.9 | 90.6 | 10 |
+| d_pull_100m | 3962.6 | 183.0 | 4065.0 | 3760.4 | 4121.5 | 5 |
+| d_push_1000x4k | 777.1 | 47.8 | 757.8 | 749.8 | 862.4 | 5 |
+| d_push_100m | 4674.8 | 19.8 | 4662.7 | 4658.3 | 4699.9 | 5 |
+| d_screencap | 675.5 | 5.3 | 675.4 | 662.4 | 680.7 | 10 |
+| d_shell_batch50 | 731.8 | 14.9 | 735.0 | 704.9 | 757.2 | 10 |
+| d_shell_true | 21.4 | 3.4 | 20.0 | 17.7 | 32.4 | 30 |
+| d_shell_x50 | 1881.2 | 40.6 | 1886.2 | 1824.6 | 1935.2 | 5 |
+| d_uidump | 2508.1 | 24.6 | 2501.8 | 2486.7 | 2547.4 | 5 |
+| h_devices | 2.7 | 0.3 | 2.6 | 2.3 | 3.5 | 30 |
+| h_version | 17.6 | 1.5 | 17.2 | 15.9 | 22.4 | 30 |
+STEP adb2b end 10:10:40 load={ 6.01 4.72 4.15 } inrun-max-load1=7.38 rustc-1s-hits=11
+STEP adb2b post server5146=30843, tid=transport_id:3 screen= mWakefulness=Awake isKeyguardShowing=false 
+gate wait 10:10:40 load1=6.01 rustc=0 hyperfine=0 5037=1 phone-tid3=1
+gate wait 10:11:10 load1=5.08 rustc=0 hyperfine=0 5037=1 phone-tid3=1
+gate wait 10:11:40 load1=5.78 rustc=1 hyperfine=0 5037=1 phone-tid3=1
+gate wait 10:12:10 load1=6.60 rustc=2 hyperfine=0 5037=1 phone-tid3=1
+gate wait 10:12:40 load1=6.50 rustc=1 hyperfine=0 5037=1 phone-tid3=1
+gate wait 10:13:10 load1=5.48 rustc=0 hyperfine=0 5037=1 phone-tid3=1
+gate wait 10:13:41 load1=4.50 rustc=0 hyperfine=1 5037=1 phone-tid3=1
+gate ok 10:14:11 load={ 4.13 4.75 4.31 } 5037-listeners=1
+STEP stock4 pre server5146=30843, tid=transport_id:3 screen= mWakefulness=Awake isKeyguardShowing=false 
+STEP stock4 start 10:14:11
+verified: 14
+# 20261221-101411
+
+```
+date: 2026-12-21T03:14:12Z
+bin: adb label: stock-adb-usb-a32
+Android Debug Bridge version 1.0.41
+Version 37.0.0-14910828
+serial: usb-a32
+transport: USB (usb:2-1)
+usb-link: 480 Mb/s
+session: audit-a32-20261221-100552
+boot_id: 2457c617-d13c-42f4-82a0-2627e860fd91
+bin-sha256: 5759ea07285e5a5b66d84f489c118a3fa3998e69cd37725e5a3dc7cbe0597278
+stock-sha256: 5759ea07285e5a5b66d84f489c118a3fa3998e69cd37725e5a3dc7cbe0597278
+android: 13
+uptime: 3631600.66s
+host: Apple M2 Pro, loadavg { 4.13 4.75 4.31 }
+```
+
+| bench | mean ms | stddev | median | min | max | runs |
+|---|---:|---:|---:|---:|---:|---:|
+| d_dumpsys_window | 85.5 | 26.2 | 78.7 | 71.1 | 159.5 | 10 |
+| d_exec_out_true | 32.7 | 1.8 | 32.3 | 29.2 | 36.6 | 30 |
+| d_getprop | 44.8 | 3.4 | 44.5 | 38.9 | 53.2 | 30 |
+| d_pm_list | 91.1 | 4.8 | 90.9 | 83.7 | 99.1 | 10 |
+| d_pull_100m | 3841.3 | 148.3 | 3772.5 | 3768.4 | 4106.3 | 5 |
+| d_push_1000x4k | 743.6 | 7.7 | 741.9 | 734.4 | 753.9 | 5 |
+| d_push_100m | 4669.7 | 15.4 | 4680.3 | 4651.9 | 4682.0 | 5 |
+| d_screencap | 687.9 | 12.0 | 683.6 | 673.6 | 714.0 | 10 |
+| d_shell_batch50 | 759.8 | 16.4 | 755.5 | 739.3 | 786.4 | 10 |
+| d_shell_true | 33.5 | 2.7 | 33.0 | 28.9 | 40.8 | 30 |
+| d_shell_x50 | 2408.4 | 48.3 | 2387.6 | 2354.3 | 2468.6 | 5 |
+| d_uidump | 2521.9 | 20.8 | 2525.1 | 2492.1 | 2543.2 | 5 |
+| h_devices | 12.5 | 0.5 | 12.4 | 11.8 | 13.4 | 30 |
+| h_version | 12.1 | 0.4 | 12.0 | 11.7 | 13.1 | 30 |
+STEP stock4 end 10:16:21 load={ 3.65 4.28 4.18 } inrun-max-load1=4.39 rustc-1s-hits=3
+STEP stock4 post server5146=30843, tid=transport_id:3 screen= mWakefulness=Awake isKeyguardShowing=false 
+CHAIN DONE
