@@ -46,11 +46,26 @@ fn main() -> ExitCode {
     let entry = route::entry_for(word.as_deref(), &rest, split.json);
     let mut mode = json_run::Mode {
         strict_native: split.via == route::Via::Native,
+        started: Some(started),
         ..Default::default()
     };
     match route::decide(split.via, entry, word.as_deref().unwrap_or("")) {
         route::Decision::Reject(msg) => return usage_exit(&split, &msg),
-        route::Decision::Stock { reason } => {
+        d @ (route::Decision::Stock { .. } | route::Decision::Resident) => {
+            let reason = match d {
+                route::Decision::Stock { reason } => reason.map(std::borrow::Cow::Borrowed),
+                _ => {
+                    // the default route of a one-shot: a resident daemon if one answers
+                    match serve::resident_hit(&split, started) {
+                        Ok(Ok(code)) => return code,
+                        // the miss cause, named in the envelope
+                        Ok(Err(why)) => Some(std::borrow::Cow::Owned(format!(
+                            "no resident agent answered ({why}); ran the stock recipe (`adb2 agent up` starts one)"
+                        ))),
+                        Err(serve::Usage(msg)) => return usage_exit(&split, &msg),
+                    }
+                }
+            };
             mode.force_stock = true;
             mode.reason = reason;
             if entry.name == "agent getprop" {
