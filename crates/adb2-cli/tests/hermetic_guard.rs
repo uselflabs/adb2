@@ -27,8 +27,38 @@ const ALLOWLIST: &[(&str, &str, &str)] = &[
     // reason and issue, once that PR merges.
 ];
 
-/// On the spawn line or the line above it: this spawn runs no adb2 or adb, and says why.
-const NO_ADB_MARK: &str = "guard: no-adb";
+/// A `//` comment `guard: no-adb (<reason>)`, trailing on the spawn's own line or alone on the
+/// line above it: this spawn runs neither adb2 nor adb, and says why. It does not exempt a spawn
+/// whose program name contains "adb", the programs the claim is about.
+const NO_ADB_MARK: &str = "guard: no-adb (";
+
+/// The text of the real `//` comment on `line`, ignoring `//` inside a string literal.
+fn comment_of(line: &str) -> Option<&str> {
+    let (mut in_str, mut esc) = (false, false);
+    let b = line.as_bytes();
+    for (i, &c) in b.iter().enumerate() {
+        match (in_str, esc, c) {
+            (true, true, _) => esc = false,
+            (true, false, b'\\') => esc = true,
+            (_, _, b'"') => in_str = !in_str,
+            (false, _, b'/') if b.get(i + 1) == Some(&b'/') => return Some(&line[i + 2..]),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// True when `line` carries the marker with a non-empty reason.
+fn has_mark(line: &str) -> bool {
+    comment_of(line)
+        .and_then(|c| c.split_once(NO_ADB_MARK))
+        .is_some_and(|(_, reason)| {
+            reason
+                .split(')')
+                .next()
+                .is_some_and(|r| !r.trim().is_empty())
+        })
+}
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -56,7 +86,7 @@ fn test_files() -> Vec<PathBuf> {
     out
 }
 
-/// `fn` with any of pub(..), const, async, unsafe: where one function's spawns end.
+/// `fn` with any of pub(..), const, async, unsafe, extern "C": where one function's spawns end.
 fn is_fn(line: &str) -> bool {
     let mut t = line.trim_start();
     if let Some(r) = t.strip_prefix("pub") {
@@ -77,6 +107,9 @@ fn violations(file: &str, src: &str) -> Vec<String> {
 }
 
 fn violations_with(file: &str, src: &str, allow: &[(&str, &str, &str)]) -> Vec<String> {
+    // Windows paths use '\\'; every comparison below is on '/' names.
+    let file = file.replace('\\', "/");
+    let file = file.as_str();
     if file == "crates/adb2-cli/tests/support/hermetic.rs"
         || file == "crates/adb2-cli/tests/hermetic_guard.rs"
     {
@@ -112,8 +145,11 @@ fn violations_with(file: &str, src: &str, allow: &[(&str, &str, &str)]) -> Vec<S
         };
         let arg = &code[at + "Command::new(".len()..];
         if BENIGN_PROGRAMS.iter().any(|p| arg.starts_with(p))
-            || line.contains(NO_ADB_MARK)
-            || (i > 0 && lines[i - 1].contains(NO_ADB_MARK))
+            || (!arg.contains("adb")
+                && (has_mark(line)
+                    || (i > 0
+                        && lines[i - 1].trim_start().starts_with("//")
+                        && has_mark(lines[i - 1]))))
         {
             continue;
         }
@@ -230,7 +266,7 @@ fn exemptions_are_scoped_to_one_spawn_or_one_exact_path() {
         1,
         "only the marked spawn is exempt"
     );
-    let same_line = "fn t() {\n    Command::new(x).output(); // guard: no-adb\n}\n";
+    let same_line = "fn t() {\n    Command::new(x).output(); // guard: no-adb (printf)\n}\n";
     assert!(violations("a.rs", same_line).is_empty());
     let bare = "fn t() {\n    Command::new(adb2_bin()).output();\n}\n";
     let allow = [("crates/adb2-core/tests/a.rs", "pending", "#1")];
@@ -242,5 +278,46 @@ fn exemptions_are_scoped_to_one_spawn_or_one_exact_path() {
     assert_eq!(
         violations_with("crates/adb2-core/tests/xa.rs", bare, &allow).len(),
         1
+    );
+    assert_eq!(violations("crates\\adb2-cli\\tests\\a.rs", bare).len(), 1);
+    assert!(violations("crates\\adb2-cli\\tests\\hermetic_guard.rs", bare).is_empty());
+    assert!(
+        violations_with("crates\\adb2-core\\tests\\a.rs", bare, &allow).is_empty(),
+        "a Windows-style name must match a '/' allowlist row"
+    );
+}
+
+#[test]
+fn the_no_adb_marker_is_narrow() {
+    let spawn_x = "Command::new(\"/bin/sh\").output(); // guard: no-adb (printf)";
+    let trailing_leak =
+        format!("fn t() {{\n    {spawn_x}\n    Command::new(adb2_bin()).output();\n}}\n");
+    assert_eq!(
+        violations("a.rs", &trailing_leak).len(),
+        1,
+        "trailing marker must not leak down"
+    );
+    let on_adb =
+        "fn t() {\n    // guard: no-adb (not really)\n    Command::new(adb2_bin()).output();\n}\n";
+    assert_eq!(violations("a.rs", on_adb).len(), 1);
+    let on_stock = "fn t() {\n    Command::new(\"adb\").output(); // guard: no-adb (x)\n}\n";
+    assert_eq!(violations("a.rs", on_stock).len(), 1);
+    let in_str =
+        "fn t() {\n    let s = \"// guard: no-adb (x)\";\n    Command::new(x).output();\n}\n";
+    assert_eq!(
+        violations("a.rs", in_str).len(),
+        1,
+        "a string literal is not a comment"
+    );
+    let no_reason = "fn t() {\n    // guard: no-adb ()\n    Command::new(x).output();\n}\n";
+    assert_eq!(violations("a.rs", no_reason).len(), 1);
+    let ok = "fn t() {\n    // guard: no-adb (runs printf)\n    Command::new(x).output();\n}\n";
+    assert!(violations("a.rs", ok).is_empty());
+    let ext =
+        "fn t() {\n    Command::new(x).output();\n}\nextern \"C\" fn u() {\n    c.hermetic();\n}\n";
+    assert_eq!(
+        violations("a.rs", ext).len(),
+        1,
+        "extern \"C\" fn is a boundary"
     );
 }
