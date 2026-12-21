@@ -430,11 +430,14 @@ Stock `uiautomator dump` is killed (137) while our helper holds UiAutomation, so
 `--json`; also under the name `adb`) look at the command before they run it. Only two kinds of command do anything
 different: one that names `uiautomator` (a token `uiautomator` or `*/uiautomator`, also in a non-UTF-8 argument), and a
 `shell` with no command, as stock's own option parser reads it (`shell`, `-e none`, `-x -e none`, `--`, `''`: lines on stdin may start
-`uiautomator`). Nothing else reads anything extra.
+`uiautomator`). An option stock rejects locally (`-e` with a value that is not one byte or `none`, or no value; an unknown option) and `-n` (stdin
+closed, nothing is read) are not sessions: nothing is released. Nothing else reads anything extra.
 
 - **Is a helper alive? Ask it.** A command that names `uiautomator` always makes one connect-only probe to the helper of this
   host's secret on the selected device (a few ms, against about 930 ms for a stock `uiautomator` run; measured in `overhead.json`).
   No marker is needed, so a helper started by an adb2 that keeps none is found too: it runs another jar, so it is only released.
+  The probe has its own deadline, a quarter of what `--timeout` leaves and at most 300 ms: when it ends, stock runs unreleased and
+  has the rest of the budget (it shared the caller's deadline once, and `--timeout 280` turned a call stock completes into rc 124).
   No socket, or a close before the greeting, means no helper and the command runs as before; any other probe failure (busy, a
   squatter, transport) runs stock with no release. adb2 never starts a helper for a passthrough command.
 - **The marker** gates only the no-command `shell` (a probe on every interactive shell would cost too much). `ui dump` (and every served
@@ -461,7 +464,9 @@ different: one that names `uiautomator` (a token `uiautomator` or `*/uiautomator
   `sh -c ...`, a relative path, shell flags, `--json`), a `shell` with no command, a stdin that is not a terminal or `/dev/null`, and a
   served dump that fails (no root, `not_servable`, a helper error, a foreign owner, a timeout). A failed release keeps the marker
   and logs `ui-release-failed`.
-- **Not covered, limits:** `am instrument`, Appium and other UiAutomation clients; a helper another host started; on-device scripts
+- **Not covered, limits:** an older adb2's helper (or any helper with no marker entry) together with a no-command `shell` whose stdin
+  carries `uiautomator` lines: only the marker gates that form, so nothing is released and the line is killed (**workaround: `adb2 ui release`**);
+  `am instrument`, Appium and other UiAutomation clients; a helper another host started; on-device scripts
   (`sh script.sh`) and commands whose text hides the word (`ui""automator`): they still get 137 while our helper is live, until
   `adb2 ui release` or the ui idle TTL (**workaround: `adb2 ui release`**); a helper at its 16-connection limit (the handshake
   answers busy: no release is possible, stock runs and is killed until a connection frees; pathological, no retry); a link planted by

@@ -432,3 +432,78 @@ fn a_helper_of_a_jar_we_did_not_hash_is_not_ours_to_read() {
     let s = connect(&f).unwrap();
     assert!(!s.runs_jar(b"some other jar"));
 }
+
+/// A device with no helper at first. `exec:` (the start script, whose stdin is the 32-byte
+/// secret) answers "listening", and the helper socket then exists and serves `after`. Features
+/// are empty, so the start runs over `exec:`.
+fn fake_that_starts_a_helper(after: Mode) -> Fake {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let ops = Arc::new(Mutex::new(Vec::new()));
+    let started = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (log2, ops2) = (log.clone(), ops.clone());
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let Ok(mut s) = s else { return };
+            let (log, ops, started) = (log2.clone(), ops2.clone(), started.clone());
+            std::thread::spawn(move || {
+                let Some(first) = read_req(&mut s) else {
+                    return;
+                };
+                log.lock().unwrap().push(first.clone());
+                if first.ends_with(":features") {
+                    s.write_all(b"OKAY0000").unwrap();
+                    return;
+                }
+                if first == "host:version" {
+                    s.write_all(b"OKAY00040029").unwrap();
+                    return;
+                }
+                if !first.starts_with("host:tport:") {
+                    return;
+                }
+                s.write_all(b"OKAY\x01\0\0\0\0\0\0\0").unwrap();
+                let Some(svc) = read_req(&mut s) else { return };
+                log.lock().unwrap().push(svc.clone());
+                if svc.starts_with("exec:") {
+                    let mut secret = [0u8; 32];
+                    s.write_all(b"OKAY").unwrap();
+                    s.read_exact(&mut secret).unwrap();
+                    started.store(true, std::sync::atomic::Ordering::SeqCst);
+                    s.write_all(b"adb2-ui listening adb2-x 00\n").unwrap();
+                    return;
+                }
+                if !started.load(std::sync::atomic::Ordering::SeqCst) {
+                    s.write_all(b"FAIL0006closed").unwrap();
+                    return;
+                }
+                s.write_all(b"OKAY").unwrap();
+                helper(after, &mut s, &ops);
+            });
+        }
+    });
+    Fake { addr, log, ops }
+}
+
+#[test]
+fn a_helper_that_answers_after_our_start_must_run_our_jar() {
+    // a concurrent starter of another adb2 version under the same secret won the socket name:
+    // what answers after our start is the OtherJar helper, and open() must not hand it out
+    let f = fake_that_starts_a_helper(Mode::OtherJar);
+    let r = ui_helper::open(
+        &Server::new(f.addr),
+        &Selector::Serial("emulator-5576".into()),
+        &SECRET,
+        b"jar",
+        true,
+        None,
+        dl(),
+    );
+    assert!(
+        matches!(&r, Err(ui_helper::OpenError::Miss(Miss::Version(_)))),
+        "{:?} {:?}",
+        r.err(),
+        f.log.lock().unwrap()
+    );
+}

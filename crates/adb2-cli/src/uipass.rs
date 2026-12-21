@@ -98,11 +98,16 @@ pub fn classify(word: &str, rest: &[&str]) -> Option<Cmd> {
     }
     // no command, as stock's own getopt reads the options (`-e none`, `-x`, `--`, `''`): a session
     // whose lines may start `uiautomator` (a script on stdin, a person)
-    if word == "shell" && crate::refuse::shell_has_no_command(rest) {
-        return Some(Cmd::NoCommand);
+    if word == "shell" {
+        match crate::refuse::shell_session(rest) {
+            crate::refuse::Session::Rejected => return None,
+            crate::refuse::Session::Stdin => return Some(Cmd::NoCommand),
+            crate::refuse::Session::Command => {}
+        }
     }
     let joined = rest.join(" ");
-    // loose on purpose: a false hit only costs a release when a helper is alive
+    // loose on purpose: a false hit costs one probe (a few ms, `overhead.json`), and a release only
+    // when a helper answers it
     let mentions = joined
         .split(|c: char| !(plain(c)))
         .any(|t| t == "uiautomator" || t.ends_with("/uiautomator"));
@@ -191,6 +196,18 @@ pub fn unix_now() -> u64 {
 const IDLE_MS: u32 = 1000;
 /// Without `--timeout` a run still ends: a dump waits at most 10 s for idle.
 const NO_BUDGET: Duration = Duration::from_secs(40);
+
+/// The most one probe may take, whatever the budget: stock's `uiautomator` run costs about 930 ms,
+/// so a probe that stalls this long is already a visible loss.
+const PROBE_CAP: Duration = Duration::from_millis(300);
+
+/// When the probe must give up: a quarter of what `--timeout` leaves, at most [`PROBE_CAP`]. The
+/// probe is an addition stock does not make, so it must never use the time the command itself
+/// needs (it shared the caller's deadline once, and `--timeout 280` turned a call stock completes
+/// into rc 124).
+fn probe_end(now: Instant, end: Instant) -> Instant {
+    now + PROBE_CAP.min(end.saturating_duration_since(now) / 4)
+}
 
 /// What the router needs from a connected helper (a fake in the tests).
 pub trait Helper {
@@ -451,7 +468,8 @@ pub fn try_run(split: &Split, serve_ok: bool, started: Instant) -> Option<ExitCo
         let Ok(secret) = state.secret_existing() else {
             return Conn::Failed;
         };
-        match UiSession::connect(&Server::new(addr), &g.selector, &secret, dl) {
+        let probe = Deadline::at(probe_end(Instant::now(), end));
+        match UiSession::connect(&Server::new(addr), &g.selector, &secret, probe) {
             Ok(s) => match adopt(s.runs_jar(crate::ui::JAR)) {
                 Adopt::Live => Conn::Up(Box::new(Live(s, dl))),
                 Adopt::Stale => Conn::Up(Box::new(Stale(s, dl))),
@@ -1224,9 +1242,37 @@ mod tests {
             &["-enone"],
             &[""],
             &["--"],
-            &["-n"],
+            &["-xe", "none"],
+            &["-t", ""],
+            &["-T"],
+            &["-tt"],
+            &["--", ""],
+            &["-e", "none", "--"],
+            &["-e", "none", ""],
+            &["-e", "~"],
+            &["-x"],
+            &["-ex"],
         ] {
             assert_eq!(classify("shell", rest), Some(Cmd::NoCommand), "{rest:?}");
+        }
+        // stock rejects these locally (`-e` needs one byte or `none`, `commandline.cpp:723-725`,
+        // android-17.0.0_r2) or closes stdin (`-n`): nothing reaches the device, no session
+        for rest in [
+            &["-e"][..],
+            &["-e", "xx"],
+            &["-e", ""],
+            &["-e", "--"],
+            &["-t", "-e"],
+            &["-n"],
+            &["-Tn"],
+            &["-e", "xx", "uiautomator", "dump"],
+            &["", ""],
+            &[" "],
+            &["-"],
+            &["--foo"],
+            &["-e", "none", "--", "ls"],
+        ] {
+            assert_eq!(classify("shell", rest), None, "{rest:?}");
         }
         assert_eq!(classify("shell", &["-e", "none", "ls"]), None);
         assert_eq!(classify("exec-out", &[]), None);
@@ -1251,6 +1297,16 @@ mod tests {
         w.go("exec-out", &DUMP, false, true, true, "any", Some(s));
         let e = read_line(&entry_path(&w.dir, A, "any")).unwrap();
         assert_eq!(e.expiry, 1008 + 10 + SLACK_SECS);
+    }
+
+    #[test]
+    fn the_probe_gets_a_quarter_of_the_budget_and_never_more_than_the_cap() {
+        let now = Instant::now();
+        let ms = Duration::from_millis;
+        assert_eq!(probe_end(now, now + ms(280)), now + ms(70));
+        assert_eq!(probe_end(now, now + ms(1200)), now + ms(300));
+        assert_eq!(probe_end(now, now + NO_BUDGET), now + ms(300));
+        assert_eq!(probe_end(now, now), now);
     }
 
     #[test]

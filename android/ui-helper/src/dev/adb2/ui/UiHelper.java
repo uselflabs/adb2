@@ -549,8 +549,8 @@ public final class UiHelper {
                 return false;
             }
             // every dump reply (0x20, 0x22) says how long the slot stays held after it (release and error
-            // replies carry nothing): the host's `uiautomator` passthrough
-            // for `uiautomator` passthrough lives off this, not off a guess of the TTL
+            // replies carry nothing): the host's `uiautomator` passthrough lives off this, not off
+            // a guess of the TTL
             long ttl;
             synchronized (lock) {
                 ttl = Math.min(ttlMs, 0xffffffffL);

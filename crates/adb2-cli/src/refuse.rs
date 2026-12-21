@@ -39,11 +39,28 @@ fn shell_is_interactive(rest: &[String]) -> bool {
     matches!(shell_scan(rest), Some(ShellOpts { empty: true, .. }))
 }
 
-/// `shell_is_interactive` for borrowed arguments: stock would run no command (a login shell, or
-/// whatever arrives on stdin).
-pub fn shell_has_no_command(rest: &[&str]) -> bool {
+/// What stock's `adb shell <rest>` does with its own arguments.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Session {
+    /// getopt or the `-e` check fails: stock exits locally and nothing reaches the device.
+    Rejected,
+    /// No command and stdin left open: a login shell, or whatever arrives on stdin.
+    Stdin,
+    /// A command, or `-n` (stdin closed, so nothing is read).
+    Command,
+}
+
+pub fn shell_session(rest: &[&str]) -> Session {
     let owned: Vec<String> = rest.iter().map(|a| (*a).to_owned()).collect();
-    shell_is_interactive(&owned)
+    match shell_scan(&owned) {
+        None => Session::Rejected,
+        Some(ShellOpts {
+            empty: true,
+            stdin_closed: false,
+            ..
+        }) => Session::Stdin,
+        Some(_) => Session::Command,
+    }
 }
 
 /// How stock's `-t` / `-T` / `-x` options leave the pty choice (`adb_shell`, `PtyAllocationMode`,
@@ -91,9 +108,18 @@ fn shell_scan(rest: &[String]) -> Option<ShellOpts> {
                 'x' => pty = Pty::Definitely,
                 'n' => stdin_closed = true,
                 'e' => {
-                    // the value is the rest of this token, or the next token
-                    if k + ch.len_utf8() == cluster.len() {
+                    // the value is the rest of this token, or the next token; stock accepts one
+                    // byte or `none` (`strlen(optarg) == 1`, commandline.cpp:723-725) and a
+                    // missing value is getopt's error
+                    let rest_of_token = &cluster[k + ch.len_utf8()..];
+                    let value = if rest_of_token.is_empty() {
                         i += 1;
+                        rest.get(i)?
+                    } else {
+                        rest_of_token
+                    };
+                    if value.len() != 1 && value != "none" {
+                        return None;
                     }
                     break;
                 }
