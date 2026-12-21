@@ -307,16 +307,17 @@ pub fn usage(sp: &Split, msg: &str) -> ExitCode {
 
 fn refusal_text(word: &str, what: &str) -> String {
     if word.starts_with("wait-for-") {
+        // the one refusal a limit lifts
         return format!(
-            "'{word}' is {what}; --json mode needs a bound on every command and this one has \
-             none, so it is refused: add --timeout MS (an expired limit is a typed timeout, \
-             status 30), or run it without --json (docs/agents/cli-contract.md)"
+            "'{word}' has no time limit; --json refuses it without one: add --timeout MS (an \
+             expired limit is a typed timeout, status 30), or run it without --json \
+             (docs/agents/cli-contract.md)"
         );
     }
+    // a limit does not lift these (#48): the text must not suggest one
     format!(
-        "'{word}' is {what}; --json mode needs a bound on every command and this one has \
-         none, so it is refused: run it without --json, or use a bounded form \
-         (docs/agents/cli-contract.md)"
+        "'{word}' is {what}; --json refuses it, with or without --timeout: run it without \
+         --json, or use a bounded form (docs/agents/cli-contract.md)"
     )
 }
 

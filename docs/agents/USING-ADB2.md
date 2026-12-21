@@ -88,7 +88,7 @@ If the adb server was not running, stock starts it and its banner lands in `stde
 Refused (real). Nothing ran; `via` is absent:
 ```
 $ adb2 --json logcat
-{"schema":1,"op":"logcat","ok":false,"error":{"kind":"usage","message":"'logcat' is a logcat that follows the log; --json mode needs a bound on every command and this one has none, so it is refused: run it without --json, or use a bounded form (docs/agents/cli-contract.md)"},"status":2,"duration_ms":0}
+{"schema":1,"op":"logcat","ok":false,"error":{"kind":"usage","message":"'logcat' is a logcat that follows the log; --json refuses it, with or without --timeout: run it without --json, or use a bounded form (docs/agents/cli-contract.md)"},"status":2,"duration_ms":0}
 ```
 
 ## Exit codes (JSON mode only; plain mode keeps stock's)

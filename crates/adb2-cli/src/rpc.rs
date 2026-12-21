@@ -1719,14 +1719,14 @@ mod tests {
                 r#"{"jsonrpc":"2.0","id":1,"method":"wait.cool","params":{"max_temp":40}}"#.into(),
                 section_rounds(
                     vec![vec![
-                        ("battery", "363".into(), 0),
+                        ("battery", "356".into(), 0),
                         ("thermal", a04("thermalservice.txt"), 0),
                     ]],
                     None,
                 ),
                 900,
                 vec![
-                    ("battery_c", 36.3.into()),
+                    ("battery_c", 35.6.into()),
                     ("skin_c", 38.0.into()),
                     ("thermal_status", 0.into()),
                     ("max_temp", 40.0.into()),

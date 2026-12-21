@@ -1,6 +1,9 @@
 //! The shared wait frame (#35): probes, the verdict function and the device loop. Fixtures are
 //! captures from an Android 17 emulator and a Samsung A04 (Android 14), see
-//! `docs/research/wait/emulator-probe.txt`.
+//! `docs/research/wait/emulator-probe.txt` and `probe-pr2-a04.txt`, except
+//! `a04/keyguard_locked.txt`: the A04 keyguard line with `false` changed to `true` (the A04 was
+//! unlocked and some tests need a showing keyguard). Short literals written inline in a test are
+//! hand-written stand-ins unless a comment says otherwise.
 use adb2_core::helper::Section;
 use adb2_core::wait::{Kind, Val};
 
@@ -851,4 +854,24 @@ fn the_real_a04_pm_answer_satisfies_the_package_manager_probe() {
     round[1] = sec("pm", &fixture("a04/pm_path.txt"), 0);
     let o = ready_kind(None, false).evaluate(&round).unwrap();
     assert_eq!(field(&o, "package_manager"), &Val::Bool(true));
+}
+
+#[test]
+fn when_the_two_resumed_lines_differ_the_first_one_is_the_answer() {
+    // derived, not captured: the A04 capture names one component on both lines. The contract says
+    // "first ResumedActivity line" (`topResumedActivity=` comes first on Samsung)
+    let fg = b"      topResumedActivity=ActivityRecord{1 u0 com.a/.Top t1}\n  ResumedActivity: ActivityRecord{2 u0 com.b/.Other t2}\n";
+    let o = Kind::Activity {
+        wanted: "com.a/.Top".into(),
+    }
+    .evaluate(&[sec("foreground", fg, 0)])
+    .unwrap();
+    assert!(o.done);
+    assert_eq!(field(&o, "activity"), &Val::Str("com.a/com.a.Top".into()));
+    let o = Kind::Activity {
+        wanted: "com.b".into(),
+    }
+    .evaluate(&[sec("foreground", fg, 0)])
+    .unwrap();
+    assert!(!o.done);
 }

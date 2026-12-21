@@ -1,10 +1,11 @@
 //! `adb2 wait boot`, `wait log` (issue #35, PR 1), `ready`, `wait gone|activity|cool` (PR 2), and
 //! `--json wait-for-*` with a limit, through the binary. Two stand-ins: a
 //! stock `adb` shell stub that answers its Nth call from a script of answers and logs its argv, and
-//! the scripted fake adb server for the native one-stream route. Device output literals are
-//! captures (`adb2-core/tests/fixtures/wait/`: Android 17 emulator and the A04 probe, except
-//! `a04/keyguard_locked.txt`, the A04 keyguard line with `false` changed to `true`: the A04 was
-//! unlocked and the tests need a showing keyguard).
+//! the scripted fake adb server for the native one-stream route. Device output read from a
+//! fixture file is a capture (`adb2-core/tests/fixtures/wait/`: Android 17 emulator and the A04
+//! probe), except `a04/keyguard_locked.txt`: the A04 keyguard line with `false` changed to `true`
+//! (the A04 was unlocked and some tests need a showing keyguard). Short literals written inline in
+//! a test (pids, a temperature, `1`) are hand-written stand-ins unless a comment says otherwise.
 #![cfg(unix)]
 
 #[path = "support/envelope.rs"]
@@ -1748,7 +1749,7 @@ fn cool_passes_below_the_limit_and_times_out_above_it_with_the_reading() {
         (o.status.code(), stdout(&o)),
         (Some(0), "30.0\n".to_owned())
     );
-    cycle_stub(&t, &[("363\n", "", 0), (&th, "", 0)]);
+    cycle_stub(&t, &[("356\n", "", 0), (&th, "", 0)]);
     let o = adb2(
         &[
             "--json",
@@ -2172,7 +2173,7 @@ fn a_json_wait_for_with_a_limit_is_a_typed_timeout_and_stops_stock() {
             env_json(&o)["error"]["message"]
                 .as_str()
                 .unwrap()
-                .contains("needs a bound")
+                .contains("add --timeout MS")
         );
     }
 }
@@ -2291,20 +2292,47 @@ fn a_doubled_wait_for_with_a_limit_is_stocks_to_judge_not_a_missing_limit() {
 }
 
 #[test]
-fn the_json_refusal_says_a_bound_is_needed_not_that_the_command_never_ends() {
-    let t = tempdir("wf-wording");
+fn each_json_refusal_states_its_own_true_reason_with_and_without_a_limit() {
+    // `logcat` and an interactive `shell` are refused whatever the limit (a limit does not lift
+    // them), so the text never suggests one; a bare `wait-for-*` is the one a limit lifts
+    let t = tempdir("wording");
     blocking_stub(&t);
-    let o = adb2(&["--json", "-s", "emu-1", "wait-for-device"], &t);
-    let m = env_json(&o)["error"]["message"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    assert!(m.contains("needs a bound"), "{m}");
-    assert!(!m.contains("does not end on its own"), "{m}");
-    let o = adb2(&["--json", "-s", "emu-1", "logcat"], &t);
-    let m = env_json(&o)["error"]["message"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    assert!(m.contains("needs a bound"), "{m}");
+    let msg = |args: &[&str], env: Option<&str>| {
+        let mut a = vec!["--json", "-s", "emu-1"];
+        a.extend(args);
+        let o = match env {
+            None => adb2(&a, &t),
+            Some(ms) => Command::new(env!("CARGO_BIN_EXE_adb2"))
+                .hermetic()
+                .args(&a)
+                .path_stock()
+                .env("PATH", &*t)
+                .env("ADB2_TIMEOUT_MS", ms)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap(),
+        };
+        assert_eq!(o.status.code(), Some(2));
+        env_json(&o)["error"]["message"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let logcat = "'logcat' is a logcat that follows the log; --json refuses it, with or without --timeout: run it without --json, or use a bounded form (docs/agents/cli-contract.md)";
+    let shell = "'shell' is an interactive shell; --json refuses it, with or without --timeout: run it without --json, or use a bounded form (docs/agents/cli-contract.md)";
+    let wait_for = "'wait-for-device' has no time limit; --json refuses it without one: add --timeout MS (an expired limit is a typed timeout, status 30), or run it without --json (docs/agents/cli-contract.md)";
+    assert_eq!(msg(&["logcat"], None), logcat);
+    assert_eq!(msg(&["shell"], None), shell);
+    assert_eq!(msg(&["wait-for-device"], None), wait_for);
+    // with a limit the same text for the two a limit does not lift
+    assert_eq!(msg(&["--timeout", "1500", "logcat"], None), logcat);
+    assert_eq!(msg(&["logcat"], Some("1500")), logcat);
+    assert_eq!(msg(&["--timeout", "1500", "shell"], None), shell);
+    assert_eq!(msg(&["shell"], Some("1500")), shell);
+    // a chained command is named, not the wait-for word
+    assert_eq!(
+        msg(&["--timeout", "1500", "wait-for-device", "logcat"], None),
+        logcat
+    );
+    assert!(calls(&t).is_empty());
 }
