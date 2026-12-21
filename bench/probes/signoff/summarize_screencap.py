@@ -24,11 +24,24 @@ if pooled.get("stock") and pooled.get("adb2"):
     print(f"\nratio stock/adb2 (pooled medians): {st.median(pooled['stock'])/st.median(pooled['adb2']):.3f}x")
 print("Non-zero exit codes during timing: " + ("; ".join(bad) if bad else "none"))
 print("\n## Device-side floors (stock adb, device clock)\n\n| floor | median ms | min | max | n |\n|---|---:|---:|---:|---:|")
-for n, label in (("png_devnull", "`screencap -p >/dev/null` (capture + PNG encode)"), ("raw_devnull", "`screencap >/dev/null` (capture, raw)")):
+for n, label in (("noop", "`:` between the two `date` calls (calibration: subtract from the rows below)"),
+                 ("png_devnull", "`screencap -p >/dev/null` (capture + PNG encode), date clock"),
+                 ("raw_devnull", "`screencap >/dev/null` (capture, raw), date clock")):
     p = d / f"floor_{n}.txt"
     xs = [float(x) for x in p.read_text().split() if x.strip().lstrip("-").isdigit()] if p.exists() else []
     if xs:
         print(f"| {label} | {st.median(xs):.0f} | {min(xs):.0f} | {max(xs):.0f} | {len(xs)} |")
+import re
+p = d / "floor_time_builtin.txt"
+if p.exists():
+    for kind, label in (("png", "mksh `time screencap -p >/dev/null` (real)"), ("raw", "mksh `time screencap >/dev/null` (real)")):
+        xs = []
+        for line in p.read_text().splitlines():
+            m = re.match(rf"{kind} \s*(\d+)m([\d.]+)s real", line)
+            if m:
+                xs.append((int(m.group(1)) * 60 + float(m.group(2))) * 1000)
+        if xs:
+            print(f"| {label} | {st.median(xs):.0f} | {min(xs):.0f} | {max(xs):.0f} | {len(xs)} |")
 p = d / "transfer_cat_png.json"
 if p.exists():
     t, _ = samples(json.loads(p.read_text())["results"][0])

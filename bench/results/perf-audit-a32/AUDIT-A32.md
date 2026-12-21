@@ -32,13 +32,17 @@ The host was shared and busy.
 - Another session's cargo build ran rustc in bursts every 1-3 minutes for the whole audit.
 - load1 reached 6-10 several times.
 - From 09:44:14, a stray adb server on **5037** ran. Its environment shows it was started by another Claude session without `ADB_USB=0`.
-  The auditor left it alone. It never took the phone: `transport_id:3` on 5146 was unchanged in every check. Chain 1's gate treated
-  5037 as blocking, so `gate2.sh` records it and checks the phone's transport instead.
+  The auditor left it alone, and it may still be running. It never took the phone: `transport_id:3` on 5146 was unchanged in every check.
+  Chain 1's gate treated 5037 as blocking, so `gate2.sh` records it and checks the phone's transport instead.
+  **This is a deviation from the A04 and sign-off audits**, where a 5037 listener disqualified a run. Every headline number from
+  triple 2 on was taken with that listener up. Evidence that it did not matter: the phone's transport never changed, and the
+  stock-vs-stock drift of triple 2 is 8.5% max.
 - The 5146 server was (re)started at 09:13:13, before the first measurement, by someone other than this auditor. Its PID was then
   constant.
 
-**Rule, applied per workload and declared before the third triple was read:** a number is used only if its hyperfine window in **all
-three** runs of a triple saw no rustc, load1 stayed < 5 and sd/mean was <= 25%. A triple must also pass
+**Rule, applied per workload.** It was chosen after triple 1 and triple 2 had been seen, because another session's rustc hit some
+windows but not others, so it is a post-hoc rule, as in the A04 audit. A number is used only if its hyperfine window in **all three**
+runs of a triple saw no rustc, load1 stayed < 5 and sd/mean was <= 25%. It is applied to triples 2 and 3 alike. A triple must also pass
 `compare.py --max-drift 15` (stock vs stock, exit 0). Workloads that no triple passed come from the gated interleaved probe. That probe
 discards and repeats any round whose window saw rustc or load1 >= 5: 5 rounds were kept and 11 discarded (`rounds.txt`).
 
@@ -53,13 +57,20 @@ discards and repeats any round whose window saw rustc or load1 >= 5: 5 rounds we
 | **`stock-adb-usb-a32/20261221-095552`** | **stock1** | **audit-a32-20261221-095251** | 3.56 / none | **valid** |
 | **`adb2-usb-a32/20261221-095903`** | **adb2** | same | 4.91 / 1 s each in x50, batch50, push_100m | **valid except those three (from the gated probe); 14/14 PASS** |
 | **`stock-adb-usb-a32/20261221-100108`** | **stock2** | same | 5.91 / 14 s in batch50, push_100m, pull_100m | **valid except batch50, push, pull, 1000x4K (load 5.04)**. Drift vs stock1: max 8.5%, exit 0 |
-| `stock-adb-usb-a32/20261221-100553` | stock1 | audit-a32-20261221-100552 | 7.13 / 8 s | INVALID (load); drift gate passed |
-| `adb2-usb-a32/20261221-100833` | adb2 | same | 7.38 / 11 s | INVALID (load) |
-| `stock-adb-usb-a32/20261221-101411` | stock2 | same | 4.39 / 3 s | INVALID (with its triple) |
+| `stock-adb-usb-a32/20261221-100553` | stock1 | audit-a32-20261221-100552 | 7.13 / 8 s | drift gate passed (exit 0); per-window rule below |
+| `adb2-usb-a32/20261221-100833` | adb2 | same | 7.38 / 11 s | per-window rule below |
+| `stock-adb-usb-a32/20261221-101411` | stock2 | same | 4.39 / 3 s | per-window rule below |
+
+Triple 3 under the per-window rule. **Clean in all three runs:** `version`, `devices`, getprop, `exec-out true`, pm list; these are used as
+cross-checks below. **Failing:** `shell true` (stock1 load 7.13), x50 (stock1 rustc, load 6.88; adb2 load 6.25), batch50 (rustc), push
+100 MiB (rustc, load 7.03), pull (adb2 rustc), 1000x4K (stock1 rustc), screencap (adb2 rustc), uidump (rustc, load 6.01), dumpsys (adb2
+rustc, stock2 sd 30.6%). Its three dirs carry `INVALID.md`, so the showcase (which shows the newest adb2 run) stays on triple 2. They are
+not deleted, and their clean windows are reported here.
 | `perf-audit-a32/20261221-092549-usb-a32-extra` | cmp + interleaved | - | 6.88 / 6 samples | cmp valid; timings loaded (indicative only); see the stall below |
 | `perf-audit-a32/20261221-094336-usb-a32-screencap` | screencap probe | - | 7.41 / 2 samples | superseded (load) |
 | **`perf-audit-a32/20261221-100319-usb-a32-screencap`** | screencap probe | - | 3.84 / 2 s (10:04:14-15, round 5; interleaved, both sides) | **valid** |
 | **`perf-audit-a32/20261221-095252-usb-a32-floor`** | raw-protocol floor | - | 4.33 / none | **valid** |
+| **`perf-audit-a32/20261221-105056-usb-a32-floors-time`** | screencap floors (`time` + calibration), launcher screen | - | 2.05 / none | **valid** |
 | `perf-audit-a32/20261221-095316-usb-a32-stall` | 16 MiB stall repro | - | 5.11 / none | valid (0/120 stalls) |
 | **`perf-audit-a32/20261221-101732-usb-a32-gated`** | gated interleaved | - | kept rounds: < 5 / none | **valid (5 kept rounds)** |
 
@@ -70,15 +81,15 @@ rounds only, interleaved, alternating order). The extra/screencap columns come f
 
 | workload | via | stock1 / stock2 | adb2 | ratio vs stock1 / stock2 | cross-check | verdict |
 |---|---|---:|---:|---:|---|---|
-| `devices` | native | 12.6 / 12.9 | 2.2 | 5.67x / 5.81x | extra 5.29x (loaded) | **CONFIRMED faster** |
-| `version` | passthrough | 11.9 / 12.1 | 13.6 | 0.88x / 0.90x | extra 0.86x | **CONFIRMED cost** (+1.5-1.7 ms, #28) |
+| `devices` | native | 12.6 / 12.9 | 2.2 | 5.67x / 5.81x | triple 3 4.75x / 4.76x; extra 5.29x (loaded) | **CONFIRMED faster: 4.75-5.81x** |
+| `version` | passthrough | 11.9 / 12.1 | 13.6 | 0.88x / 0.90x | **triple 3 0.71x / 0.70x (adb2 17.2 ms, clean windows)**; extra 0.86x, adb2 per-round medians up to 27.4 ms | **CONFIRMED cost: 0.70-0.90x** (+1.5 to +5.2 ms, #28; grows under load [E]) |
 | `shell true` | native | 33.8 / 33.4 | 20.1 | 1.68x / 1.66x | extra 1.71x | **CONFIRMED faster** |
-| `exec-out true` | native | 36.7 / 33.5 | 21.4 | 1.71x / 1.57x | extra 1.62x | **CONFIRMED faster** |
-| `shell getprop X` | native | 46.9 / 43.2 | 33.8 | 1.39x / 1.28x | - | **CONFIRMED faster** |
+| `exec-out true` | native | 36.7 / 33.5 | 21.4 | 1.71x / 1.57x | triple 3 1.57x / 1.43x; extra 1.62x | **CONFIRMED faster: 1.43-1.71x** |
+| `shell getprop X` | native | 46.9 / 43.2 | 33.8 | 1.39x / 1.28x | triple 3 1.27x / 1.23x | **CONFIRMED faster: 1.23-1.39x** |
 | 50x `shell getprop`, sequential | native | 2422.6 / 2418.6 | 1811.8 (rustc 1 s in window) | 1.34x / 1.33x | **gated 2435.0 vs 1848.4 = 1.32x** | **CONFIRMED faster** (1.32x clean) |
 | 50x getprop in one shell | native | 758.9 / 746.3 (stock2 rustc) | 753.8 (rustc) | 1.01x / 0.99x | **gated 778.4 vs 765.4 = 1.02x** | **NO SPEEDUP** (parity, device-bound) |
-| `shell pm list packages` | native | 95.7 / 95.6 | 75.5 | 1.27x / 1.27x | - | **CONFIRMED faster** |
-| `shell dumpsys window windows` | native | 70.6 / 75.7 | 65.9 (sd 46.9%) | 1.07x / 1.15x | **gated 78.5 vs 66.8 = 1.18x** (stock sd 30%, adb2 23%; per-round medians 74.8-84.9 vs 60.7-69.6, no overlap) | **CONFIRMED faster, magnitude noisy: 1.07-1.18x** |
+| `shell pm list packages` | native | 95.7 / 95.6 | 75.5 | 1.27x / 1.27x | triple 3 1.15x / 1.24x | **CONFIRMED faster: 1.15-1.27x** |
+| `shell dumpsys window windows` | native | 70.6 / 75.7 | 65.9 (sd 46.9%) | 1.07x / 1.15x | gated 78.5 vs 66.8 = 1.18x (stock sd 30%, adb2 23%; per-round medians 74.8-84.9 vs 60.7-69.6) | **INVALID (noise)**: sd/mean > 25% in the headline adb2 run and in the gated stock side even at n=50. Indicative only: 1.07-1.18x, adb2 faster in every gated round |
 | `exec-out screencap -p` | native | 705.4 / 690.4 | 682.9 | 1.03x / 1.01x | **probe 687.3 vs 667.9 = 1.03x** (n=48 each), loaded probe 1.03x | **CONFIRMED, small: ~20 ms (1.01-1.03x)**; PNG bytes identical |
 | `exec-out uiautomator dump` | native | 2534.8 / 2549.6 | 2508.7 | 1.01x / 1.02x | - | **NO SPEEDUP** (parity, device-bound) |
 | push 100 MiB | passthrough | 4692.4 / 4709.7 (stock2 rustc) | 4672.6 (rustc) | 1.00x / 1.01x | **gated 4689.4 vs 4692.8 = 1.00x** | **NO SPEEDUP** (passthrough parity) |
@@ -87,8 +98,8 @@ rounds only, interleaved, alternating order). The extra/screencap columns come f
 
 - `bench/compare.py --max-drift 15`, `095552` vs `100108`: exit 0, max drift 8.5% (exec_out_true). Saved in `host-logs/chain2.log` (step
   times) and reproducible from the two dirs.
-- In the headline triple, sd/mean is above 25% only for adb2 `d_dumpsys_window` (46.9%). It is reported as a range, using the gated probe.
-- Not used, but they agree: triple 1 and triple 3 give `shell true` 1.23-1.65x, `exec-out true` 1.19-1.57x, `devices` 4.75-5.92x and x50
+- In the headline triple, sd/mean is above 25% only for adb2 `d_dumpsys_window` (46.9%). With the gated stock side at 30%, that row is INVALID (noise).
+- Not used (triple 1 is INVALID; for triple 3 these windows failed the rule), and they agree in direction: triples 1 and 3 give `shell true` 1.23-1.65x, `exec-out true` 1.19-1.57x, `devices` 4.75-5.92x and x50
   1.14-1.27x. The low ends come from triple 1, where adb2 `shell true` took 25.7 ms (20.0-20.1 ms in triples 2 and 3). Their adb2 `pull_100m` came out 4065-4160 ms (0.91-0.93x). That did
   **not** reproduce in the gated quiet rounds (1.00x, both binaries 3.78-3.95 s per round). Stock showed the same 4.15 s mode once (stock2
   of triple 1), so it looks like a device or USB mode under load, not an adb2 cost. adb2 pull is a passthrough to stock adb.
@@ -116,17 +127,34 @@ neither side can skip the bytes.
 | stock `adb exec-out screencap -p` (host wall) | **687.3** | per-round 680.1-690.7 | 48 |
 | adb2 `exec-out screencap -p` (host wall) | **667.9** | per-round 661.1-672.8 | 48 |
 | ratio stock/adb2 | **1.03x** | the loaded probe agrees (1.029x) | |
-| device: `screencap -p >/dev/null` (capture + PNG encode, device clock via `date +%s%N`) | **638** | 625-646 (earlier probe 636, 618-657) | 15 |
-| device: `screencap >/dev/null` (raw capture, no encode) | **249** | 239-257 (earlier 252) | 15 |
+| device: `screencap -p >/dev/null` (capture + PNG encode, device clock via `date +%s%N`, **includes ~17 ms of `date` exec**) | 638 | 625-646 (earlier probe 636, 618-657) | 15 |
+| device: `screencap >/dev/null` (raw capture, no encode, same clock) | 249 | 239-257 (earlier 252) | 15 |
 | `adb exec-out cat` of the saved PNG (host wall: transfer of ~173 KB + one round trip) | **64** | 61-71 (earlier 62) | 10 |
-| mksh `time screencap -p >/dev/null` (one-shot cross-check) | 630 real (earlier probe 610) | | 1 |
+| mksh `time screencap -p >/dev/null` (Settings screen) | 630 real (earlier probe 610) | | 1 each |
 
-- PNG size 172,614 B (172.6-173.6 KB across captures; a static Settings screen). Raw capture 10,368,016 B (RGBA plus a 16 B header).
-- Where the stock 687 ms goes, derived from the medians above [E: differences of medians, not profiled]: capture ~249 ms, PNG encode ~389 ms
-  (638 - 249), and host, USB and process overhead ~49 ms (687 - 638). adb2 removes ~20 ms of that overhead. The other ~30 ms is
+**Floors rerun with `time` (`20261221-105056-usb-a32-floors-time`, `FLOORS_ONLY=1`, n=15 each, load1 <= 2.05, no rustc).** Between 10:05
+and 10:50 the foreground changed from Settings to the launcher (home screen). This auditor sent no input, so something else changed it.
+These floors are therefore for the launcher, whose PNG is 219,605 B:
+
+| floor (launcher screen) | median ms | min-max |
+|---|---:|---|
+| calibration: `:` between the two `date` calls | 17 | 15-23 |
+| mksh `time screencap -p >/dev/null` (real) | **650** | 630-680 |
+| mksh `time screencap >/dev/null` (real) | **230** | 220-330 |
+| `date` clock `screencap -p` / raw, minus the 17 ms calibration | 653 / 235 | |
+| `adb exec-out cat` of the saved 219.6 KB PNG (host wall) | 64 | 61-72 |
+
+The two clocks agree once calibrated (650 vs 653, 230 vs 235). Calibrated, the Settings-screen floors above are ~621 ms for
+`screencap -p` and ~232 ms for raw capture.
+
+- PNG size 172,614 B on Settings (172.6-173.6 KB across captures) and 219,605 B on the launcher. Raw capture is 10,368,016 B
+  (RGBA plus a 16 B header) on both.
+- Where the stock 687 ms goes on Settings, derived from the calibrated medians above [E: differences of medians, not profiled]:
+  capture ~232 ms, PNG encode ~389 ms (621 - 232), and host, USB and process overhead ~66 ms (687 - 621). On the launcher, encode is
+  ~420 ms (650 - 230): a bigger PNG takes longer to encode. adb2 removes ~20 ms of that overhead. The other ~30 ms is
   process start plus a USB round trip, and 173 KB at the measured cat rate costs a few tens of ms but overlaps the encode.
-  **About 93% of the screenshot is device-side `screencap -p`, and about 57% is PNG encode.** No host-side client can go below ~638 ms on
-  this phone. The #74 levers are a faster device-side encoder, a raw or compressed frame path, or skipping encode (agent-side).
+  **About 90% of the screenshot is device-side `screencap -p`, and about 57% is PNG encode.** No host-side client can go below the
+  ~621-650 ms device floor on this phone. The #74 levers are a faster device-side encoder, a raw or compressed frame path, or skipping encode (agent-side).
 - The A04 baseline for comparison was 827 ms stock / 827 ms adb2 (phase1-signoff AUDIT).
 
 ## Raw-protocol floors (`20261221-095252-usb-a32-floor`, stock adb server, no client process)
@@ -146,7 +174,7 @@ All six byte checks are SAME as stock. Medians, n=30 unless noted: `host:devices
 | D pm list | ~3.5 ms | 75.5 ms | **MISSED**: no `abb_exec` route yet (raw floor 20.55 ms) |
 | E push/pull 100 MiB | ~same | 1.00x | met (passthrough parity) |
 | F 1000 x 4 KiB | <= 40 ms | 754.4 ms | **MISSED**: passthrough to stock sync |
-| G screencap | ~100-150 ms | 682.9 ms | **MISSED**: device `screencap -p` is 638 ms (encode ~389 ms [E]), #74 |
+| G screencap | ~100-150 ms | 682.9 ms | **MISSED**: device `screencap -p` is ~621 ms on Settings and 650 ms on the launcher (encode ~389-420 ms [E]), #74 |
 | H uidump | ~50-150 ms | 2508.7 ms | **MISSED**: device uiautomator JVM start + dump (phase 4) |
 
 The causes are also in `adb2-usb-a32/20261221-095903/MISSED.md`, so the showcase prints them.
@@ -176,10 +204,13 @@ taking diagnostics (`host-logs/hang-*.txt`):
 
 ## Verdict summary (usb-a32, USB 2.0)
 
-CONFIRMED faster: `devices` 5.7-5.8x, `shell true` 1.7x, `exec-out true` 1.6-1.7x, getprop 1.3-1.4x, pm list 1.27x, 50x sequential
-1.32-1.34x, dumpsys window 1.07-1.18x (noisy), screencap 1.01-1.03x (~20 ms).
-Parity (no speedup, not claimed): 50x in one shell, uiautomator dump, push, pull, 1000x4K (passthrough).
-CONFIRMED cost: `version` passthrough 0.88-0.90x (+1.5-1.7 ms, #28).
-INVALID: triples 1 and 3 (drift, load or rustc), and the loaded probes (`*-extra` timings, `094336-screencap`). Their numbers agree in direction
-but are not used.
+CONFIRMED faster: `devices` 4.75-5.81x, `shell true` 1.66-1.68x, `exec-out true` 1.43-1.71x, getprop 1.23-1.39x, pm list 1.15-1.27x,
+50x sequential 1.32-1.34x, screencap 1.01-1.03x (~20 ms; PNG bytes identical).
+Parity (no speedup, none claimed): 50x in one shell, uiautomator dump, push, pull, 1000x4K (passthrough).
+CONFIRMED cost: `version` passthrough 0.70-0.90x (+1.5 to +5.2 ms, #28).
+INVALID: dumpsys window (noise > 25%; indicative 1.07-1.18x); triple 1 (drift, rustc); triple 3 except its clean windows; and the loaded
+probes (`*-extra` timings, `094336-screencap`).
+Deviations: the stray 5037 listener (see Host conditions), and the per-window rule chosen after seeing data.
+Open: one adb2 `exec-out` hang without `--timeout` (below the screenshot section; not attributed).
+Not measured: APK install and `flutter test -d` (installing was not allowed).
 Not measured: APK install, `flutter test -d` (installing was not allowed).

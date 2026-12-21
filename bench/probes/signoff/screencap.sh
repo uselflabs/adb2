@@ -3,6 +3,7 @@
 # and the device-side floors (time of `screencap -p >/dev/null` and raw `screencap >/dev/null`, PNG/raw sizes, and the
 # transfer-only time of the same PNG bytes via `exec-out cat`). Run from the repo root with a release build:
 #   SERIAL=<serial> PORT=<port> OUT=bench/results/<label>/<ts>-screencap ROUNDS=8 RUNS=6 bench/probes/signoff/screencap.sh
+#   FLOORS_ONLY=1   skip the cmp and the interleaved timing; run only the device-side floors (section 3)
 # Device writes: only /data/local/tmp/adb2-bench (removed at the end). PNGs are never saved (they show the screen): only
 # byte counts and sha256. Keep the screen on and static (e.g. Settings); the status-bar clock can change between captures,
 # so an adb2-vs-stock mismatch counts only when the two bracketing stock captures agree with each other.
@@ -21,6 +22,7 @@ scr() { $R shell 'dumpsys power | grep -m1 mWakefulness=; dumpsys window | grep 
   echo "stock-sha256: $(shasum -a 256 "$(command -v $STOCK)" | cut -d' ' -f1)"; echo "adb2-sha256: $(shasum -a 256 "$ADB2" | cut -d' ' -f1)"
   echo "host: $(sysctl -n machdep.cpu.brand_string), loadavg $(sysctl -n vm.loadavg)"; echo "screen-before: $(scr)"; } > "$OUT/env.txt"
 
+if [ -z "${FLOORS_ONLY:-}" ]; then
 # ---- 1. byte cmp: stock, adb2, stock back to back; adb2 counts only when stock1 == stock2 ----
 : >"$OUT/cmp.txt"; ok=0; bad=0; tries=0
 while [ $tries -lt 12 ] && [ $((ok + bad)) -lt 5 ]; do
@@ -50,6 +52,7 @@ for r in $(seq "$ROUNDS"); do
   echo "round $r end   $(date +%T) load1=$(ld) rustc=$(pgrep -x rustc | wc -l | tr -d ' ')" >>"$OUT/load.txt"
 done
 
+fi
 # ---- 3. device-side floors (stock adb; on-device clock, so host and USB are excluded) ----
 $R shell "rm -rf $T; mkdir -p $T"
 dev_ms() { # device-side wall ms of a shell command, FLOOR_N samples -> file
@@ -57,9 +60,13 @@ dev_ms() { # device-side wall ms of a shell command, FLOOR_N samples -> file
   for i in $(seq "$FLOOR_N"); do
     $R shell "a=\$(date +%s%N); $cmd; b=\$(date +%s%N); echo \$(( (b - a) / 1000000 ))" | tr -d '\r' >>"$OUT/floor_$name.txt"
   done; }
+dev_ms noop ':'   # calibration: cost of the two `date` execs around nothing
 dev_ms png_devnull 'screencap -p >/dev/null'
 dev_ms raw_devnull 'screencap >/dev/null'
-$R shell 'time screencap -p >/dev/null' >"$OUT/floor_time_builtin.txt" 2>&1   # mksh `time` once, as a cross-check of the date clock
+# mksh `time` (no extra exec in the measured span): FLOOR_N samples each, raw lines kept
+: >"$OUT/floor_time_builtin.txt"
+for i in $(seq "$FLOOR_N"); do echo "png $($R shell 'time screencap -p >/dev/null' 2>&1 | tr -d '\r' | grep real)" >>"$OUT/floor_time_builtin.txt"; done
+for i in $(seq "$FLOOR_N"); do echo "raw $($R shell 'time screencap >/dev/null' 2>&1 | tr -d '\r' | grep real)" >>"$OUT/floor_time_builtin.txt"; done
 PNG_B=$($R shell 'screencap -p | wc -c' | tr -d '\r '); RAW_B=$($R shell 'screencap | wc -c' | tr -d '\r ')
 $R shell "screencap -p > $T/s.png"; FILE_B=$($R shell "wc -c < $T/s.png" | tr -d '\r ')
 hyperfine -N --output=pipe -w 1 -r 10 --export-json "$OUT/transfer_cat_png.json" "$STOCK -s $SERIAL exec-out cat $T/s.png" >>"$OUT/hyperfine.log" 2>&1

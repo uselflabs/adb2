@@ -1,0 +1,20 @@
+Transcribed from the auditor's session at about 09:40:30 (adb2 PID 139 hung since about 09:30:40). Not produced by a saved script;
+serial replaced by usb-a32. Commands: `netstat -an | grep 5146` on the host; stock `adb -s usb-a32 shell` on the device (5146 server).
+
+host netstat (Recv-Q Send-Q):
+tcp4       0      0  127.0.0.1.5146         127.0.0.1.58055        ESTABLISHED   (server side of adb2's connection)
+tcp4       0      0  127.0.0.1.58055        127.0.0.1.5146         ESTABLISHED   (adb2 side)
+
+device `ps -A -o PID,PPID,STAT,WCHAN,TIME,NAME | grep -E "head|sh$"`:
+15906  7624 Ss+   wait_woken 00:00:00 head        <- the exec-out child, parent adbd (7624)
+16095  7624 Ss    SyS_rt_sigsuspend 00:00:00 sh   <- this ps command itself
+16099 16095 S     pipe_read 00:00:00 head         <- the `head` of this ps pipeline
+
+device `cat /proc/15906/wchan; ls -l /proc/15906/fd`:
+wait_woken
+0 -> /dev/pts/0
+1 -> /dev/pts/0
+2 -> /dev/pts/0
+3 -> /dev/zero
+
+after `kill 139` (09:40:56): `ps -A -o PID,PPID,STAT,NAME | grep -w head` on the device printed nothing.
