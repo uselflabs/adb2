@@ -348,3 +348,26 @@ fn agents_lists_only_regular_usable_triples() {
         serde_json::json!(["aarch64-linux-android"])
     );
 }
+
+#[test]
+fn agents_covers_every_abi_the_deployer_supports() {
+    let d = scratch("abis");
+    let a = d.join("agents");
+    std::fs::create_dir_all(&a).unwrap();
+    let mut want: Vec<&str> = Vec::new();
+    for abi in adb2_core::agent::SUPPORTED_ABIS {
+        let t = adb2_core::agent::rust_triple_for_abi(abi).expect("every listed ABI maps");
+        std::fs::write(a.join(format!("adb2-agent-{t}")), b"x").unwrap();
+        want.push(t);
+    }
+    want.sort();
+    script(&d.join("p/adb"), "echo v");
+    let o = Command::new(env!("CARGO_BIN_EXE_adb2"))
+        .args(["--json", "version"])
+        .env("ADB2_STOCK_ADB", d.join("p/adb"))
+        .env("ADB2_AGENT_DIR", &a)
+        .output()
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["adb2"]["agents"], serde_json::json!(want));
+}

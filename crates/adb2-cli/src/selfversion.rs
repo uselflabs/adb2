@@ -59,7 +59,7 @@ pub fn try_run(
 /// ran, taken from the run itself, or `{path: null, via: null, error}` when none was started.
 pub fn envelope_object(stock: Result<(&std::path::Path, &str), &str>) -> String {
     let dir = crate::serve::agent_dir();
-    let mut agents: Vec<&str> = ["arm64-v8a", "x86_64"]
+    let mut agents: Vec<&str> = adb2_core::agent::SUPPORTED_ABIS
         .iter()
         .filter_map(|abi| adb2_core::agent::rust_triple_for_abi(abi))
         .filter(|t| {
