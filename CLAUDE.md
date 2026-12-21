@@ -31,6 +31,9 @@ The adb server on **port 5037** and the AVDs are shared with other sessions and 
 
 - `adb2-proto` is sans-IO: codecs only, with no sockets, async or filesystem. That is what keeps it fuzzable and unit-testable without a device.
 - Agent-facing output: `--json` on every command, NDJSON for streams, stable typed exit codes (PLAN §4), nothing interactive, and every wait has a timeout.
+- Comments say *why*: a reason, an invariant, a limit, or a source. Never *what* the next line does, and never commented-out code (git keeps history). A comment that contradicts the code is a bug: whoever changes the code updates or deletes the comments around it in the same commit.
+- Cite AOSP with its tag and path, e.g. `client/commandline.cpp:1669 (android-17.0.0_r2)`, so the line can be checked again after upstream moves.
+- Read comments as hints, not facts. When a comment and the code disagree, trust the code (and its tests), and fix or report the comment.
 
 ## Workflow
 
