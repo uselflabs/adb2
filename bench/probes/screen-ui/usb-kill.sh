@@ -36,6 +36,7 @@ trap cleanup EXIT
   echo "transport: USB 2.0 high speed (480 Mb/s link, system_profiler), Samsung A04 SM-A045F"
   echo "device_sdk: $(a shell getprop ro.build.version.sdk | tr -d '\r') abi: $(a shell getprop ro.product.cpu.abilist | tr -d '\r')"
   echo "device_screen: $(a shell wm size | tr -d '\r')"
+  echo "low_power (read-only): $(a shell settings get global low_power | tr -d '\r')"
   echo "rounds=$ROUNDS dev_n=$DEV_N"
 } > "$OUT/env.txt"
 

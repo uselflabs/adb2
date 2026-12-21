@@ -1,0 +1,11 @@
+pair	pixcmp
+bracket	stable on try 1 (rawA == rawB)
+control+ stock1 vs stock2 (adjacent)	{"w":720,"h":1600,"identical":true,"diff_pixels":0,"max_channel_diff":0}
+control- frame.raw vs frame-flip.raw (1 pixel flipped)	{"w":720,"h":1600,"identical":false,"diff_pixels":1,"max_channel_diff":237}
+control- frame-flip.raw vs png-fast(frame.raw)	{"w":720,"h":1600,"identical":false,"diff_pixels":1,"max_channel_diff":237}
+RESULT png-fast(frame.raw) vs frame.raw (frozen)	{"w":720,"h":1600,"identical":true,"diff_pixels":0,"max_channel_diff":0}
+RESULT live png-fast vs adjacent stock1	{"w":720,"h":1600,"identical":true,"diff_pixels":0,"max_channel_diff":0}
+RESULT live png-fast vs adjacent stock2	{"w":720,"h":1600,"identical":true,"diff_pixels":0,"max_channel_diff":0}
+raw (shell -T) vs adjacent stock2	{"w":720,"h":1600,"identical":true,"diff_pixels":0,"max_channel_diff":0}
+start.raw vs adj-raw.raw (minutes apart: clock/animation?)	{"w":720,"h":1600,"identical":false,"diff_pixels":978,"max_channel_diff":174}
+changed region start->end: x 105-240, y 15-37 (2934 bytes differ)
