@@ -21,6 +21,7 @@ fn main() {
 
 /// `encode png-fast`: raw `screencap` on stdin, a PNG on stdout (`adb2_agent::pngenc`). Exit 2/3/4
 /// tell the host why nothing was written; 64 is a usage error.
+#[cfg(unix)]
 fn encode_main(args: &[String]) -> i32 {
     if args != ["png-fast"] {
         eprintln!("usage: adb2-agent encode png-fast  (raw screencap on stdin, PNG on stdout)");

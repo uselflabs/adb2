@@ -22,7 +22,7 @@ const FORMAT_RGBA_8888: u32 = 1;
 /// (`frameworks/base/cmds/screencap/screencap.cpp:46-48,113-121`, android-17.0.0_r2). Stock does not
 /// encode from that word: it passes the real dataspace to `ABitmap_compressWithGainmap` (`screencap.cpp:229`),
 /// which tags the PNG from it (`frameworks/base/libs/hwui/apex/android_bitmap.cpp:313-332`,
-/// android-17.0.0_r2) and rejects `ADATASPACE_UNKNOWN` (`:316`). Only for sRGB is the tag known
+/// android-17.0.0_r2) and rejects `ADATASPACE_UNKNOWN` (`:317`). Only for sRGB is the tag known
 /// (sBIT and sRGB, measured), so P3 and the 0 bucket fall back to stock rather than be guessed.
 const DATASPACE_SRGB: u32 = 1;
 
@@ -220,7 +220,7 @@ mod tests {
     use super::*;
 
     /// `screencap` header for a 2x2 RGBA_8888 frame, little-endian words w=2 h=2 f=1 dataspace=1
-    /// (`dataSpaceToInt` maps an sRGB capture to 1, `screencap.cpp:113-121`; the encoder accepts only 1).
+    /// (`dataSpaceToInt` maps an sRGB capture to 1, `frameworks/base/cmds/screencap/screencap.cpp:113-121`, android-17.0.0_r2; the encoder accepts only 1).
     const HDR_2X2: [u8; 16] = [2, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
     const PX_2X2: [u8; 16] = [
         255, 0, 0, 255, 0, 255, 0, 255, //
@@ -309,7 +309,7 @@ mod tests {
 
     #[test]
     fn a_dataspace_other_than_srgb_is_unsupported_not_guessed() {
-        // 2 = Display-P3, 0 = any other dataspace (`dataSpaceToInt`, `screencap.cpp:113-121`): stock tags
+        // 2 = Display-P3, 0 = any other dataspace (`dataSpaceToInt`, `frameworks/base/cmds/screencap/screencap.cpp:113-121`, android-17.0.0_r2): stock tags
         // from the real dataspace, which is not known here
         for ds in [0u32, 2, 7] {
             let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -321,7 +321,7 @@ mod tests {
 
     #[test]
     fn any_pixel_with_alpha_below_255_is_unsupported() {
-        // stock un-premultiplies (`screencap.cpp:223`); the raw bytes would not match its PNG
+        // stock un-premultiplies (`frameworks/base/cmds/screencap/screencap.cpp:223`, android-17.0.0_r2); the raw bytes would not match its PNG
         for at in [3usize, 7, 15] {
             let mut px = PX_2X2;
             px[at] = 254;

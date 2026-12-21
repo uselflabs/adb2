@@ -474,3 +474,26 @@ fn json_refuses_an_output_file_that_is_its_own_stdout() {
         "no device work before the refusal"
     );
 }
+
+#[test]
+fn a_fifo_target_is_a_usage_error_before_any_device_work() {
+    let t = tempdir("fifo");
+    let f = fake_with_frame();
+    let fifo = t.0.join("pipe");
+    let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+    // SAFETY: c is a valid NUL-terminated path.
+    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+    let o = adb2(
+        &t.0,
+        Some(f.addr.port()),
+        &["--json", "screenshot", "-o", fifo.to_str().unwrap()],
+    );
+    assert_eq!(
+        o.status.code(),
+        Some(2),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
+    assert_eq!(json(&o)["error"]["kind"], "usage");
+    assert!(f.dev.log.lock().unwrap().is_empty());
+}

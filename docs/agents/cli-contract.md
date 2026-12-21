@@ -351,12 +351,14 @@ Default route and `via`: native; the stock recipe, with `fallback_reason`, when 
   when the device lacks `shell_v2`, no agent exists for the ABI, adbd runs as root, the global arguments have no native path, the
   encoder exited non-zero, or `screenshot` got arguments other than `-o` (they go to `screencap -p` as written: `-d <id>`). A screenshot
   only reads the device, so stock may run after a failed attempt. `--via stock` runs it directly. `--via agent` is a usage error.
-- **Output**: `-o FILE` (a regular file, or a symlink to one, is written through a temporary file and a rename, so a failure leaves no
-  partial file; a read-only directory with a writable file is written in place; a dangling symlink is written through and creates its target,
-  failing if that directory is missing, as shell `>` does; `/dev/null`, a tty or a FIFO is opened non-blocking and written in place, and a FIFO
-  nobody reads ends at the run's deadline as `timeout`), or the PNG on stdout in plain mode (`-o -` too; both refused when stdout is a
+- **Output**: `-o FILE`. Only a regular file or a character device can be a target; a pipe, socket, directory or block device is a usage
+  error before any device work. A regular file, existing or new, also through a symlink or a dangling one (written at the path the link
+  points to), goes through a temporary file in the same directory and a rename: a failure (a directory where the temporary file cannot be
+  made, a file that is not writable, as shell `>` refuses too) exits 1 and never leaves a partial file or loses the old one. A character
+  device (`/dev/null`, a tty) is written directly. The PNG goes to stdout in plain mode with no `-o` or `-o -` (refused when stdout is a
   terminal). The file name is kept as bytes, not text. `--json` needs `-o` (the envelope owns stdout) and refuses an `-o` that is its own
-  stdout (same device and inode as descriptor 1, or `/dev/stdout`, `/dev/fd/1`) as a usage error before any device work. Success envelope: the usual fields plus
+  stdout (same device and inode as descriptor 1, or `/dev/stdout`, `/dev/fd/1`), unless that is `/dev/null`, as a usage error before any
+  device work. Success envelope: the usual fields plus
   `path`, `bytes`, `width`, `height`, `format: "png"`, and on the native route `encoder: "png-fast"`, `agent_pushed`.
 - **Failures** (JSON): `usage` 2; device selection errors typed as for `shell` (10-13); `timeout` 30 (`--timeout`, else a 30 s default for the
   whole run, so no wait is unbounded); `protocol` 14 when stock printed text instead of a PNG (`exec-out` has no exit status; the text, e.g.
