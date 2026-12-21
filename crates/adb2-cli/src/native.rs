@@ -127,17 +127,33 @@ fn shell(n: NativeShell, budget: Option<Budget>, idle: Idle, strict: bool) -> Op
             Some(ExitCode::from(1))
         }
         Err(e) if strict => Some(strict_fail(&e)),
-        Err(e) if idle.explicit && refusable(&e) => Some(refuse_decline(&e)),
+        Err(e) if idle.explicit => Some(end_natively(&e, SHELL_FAIL_CODE)),
         Err(_) => None,
     }
 }
 
-/// Whether a decline before the stream opened is one where stock would have run the command
-/// (server down, stale server, no `shell_v2`, a protocol failure). A server `FAIL` (wrong serial,
-/// device offline) and a setup timeout are the call's own errors, with or without the limit, so
-/// they keep their usual handling.
-fn refusable(e: &Error) -> bool {
-    !matches!(e, Error::Fail(_)) && !e.is_timeout()
+/// Exit codes stock gives for a server `FAIL` before the service request: `shell` 1, `exec-out` 255.
+const SHELL_FAIL_CODE: u8 = 1;
+const EXEC_FAIL_CODE: u8 = 255;
+
+/// With an explicit `--idle-timeout` stock never runs, because it has no idle timer. A decline
+/// before the stream opened therefore ends here: a server `FAIL` (wrong serial, offline) as
+/// `error: <message>` with stock's exit code for the command, a stalled setup as a timeout (124,
+/// like a `--timeout` expiry), and anything else (server down, stale server, no `shell_v2`, a
+/// protocol failure, all cases where stock would have served the command) as a refusal (2).
+fn end_natively(e: &Error, fail_code: u8) -> ExitCode {
+    if matches!(e, Error::Fail(_)) {
+        error_line(e);
+        return ExitCode::from(fail_code);
+    }
+    if e.is_timeout() {
+        let _ = writeln!(
+            std::io::stderr(),
+            "adb2: timed out: the server did not answer a setup request within 5 s"
+        );
+        return ExitCode::from(EXIT_TIMEOUT);
+    }
+    refuse_decline(e)
 }
 
 /// An explicit `--idle-timeout` and the native path declined before the stream opened: stock
@@ -184,7 +200,7 @@ fn exec_out(n: NativeExec, budget: Option<Budget>, idle: Idle, strict: bool) -> 
             Some(ExitCode::from(255))
         }
         Err(e) if strict => Some(strict_fail(&e)),
-        Err(e) if idle.explicit && refusable(&e) => Some(refuse_decline(&e)),
+        Err(e) if idle.explicit => Some(end_natively(&e, EXEC_FAIL_CODE)),
         Err(_) => None,
     }
 }

@@ -484,52 +484,130 @@ fn a_runtime_decline_refuses_an_explicit_limit_and_names_the_default_hand_over()
     }
 }
 
-/// A real device error is that error with or without the flag, not an "idle limit" refusal:
-/// a wrong serial (`FAIL` to `host:tport:`) gives what the call gives without the flag (review L2).
+/// With an explicit limit stock never runs on native shell/exec-out. A device error (`FAIL` from
+/// `host:features` / `host:tport:`) ends natively as that error, with the exit code stock gives
+/// without the flag (shell 1, exec-out 255; JSON the classified kind), and a stalled setup ends
+/// as a timeout (plain 124, JSON 30) (rounds 4-5 of the review of #155).
 #[test]
-fn a_device_error_is_reported_as_itself_with_an_explicit_limit() {
+fn a_device_error_or_stalled_setup_ends_natively_with_an_explicit_limit() {
     let t = tempdir("deverr");
-    tripwire(&t); // stock stand-in: exits 9
+    let marker = tripwire(&t); // stock stand-in: exits 9
     let nf = fail("device 'emulator-5572' not found");
+    let off = fail("device offline");
+    type Mk<'a> = &'a (dyn Fn() -> Fake + Sync);
     let shell_nf = || {
         Fake::start_v(vec![
             vec![expect(FEATURES_REQ), send(FEATURES_OK)],
             vec![expect(TPORT_REQ), send(&nf)],
         ])
     };
+    let shell_off = || {
+        Fake::start_v(vec![
+            vec![expect(FEATURES_REQ), send(FEATURES_OK)],
+            vec![expect(TPORT_REQ), send(&off)],
+        ])
+    };
+    let shell_features_fail = || Fake::start_v(vec![vec![expect(FEATURES_REQ), send(&nf)]]);
     let exec_nf = || Fake::start_v(vec![vec![expect(TPORT_REQ), send(&nf)]]);
-    for (name, mk, cmd) in [
+    let shell_tport_stall = || {
+        Fake::start_v(vec![
+            vec![expect(FEATURES_REQ), send(FEATURES_OK)],
+            vec![expect(TPORT_REQ), Step::Sleep(8000)],
+        ])
+    };
+    let shell_features_stall =
+        || Fake::start_v(vec![vec![expect(FEATURES_REQ), Step::Sleep(8000)]]);
+    let exec_tport_stall = || Fake::start_v(vec![vec![expect(TPORT_REQ), Step::Sleep(8000)]]);
+    // (name, fake, command, plain exit, JSON status, JSON kind)
+    type Case<'a> = (&'a str, Mk<'a>, &'a [&'a str], i32, i32, &'a str);
+    let cases: [Case; 7] = [
         (
-            "shell",
-            &shell_nf as &dyn Fn() -> Fake,
-            &["shell", "ls"][..],
+            "shell wrong serial",
+            &shell_nf,
+            &["shell", "ls"],
+            1,
+            10,
+            "device_not_found",
         ),
-        ("exec-out", &exec_nf, &["exec-out", "ls"]),
-    ] {
-        for json in [false, true] {
-            let pre: &[&str] = if json { &["--json"] } else { &[] };
-            let flagged: &[&str] = if json {
-                &["--json", "--idle-timeout", "5"]
-            } else {
-                &["--idle-timeout", "5"]
-            };
-            let f = mk();
-            let port = f.addr.port().to_string();
-            let (plain, _) = run(&args(&port, pre, cmd), &t);
-            let f2 = mk();
-            let port2 = f2.addr.port().to_string();
-            let (with, _) = run(&args(&port2, flagged, cmd), &t);
-            assert_eq!(
-                with.status.code(),
-                plain.status.code(),
-                "{name} json={json}"
-            );
-            assert_ne!(with.status.code(), Some(2), "{name} json={json}");
-            assert!(
-                !stderr(&with).contains("cannot be enforced"),
-                "{name}: {}",
-                stderr(&with)
-            );
+        (
+            "shell offline",
+            &shell_off,
+            &["shell", "ls"],
+            1,
+            13,
+            "offline",
+        ),
+        (
+            "shell features FAIL",
+            &shell_features_fail,
+            &["shell", "ls"],
+            1,
+            10,
+            "device_not_found",
+        ),
+        (
+            "exec-out wrong serial",
+            &exec_nf,
+            &["exec-out", "ls"],
+            255,
+            10,
+            "device_not_found",
+        ),
+        (
+            "shell tport stalls",
+            &shell_tport_stall,
+            &["shell", "ls"],
+            124,
+            30,
+            "timeout",
+        ),
+        (
+            "shell features stall",
+            &shell_features_stall,
+            &["shell", "ls"],
+            124,
+            30,
+            "timeout",
+        ),
+        (
+            "exec-out tport stalls",
+            &exec_tport_stall,
+            &["exec-out", "ls"],
+            124,
+            30,
+            "timeout",
+        ),
+    ];
+    // the stalled cases wait out the 5 s setup cap: run the cases side by side
+    std::thread::scope(|sc| {
+        for (name, mk, cmd, plain_rc, json_rc, kind) in cases {
+            let (t, marker) = (&t, &marker);
+            sc.spawn(move || {
+                let f = mk();
+                let port = f.addr.port().to_string();
+                let (o, _) = run(&args(&port, &["--idle-timeout", "5"], cmd), t);
+                assert_eq!(o.status.code(), Some(plain_rc), "{name}: {}", stderr(&o));
+                assert!(!stderr(&o).is_empty(), "{name}: no message");
+                assert!(
+                    !marker.exists(),
+                    "{name}: stock ran with an explicit limit (plain)"
+                );
+                let f = mk();
+                let port = f.addr.port().to_string();
+                let (o, _) = run(&args(&port, &["--json", "--idle-timeout", "5"], cmd), t);
+                assert_eq!(o.status.code(), Some(json_rc), "{name}");
+                assert_eq!(envelope(&o)["error"]["kind"], kind, "{name}");
+                assert!(
+                    !marker.exists(),
+                    "{name}: stock ran with an explicit limit (json)"
+                );
+            });
         }
-    }
+    });
+    // without the flag plain mode still hands a device error to stock
+    let f = shell_nf();
+    let port = f.addr.port().to_string();
+    let (o, _) = run(&args(&port, &[], &["shell", "ls"]), &t);
+    assert_eq!(o.status.code(), Some(9));
+    assert!(marker.exists());
 }

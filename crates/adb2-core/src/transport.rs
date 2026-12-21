@@ -1135,3 +1135,57 @@ impl Server {
         c.wait(|b| d.feed(b))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    /// A send timeout must not drop the data: with the peer not reading for longer than
+    /// [`WRITE_SLICE`] a plain `write_all` fails with `WouldBlock`, `write_counting_progress`
+    /// retries until the peer drains and every byte, the CLOSE_STDIN packet included, arrives.
+    #[test]
+    fn a_send_timeout_is_retried_not_dropped() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut w = TcpStream::connect(l.local_addr().unwrap()).unwrap();
+        let (mut peer, _) = l.accept().unwrap();
+        // fill both kernel buffers while the peer does not read
+        w.set_nonblocking(true).unwrap();
+        let chunk = vec![0u8; 65536];
+        let mut filled = 0usize;
+        loop {
+            let mut moved = 0;
+            while let Ok(n) = w.write(&chunk) {
+                moved += n;
+            }
+            while let Ok(n) = w.write(&chunk[..1]) {
+                moved += n;
+            }
+            filled += moved;
+            std::thread::sleep(Duration::from_millis(100));
+            if moved == 0 {
+                break;
+            }
+        }
+        w.set_nonblocking(false).unwrap();
+        w.set_write_timeout(Some(WRITE_SLICE)).unwrap();
+        // the plain call loses the packet's bytes to the timeout
+        assert!(w.write_all(b"\x04\0\0\0\0").is_err());
+        let mut close = Vec::new();
+        shell::encode_packet(shell::ID_CLOSE_STDIN, &[], &mut close);
+        // after four slices of silence the peer drains everything until EOF
+        let reader = std::thread::spawn(move || {
+            std::thread::sleep(WRITE_SLICE * 4);
+            let mut all = Vec::new();
+            peer.read_to_end(&mut all).unwrap();
+            all
+        });
+        let stamps = std::cell::Cell::new(0);
+        write_counting_progress(&mut w, &close, true, || stamps.set(stamps.get() + 1)).unwrap();
+        drop(w);
+        let all = reader.join().unwrap();
+        assert!(stamps.get() >= 1);
+        assert_eq!(&all[all.len() - close.len()..], &close[..]);
+        assert!(all.len() >= filled);
+    }
+}
