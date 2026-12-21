@@ -637,7 +637,7 @@ mod tests {
 
     #[test]
     fn help_is_within_budget() {
-        // 8 KiB since #35 (the wait row): the 7 KiB the table had left no room for another row
+        // 8 KiB: the two `ui` rows of #73 (+688 B of commands JSON) outgrew the 7 KiB the table had
         let v = serde_json::to_string(&help_value()).unwrap();
         assert!(
             v.len() <= 8 * 1024,

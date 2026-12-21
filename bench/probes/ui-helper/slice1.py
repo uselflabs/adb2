@@ -4,6 +4,9 @@ Notes, not a benchmark claim (no rotated A/B): every number is one run of this s
 
   ANDROID_ADB_SERVER_PORT=51xx ADB_USB=0 python3 -I bench/probes/ui-helper/slice1.py SERIAL ADB2 OUTDIR [timed]
 
+The host secret lives in a temp ADB2_STATE_DIR outside the repo and is deleted at the end:
+OUTDIR gets only run.log and the XML dumps (.gitignore also refuses any `state/` there).
+
 Differentials bracket the helper dump with a stock dump before and after (a clock tick between two
 dumps once made a comparison differ in 7 bytes): a pair counts only when stock-before == stock-after.
 Timings run only with the 4th argument `timed`, and each block waits for load1 < 8.
@@ -14,7 +17,11 @@ import json, os, statistics, subprocess, sys, time
 serial, adb2, out = sys.argv[1], sys.argv[2], sys.argv[3]
 timed = len(sys.argv) > 4 and sys.argv[4] == "timed"
 os.makedirs(out, exist_ok=True)
-env = dict(os.environ, ADB2_STATE_DIR=os.path.join(out, "state"))
+import shutil, tempfile
+state_dir = tempfile.mkdtemp(prefix="adb2-ui-probe-state-")
+env = dict(os.environ, ADB2_STATE_DIR=state_dir)
+import atexit
+atexit.register(shutil.rmtree, state_dir, True)
 A = ["adb", "-s", serial]
 log = open(os.path.join(out, "run.log"), "w")
 
@@ -115,6 +122,8 @@ for i, (name, act) in enumerate(screens[1:] + [("home", "input keyevent KEYCODE_
     same = stable and h.stdout == s1.stdout
     save(f"trans{i}-{name}.helper.xml", h.stdout)
     save(f"trans{i}-{name}.stock.xml", s1.stdout)
+    if h.returncode != 0 or not h.stdout:
+        say(f"  !! {name}: helper dump rc={h.returncode} stderr={h.stderr.decode(errors='replace').strip()!r}")
     say(f"  -> {name}: warm helper dump {ms:.0f} ms ({'warm' if pid_alive else 'cold'}), {len(h.stdout)} B; stock {len(s1.stdout)} B, stock twice stable={stable}: {'IDENTICAL' if same else 'DIFFERENT'}")
     ok &= same
     a2("ui", "dump")  # helper for the next transition
@@ -131,15 +140,38 @@ p, _ = run(A + ["shell", "uiautomator dump /sdcard/slice1.xml; echo rc=$?"])
 say("  while a helper holds the slot, stock gives:", p.stdout.decode().strip().replace("\n", " | "))
 release()
 
-say("== TTL: --ttl 8")
+say("== release then dump, 20 times (a dump right after a release must start a fresh helper)")
+a2("ui", "dump")
+fails = []
+for i in range(20):
+    rc, _ = release()
+    p, ms = a2("--json", "--via", "agent", "ui", "dump")
+    try:
+        v = json.loads(p.stdout)
+    except Exception:
+        v = {}
+    if rc != 0 or p.returncode != 0 or not v.get("ok") or v.get("helper") != "started":
+        fails.append((i, rc, p.returncode, p.stdout[:200]))
+say(f"  failures: {len(fails)}/20", fails[:3])
+release()
+
+say("== lazy slot: a started helper holds no UiAutomation until the first dump; the ui TTL frees it")
+def stock_rc():
+    p, _ = run(A + ["shell", "uiautomator dump /sdcard/slice1.xml >/dev/null 2>&1; echo $?"])
+    return p.stdout.decode().strip()
+release()
 a2("ui", "dump", "--ttl", "8")
-say("  after dump:", helpers_running())
+say("  after dump, helper pids:", helpers_running(), "| stock dump rc while it holds the slot:", stock_rc())
 time.sleep(5)
-say("  at 5 s:", helpers_running())
-time.sleep(6)
-say("  at 11 s (past TTL):", helpers_running())
-p, _ = run(A + ["shell", "uiautomator dump /sdcard/slice1.xml; echo rc=$?"])
-say("  stock dump after TTL exit:", p.stdout.decode().strip().replace("\n", " | "))
+say("  at 5 s, helper pids:", helpers_running(), "| stock rc:", stock_rc())
+time.sleep(5)
+t = time.perf_counter()
+rc = stock_rc()
+say(f"  at ~10 s (past the 8 s ui TTL): stock dump rc {rc} in {(time.perf_counter()-t)*1000:.0f} ms; helper process still up (own, longer TTL): {helpers_running()}")
+p, ms = a2("ui", "dump")
+say(f"  the helper serves again afterwards: rc={p.returncode}, {len(p.stdout)} B, {ms:.0f} ms")
+release()
+say("  after `ui release`: helper pids", helpers_running(), "| stock rc:", stock_rc())
 
 say("== idle CPU of a resident helper")
 a2("ui", "dump")

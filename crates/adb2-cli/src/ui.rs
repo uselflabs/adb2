@@ -18,7 +18,9 @@ use crate::json;
 use crate::opts::Split;
 use crate::route::Via;
 use adb2_core::agent::AgentError;
-use adb2_core::agent::ui_helper::{self, CallError, OpenError, Origin, StartError, UiSession};
+use adb2_core::agent::ui_helper::{
+    self, CallError, Miss, OpenError, Origin, StartError, UiSession,
+};
 use adb2_core::helper;
 use adb2_core::transport::{Deadline, Server};
 use adb2_core::uidump::{self, RecipeError};
@@ -83,9 +85,23 @@ impl Fail {
     pub fn from_recipe(e: &RecipeError) -> Fail {
         match e {
             RecipeError::NotIdle => Fail::new("ui_not_idle", e.to_string()),
+            RecipeError::NoRoot => Fail::new("ui_no_root", e.to_string()),
             RecipeError::SlotBusy(_) => Fail::new("ui_slot_busy", e.to_string()),
             RecipeError::Failed(_) => Fail::new("ui_unavailable", e.to_string()),
         }
+    }
+}
+
+/// A failed device selection (`device 'x' not found`, ...) keeps its typed kind and status (10-13)
+/// on every route, as on stock's: `None` for any other transport trouble.
+fn device_fail(msg: &str) -> Option<Fail> {
+    match json::classify_fail(msg.as_bytes()) {
+        json::Kind::Server => None,
+        k => Some(Fail {
+            kind: k.name().to_owned(),
+            message: msg.to_owned(),
+            status: k.exit(),
+        }),
     }
 }
 
@@ -96,6 +112,8 @@ pub enum HelperFail {
     Ui(UiError),
     /// The helper route cannot be used now; the recipe may (the text is the `fallback_reason`).
     Unavailable(String),
+    /// The device selection itself failed: no route can help, so none is tried.
+    Device(Fail),
     Timeout,
 }
 
@@ -103,8 +121,21 @@ fn unavailable(why: impl std::fmt::Display) -> HelperFail {
     HelperFail::Unavailable(why.to_string())
 }
 
-fn ttl_from_env() -> Option<u64> {
-    std::env::var("ADB2_UI_TTL_SECS").ok()?.parse().ok()
+/// The `--ttl` range: the helper holds the system's only UiAutomation slot while it lives, so
+/// neither 0 (it would exit at once) nor days are accepted.
+fn parse_ttl(v: &str) -> Option<u64> {
+    v.parse().ok().filter(|n| (1..=86_400).contains(n))
+}
+
+/// `ADB2_UI_TTL_SECS`, range-checked like `--ttl`. `Ok(None)`: unset.
+pub fn env_ttl() -> Result<Option<u64>, String> {
+    match std::env::var("ADB2_UI_TTL_SECS") {
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(_) => Err("ADB2_UI_TTL_SECS is not valid text".into()),
+        Ok(v) => parse_ttl(&v).map(Some).ok_or_else(|| {
+            format!("ADB2_UI_TTL_SECS='{v}': takes 1..=86400 seconds (the --ttl range)")
+        }),
+    }
 }
 
 fn open_failure(e: OpenError) -> HelperFail {
@@ -112,6 +143,9 @@ fn open_failure(e: OpenError) -> HelperFail {
         OpenError::Fatal(AgentError::Timeout) => HelperFail::Timeout,
         OpenError::Start(StartError::Agent(AgentError::Timeout)) => HelperFail::Timeout,
         OpenError::NoHelper => unavailable("no UI helper is running"),
+        OpenError::Miss(Miss::Transport(m)) if device_fail(&m).is_some() => {
+            HelperFail::Device(device_fail(&m).expect("checked"))
+        }
         e => unavailable(e),
     }
 }
@@ -189,6 +223,9 @@ pub fn helper_release(
     };
     ui_helper::release(server, sel, &secret, dl).map_err(|e| match e {
         ui_helper::ConnectError::Fatal(_) => Fail::timeout(),
+        ui_helper::ConnectError::Miss(Miss::Transport(m)) if device_fail(&m).is_some() => {
+            device_fail(&m).expect("checked")
+        }
         ui_helper::ConnectError::Miss(m) => Fail::new("ui_unavailable", m.to_string()),
     })
 }
@@ -216,7 +253,7 @@ impl DumpReq {
             Some(_) => return Err("params.via must be \"auto\", \"agent\" or \"stock\"".into()),
         };
         let ttl = match p.get("ttl_secs") {
-            None => None,
+            None => env_ttl()?,
             Some(v) => Some(
                 v.as_u64()
                     .filter(|n| (1..=86_400).contains(n))
@@ -288,13 +325,9 @@ fn parse(split: &Split, rest: &[String]) -> Result<Args, String> {
             }
             "--ttl" if sub == Some("dump") => {
                 let v = val("a number of seconds")?;
-                let n: u64 = v
-                    .parse()
+                v.parse::<u64>()
                     .map_err(|_| format!("--ttl: '{v}' is not a number"))?;
-                if n == 0 || n > 86_400 {
-                    return Err("--ttl takes 1..=86400 seconds".into());
-                }
-                ttl = Some(n);
+                ttl = Some(parse_ttl(&v).ok_or("--ttl takes 1..=86400 seconds")?);
             }
             "--via" => {
                 let v = val("auto, agent or stock")?;
@@ -322,6 +355,10 @@ fn parse(split: &Split, rest: &[String]) -> Result<Args, String> {
                     "--via stock cannot honour --idle {idle_ms}: stock's uiautomator waits {DEFAULT_IDLE_MS} ms (use the helper route)"
                 ));
             }
+            let ttl = match ttl {
+                Some(t) => Some(t),
+                None => env_ttl()?,
+            };
             Sub::Dump { idle_ms, ttl }
         }
         Some("release") => Sub::Release,
@@ -408,7 +445,6 @@ impl Run<'_> {
         idle_ms: u32,
         ttl: Option<u64>,
     ) -> Result<Dumped, (Fail, Option<&'static str>, Option<String>)> {
-        let ttl = ttl.or_else(ttl_from_env);
         match self.args.via {
             Via::Stock => self
                 .stock()
@@ -440,6 +476,7 @@ impl Run<'_> {
                     }),
                     Err(HelperFail::Ui(e)) => Err((Fail::from_ui(&e), Some("agent"), None)),
                     Err(HelperFail::Timeout) => Err((Fail::timeout(), Some("agent"), None)),
+                    Err(HelperFail::Device(f)) => Err((f, Some("agent"), None)),
                     Err(HelperFail::Unavailable(why)) if via == Via::Agent => Err((
                         Fail::new("ui_unavailable", format!("--via agent: {why}")),
                         Some("agent"),
@@ -600,6 +637,61 @@ impl Run<'_> {
             "timeout" => ExitCode::from(EXIT_TIMEOUT),
             "usage" => ExitCode::from(2),
             _ => ExitCode::from(1),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ui(code: &str) -> Fail {
+        Fail::from_ui(&adb2_proto::ui::parse_error(
+            format!("{code}\nm").as_bytes(),
+        ))
+    }
+
+    #[test]
+    fn the_same_device_state_has_one_typed_error_on_both_routes() {
+        // helper route (frame codes) against stock route (recipe errors)
+        assert_eq!(
+            ui("no_root").kind,
+            Fail::from_recipe(&RecipeError::NoRoot).kind
+        );
+        assert_eq!(
+            ui("not_idle").kind,
+            Fail::from_recipe(&RecipeError::NotIdle).kind
+        );
+        // a foreign owner: the helper's own `already_registered`, stock's killed uiautomator
+        let held = Fail::from_recipe(&RecipeError::SlotBusy(137));
+        assert_eq!(
+            (
+                ui("already_registered").kind,
+                ui("already_registered").status
+            ),
+            (held.kind, held.status)
+        );
+    }
+
+    #[test]
+    fn only_device_selection_failures_keep_their_status() {
+        assert_eq!(
+            device_fail("device 'x' not found").map(|f| f.status),
+            Some(10)
+        );
+        assert_eq!(
+            device_fail("more than one device/emulator").map(|f| f.status),
+            Some(11)
+        );
+        assert!(device_fail("protocol fault (couldn't read status)").is_none());
+    }
+
+    #[test]
+    fn ttl_range_is_the_flags() {
+        assert_eq!(parse_ttl("1"), Some(1));
+        assert_eq!(parse_ttl("86400"), Some(86_400));
+        for bad in ["0", "86401", "-1", "x", ""] {
+            assert_eq!(parse_ttl(bad), None, "{bad}");
         }
     }
 }

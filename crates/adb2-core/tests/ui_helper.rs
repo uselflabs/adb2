@@ -31,6 +31,10 @@ enum Mode {
     OtherSecret,
     /// the helper of another jar
     OtherJar,
+    /// our own helper exiting (release, TTL) after its greeting went out and the hello came in
+    ExitsMidHandshake,
+    /// our own helper closing its listener: the connection is accepted, then dropped unanswered
+    DropsAtOnce,
 }
 
 type Ops = Arc<Mutex<Vec<(u8, Vec<u8>)>>>;
@@ -103,8 +107,15 @@ fn helper(mode: Mode, s: &mut TcpStream, ops: &Mutex<Vec<(u8, Vec<u8>)>>) {
         abi: "ui-helper/1".into(),
     };
     let mut srv = AuthServer::new(secret, [7u8; 16], &hello);
+    if matches!(mode, Mode::DropsAtOnce) {
+        return;
+    }
     s.write_all(&srv.greeting()).unwrap();
     let mut buf = [0u8; 4096];
+    if matches!(mode, Mode::ExitsMidHandshake) {
+        let _ = s.read(&mut buf);
+        return;
+    }
     let mut chan = loop {
         let n = s.read(&mut buf).unwrap_or(0);
         if n == 0 {
@@ -231,8 +242,11 @@ fn nothing_listening_is_a_miss_that_names_it() {
 #[test]
 fn a_peer_with_another_secret_is_never_believed() {
     let f = fake(Mode::OtherSecret);
+    // a helper that holds another secret rejects our proof and closes without a word, which looks
+    // the same as a helper that is exiting: `Gone` (open() calls it a squatter only when a
+    // freshly started helper keeps closing on us)
     match connect(&f) {
-        Err(ConnectError::Miss(Miss::BadProof)) => {}
+        Err(ConnectError::Miss(Miss::Gone(_))) => {}
         other => panic!("{:?}", other.map(|_| ())),
     }
     // the squatter heard the client hello and nothing else: no request was sealed
@@ -257,14 +271,9 @@ fn a_helper_of_another_jar_is_reported_so_the_caller_can_release_and_restart_it(
 #[test]
 fn the_start_output_is_read_as_listening_or_a_typed_error() {
     use ui_helper::StartOutput::*;
-    // literals: stdout of the helper on an Android 17 emulator (2026-12-21), both outcomes
+    // literal: stdout of the helper on an Android 17 emulator (2026-12-21)
     let ok = "adb2-ui listening adb2-spike-1 7d3a1e2c6b51bf46f2dcb5872720fee1feb2d849f0cab49de89a9b2b618ae854\n";
     assert_eq!(ui_helper::parse_start_output(ok), Listening);
-    let reg = "adb2-ui error already_registered java.lang.IllegalStateException: UiAutomationService android.accessibilityservice.IAccessibilityServiceClient$Stub$Proxy@662810calready registered!\n";
-    assert!(matches!(
-        ui_helper::parse_start_output(reg),
-        AlreadyRegistered(m) if m.contains("already registered")
-    ));
     assert_eq!(
         ui_helper::parse_start_output("adb2-ui error in_use abstract name x is taken\n"),
         InUse
@@ -284,4 +293,55 @@ fn the_start_output_is_read_as_listening_or_a_typed_error() {
         ui_helper::parse_start_output("adb2-ui error connect boom\n"),
         Failed(m) if m.contains("boom")
     ));
+}
+
+#[test]
+fn a_helper_that_exits_mid_handshake_is_gone_not_squatted() {
+    let f = fake(Mode::ExitsMidHandshake);
+    assert!(matches!(
+        connect(&f),
+        Err(ConnectError::Miss(Miss::Gone(_)))
+    ));
+}
+
+#[test]
+fn a_connection_dropped_before_the_greeting_is_gone_too() {
+    let f = fake(Mode::DropsAtOnce);
+    assert!(matches!(
+        connect(&f),
+        Err(ConnectError::Miss(Miss::Gone(_)))
+    ));
+}
+
+#[test]
+fn open_never_calls_a_vanishing_helper_a_squatter() {
+    for mode in [Mode::ExitsMidHandshake, Mode::DropsAtOnce] {
+        let f = fake(mode);
+        let r = ui_helper::open(
+            &Server::new(f.addr),
+            &Selector::Serial("emulator-5576".into()),
+            &SECRET,
+            b"jar",
+            false,
+            None,
+            dl(),
+        );
+        assert!(
+            matches!(r, Err(ui_helper::OpenError::NoHelper)),
+            "{:?}",
+            r.err()
+        );
+    }
+}
+
+#[test]
+fn releasing_a_helper_that_is_already_going_is_not_an_error() {
+    let f = fake(Mode::DropsAtOnce);
+    let r = ui_helper::release(
+        &Server::new(f.addr),
+        &Selector::Serial("emulator-5576".into()),
+        &SECRET,
+        dl(),
+    );
+    assert!(matches!(r, Ok(false)), "{r:?}");
 }

@@ -7,8 +7,9 @@
 //! holding a copy of the host secret and the jar), and no host record. The socket name is derived
 //! from the secret alone (`socket_name`), so any host that has the secret finds the helper and a
 //! helper of an older jar is reachable too: a client that proved the secret may `release` it and
-//! start the new one. Nothing here ever kills a process: a foreign owner of the UiAutomation slot
-//! is reported ([`StartError::AlreadyRegistered`]) and left alone.
+//! start the new one. Nothing here ever kills a process: the helper connects UiAutomation lazily,
+//! on its first request, and a foreign owner of the slot is answered as the typed error
+//! `already_registered` ([`UiError`]) and left alone.
 
 use super::*;
 use adb2_proto::auth::{AuthError, Channel, Client, hmac_sha256};
@@ -51,7 +52,11 @@ pub enum Miss {
     /// The adb transport itself failed: says nothing about the helper.
     Transport(String),
     /// The peer on the name could not prove the secret (a squatter, or another host's helper).
+    /// Only positive evidence counts: an EOF never lands here.
     BadProof,
+    /// Our own helper closed the connection before the handshake finished: it is exiting
+    /// (`release`, TTL), not squatted. The caller may start a new one.
+    Gone(String),
     Version(String),
     Other(String),
 }
@@ -65,6 +70,7 @@ impl std::fmt::Display for Miss {
                 f,
                 "UI helper socket squatted or not ours (the proof did not verify)"
             ),
+            Miss::Gone(m) => write!(f, "the UI helper went away: {m}"),
             Miss::Version(m) => write!(f, "UI helper version: {m}"),
             Miss::Other(m) => write!(f, "UI helper: {m}"),
         }
@@ -109,6 +115,14 @@ pub struct UiSession {
     jar_sha: [u8; 32],
 }
 
+fn is_gone(e: &std::io::Error) -> bool {
+    use std::io::ErrorKind::*;
+    matches!(
+        e.kind(),
+        ConnectionReset | ConnectionAborted | BrokenPipe | UnexpectedEof
+    )
+}
+
 fn random16() -> std::io::Result<[u8; 16]> {
     let mut b = [0u8; 16];
     std::fs::File::open("/dev/urandom")?.read_exact(&mut b)?;
@@ -151,7 +165,7 @@ impl UiSession {
                     };
                 }
                 match e {
-                    // adbd: "closed" when nothing listens on the name (sockets.cpp:635)
+                    // adbd: "closed" when nothing listens on the name (sockets.cpp:635, android-17.0.0_r2)
                     Error::ServiceRequested(inner)
                         if matches!(&*inner, Error::Fail(m) if m.as_slice() == b"closed") =>
                     {
@@ -174,10 +188,17 @@ impl UiSession {
         let (mut buf, mut sent) = ([0u8; 1024], false);
         let (hello, est) = loop {
             let n = match io.read(&mut buf) {
-                Ok(0) if sent => return Err(miss(Miss::BadProof)),
+                // An exiting helper closes its listener and drops what is queued, so an EOF here is
+                // "gone", never evidence of a squatter (that needs a failed proof). adb2 is uid
+                // 2000, which the helper always answers.
                 Ok(0) => {
-                    return Err(miss(Miss::Other(
-                        "the helper refused the connection".into(),
+                    return Err(miss(Miss::Gone(
+                        if sent {
+                            "closed during the handshake"
+                        } else {
+                            "closed before its greeting"
+                        }
+                        .into(),
                     )));
                 }
                 Ok(n) => n,
@@ -188,6 +209,7 @@ impl UiSession {
                         miss(Miss::Other(format!("handshake: {e}")))
                     });
                 }
+                Err(e) if is_gone(&e) => return Err(miss(Miss::Gone(e.to_string()))),
                 Err(e) => return Err(miss(Miss::Other(e.to_string()))),
             };
             let mut out = Vec::new();
@@ -197,8 +219,13 @@ impl UiSession {
                 e => miss(Miss::Other(format!("not a UI helper socket ({e:?})"))),
             })?;
             if !out.is_empty() {
-                io.write_all(&out)
-                    .map_err(|e| miss(Miss::Other(e.to_string())))?;
+                io.write_all(&out).map_err(|e| {
+                    if is_gone(&e) {
+                        miss(Miss::Gone(e.to_string()))
+                    } else {
+                        miss(Miss::Other(e.to_string()))
+                    }
+                })?;
                 sent = true;
             }
             if let Some(x) = r {
@@ -289,8 +316,6 @@ pub enum StartOutput {
     Unsupported(String),
     /// The jar is not on the device (or its hash differs): push it and run the script again.
     JarMissing,
-    /// Another client of UiAutomation owns the system's only slot.
-    AlreadyRegistered(String),
     /// Another helper already holds the socket name.
     InUse,
     Failed(String),
@@ -305,7 +330,6 @@ pub fn parse_start_output(text: &str) -> StartOutput {
         if let Some(rest) = line.strip_prefix("adb2-ui error ") {
             let (code, msg) = rest.split_once(' ').unwrap_or((rest, ""));
             return match code {
-                "already_registered" => StartOutput::AlreadyRegistered(msg.to_owned()),
                 "in_use" => StartOutput::InUse,
                 _ => StartOutput::Failed(format!("{code}: {msg}")),
             };
@@ -327,8 +351,6 @@ pub fn parse_start_output(text: &str) -> StartOutput {
 pub enum StartError {
     /// This device must not use the helper (root adbd, API < 30, no uiautomator.jar). Permanent.
     Unsupported(String),
-    /// Someone else (stock `uiautomator`, Appium, an instrumentation test) holds UiAutomation.
-    AlreadyRegistered(String),
     Failed(String),
     Agent(AgentError),
 }
@@ -337,10 +359,6 @@ impl std::fmt::Display for StartError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             StartError::Unsupported(m) => write!(f, "UI helper not used: {m}"),
-            StartError::AlreadyRegistered(m) => write!(
-                f,
-                "another client owns the UiAutomation slot ({m}); left alone"
-            ),
             StartError::Failed(m) => write!(f, "the UI helper did not start: {m}"),
             StartError::Agent(e) => write!(f, "{e}"),
         }
@@ -442,7 +460,6 @@ pub fn start(
             StartOutput::Listening | StartOutput::InUse => return Ok(()),
             StartOutput::Root => return Err(StartError::Unsupported("adbd runs as root".into())),
             StartOutput::Unsupported(w) => return Err(StartError::Unsupported(w)),
-            StartOutput::AlreadyRegistered(m) => return Err(StartError::AlreadyRegistered(m)),
             StartOutput::Failed(m) => return Err(StartError::Failed(m)),
             StartOutput::JarMissing if pushed => {
                 return Err(StartError::Failed(
@@ -473,7 +490,7 @@ pub fn release(
             })?;
             Ok(true)
         }
-        Err(ConnectError::Miss(Miss::NoSocket(_))) => Ok(false),
+        Err(ConnectError::Miss(Miss::NoSocket(_) | Miss::Gone(_))) => Ok(false),
         Err(e) => Err(e),
     }
 }
@@ -535,8 +552,10 @@ pub fn open(
                 OpenError::Miss(Miss::Other(format!("releasing the old helper: {e}")))
             })?;
         }
-        Err(ConnectError::Miss(Miss::NoSocket(_))) if start_ok => {}
-        Err(ConnectError::Miss(Miss::NoSocket(_))) => return Err(OpenError::NoHelper),
+        Err(ConnectError::Miss(Miss::NoSocket(_) | Miss::Gone(_))) if start_ok => {}
+        Err(ConnectError::Miss(Miss::NoSocket(_) | Miss::Gone(_))) => {
+            return Err(OpenError::NoHelper);
+        }
         Err(ConnectError::Miss(Miss::BadProof)) => return Err(OpenError::Squatted),
         Err(ConnectError::Miss(m)) => return Err(OpenError::Miss(m)),
         Err(ConnectError::Fatal(e)) => return Err(OpenError::Fatal(e)),
@@ -553,12 +572,18 @@ pub fn open(
             Ok(s) => return Ok((s, Origin::Started)),
             Err(ConnectError::Fatal(e)) => return Err(OpenError::Fatal(e)),
             Err(ConnectError::Miss(Miss::BadProof)) => return Err(OpenError::Squatted),
-            Err(ConnectError::Miss(m @ Miss::NoSocket(_))) => {
+            Err(ConnectError::Miss(m @ (Miss::NoSocket(_) | Miss::Gone(_)))) => {
                 last = m;
                 std::thread::sleep(Duration::from_millis(50));
             }
             Err(ConnectError::Miss(m)) => return Err(OpenError::Miss(m)),
         }
     }
-    Err(OpenError::Miss(last))
+    // A helper we just started that keeps closing on us every time is not ours (another host's
+    // secret, or a squatter on the name): its silent close of a failed proof looks the same as an
+    // exit, so only the repetition is evidence.
+    match last {
+        Miss::Gone(_) => Err(OpenError::Squatted),
+        m => Err(OpenError::Miss(m)),
+    }
 }

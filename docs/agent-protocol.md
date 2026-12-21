@@ -184,3 +184,5 @@ SHA-256 (`/proc/self/exe` is `app_process`); its protocol version is 1. Ops (`ad
 the XML), `0x21` release (disconnect UiAutomation, answer, exit). ERR payload: `<code>\n<message>`, codes `already_registered`,
 `no_root`, `not_idle`. Peers other than uid 0, 2000 and its own are dropped silently; it refuses to run as root. The jar is built by
 `android/ui-helper/build.sh` (stored zip, fixed timestamps; CI rebuilds and `cmp`s the committed `crates/adb2-cli/assets/adb2-ui.jar`).
+
+The helper listens first and connects UiAutomation on the first `0x20`; an owner already holding the slot is answered `already_registered` (nothing is killed, the next request tries again). `0x21` disconnects UiAutomation, closes the listener, answers, and ends the process; the ui idle TTL (`--ttl`) only disconnects, and `--proc-ttl` ends the process. Errors outside the three codes above are `other` with the exception text. A client that sees EOF before the greeting or during the handshake from this name treats the helper as gone (exiting), not as a squatter.

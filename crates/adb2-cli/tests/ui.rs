@@ -272,3 +272,85 @@ fn release_with_no_state_means_no_helper_and_succeeds_quietly() {
         (true.into(), false.into())
     );
 }
+
+/// An adb server that answers every request with `FAIL<msg>`: the transport selection failing.
+fn failing_server(msg: &'static str) -> u16 {
+    use std::io::{Read, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let Ok(mut s) = s else { return };
+            std::thread::spawn(move || {
+                let mut len = [0u8; 4];
+                if s.read_exact(&mut len).is_err() {
+                    return;
+                }
+                let n = usize::from_str_radix(std::str::from_utf8(&len).unwrap(), 16).unwrap();
+                let mut body = vec![0u8; n];
+                let _ = s.read_exact(&mut body);
+                let _ = s.write_all(format!("FAIL{:04x}{msg}", msg.len()).as_bytes());
+            });
+        }
+    });
+    port
+}
+
+fn adb2_on(port: u16, args: &[&str], dir: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_adb2"))
+        .hermetic()
+        .args(["-P", &port.to_string()])
+        .args(args)
+        .path_stock()
+        .env("PATH", dir)
+        .env("ADB2_TEST_SENTINEL", SENTINEL)
+        .env("ADB2_STATE_DIR", dir.join("state"))
+        .env_remove("ADB2_RESIDENT")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn a_missing_device_is_status_10_on_every_helper_route_in_json_mode() {
+    let t = tempdir("j");
+    stock_stub(&t, b"unused");
+    let port = failing_server("device 'emu-1' not found");
+    // the first dump also makes the host secret, so the later release has a helper to look for
+    for args in [
+        &["-s", "emu-1", "--json", "--via", "agent", "ui", "dump"][..],
+        &["-s", "emu-1", "--json", "ui", "dump", "--idle", "0"],
+        &["-s", "emu-1", "--json", "ui", "release"],
+    ] {
+        let o = adb2_on(port, args, &t);
+        assert_eq!(
+            o.status.code(),
+            Some(10),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&o.stdout)
+        );
+        let v = envelope_of(&o);
+        assert_eq!(v["error"]["kind"], "device_not_found", "{args:?}");
+        assert_eq!(v["status"], 10);
+    }
+}
+
+#[test]
+fn the_ttl_variable_is_range_checked_like_the_flag() {
+    let t = tempdir("k");
+    stock_stub(&t, b"unused");
+    for bad in ["0", "86401", "99999999999999", "x", ""] {
+        let o = Command::new(env!("CARGO_BIN_EXE_adb2"))
+            .hermetic()
+            .args(["-s", "emu-1", "--via", "stock", "ui", "dump"])
+            .path_stock()
+            .env("PATH", &*t)
+            .env("ADB2_UI_TTL_SECS", bad)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(o.status.code(), Some(2), "{bad:?}: {}", stderr(&o));
+        assert!(stderr(&o).contains("ADB2_UI_TTL_SECS"), "{}", stderr(&o));
+    }
+    assert!(!t.join("calls.log").exists());
+}

@@ -13,6 +13,9 @@ use crate::helper::Section;
 pub enum RecipeError {
     /// `ERROR: could not get idle state.`: the screen kept emitting events for the 10 s limit.
     NotIdle,
+    /// `ERROR: null root node returned by UiTestAutomationBridge.` (`DumpCommand.java`,
+    /// android-17.0.0_r2): the helper route's `no_root`.
+    NoRoot,
     /// `uiautomator` was killed (137): measured while another client owns the UiAutomation slot.
     SlotBusy(i32),
     Failed(String),
@@ -21,6 +24,7 @@ pub enum RecipeError {
 impl std::fmt::Display for RecipeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            RecipeError::NoRoot => write!(f, "the active window has no root node"),
             RecipeError::NotIdle => {
                 write!(f, "could not get idle state (the screen never went idle)")
             }
@@ -54,6 +58,9 @@ pub fn parse_recipe(sections: &[Section]) -> Result<Vec<u8>, RecipeError> {
         .any(|l| l.starts_with("ERROR: could not get idle state"))
     {
         return Err(RecipeError::NotIdle);
+    }
+    if said.lines().any(|l| l.starts_with("ERROR: null root node")) {
+        return Err(RecipeError::NoRoot);
     }
     if dump.code == 137 {
         return Err(RecipeError::SlotBusy(137));

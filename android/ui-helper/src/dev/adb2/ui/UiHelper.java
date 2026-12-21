@@ -22,20 +22,25 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * The resident UI helper: one UiAutomation connection kept open, `dump` and `release` served over
- * the resident agent's authenticated session ({@link Session}). Started by adb2 as the shell uid:
+ * The resident UI helper: listens from the start, connects UiAutomation lazily on the first `ui`
+ * request and serves `dump` and `release` over the resident agent's authenticated session
+ * ({@link Session}). Started by adb2 as the shell uid:
  *
  * <pre>
- * CLASSPATH=/data/local/tmp/adb2-ui-&lt;sha12&gt;.jar:/system/framework/uiautomator.jar \
- *   app_process /system/bin dev.adb2.ui.UiHelper --listen &lt;secret-file&gt; --name &lt;abstract name&gt; [--ttl SECS]
+ * CLASSPATH=/data/local/tmp/adb2-ui-&lt;8 hex&gt;/adb2-ui-&lt;sha12&gt;.jar:/system/framework/uiautomator.jar \
+ *   app_process /system/bin dev.adb2.ui.UiHelper --listen &lt;dir&gt;/secret --name &lt;abstract name&gt; \
+ *   [--ttl SECS] [--proc-ttl SECS]
  * </pre>
  *
  * Prints one line on stdout when it accepts, `adb2-ui listening <name> <jar sha256>`, or
  * `adb2-ui error <code> <message>` and exits 1. Requests: crates/adb2-proto/src/ui.rs.
  *
- * Idle TTL: counted from the end of the last request. An open but silent connection does NOT keep
- * the helper alive, because the helper holds the system's only UiAutomation slot (Appium and
- * stock `uiautomator dump` fail while we hold it): an idle `serve` session must not pin it.
+ * Two idle clocks, both counted from the end of the last request (an open but silent connection
+ * keeps neither alive): `--ttl` (default 120) disconnects UiAutomation, which frees the system's
+ * only slot (stock `uiautomator dump` and Appium fail while we hold it); `--proc-ttl` (default 300)
+ * ends the process. `release` disconnects UiAutomation and, as nothing but the ui service lives in
+ * this process yet ({@link #otherServicesActive}), ends it. A foreign owner of the slot is answered
+ * as `already_registered` and left alone; the next request tries again.
  * The dump uses the platform's own AccessibilityNodeInfoDumper, as `uiautomator dump` does
  * (frameworks/base/cmds/uiautomator/cmds/uiautomator/src/.../DumpCommand.java, android-17.0.0_r2).
  */
@@ -52,6 +57,8 @@ public final class UiHelper {
     static byte[] secret;
     static byte[] hello;
     static long ttlMs = 120_000;
+    static long procTtlMs = 300_000;
+    static LocalServerSocket server;
     static File dumpFile;
     static int myUid;
 
@@ -65,6 +72,7 @@ public final class UiHelper {
     static long lastEnd = System.nanoTime();
     static boolean exiting;
     static boolean firstDumpDone;
+    static boolean reconnectable = true;
     static final AtomicInteger conns = new AtomicInteger();
 
     public static void main(String[] args) throws Exception {
@@ -74,10 +82,12 @@ public final class UiHelper {
                 case "--listen": secretPath = args[++i]; break;
                 case "--name": name = args[++i]; break;
                 case "--ttl": ttlMs = Long.parseLong(args[++i]) * 1000; break;
+                case "--proc-ttl": procTtlMs = Long.parseLong(args[++i]) * 1000; break;
                 default: fail("usage", "unknown argument " + args[i]);
             }
         }
         if (secretPath == null || name == null) fail("usage", "--listen and --name are required");
+        if (procTtlMs < ttlMs) procTtlMs = ttlMs; // the process outlives the slot it may hold
         myUid = Os.getuid();
         // a root adbd would run files the shell user can write as root (docs/agent-protocol.md)
         if (myUid == 0) fail("root", "refusing to run as root");
@@ -87,21 +97,11 @@ public final class UiHelper {
         byte[] jarSha = sha256(readAll(new File(jar)));
         hello = buildHello(jarSha);
 
-        LocalServerSocket server;
         try {
-            // bound before the (slow) UiAutomation connect: a second helper started at the same
-            // moment loses here and never reaches the exclusive slot
+            // a second helper started at the same moment loses here
             server = new LocalServerSocket(name);
         } catch (IOException e) {
             fail("in_use", "abstract name " + name + " is taken: " + e.getMessage());
-            return;
-        }
-        try {
-            connect();
-        } catch (Throwable t) {
-            Throwable c = root(t);
-            String m = String.valueOf(c.getMessage());
-            fail(m.contains("already registered") ? "already_registered" : "connect", c + ": " + m);
             return;
         }
         System.out.println("adb2-ui listening " + name + " " + hex(jarSha));
@@ -115,6 +115,14 @@ public final class UiHelper {
             try {
                 s = server.accept();
             } catch (IOException e) {
+                if (exiting) {
+                    // the listener was closed for a release or TTL exit: wait for System.exit
+                    try {
+                        Thread.sleep(Long.MAX_VALUE);
+                    } catch (InterruptedException ignored) {
+                        // exiting anyway
+                    }
+                }
                 continue;
             }
             if (conns.incrementAndGet() > MAX_CONNECTIONS) {
@@ -196,26 +204,120 @@ public final class UiHelper {
         }
     }
 
-    /** The platform's own wrapper, as DumpCommand uses it (reflection: only android.jar is on the compile path). */
-    static void connect() throws Exception {
-        Class<?> w = Class.forName("com.android.uiautomator.core.UiAutomationShellWrapper");
-        wrapper = w.getConstructor().newInstance();
-        w.getMethod("connect").invoke(wrapper);
-        w.getMethod("setCompressedLayoutHierarchy", boolean.class).invoke(wrapper, false);
-        ua = (UiAutomation) w.getMethod("getUiAutomation").invoke(wrapper);
-        Class<?> d = Class.forName("com.android.uiautomator.core.AccessibilityNodeInfoDumper");
-        dumpToFile = d.getMethod("dumpWindowToFile", AccessibilityNodeInfo.class, File.class,
-                int.class, int.class, int.class);
+    static final class AlreadyRegisteredException extends Exception {
+        AlreadyRegisteredException(String m) {
+            super(m);
+        }
     }
 
-    /** Frees the system's UiAutomation slot. Callers hold {@link #lock}. */
-    static void disconnect() {
+    /** The platform's own wrapper, as DumpCommand uses it (reflection: only android.jar is on the compile path). Callers hold {@link #lock}. */
+    static void ensureConnected() throws Exception {
+        if (ua != null) return;
+        // The wrapper's constructor-side connect() calls Looper.prepareMainLooper(), which throws
+        // on a thread that has a looper and once the process has a main looper. A fresh thread per
+        // connect takes care of the first, resetting sMainLooper (see disconnectUi) of the second.
+        final Throwable[] failed = new Throwable[1];
+        Thread t = new Thread(() -> {
+            try {
+                connectOnThisThread();
+            } catch (Throwable e) {
+                failed[0] = e;
+            }
+        }, "ui-connect");
+        t.start();
+        t.join();
+        if (failed[0] instanceof Exception) throw (Exception) failed[0];
+        if (failed[0] != null) throw new Exception(failed[0]);
+    }
+
+    static void connectOnThisThread() throws Exception {
+        Object wr = null;
         try {
-            wrapper.getClass().getMethod("disconnect").invoke(wrapper);
-        } catch (Throwable ignored) {
-            // exiting anyway: the process death frees the slot too
+            Class<?> w = Class.forName("com.android.uiautomator.core.UiAutomationShellWrapper");
+            wr = w.getConstructor().newInstance();
+            w.getMethod("connect").invoke(wr);
+            w.getMethod("setCompressedLayoutHierarchy", boolean.class).invoke(wr, false);
+            UiAutomation u = (UiAutomation) w.getMethod("getUiAutomation").invoke(wr);
+            Class<?> d = Class.forName("com.android.uiautomator.core.AccessibilityNodeInfoDumper");
+            dumpToFile = d.getMethod("dumpWindowToFile", AccessibilityNodeInfo.class, File.class,
+                    int.class, int.class, int.class);
+            wrapper = wr;
+            ua = u;
+            firstDumpDone = false; // the null-root retry belongs to the first dump after each connect
+        } catch (Throwable t) {
+            // the constructor prepared the main looper and started a thread: undo both, or every
+            // later attempt fails on "already prepared" and leaks another thread
+            abandon(wr);
+            Throwable c = root(t);
+            String m = String.valueOf(c.getMessage());
+            if (m.contains("already registered")) throw new AlreadyRegisteredException(m);
+            throw new Exception(c.toString(), c);
         }
+    }
+
+    static void abandon(Object wr) {
+        resetMainLooper();
+        if (wr == null) return;
+        try {
+            java.lang.reflect.Field f = wr.getClass().getDeclaredField("mHandlerThread");
+            f.setAccessible(true);
+            ((android.os.HandlerThread) f.get(wr)).quit();
+        } catch (Throwable ignored) {
+            // a leaked idle thread only
+        }
+    }
+
+    /** Frees the system's UiAutomation slot (no-op when not connected). Callers hold {@link #lock}. */
+    static void disconnectUi() {
+        if (wrapper != null) {
+            try {
+                wrapper.getClass().getMethod("disconnect").invoke(wrapper);
+            } catch (Throwable ignored) {
+                // exiting or retrying anyway: the process death frees the slot too
+            }
+        }
+        wrapper = null;
+        ua = null;
+        reconnectable = resetMainLooper();
         dumpFile.delete();
+    }
+
+    /**
+     * The wrapper prepares the process's main looper on every connect and refuses a second one, so
+     * a reconnect after a disconnect needs it cleared. A hidden field: false when this Android
+     * version does not let us (then the process ends with its slot, see {@link #watchdog}).
+     */
+    static boolean resetMainLooper() {
+        try {
+            java.lang.reflect.Field f = android.os.Looper.class.getDeclaredField("sMainLooper");
+            f.setAccessible(true);
+            f.set(null, null);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** Stop accepting, so that a client arriving after this sees "closed" and starts a new helper. */
+    static void closeListener() {
+        try {
+            server.close();
+        } catch (IOException ignored) {
+            // exiting
+        }
+    }
+
+    /** Whole-process exit: slot freed and listener closed first. Callers hold {@link #lock}. */
+    static void shutdown() {
+        exiting = true;
+        disconnectUi();
+        closeListener();
+        System.exit(0);
+    }
+
+    /** A non-ui service (the planned capture service) will make this true while it is in use. */
+    static boolean otherServicesActive() {
+        return false;
     }
 
     static void watchdog() {
@@ -223,12 +325,17 @@ public final class UiHelper {
             long waitMs;
             synchronized (lock) {
                 long idleMs = (System.nanoTime() - lastEnd) / 1_000_000;
-                if (inflight == 0 && idleMs >= ttlMs) {
-                    exiting = true;
-                    disconnect();
-                    System.exit(0);
+                if (inflight == 0) {
+                    if (ua != null && idleMs >= ttlMs) {
+                        disconnectUi();
+                        // no way back in: end the process with its slot; the next client starts a new one
+                        if (!reconnectable && !otherServicesActive()) shutdown();
+                    }
+                    if (idleMs >= procTtlMs && !otherServicesActive()) shutdown();
                 }
-                waitMs = inflight > 0 ? 500 : Math.max(20, ttlMs - idleMs);
+                long next = inflight > 0 ? 500 : procTtlMs - idleMs;
+                if (inflight == 0 && ua != null) next = Math.min(next, ttlMs - idleMs);
+                waitMs = Math.max(20, next);
             }
             try {
                 Thread.sleep(Math.min(waitMs, 1000));
@@ -290,43 +397,16 @@ public final class UiHelper {
         return (code + "\n" + msg).getBytes(StandardCharsets.UTF_8);
     }
 
-    /** True when the connection and process are done (release). */
+    /** True when the connection is done (release). Verb dispatch: ui ops are 0x20..0x2f. */
     static boolean handle(Session sess, Session.Frame f, OutputStream out) throws Exception {
         synchronized (lock) {
             if (exiting) return true;
             inflight++;
         }
-        boolean release = false;
+        boolean exit = false;
         try {
-            if (f.kind == OP_DUMP) {
-                if (f.payload.length != 4) {
-                    send(sess, out, STATUS_BAD_REQUEST, f.id, err("bad_request", "dump takes a u32 idle_ms"));
-                } else {
-                    long idle = ByteBuffer.wrap(f.payload).order(ByteOrder.LITTLE_ENDIAN).getInt() & 0xffffffffL;
-                    byte[] xml;
-                    try {
-                        xml = dump(idle);
-                    } catch (TimeoutException e) {
-                        send(sess, out, STATUS_ERR, f.id, err("not_idle", "no idle state within " + idle + " ms (10 s limit)"));
-                        return false;
-                    } catch (NoRootException e) {
-                        send(sess, out, STATUS_ERR, f.id, err("no_root", e.getMessage()));
-                        return false;
-                    } catch (Throwable t) {
-                        Throwable c = root(t);
-                        send(sess, out, STATUS_ERR, f.id, err("other", c.toString()));
-                        return false;
-                    }
-                    send(sess, out, STATUS_OK, f.id, xml);
-                }
-            } else if (f.kind == OP_RELEASE) {
-                synchronized (lock) {
-                    exiting = true;
-                    // disconnect first: once the OK is out the caller may start a stock dump at once
-                    disconnect();
-                }
-                send(sess, out, STATUS_OK, f.id, new byte[0]);
-                release = true;
+            if (f.kind >= 0x20 && f.kind <= 0x2f) {
+                exit = handleUi(sess, f, out);
             } else {
                 send(sess, out, STATUS_BAD_REQUEST, f.id, err("bad_request", "unknown op " + f.kind));
             }
@@ -336,8 +416,55 @@ public final class UiHelper {
                 lastEnd = System.nanoTime();
             }
         }
-        if (release) System.exit(0);
-        return release;
+        if (exit) System.exit(0);
+        return exit;
+    }
+
+    /** The ui service. True when the process is to end (release with nothing else in use). */
+    static boolean handleUi(Session sess, Session.Frame f, OutputStream out) throws Exception {
+        if (f.kind == OP_DUMP) {
+            if (f.payload.length != 4) {
+                send(sess, out, STATUS_BAD_REQUEST, f.id, err("bad_request", "dump takes a u32 idle_ms"));
+                return false;
+            }
+            long idle = ByteBuffer.wrap(f.payload).order(ByteOrder.LITTLE_ENDIAN).getInt() & 0xffffffffL;
+            byte[] xml;
+            try {
+                xml = dump(idle);
+            } catch (TimeoutException e) {
+                send(sess, out, STATUS_ERR, f.id, err("not_idle", "no idle state within " + idle + " ms (10 s limit)"));
+                return false;
+            } catch (NoRootException e) {
+                send(sess, out, STATUS_ERR, f.id, err("no_root", e.getMessage()));
+                return false;
+            } catch (AlreadyRegisteredException e) {
+                send(sess, out, STATUS_ERR, f.id, err("already_registered", e.getMessage()));
+                return false;
+            } catch (Throwable t) {
+                send(sess, out, STATUS_ERR, f.id, err("other", root(t).toString()));
+                return false;
+            }
+            send(sess, out, STATUS_OK, f.id, xml);
+            return false;
+        }
+        if (f.kind == OP_RELEASE) {
+            boolean end;
+            synchronized (lock) {
+                // slot freed, and (when the process ends) the listener closed, BEFORE the OK goes
+                // out: a client that sees the OK and connects again must find "closed" and start a
+                // new helper, not a dying one that still accepts
+                disconnectUi();
+                end = !otherServicesActive();
+                if (end) {
+                    exiting = true;
+                    closeListener();
+                }
+            }
+            send(sess, out, STATUS_OK, f.id, new byte[0]);
+            return end;
+        }
+        send(sess, out, STATUS_BAD_REQUEST, f.id, err("bad_request", "unknown op " + f.kind));
+        return false;
     }
 
     static final class NoRootException extends Exception {
@@ -348,6 +475,7 @@ public final class UiHelper {
 
     static byte[] dump(long idleMs) throws Exception {
         synchronized (lock) {
+            ensureConnected();
             if (idleMs > 0) ua.waitForIdle(idleMs, 10_000); // throws TimeoutException, as DumpCommand's idle wait
             AccessibilityNodeInfo root = ua.getRootInActiveWindow();
             // The bridge may not be ready right after connect (DumpCommand's comment): retry for at

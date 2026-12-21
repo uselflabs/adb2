@@ -520,6 +520,7 @@ impl Ops for Live {
                 }
                 Err(HelperFail::Ui(e)) => return Err(OpFail::Typed(Fail::from_ui(&e))),
                 Err(HelperFail::Timeout) => return Err(OpFail::Typed(Fail::timeout())),
+                Err(HelperFail::Device(f)) => return Err(OpFail::Typed(f)),
                 Err(HelperFail::Unavailable(why)) if req.via == Via::Agent => {
                     return Err(OpFail::Typed(Fail::new(
                         "ui_unavailable",

@@ -54,7 +54,7 @@ case "${1:-build}" in
   test)
     mkdir -p "$TMP/t"
     javac -Xlint:-options -d "$TMP/t" "$HERE/src/dev/adb2/ui/Session.java" "$HERE/test/SelfTest.java"
-    java -cp "$TMP/t" SelfTest
+    java -Dui.src="$HERE/src/dev/adb2/ui" -cp "$TMP/t" SelfTest
     ;;
   *) echo "usage: $0 build [OUT] | check | test" >&2; exit 2 ;;
 esac

@@ -70,7 +70,8 @@ fn other_failures_are_reported_with_what_the_device_said() {
         ),
         sec("xml", Vec::new(), 1),
     ]);
-    assert!(matches!(r, Err(RecipeError::Failed(m)) if m.contains("null root node")));
+    // the same device state as the helper route's `no_root`
+    assert_eq!(r, Err(RecipeError::NoRoot));
     // success text but no usable file
     let r = parse_recipe(&[
         sec("dump", fx("shell-file", "stdout"), 0),
@@ -94,4 +95,24 @@ fn the_script_uses_one_fresh_file_per_call_and_removes_it() {
     );
     assert!(s.matches("$$").count() >= 3, "per-call file name: {s}");
     assert!(s.contains("umask 077"));
+}
+
+#[test]
+fn a_null_root_is_its_own_error_as_on_the_helper_route() {
+    // DumpCommand.java (android-17.0.0_r2) prints this on stderr and exits 0
+    let sec = |n: &str, o: &[u8], c| Section {
+        name: n.into(),
+        stdout: o.to_vec(),
+        code: c,
+    };
+    let e = parse_recipe(&[
+        sec(
+            "dump",
+            b"ERROR: null root node returned by UiTestAutomationBridge.\n",
+            0,
+        ),
+        sec("xml", b"", 1),
+    ])
+    .unwrap_err();
+    assert_eq!(e, RecipeError::NoRoot);
 }

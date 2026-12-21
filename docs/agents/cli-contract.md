@@ -348,18 +348,31 @@ exactly the bytes `uiautomator dump <f>; cat <f>` gives, nothing else (plain mod
 UiAutomation slot. Serve methods: `ui.dump` (`serial`, `idle_ms`, `via`, `ttl_secs`), `ui.release`.
 
 - **Helper route** (default, `--via agent`): a resident `app_process` (jar embedded in adb2, pushed on demand to
-  `/data/local/tmp/adb2-ui-<hash>/`, shell uid, no root, no APK) keeps one UiAutomation connection and answers over
-  the resident agent's authenticated session (`docs/agent-protocol.md`, "UI helper"). With no helper running, `ui dump`
-  starts one inline and leaves it for its idle TTL (120 s, `--ttl`, `ADB2_UI_TTL_SECS`). The TTL counts from the end of the last
-  request; an open silent connection does not extend it, because the helper owns the system's only UiAutomation slot.
-- **While it lives, stock `uiautomator dump` is killed (exit 137)** and so are Appium/instrumentation starts. `ui release`
-  (or the TTL) frees the slot before replying/exiting. Our own connect never kills an owner: "already registered" means
-  another client holds it, and the run takes the stock route.
+  `/data/local/tmp/adb2-ui-<hash>/`, shell uid, no root, no APK) answers over the resident agent's authenticated
+  session (`docs/agent-protocol.md`, "UI helper"). With no helper running, `ui dump` starts one inline.
+- **The slot is taken lazily and given back.** The helper listens without holding UiAutomation; the first `ui` request
+  connects it, `ui release` and the ui idle TTL disconnect it. While it is connected, stock `uiautomator dump` is killed
+  (exit 137) and so are Appium/instrumentation starts. `ui release` disconnects first and ends the helper process (nothing
+  else lives in it yet), and the helper stops accepting before it answers, so a `ui dump` right after a `ui release`
+  starts a fresh helper. Our own connect never kills an owner: "already registered" is answered `ui_slot_busy` and the owner is left alone.
+- **TTLs** count from the end of the last request; an open silent connection keeps neither alive. `--ttl SECS` (or
+  `ADB2_UI_TTL_SECS`, also honoured by `serve`) is the ui idle TTL, default 120, range 1..=86400 (0, a larger number or
+  text is a usage error, status 2). The helper process itself ends after 300 s without a request (or after `--ttl`, if longer).
 - **Stock route** (`--via stock`, and `auto` when the helper cannot be used): `uiautomator dump F` with a fresh `F`
   per call, then `cat F`, in one `adb shell` call. Stock exits 0 with `ERROR: could not get idle state.` on stderr and
   leaves the previous file; the recipe removes `F` first and checks the text, the status and the file header, so a stale
-  tree is never returned. `fallback_reason` names why stock ran (jar or API < 30 missing, root adbd, slot owned, bad proof).
+  tree is never returned. `fallback_reason` names why stock ran (jar or API < 30 missing, root adbd, bad proof, no state dir).
   Stock's wait is fixed at 1000 ms, so `--idle N` with N != 1000 is an error there, never a silent change.
-- Errors (`error.kind`, status): `ui_not_idle` 20, `ui_no_root` 20, `ui_slot_busy` 20, `ui_unavailable` 14, plus the usual `timeout` 30 and `usage` 2.
+- **Typed errors are the same on both routes** (`error.kind`, status):
+
+  | kind | status | helper route | stock route |
+  |---|---|---|---|
+  | `ui_not_idle` | 20 | `not_idle` | `ERROR: could not get idle state.` |
+  | `ui_no_root` | 20 | `no_root` | `ERROR: null root node returned by UiTestAutomationBridge.` |
+  | `ui_slot_busy` | 20 | `already_registered` (a foreign owner, left alone) | `uiautomator` killed, exit 137 |
+  | `ui_unavailable` | 14 | helper could not be used (`--via agent`) | the recipe failed otherwise |
+  | `device_not_found`, `no_device`, ... | 10-13 | device selection failed (any route, `--json`) | same |
+  | `timeout` / `usage` | 30 / 2 | | |
+
 - Envelope: `{"op":"ui dump","ok":true,"via":"agent"|"stock-adb","helper":"warm"|"started","fallback_reason"?,"idle_ms":N,"bytes":N,"xml"|"xml_b64":...}`
-  (`serve`: `via` `agent` or `shell-v2`).
+  (`serve`: `via` `agent` or `shell-v2`). `ui release` without a host secret yet answers `released:false` without touching the device.
