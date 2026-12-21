@@ -1,0 +1,5 @@
+global adb_enabled | stock-adb=1 native=1 via-stock=1 default=1 | json native={'adb_enabled': '1'} json stock={'adb_enabled': '1'}
+global development_settings_enabled | stock-adb=1 native=1 via-stock=1 default=1 | json native={'development_settings_enabled': '1'} json stock={'development_settings_enabled': '1'}
+secure default_input_method | stock-adb=com.samsung.android.honeyboard/.service.HoneyBoardService native=com.samsung.android.honeyboard/.service.HoneyBoardService via-stock=com.samsung.android.honeyboard/.service.HoneyBoardService default=com.samsung.android.honeyboard/.service.HoneyBoardService | json native={'default_input_method': 'com.samsung.android.honeyboard/.service.HoneyBoardService'} json stock={'default_input_method': 'com.samsung.android.honeyboard/.service.HoneyBoardService'}
+system screen_brightness | stock-adb=34 native=34 via-stock=34 default=34 | json native={'screen_brightness': '34'} json stock={'screen_brightness': '34'}
+global adb2_audit_no_such_key | stock-adb=null native=null via-stock=null default=null | json native={'adb2_audit_no_such_key': None} json stock={'adb2_audit_no_such_key': None}
