@@ -16,3 +16,5 @@ You implement exactly one ticket of adb2 (a Rust adb replacement). Read `CLAUDE.
    - `cargo fmt --check`
    - for any user-visible command, a differential run against stock adb that compares bytes with `cmp`
 6. **Hand back:** what changed, the evidence (commands plus output), and the open risks. Leave speed claims to an `adb-bench` run. A number without a result dir is reported as "not measured".
+
+When a team worker session starts you (`/team`), its prompt names the issue, the worktree, your stage and the port range: build in that worktree instead of creating one, use only that port range, put `Closes #<n>` in the PR body, and end with a single line `STATUS <stage>-done | done: ... | next: ... | evidence: ...`. The worker posts it to the board.
