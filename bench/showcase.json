@@ -276,6 +276,7 @@
             "delta_s": 124
           },
           "caveats": [
+            "host loaded (loadavg 7.01)",
             "USB 2.0 link",
             "host loaded (loadavg 4.88)",
             "passthrough ratio outside 0.9–1.1: investigate, not a speedup"
@@ -515,6 +516,7 @@
             "delta_s": 124
           },
           "caveats": [
+            "host loaded (loadavg 7.01)",
             "USB 2.0 link",
             "host loaded (loadavg 4.88)"
           ],
@@ -787,6 +789,7 @@
             "delta_s": 124
           },
           "caveats": [
+            "host loaded (loadavg 7.01)",
             "USB 2.0 link",
             "host loaded (loadavg 4.88)",
             "noisy (stddev > 25% of mean)"
@@ -1024,6 +1027,7 @@
             "delta_s": 124
           },
           "caveats": [
+            "host loaded (loadavg 7.01)",
             "USB 2.0 link",
             "host loaded (loadavg 4.88)"
           ],
@@ -1260,6 +1264,7 @@
             "delta_s": 124
           },
           "caveats": [
+            "host loaded (loadavg 7.01)",
             "USB 2.0 link",
             "host loaded (loadavg 4.88)",
             "noisy (stddev > 25% of mean)"
@@ -1535,6 +1540,7 @@
             "delta_s": 124
           },
           "caveats": [
+            "host loaded (loadavg 7.01)",
             "USB 2.0 link",
             "host loaded (loadavg 4.88)"
           ],
@@ -1774,6 +1780,7 @@
             "delta_s": 124
           },
           "caveats": [
+            "host loaded (loadavg 7.01)",
             "USB 2.0 link",
             "host loaded (loadavg 4.88)"
           ],
@@ -2030,6 +2037,7 @@
             "delta_s": 124
           },
           "caveats": [
+            "host loaded (loadavg 7.01)",
             "USB 2.0 link",
             "host loaded (loadavg 4.88)"
           ],
@@ -2285,6 +2293,7 @@
             "delta_s": 124
           },
           "caveats": [
+            "host loaded (loadavg 7.01)",
             "USB 2.0 link",
             "host loaded (loadavg 4.88)"
           ],
@@ -2521,6 +2530,7 @@
             "delta_s": 124
           },
           "caveats": [
+            "host loaded (loadavg 7.01)",
             "USB 2.0 link",
             "host loaded (loadavg 4.88)"
           ],
@@ -2605,7 +2615,9 @@
             "adb2_dir": "bench/results/adb2/20261221-134946",
             "delta_s": 36
           },
-          "caveats": [],
+          "caveats": [
+            "noisy (stddev > 25% of mean)"
+          ],
           "missed": "no ratio shown, same-session stock runs drift 25.5% (compare.py: -20.3%); passthrough in this run, not a speedup either way",
           "target_missed": null,
           "na": [],
@@ -2781,6 +2793,7 @@
             "delta_s": 124
           },
           "caveats": [
+            "host loaded (loadavg 7.01)",
             "USB 2.0 link",
             "host loaded (loadavg 4.88)"
           ],
@@ -3039,6 +3052,7 @@
             "delta_s": 124
           },
           "caveats": [
+            "host loaded (loadavg 7.01)",
             "USB 2.0 link",
             "host loaded (loadavg 4.88)"
           ],
@@ -3298,6 +3312,7 @@
             "delta_s": 124
           },
           "caveats": [
+            "host loaded (loadavg 7.01)",
             "USB 2.0 link",
             "host loaded (loadavg 4.88)"
           ],
@@ -3414,7 +3429,7 @@
       "boot_id": "3826c8b2-3590-4428-a683-364223f80b20",
       "date": "2026-12-21T06:49:47+00:00",
       "caveats": [],
-      "notes": "#28 re-baseline, emulator triple (session rebase-*-emulator-5570), adb2 = this PR's HEAD release build (main b866346 + PR). Own emulator Pixel_10_b, -read-only, console 5570, private server 5131. Host load1 at leg start (checked < 8 before each leg, nothing sampled during a leg): stock1 3.23, adb2 3.61, stock2 3.69. No cargo/rustc running (run.sh aborts on rustc). compare.py stock1 stock2 --max-drift 15 FAILS d_getprop (+15.1%) and d_push_1000x4k (-20.3%); every other workload within 15%. showcase.py gates those two rows (max/min drift 15.1% and 25.5%).",
+      "notes": "#28 re-baseline, emulator triple (session rebase-*-emulator-5570), adb2 = this PR's HEAD release build (main b866346 + PR). Own emulator Pixel_10_b, -read-only, console 5570, private server 5131. Host load1 at leg start (checked < 8 before each leg, nothing sampled during a leg): stock1 3.23, adb2 3.64, stock2 3.69. No cargo/rustc running (run.sh aborts on rustc). compare.py stock1 stock2 --max-drift 15 FAILS d_getprop (+15.1%) and d_push_1000x4k (-20.3%); every other workload within 15%. showcase.py gates those two rows (max/min drift 15.1% and 25.5%).",
       "verify_log_sha256": "7741d791d54d48a5eeae8ae4d91756786965395d9177662ed5312d403a24b491",
       "na": {},
       "via": {

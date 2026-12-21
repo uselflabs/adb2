@@ -40,7 +40,7 @@ Stock adb medians are [M] (measured, saved runs). Targets are [E] (estimates fro
 | D | `shell pm list packages` | 24.4 ms ±0.3 | 73.6 ms ±7.2 | 102.2 ms ±3.1 | 87.1 ms ±13.0 | emulator: 13.9 ms vs stock 24.4–26.3 ms = 1.75–1.89× [M][29] target missed (no abb_exec yet (raw abb_exec floor 2.52 ms))<br>usb: 86.4 ms vs stock 73.6–102.7 ms (no ratio (stock drift 39.6%)) [M][30] target missed (not recorded)<br>usb-a04: 88.8 ms vs stock 102.2–104.3 ms = 1.15–1.17× [M][31] target missed (no abb_exec yet (raw abb_exec floor 15.66 ms))<br>usb-a32: 72.2 ms vs stock 83.5–87.1 ms = 1.16–1.21× [M][32]‡ target missed (no abb_exec yet (raw abb_exec floor 20.55 ms)) | ~3.5 |
 | E | push 100 MiB | 198.3 ms ±108.7 | 2898.5 ms ±40.4 | 3072.4 ms ±6.8 | 4613.4 ms ±10.2 | emulator: 194.3 ms vs stock 184.6–198.3 ms = 0.95–1.02× (passthrough via stock adb) [M][33]‡<br>usb: 2894.2 ms vs stock 2744.6–2898.5 ms = 0.95–1.00× (passthrough via stock adb) [M][34]<br>usb-a04: 3064.0 ms vs stock 3066.9–3072.4 ms = 1.00× (passthrough via stock adb) [M][35]<br>usb-a32: 4639.6 ms vs stock 4613.4–4653.5 ms = 0.99–1.00× (passthrough via stock adb) [M][36]‡ | ~same |
 | E | pull 100 MiB | 439.9 ms ±32.5 | 2452.8 ms ±116.6 | 3798.7 ms ±254.4 | 4002.9 ms ±5.0 | emulator: 442.4 ms vs stock 439.9–451.8 ms = 0.99–1.02× (passthrough via stock adb) [M][37]<br>usb: 2471.8 ms vs stock 2398.4–2452.8 ms = 0.97–0.99× (passthrough via stock adb) [M][38]<br>usb-a04: 3825.2 ms vs stock 3778.9–3798.7 ms = 0.99× (passthrough via stock adb) [M][39]<br>usb-a32: 4003.1 ms vs stock 4002.9–4005.3 ms = 1.00× (passthrough via stock adb) [M][40]‡ |  |
-| F | push 1000 × 4 KiB | 206.9 ms ±4.0 | 411.9 ms ±2.3 | 2530.5 ms ±58.6 | 744.8 ms ±6.6 | emulator: 208.9 ms vs stock 206.9–259.6 ms (no ratio (stock drift 25.5%)) [M][41]<br>usb: 380.2 ms vs stock 372.5–411.9 ms = 0.98–1.08× (passthrough via stock adb) [M][42]<br>usb-a04: 2524.6 ms vs stock 2526.6–2530.5 ms = 1.00× (passthrough via stock adb) [M][43]<br>usb-a32: 752.3 ms vs stock 742.9–744.8 ms = 0.99× (passthrough via stock adb) [M][44]‡ | ≤40 |
+| F | push 1000 × 4 KiB | 206.9 ms ±4.0 | 411.9 ms ±2.3 | 2530.5 ms ±58.6 | 744.8 ms ±6.6 | emulator: 208.9 ms vs stock 206.9–259.6 ms (no ratio (stock drift 25.5%)) [M][41]‡<br>usb: 380.2 ms vs stock 372.5–411.9 ms = 0.98–1.08× (passthrough via stock adb) [M][42]<br>usb-a04: 2524.6 ms vs stock 2526.6–2530.5 ms = 1.00× (passthrough via stock adb) [M][43]<br>usb-a32: 752.3 ms vs stock 742.9–744.8 ms = 0.99× (passthrough via stock adb) [M][44]‡ | ≤40 |
 | G | `exec-out screencap -p` | 597.8 ms ±34.7 | 1609.1 ms ±85.6 | 827.1 ms ±6.3 | 719.6 ms ±9.7 | emulator: 566.4 ms vs stock 597.8–614.9 ms = 1.06–1.09× [M][45] target missed (device PNG encode (~550 ms); target needs the phase 4 frame path. Ratio vs both same-session stock runs 1.06-1.09x)<br>usb: 1452.6 ms vs stock 1421.6–1609.1 ms = 0.98–1.11× (passthrough via stock adb) [M][46]‡<br>usb-a04: 826.8 ms vs stock 827.1–849.6 ms = 1.00–1.03× [M][47] target missed (device PNG encode; phase 4 frame path)<br>usb-a32: 705.1 ms vs stock 717.8–719.6 ms = 1.02× [M][48]‡ target missed (device PNG encode (screencap -p >/dev/null 638 ms on device, raw capture 249 ms); phase 4 frame path, #74) | ~100–150 single; ≤33 per frame streamed |
 | H | `exec-out uiautomator dump` | 2079–2155 ms (bimodal) | 2334–2366 ms (bimodal) | 3165–3188 ms (bimodal) | 2447–2516 ms (bimodal) | emulator: 2085.3 ms vs stock 2154.5 ms = 1.00–1.03× [M][49] target missed (device uiautomator JVM start + dump; phase 4)<br>usb: 2344.4 ms vs stock 2365.8 ms = 1.00–1.01× (passthrough via stock adb) [M][50]<br>usb-a04: 3174.2 ms vs stock 3165.2 ms = 1.00× [M][51] target missed (device uiautomator JVM start + dump; phase 4)<br>usb-a32: 2525.2 ms vs stock 2446.6 ms = 0.97–1.00× [M][52]‡ target missed (device uiautomator JVM start + dump; phase 4) | ~50–150 |
 
@@ -50,23 +50,24 @@ Stock adb medians are [M] (measured, saved runs). Targets are [E] (estimates fro
 - **USB (Galaxy A32-class, USB 2.0)** stock baseline: `bench/results/stock-adb-usb-a32/20261221-095552` (caveats: none recorded).
 - Caveat, `adb version` (host only) (emulator): passthrough ratio outside 0.9–1.1: investigate, not a speedup
 - Caveat, `adb version` (host only) (usb): passthrough ratio outside 0.9–1.1: investigate, not a speedup
-- Caveat, `adb version` (host only) (usb-a32): USB 2.0 link; host loaded (loadavg 4.88); passthrough ratio outside 0.9–1.1: investigate, not a speedup
+- Caveat, `adb version` (host only) (usb-a32): host loaded (loadavg 7.01); USB 2.0 link; host loaded (loadavg 4.88); passthrough ratio outside 0.9–1.1: investigate, not a speedup
 - Caveat, `adb devices` (usb): passthrough ratio outside 0.9–1.1: investigate, not a speedup
-- Caveat, `adb devices` (usb-a32): USB 2.0 link; host loaded (loadavg 4.88)
-- Caveat, `shell true` (usb-a32): USB 2.0 link; host loaded (loadavg 4.88); noisy (stddev > 25% of mean)
-- Caveat, `shell getprop` (usb-a32): USB 2.0 link; host loaded (loadavg 4.88)
-- Caveat, `exec-out true` (usb-a32): USB 2.0 link; host loaded (loadavg 4.88); noisy (stddev > 25% of mean)
+- Caveat, `adb devices` (usb-a32): host loaded (loadavg 7.01); USB 2.0 link; host loaded (loadavg 4.88)
+- Caveat, `shell true` (usb-a32): host loaded (loadavg 7.01); USB 2.0 link; host loaded (loadavg 4.88); noisy (stddev > 25% of mean)
+- Caveat, `shell getprop` (usb-a32): host loaded (loadavg 7.01); USB 2.0 link; host loaded (loadavg 4.88)
+- Caveat, `exec-out true` (usb-a32): host loaded (loadavg 7.01); USB 2.0 link; host loaded (loadavg 4.88); noisy (stddev > 25% of mean)
 - Caveat, 50× `shell getprop`, sequential (usb): noisy (stddev > 25% of mean)
-- Caveat, 50× `shell getprop`, sequential (usb-a32): USB 2.0 link; host loaded (loadavg 4.88)
-- Caveat, 50× getprop in one shell (usb-a32): USB 2.0 link; host loaded (loadavg 4.88)
-- Caveat, `shell pm list packages` (usb-a32): USB 2.0 link; host loaded (loadavg 4.88)
+- Caveat, 50× `shell getprop`, sequential (usb-a32): host loaded (loadavg 7.01); USB 2.0 link; host loaded (loadavg 4.88)
+- Caveat, 50× getprop in one shell (usb-a32): host loaded (loadavg 7.01); USB 2.0 link; host loaded (loadavg 4.88)
+- Caveat, `shell pm list packages` (usb-a32): host loaded (loadavg 7.01); USB 2.0 link; host loaded (loadavg 4.88)
 - Caveat, push 100 MiB (emulator): noisy (stddev > 25% of mean)
-- Caveat, push 100 MiB (usb-a32): USB 2.0 link; host loaded (loadavg 4.88)
-- Caveat, pull 100 MiB (usb-a32): USB 2.0 link; host loaded (loadavg 4.88)
-- Caveat, push 1000 × 4 KiB (usb-a32): USB 2.0 link; host loaded (loadavg 4.88)
+- Caveat, push 100 MiB (usb-a32): host loaded (loadavg 7.01); USB 2.0 link; host loaded (loadavg 4.88)
+- Caveat, pull 100 MiB (usb-a32): host loaded (loadavg 7.01); USB 2.0 link; host loaded (loadavg 4.88)
+- Caveat, push 1000 × 4 KiB (emulator): noisy (stddev > 25% of mean)
+- Caveat, push 1000 × 4 KiB (usb-a32): host loaded (loadavg 7.01); USB 2.0 link; host loaded (loadavg 4.88)
 - Caveat, `exec-out screencap -p` (usb): passthrough ratio outside 0.9–1.1: investigate, not a speedup
-- Caveat, `exec-out screencap -p` (usb-a32): USB 2.0 link; host loaded (loadavg 4.88)
-- Caveat, `exec-out uiautomator dump` (usb-a32): USB 2.0 link; host loaded (loadavg 4.88)
+- Caveat, `exec-out screencap -p` (usb-a32): host loaded (loadavg 7.01); USB 2.0 link; host loaded (loadavg 4.88)
+- Caveat, `exec-out uiautomator dump` (usb-a32): host loaded (loadavg 7.01); USB 2.0 link; host loaded (loadavg 4.88)
 - Older adb2 runs not in the table (superseded by a newer run): `bench/results/adb2/20261221-032335`, `bench/results/adb2/20261220-205936`, `bench/results/adb2-usb-a04/20261220-234442`, `bench/results/adb2-usb-a04/20261220-233457`, `bench/results/adb2-usb-a04/20261220-231437`, `bench/results/adb2-usb-a32/20261221-095903`
 - Excluded: `bench/results/adb2/20261220-200825` (No same-session stock drift run: the third run of session pa22-emu-20261220 was aborted by the load gate (load1 reached 79 from other sessions), so the stock baseline is unvalidated (adb-bench rule).).
 - Excluded: `bench/results/adb2/20261220-203851` (Stock drift above 15% (session pa22-emu2-20261220): d_shell_true -33.6%, d_getprop -16.6%, d_exec_out_true -24.2%; first stock run noisy (shell_true sd 9.1 on mean 33.0) while load5/15 were still decaying from 20-30.).

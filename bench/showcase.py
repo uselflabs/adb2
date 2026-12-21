@@ -325,6 +325,8 @@ def build(results_root, plan_path):
                         row["unpaired_adb2_dirs"] = [a["dir"]]
                     else:
                         delta, srun = pairs[0]
+                        for _, ps in pairs[1:]:  # every stock run of the session that the range uses, not only the nearest
+                            caveats += ps["caveats"] + ([NOISY] if ps["workloads"][w]["noisy"] else [])
                         row["adb2"] = number(a, w) | {"passthrough": a["via"].get(w) == "stock-adb", "via": a["via"].get(w, "unknown")}
                         row["pair"] = {"stock_dir": srun["dir"], "adb2_dir": a["dir"], "delta_s": int(delta)}
                         caveats += a["caveats"] + ([NOISY] if a["workloads"][w]["noisy"] else [])

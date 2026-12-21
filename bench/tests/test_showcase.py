@@ -488,6 +488,14 @@ class StockDrift(Base):
         r = self.two_stock(2104.0, 2723.0, 1000.0, w="d_uidump")
         self.assertEqual(r["ratio_text"], "2.10–2.72×")
 
+    def test_caveats_come_from_every_stock_run_the_range_uses(self):
+        run_dir(self.root, "stock-adb", "a", date="2026-12-20T10:00:00Z", load="7.01", medians={"d_screencap": 100.0})
+        run_dir(self.root, "stock-adb", "b", date="2026-12-20T10:20:00Z", medians={"d_screencap": 105.0})
+        run_dir(self.root, "adb2", "c", **{**A2, "date": "2026-12-20T10:25:00Z"}, medians={"d_screencap": 50.0})
+        r = self.row(self.build(), "d_screencap")
+        self.assertIn("host loaded (loadavg 7.01)", r["caveats"])  # the farther stock run, not the nearest one
+        self.assertIn("host loaded (loadavg 7.01)", self.md())
+
     def test_equal_ends_collapse_to_one_number(self):
         r = self.two_stock(100.0, 100.4, 50.0)
         self.assertEqual(r["ratio_text"], "2.00–2.01×")
