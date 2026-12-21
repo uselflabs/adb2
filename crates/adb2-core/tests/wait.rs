@@ -404,3 +404,291 @@ fn the_loop_runs_under_sh_and_the_watcher_decides_on_its_third_round() {
     assert_eq!(w.rounds(), 3);
     assert_eq!(w.verdict().map(|o| o.done), Some(true));
 }
+
+// ---- ready, wait gone, wait activity, wait cool (PR 2) ----
+
+fn f(v: f64) -> Val {
+    Val::Float(v)
+}
+
+fn field<'a>(o: &'a adb2_core::wait::Obs, k: &str) -> &'a Val {
+    &o.fields.iter().find(|(n, _)| *n == k).unwrap().1
+}
+
+fn ready_kind(min: Option<u64>, unlocked: bool) -> Kind {
+    Kind::Ready {
+        min_free_mb: min,
+        unlocked,
+    }
+}
+
+fn a04_ready_round(boot: &[u8]) -> Vec<Section> {
+    vec![
+        sec("boot", boot, 0),
+        sec("data_df", &fixture("a04/data_df.txt"), 0),
+        sec("keyguard", &fixture("a04/keyguard.txt"), 0),
+    ]
+}
+
+#[test]
+fn ready_reads_boot_free_space_and_the_keyguard_from_the_a04_captures() {
+    let o = ready_kind(None, false)
+        .evaluate(&a04_ready_round(b"1\n"))
+        .unwrap();
+    assert!(o.done);
+    assert_eq!(
+        o.fields,
+        vec![
+            ("boot_completed", Val::Bool(true)),
+            ("data_free_mb", Val::Int(11307)), // 11578608 KiB / 1024
+            ("min_free_mb", Val::Null),
+            ("keyguard_locked", Val::Bool(true)),
+        ]
+    );
+    // not booted: not done, whatever else holds
+    assert!(
+        !ready_kind(None, false)
+            .evaluate(&a04_ready_round(b"\n"))
+            .unwrap()
+            .done
+    );
+}
+
+#[test]
+fn ready_gates_on_min_free_and_on_unlocked_only_when_asked() {
+    let round = a04_ready_round(b"1\n");
+    let at = |min, unlocked| ready_kind(min, unlocked).evaluate(&round).unwrap().done;
+    assert!(at(Some(11307), false));
+    assert!(!at(Some(11308), false));
+    // the keyguard is showing on the capture: only the opt-in gate waits for it
+    assert!(at(None, false));
+    assert!(!at(None, true));
+    let mut open = round.clone();
+    open[2] = sec("keyguard", b"    isKeyguardShowing=false\n", 0);
+    assert!(ready_kind(None, true).evaluate(&open).unwrap().done);
+    // a keyguard probe that printed nothing is unknown, which never satisfies the gate
+    open[2] = sec("keyguard", b"", 0);
+    let o = ready_kind(None, true).evaluate(&open).unwrap();
+    assert!(!o.done);
+    assert_eq!(field(&o, "keyguard_locked"), &Val::Null);
+}
+
+#[test]
+fn the_minimum_is_inclusive_at_the_exact_kilobyte() {
+    let df =
+        b"Filesystem 1K-blocks Used Available Use% Mounted on\n/dev/x 9999999 1 2048 1% /data\n";
+    let mut round = a04_ready_round(b"1\n");
+    round[1] = sec("data_df", df, 0);
+    assert!(ready_kind(Some(2), false).evaluate(&round).unwrap().done);
+    assert!(!ready_kind(Some(3), false).evaluate(&round).unwrap().done);
+}
+
+#[test]
+fn ready_with_an_unreadable_df_is_not_done_when_a_minimum_is_set() {
+    let mut round = a04_ready_round(b"1\n");
+    round[1] = sec("data_df", b"", 1);
+    assert!(ready_kind(None, false).evaluate(&round).unwrap().done);
+    let o = ready_kind(Some(1), false).evaluate(&round).unwrap();
+    assert!(!o.done);
+    assert_eq!(field(&o, "data_free_mb"), &Val::Null);
+}
+
+#[test]
+fn only_a_booted_device_under_the_minimum_gets_the_data_free_reason() {
+    let k = ready_kind(Some(20_000), false);
+    let under = k.evaluate(&a04_ready_round(b"1\n")).unwrap();
+    assert_eq!(k.timeout_reason(&under), Some("data_free_below_min"));
+    let not_booted = k.evaluate(&a04_ready_round(b"\n")).unwrap();
+    assert_eq!(k.timeout_reason(&not_booted), None);
+    let k2 = ready_kind(Some(100), true);
+    let locked = k2.evaluate(&a04_ready_round(b"1\n")).unwrap();
+    assert_eq!(k2.timeout_reason(&locked), None, "locked, not low on space");
+    assert_eq!(Kind::Boot.timeout_reason(&under), None);
+}
+
+#[test]
+fn gone_reads_pidof_by_status_and_output() {
+    let k = Kind::Gone {
+        pkg: "com.x".into(),
+    };
+    let at = |out: &[u8], code| k.evaluate(&[sec("pids", out, code)]);
+    let o = at(b"", 1).unwrap();
+    assert!(o.done);
+    assert_eq!(o.fields, vec![("pids", Val::Ints(vec![]))]);
+    let o = at(b"1234 5678\n", 0).unwrap();
+    assert!(!o.done);
+    assert_eq!(o.fields, vec![("pids", Val::Ints(vec![1234, 5678]))]);
+    // `pidof` missing (127) or crashing is not "gone"
+    assert!(at(b"", 127).is_err());
+    assert!(at(b"sh: pidof: not found\n", 0).is_err());
+    assert!(at(b"", 0).is_err());
+    // exit 1 with a pid on it is not "gone" either
+    assert!(at(b"12\n", 1).is_err());
+}
+
+#[test]
+fn gone_quotes_its_package() {
+    let k = Kind::Gone {
+        pkg: "com.x:svc".into(),
+    };
+    assert_eq!(
+        k.probes(),
+        vec![("pids".into(), "pidof 'com.x:svc'".into())]
+    );
+}
+
+#[test]
+fn activity_matches_a_component_in_both_spellings_or_any_activity_of_a_package() {
+    let fg = fixture("a04/foreground.txt");
+    let at = |wanted: &str| {
+        Kind::Activity {
+            wanted: wanted.into(),
+        }
+        .evaluate(&[sec("foreground", &fg, 0)])
+        .unwrap()
+    };
+    let l = "com.sec.android.emergencylauncher";
+    assert!(at(&format!("{l}/.LauncherActivity")).done);
+    assert!(at(&format!("{l}/{l}.LauncherActivity")).done);
+    assert!(at(l).done);
+    assert!(!at(&format!("{l}/.Other")).done);
+    assert!(!at("com.sec.android").done, "a prefix is not the package");
+    assert!(!at(&format!("{l}x")).done);
+    let o = at(&format!("{l}/.LauncherActivity"));
+    assert_eq!(
+        o.fields,
+        vec![
+            ("activity", Val::Str(format!("{l}/{l}.LauncherActivity"))),
+            ("wanted", Val::Str(format!("{l}/{l}.LauncherActivity"))),
+        ]
+    );
+    // nothing resumed (screen off, boot): null, not done
+    let o = Kind::Activity { wanted: l.into() }
+        .evaluate(&[sec("foreground", b"", 0)])
+        .unwrap();
+    assert!(!o.done);
+    assert_eq!(field(&o, "activity"), &Val::Null);
+}
+
+#[test]
+fn cool_gates_on_the_battery_and_reports_skin_and_thermal_status() {
+    let thermal = fixture("a04/thermalservice.txt");
+    let kind = |max| Kind::Cool { max_temp: max };
+    let round = |battery: &[u8]| vec![sec("battery", battery, 0), sec("thermal", &thermal, 0)];
+    let o = kind(36.3)
+        .evaluate(&round(&fixture("a04/battery_get_temp.txt")))
+        .unwrap();
+    assert!(o.done, "36.3 is at the limit");
+    assert_eq!(
+        o.fields,
+        vec![
+            ("battery_c", f(36.3)),
+            // the live HAL block says 38.0, the cached block above it 40.0
+            ("skin_c", f(38.0)),
+            ("thermal_status", Val::Int(0)),
+            ("max_temp", f(36.3)),
+        ]
+    );
+    assert!(!kind(36.2).evaluate(&round(b"363\n")).unwrap().done);
+    // `dumpsys battery` is the fallback where `cmd battery get` is missing
+    let o = kind(40.0)
+        .evaluate(&round(&fixture("a04/battery.txt")))
+        .unwrap();
+    assert_eq!(field(&o, "battery_c"), &f(36.3));
+    assert!(o.done);
+}
+
+#[test]
+fn cool_with_nothing_readable_is_not_done_and_shows_nulls() {
+    let o = Kind::Cool { max_temp: 99.0 }
+        .evaluate(&[
+            sec("battery", b"Can't find service: battery\n", 0),
+            sec("thermal", b"", 1),
+        ])
+        .unwrap();
+    assert!(!o.done);
+    assert_eq!(field(&o, "battery_c"), &Val::Null);
+    assert_eq!(field(&o, "skin_c"), &Val::Null);
+    assert_eq!(field(&o, "thermal_status"), &Val::Null);
+}
+
+#[test]
+fn skin_is_the_hottest_mtype_3_whatever_its_name() {
+    let t = b"Thermal Status: 2\nCurrent temperatures from HAL:\n\tTemperature{mValue=30.5, mType=3, mName=SKIN, mStatus=0}\n\tTemperature{mValue=44.25, mType=3, mName=skin_vendor, mStatus=0}\n\tTemperature{mValue=90.0, mType=0, mName=SKIN, mStatus=0}\nCurrent cooling devices from HAL:\n\tCoolingDevice{mValue=1, mType=3, mName=x}\n";
+    let o = Kind::Cool { max_temp: 50.0 }
+        .evaluate(&[sec("battery", b"300\n", 0), sec("thermal", t, 0)])
+        .unwrap();
+    assert_eq!(field(&o, "skin_c"), &f(44.25));
+    assert_eq!(field(&o, "thermal_status"), &Val::Int(2));
+}
+
+#[test]
+fn the_new_kinds_have_their_documented_names_defaults_and_probes() {
+    let kinds = [
+        (ready_kind(None, false), "ready", 500, 180_000),
+        (Kind::Gone { pkg: "a".into() }, "wait gone", 100, 30_000),
+        (
+            Kind::Activity { wanted: "a".into() },
+            "wait activity",
+            250,
+            30_000,
+        ),
+        (Kind::Cool { max_temp: 35.0 }, "wait cool", 5_000, 900_000),
+    ];
+    for (k, name, iv, to) in kinds {
+        assert_eq!(
+            (k.name(), k.default_interval_ms(), k.default_timeout_ms()),
+            (name, iv, to)
+        );
+        assert_eq!(
+            k.probes(),
+            k.native_probes(),
+            "{name}: one recipe on both routes"
+        );
+        assert!(k.waits_for_device() == name.starts_with("ready"));
+    }
+}
+
+/// A three-section kind (`ready`) through the watcher: same verdict and round as the stock rounds,
+/// at every chunking, with the A04 captures as section bodies.
+#[test]
+fn the_watcher_cuts_a_multi_section_round_like_the_stock_rounds() {
+    use adb2_core::helper::parse_sections;
+    use adb2_core::wait::Watcher;
+    use std::io::Write;
+    let kind = ready_kind(Some(100), false);
+    let names = ["boot", "data_df", "keyguard"];
+    let df = fixture("a04/data_df.txt");
+    let kg = fixture("a04/keyguard.txt");
+    let mk = |boot: &str| -> Vec<u8> {
+        let mut r = Vec::new();
+        for (n, body) in [
+            ("boot", boot.as_bytes()),
+            ("data_df", &df[..]),
+            ("keyguard", &kg[..]),
+        ] {
+            r.extend_from_slice(format!("{S} B {n}\n").as_bytes());
+            r.extend_from_slice(body);
+            r.extend_from_slice(format!("\n{S} E {n} 0\n").as_bytes());
+        }
+        r
+    };
+    let boots = ["\n", "0\n", "1\n", "1\n"];
+    let stream: Vec<u8> = boots.iter().flat_map(|b| mk(b)).collect();
+    let want = kind
+        .evaluate(&parse_sections(S, &mk("1\n"), &names).unwrap())
+        .unwrap();
+    assert!(want.done);
+    for size in [1usize, 3, 17, 1 << 20] {
+        let mut w = Watcher::new(S, kind.clone());
+        let mut stopped = false;
+        for chunk in stream.chunks(size) {
+            if w.write(chunk).is_err() {
+                stopped = true;
+                break;
+            }
+        }
+        assert!(stopped, "size {size}");
+        assert_eq!((w.rounds(), w.verdict()), (3, Some(&want)), "size {size}");
+    }
+}

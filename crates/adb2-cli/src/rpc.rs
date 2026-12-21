@@ -127,6 +127,25 @@ struct RpcErr {
     data: Option<Value>,
 }
 
+/// A wait whose budget ended. `ready` that ended on a booted device under `min_free_mb` is a
+/// device error (CLI status 20), the rest is the typed timeout; `data` carries the wait's fields.
+fn wait_timeout(w: &crate::helpers::RpcWait, mut data: Value) -> RpcErr {
+    if let Some((why, msg)) = w.below_min() {
+        data["kind"] = Value::from(why);
+        data["exit_code"] = Value::from(20);
+        return RpcErr {
+            code: ERR_DEVICE,
+            msg,
+            data: Some(data),
+        };
+    }
+    RpcErr {
+        code: ERR_TIMEOUT,
+        msg: "timeout".into(),
+        data: Some(data),
+    }
+}
+
 fn rerr(code: i64, msg: impl Into<String>) -> RpcErr {
     RpcErr {
         code,
@@ -444,8 +463,9 @@ fn dispatch_inner(
             Ok(v)
         }
         // read-only waits (#35): one shell-v2 stream that loops on the device. Never retried once
-        // the service request went out; only `wait.boot` asks again, for a device not there yet
-        "wait.boot" | "wait.log" => {
+        // the service request went out; only `wait.boot` and `ready` ask again, for a device not
+        // there yet
+        "wait.boot" | "wait.log" | "wait.gone" | "wait.activity" | "wait.cool" | "ready" => {
             let mut w = crate::helpers::rpc_wait(method, params)
                 .map_err(|m| rerr(ERR_INVALID_PARAMS, m))?;
             let timeout_ms = dl.remaining().map_or(0, |d| d.as_millis() as u64);
@@ -458,7 +478,7 @@ fn dispatch_inner(
                 // repeats nothing. The same kinds as the CLI route; the budget still ends it.
                 match &r {
                     Err(e)
-                        if method == "wait.boot"
+                        if matches!(method, "wait.boot" | "ready")
                             && !e.may_have_run
                             && !e.timeout
                             && !e.stale
@@ -476,21 +496,11 @@ fn dispatch_inner(
             let waited = started.elapsed().as_millis();
             let exit = match r {
                 Ok(exit) => exit,
-                Err(e) if e.timeout => {
-                    return Err(RpcErr {
-                        code: ERR_TIMEOUT,
-                        msg: "timeout".into(),
-                        data: Some(w.timeout_data(waited)),
-                    });
-                }
+                Err(e) if e.timeout => return Err(wait_timeout(&w, w.timeout_data(waited))),
                 Err(e) if e.may_have_run || e.stale => return Err(dev_err(e)),
                 // a device that never appeared before the budget ran out
                 Err(e) if crate::helpers::rpc_absent(&e.msg) && dl.remaining().is_err() => {
-                    return Err(RpcErr {
-                        code: ERR_TIMEOUT,
-                        msg: "timeout".into(),
-                        data: Some(w.timeout_data(waited)),
-                    });
+                    return Err(wait_timeout(&w, w.timeout_data(waited)));
                 }
                 Err(e) => return Err(dev_err(e)),
             };
@@ -500,11 +510,7 @@ fn dispatch_inner(
                     v["via"] = Value::from("shell-v2");
                     Ok(v)
                 }
-                Err((true, _, data)) => Err(RpcErr {
-                    code: ERR_TIMEOUT,
-                    msg: "timeout".into(),
-                    data: Some(data),
-                }),
+                Err((true, _, data)) => Err(wait_timeout(&w, data)),
                 Err((false, msg, data)) => Err(RpcErr {
                     code: ERR_DEVICE,
                     msg,
@@ -1628,6 +1634,232 @@ mod tests {
         assert_eq!(r["error"]["data"]["polls"], f.calls.len(), "{r}");
         assert!(f.calls.len() >= 2, "{r}");
         assert!(t.elapsed() < Duration::from_secs(3));
+    }
+
+    fn a04(name: &str) -> String {
+        std::fs::read_to_string(format!(
+            "{}/../adb2-core/tests/fixtures/wait/a04/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap()
+    }
+
+    /// Rounds of named sections `(name, stdout, status)`, framed like the device loop.
+    fn section_rounds(
+        rounds: Vec<Vec<(&'static str, String, i32)>>,
+        exit: Option<i32>,
+    ) -> WatchAnswer {
+        Box::new(move |s| {
+            (
+                rounds
+                    .iter()
+                    .map(|r| {
+                        r.iter()
+                            .map(|(n, out, c)| format!("{s} B {n}\n{out}\n{s} E {n} {c}\n"))
+                            .collect::<String>()
+                            .into_bytes()
+                    })
+                    .collect(),
+                exit,
+            )
+        })
+    }
+
+    #[test]
+    fn the_pr2_methods_answer_with_their_fields_and_their_own_default_timeouts() {
+        let l = "com.sec.android.emergencylauncher";
+        type Case = (String, WatchAnswer, u64, Vec<(&'static str, Value)>);
+        let cases: Vec<Case> = vec![
+            (
+                r#"{"jsonrpc":"2.0","id":1,"method":"ready","params":{"min_free_mb":1000}}"#.into(),
+                section_rounds(
+                    vec![vec![
+                        ("boot", "1".into(), 0),
+                        ("data_df", a04("data_df.txt"), 0),
+                        ("keyguard", a04("keyguard.txt"), 0),
+                    ]],
+                    None,
+                ),
+                180,
+                vec![
+                    ("boot_completed", true.into()),
+                    ("data_free_mb", 11307.into()),
+                    ("min_free_mb", 1000.into()),
+                    ("keyguard_locked", true.into()),
+                ],
+            ),
+            (
+                r#"{"jsonrpc":"2.0","id":1,"method":"wait.gone","params":{"package":"com.x"}}"#
+                    .into(),
+                section_rounds(
+                    vec![
+                        vec![("pids", "5 6".into(), 0)],
+                        vec![("pids", String::new(), 1)],
+                    ],
+                    None,
+                ),
+                30,
+                vec![("pids", serde_json::json!([])), ("polls", 2.into())],
+            ),
+            (
+                format!(
+                    r#"{{"jsonrpc":"2.0","id":1,"method":"wait.activity","params":{{"activity":"{l}/.LauncherActivity"}}}}"#
+                ),
+                section_rounds(vec![vec![("foreground", a04("foreground.txt"), 0)]], None),
+                30,
+                vec![("activity", format!("{l}/{l}.LauncherActivity").into())],
+            ),
+            (
+                r#"{"jsonrpc":"2.0","id":1,"method":"wait.cool","params":{"max_temp":40}}"#.into(),
+                section_rounds(
+                    vec![vec![
+                        ("battery", "363".into(), 0),
+                        ("thermal", a04("thermalservice.txt"), 0),
+                    ]],
+                    None,
+                ),
+                900,
+                vec![
+                    ("battery_c", 36.3.into()),
+                    ("skin_c", 38.0.into()),
+                    ("thermal_status", 0.into()),
+                    ("max_temp", 40.0.into()),
+                ],
+            ),
+        ];
+        for (req, watch, default_s, fields) in cases {
+            let mut f = Fake {
+                watch: Some(watch),
+                ..Default::default()
+            };
+            let r = call(&mut f, &req);
+            let v = &r["result"];
+            assert_eq!(
+                (v["ok"].clone(), v["via"].clone()),
+                (true.into(), "shell-v2".into()),
+                "{req}: {r}"
+            );
+            for (k, want) in fields {
+                assert_eq!(v[k], want, "{req}: {k}");
+            }
+            let b = f.budget.unwrap();
+            assert!(
+                b > Duration::from_secs(default_s - 1) && b <= Duration::from_secs(default_s),
+                "{req}: {b:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn ready_below_min_free_at_the_deadline_is_a_device_error_with_the_reason() {
+        let rounds = || {
+            section_rounds(
+                vec![vec![
+                    ("boot", "1".into(), 0),
+                    ("data_df", a04("data_df.txt"), 0),
+                    ("keyguard", a04("keyguard.txt"), 0),
+                ]],
+                Some(0),
+            )
+        };
+        let mut f = Fake {
+            watch: Some(rounds()),
+            ..Default::default()
+        };
+        let r = call(
+            &mut f,
+            r#"{"jsonrpc":"2.0","id":1,"method":"ready","params":{"min_free_mb":50000}}"#,
+        );
+        let e = &r["error"];
+        assert_eq!(e["code"], ERR_DEVICE, "{r}");
+        assert_eq!(
+            (e["data"]["kind"].clone(), e["data"]["exit_code"].clone()),
+            ("data_free_below_min".into(), 20.into())
+        );
+        assert!(
+            e["message"]
+                .as_str()
+                .unwrap()
+                .contains("11307 MB free, below min_free_mb 50000"),
+            "{r}"
+        );
+        // without a minimum the same rounds are a plain timeout
+        let mut f = Fake {
+            watch: Some(section_rounds(
+                vec![vec![
+                    ("boot", "0".into(), 0),
+                    ("data_df", a04("data_df.txt"), 0),
+                    ("keyguard", a04("keyguard.txt"), 0),
+                ]],
+                Some(0),
+            )),
+            ..Default::default()
+        };
+        let r = call(
+            &mut f,
+            r#"{"jsonrpc":"2.0","id":1,"method":"ready","params":{"min_free_mb":50000}}"#,
+        );
+        assert_eq!(r["error"]["code"], ERR_TIMEOUT, "{r}");
+    }
+
+    #[test]
+    fn the_pr2_methods_refuse_bad_params_before_running_anything() {
+        let mut f = Fake::default();
+        for bad in [
+            r#"{"jsonrpc":"2.0","id":1,"method":"wait.gone","params":{}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":"wait.gone","params":{"package":"a;b"}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":"wait.gone","params":{"package":5}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":"wait.activity","params":{"activity":"a/b/c"}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":"wait.activity","params":{}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":"wait.cool","params":{"max_temp":"hot"}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":"wait.cool","params":{"max_temp":120}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":"ready","params":{"min_free_mb":-1}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":"ready","params":{"unlocked":"yes"}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":"ready","params":{"interval_ms":1}}"#,
+        ] {
+            let r = call(&mut f, bad);
+            assert_eq!(r["error"]["code"], ERR_INVALID_PARAMS, "{bad}: {r}");
+        }
+        assert!(f.calls.is_empty(), "{:?}", f.calls);
+    }
+
+    #[test]
+    fn ready_waits_for_an_absent_device_like_wait_boot_and_gone_does_not() {
+        let round = || {
+            section_rounds(
+                vec![vec![
+                    ("boot", "1".into(), 0),
+                    ("data_df", a04("data_df.txt"), 0),
+                    ("keyguard", a04("keyguard.txt"), 0),
+                ]],
+                None,
+            )
+        };
+        let mut f = Fake {
+            watch: Some(round()),
+            watch_fails: vec!["device 'emu-1' not found", "device offline"],
+            ..Default::default()
+        };
+        let r = call(
+            &mut f,
+            r#"{"jsonrpc":"2.0","id":1,"method":"ready","params":{"timeout_ms":5000}}"#,
+        );
+        assert_eq!(
+            (r["result"]["ok"].clone(), r["result"]["polls"].clone()),
+            (true.into(), 3.into()),
+            "{r}"
+        );
+        let mut f = Fake {
+            watch: Some(section_rounds(vec![vec![("pids", String::new(), 1)]], None)),
+            watch_fails: vec!["device 'emu-1' not found"],
+            ..Default::default()
+        };
+        let r = call(
+            &mut f,
+            r#"{"jsonrpc":"2.0","id":1,"method":"wait.gone","params":{"package":"a","timeout_ms":5000}}"#,
+        );
+        assert_eq!(r["error"]["code"], ERR_DEVICE, "{r}");
+        assert_eq!(f.calls.len(), 1);
     }
 
     #[test]

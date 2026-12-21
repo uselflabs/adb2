@@ -109,7 +109,7 @@ fn battery(text: &str) -> Option<Battery> {
 }
 
 /// `pkg/.Activity` out of `... ActivityRecord{hash u0 pkg/.Activity t2}`.
-fn foreground(text: &str) -> Option<String> {
+pub fn foreground(text: &str) -> Option<String> {
     let rest = text
         .lines()
         .find_map(|l| l.split("ActivityRecord{").nth(1))?;
@@ -120,7 +120,7 @@ fn foreground(text: &str) -> Option<String> {
 }
 
 /// Available KiB of the first data row of `df -k` (column 4).
-fn free_kb(text: &str) -> Option<u64> {
+pub fn free_kb(text: &str) -> Option<u64> {
     text.lines().nth(1)?.split_whitespace().nth(3)?.parse().ok()
 }
 

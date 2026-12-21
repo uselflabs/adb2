@@ -350,6 +350,27 @@ Statuses: 0 met; 2 usage (nothing runs); 10-13 device selection; 14 server, prot
 
 No repeat: after the service request a native timeout or a cut stream is final (never stock, never reopened). `serve --stdio` has `wait.boot` and `wait.log` (always shell-v2, same frame, `interval_ms?`, `timeout_ms?`); a long wait holds the session because replies are ordered.
 
+## `ready`, `wait gone`, `wait activity`, `wait cool` (issue #35 PR 2, adb2-only, read-only)
+
+`adb2 [globals] ready [--min-free-mb N] [--unlocked]`, `wait gone <package[:process]>`, `wait activity <pkg[/Activity]>`, `wait cool [--max-temp C]`, each with `[--interval-ms N]`. They share the frame of `wait boot` / `wait log` above: same envelope head, `waited_ms`, `polls`, `interval_ms`, `via`, `fallback_reason`, the same two routes (default: the stock poll recipe, one `adb shell -n` per probe per round; `--via native`: one shell-v2 stream with the same probes in a device-side loop), the same statuses, no repeat after the service request, no idle timeout, and global options go before the word (`ready --timeout 5` is a usage error that names `ready`). Stock prints `adb: unknown command ready` / `wait` (exit 1).
+
+| | ends when | fields | interval, default timeout [E] |
+|---|---|---|---|
+| `ready` | `sys.boot_completed` is `1`, and with `--min-free-mb N` the `Available` column of `df -k /data` is at least N MiB, and with `--unlocked` the keyguard is not showing | `boot_completed`, `data_free_mb` (KiB / 1024, rounded down; `null` if `df` failed), `min_free_mb` (`null` if not given), `keyguard_locked` (`isKeyguardShowing` of `dumpsys window`; `null` when the line is missing) | 500 ms, 180 s |
+| `wait gone <pkg>` | `pidof <pkg>` exits 1 and prints nothing; a package that is not running when the wait starts ends it on the first round (`polls` 1) | `pids` (the pids of the last round, `[]` when gone) | 100 ms, 30 s |
+| `wait activity <A>` | the resumed activity (first `ResumedActivity` line of `dumpsys activity activities`) is `A`; `pkg/.X` and `pkg/pkg.X` are the same component, and a bare `pkg` matches any activity of that package | `activity` (resumed component in the `pkg/pkg.X` form, `null` when none), `wanted` (also normalised) | 250 ms, 30 s |
+| `wait cool` | battery temperature (`cmd battery get temp`, tenths of a degree C; `dumpsys battery` `temperature:` where the command is missing) is at most `--max-temp C` (0..100, default 35.0 [E]) | `battery_c`, `skin_c` (hottest `mType=3` entry of the live HAL block of `dumpsys thermalservice`, by type, never by name; `null` if none), `thermal_status` (`Thermal Status: N` of the same dump; `null` if absent), `max_temp` | 5000 ms, 900 s |
+
+Parameters: `pkg` is `[A-Za-z0-9_.]+` with an optional `:[A-Za-z0-9_]+`; an activity is `pkg` or `pkg/Class` over `[A-Za-z0-9_.$]`; anything else is a usage error before anything runs. `skin_c` and `thermal_status` are reported, never a gate.
+
+`ready` never changes the keyguard and never presses a key: `keyguard_locked` is information, and `--unlocked` only waits for the user or another tool to unlock. A `null` keyguard does not satisfy `--unlocked`.
+
+Statuses are those of `wait boot`, plus: `ready --min-free-mb N` that ends (budget spent) on a booted device with less than N MiB free is status 20: `ok:false`, `reason` `data_free_below_min`, `message`, `waited_ms`, `polls`, `interval_ms`, `last`, and no `error` object (plain mode: stderr message, exit 1). A `ready` that never boots, or that waits for `--unlocked`, is the usual timeout (30, plain 124). `wait gone`: `pidof` exiting with any status other than 0 and 1, or printing something that is not a pid list, is status 20 with `exit_code` (pidof's) and `message`. `wait cool`: a temperature the probes cannot read (`battery_c` `null`) is a round that did not pass; the wait runs on to its timeout, whose `last` shows the nulls. Device absence: `ready` keeps waiting like `wait boot` (and counts the retries as polls); `wait gone`, `wait activity` and `wait cool` end at once with 10-13 (nothing to observe on a missing device).
+
+Plain mode: `ready` prints `key: value` for each field of the table, `wait activity` the resumed component, `wait cool` the battery temperature (`36.3`), `wait gone` nothing; exits as `wait boot`. Temperatures are JSON numbers with a decimal point (`38.0`).
+
+`serve --stdio` methods: `ready {min_free_mb?, unlocked?}`, `wait.gone {package}`, `wait.activity {activity}`, `wait.cool {max_temp?}`, each with `interval_ms?` and `timeout_ms?`, always shell-v2. A `ready` whose deadline ends below the minimum is error `-32000` with `data.kind` `data_free_below_min` and `data.exit_code` 20; every other timeout is `-32001` as for `wait.boot`.
+
 ## Registry
 
 Native ops are `adb2_core::ops::Op` implementations (`NAMES`): a typed request and response per op,

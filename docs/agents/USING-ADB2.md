@@ -139,6 +139,10 @@ A global option before the command, like `--json` (after the command it is the c
 | `settings.put` | `ns`, `values` (object key -> string) | `{ok,results:[{key,value,ok}],via}`; `ok` needs a matching read-back | one shell-v2 call, never retried; `values` is a JSON object, so the puts run in key order (not request order) and a key repeated in the text keeps its last value (the CLI rejects duplicates) |
 | `wait.boot` | `interval_ms?`, `timeout_ms?` | `{ok,boot_completed,waited_ms,polls,interval_ms,via}`; timeout is error `-32001` with `data{exit_code:30,waited_ms,polls,last}` | one shell-v2 stream, device-side loop; keeps waiting (100 ms retry) while the device is absent or offline; a device loop that died early is `-32000` with `data.exit_code`; default timeout 180 s |
 | `wait.log` | `regex`, `tag?`, `interval_ms?`, `timeout_ms?` | `{ok,line,tag,message,since,waited_ms,polls,interval_ms,via}`; timeout `-32001` as `wait.boot`; logcat non-zero or a device loop that died early: `-32000` with `data.exit_code` | one shell-v2 stream, `logcat -d` loop on the device; `tag: adbd` is refused (-32602); default timeout 60 s |
+| `ready` | `min_free_mb?`, `unlocked?`, `interval_ms?`, `timeout_ms?` | `{ok,boot_completed,data_free_mb,min_free_mb,keyguard_locked,waited_ms,polls,interval_ms,via}`; below the minimum at the deadline: `-32000`, `data{kind:"data_free_below_min",exit_code:20,last,...}`; other timeouts `-32001` | one shell-v2 stream, three probes per round; waits for an absent device like `wait.boot`; default timeout 180 s |
+| `wait.gone` | `package`, `interval_ms?`, `timeout_ms?` | `{ok,pids,waited_ms,polls,interval_ms,via}`; `pidof` failing: `-32000` with `data.exit_code` | one shell-v2 stream, `pidof` loop; default timeout 30 s |
+| `wait.activity` | `activity`, `interval_ms?`, `timeout_ms?` | `{ok,activity,wanted,waited_ms,polls,interval_ms,via}` | one shell-v2 stream; default timeout 30 s |
+| `wait.cool` | `max_temp?` (default 35.0), `interval_ms?`, `timeout_ms?` | `{ok,battery_c,skin_c,thermal_status,max_temp,waited_ms,polls,interval_ms,via}` | one shell-v2 stream; default timeout 900 s |
 | `agent.exec` | `argv` (non-empty array) | exec result | agent, else shell v2 with each argument quoted as data |
 | `agent.stat` | `path` | `{mode,size,mtime,via}` | agent, else `stat` |
 | `agent.read_file` | `path` | `{text or data_b64, len, via}` | agent (max 1 MiB), else `cat` |
@@ -203,6 +207,15 @@ Error codes: `-32700` parse, `-32600` bad request, `-32601` unknown method, `-32
 
 `adb2 --json -s SERIAL --timeout 120000 wait boot` ends when `sys.boot_completed` is `1`. `adb2 --json -s SERIAL wait log '<regex>' [--tag TAG]` ends on the first matching line logged after the call (older lines never match) and returns `line`, `tag`, `message`, `since`. Both report `waited_ms` (start of the wait to the verdict, device-absent retries included, the same on both routes), `polls` (device rounds plus setup attempts that found no device) and `interval_ms` (`--interval-ms N`, at least 50; global options such as `--timeout` go before `wait`). A timeout is status 30 (plain mode: 124) with `last`, the fields of the last round. `wait log` never matches lines of the `adbd` tag and refuses `--tag adbd` (status 2): adbd logs every command it is asked to run, a poll included, so a wait on that tag would match its own polls. A regex logcat rejects makes logcat abort: status 20, `exit_code` 134. Boot keeps waiting while the device is absent or offline; `unauthorized` and `multiple_devices` end it at once. Right after `adb2 reboot` the old boot may still read `1`: wait for the device to go away first. The default route is the stock poll recipe (`fallback_reason` says so); `--via native` runs one shell-v2 stream with the same probes in a loop on the device (for `wait log` too: a blocking `logcat -T <time>` saw 20/56, 22/24 and 12/12 of the new lines in three emulator sessions [M]: misses are real but vary from run to run, see `docs/research/wait/emulator-probe.txt`). Nothing is repeated after the request went out: a native timeout or a cut stream is final. In a session: `wait.boot`, `wait.log` (params `regex`, `tag`, `interval_ms`, `timeout_ms`; defaults 180 s / 60 s), always shell-v2; a long wait holds the session because replies are ordered. Listed in `help --json` as `wait`.
 
+## `ready`, `wait gone`, `wait activity`, `wait cool` (read-only waits)
+
+Same frame, flags and envelope head as `wait boot` (global options such as `--timeout` go before the word).
+- `adb2 --json -s SERIAL ready [--min-free-mb N] [--unlocked]`: booted and (with the flags) enough free `/data` and an unlocked keyguard. Returns `boot_completed`, `data_free_mb`, `min_free_mb`, `keyguard_locked` (`null` when unknown). It reports the keyguard and never dismisses it. Booted but still under `--min-free-mb` when the budget ends is status 20 with `reason` `data_free_below_min`, not a timeout. Keeps waiting while the device is absent (right after a reboot). 500 ms interval, 180 s default timeout [E].
+- `adb2 --json -s SERIAL wait gone <package[:process]>`: no process of it (`pidof`). Not running at the start ends it on the first round (`polls` 1). Returns `pids` (`[]`). 100 ms, 30 s [E].
+- `adb2 --json -s SERIAL wait activity <pkg[/Activity]>`: the resumed activity matches; `pkg/.X` and `pkg/pkg.X` are the same, a bare `pkg` matches any of its activities. Returns `activity`, `wanted`. 250 ms, 30 s [E].
+- `adb2 --json -s SERIAL wait cool [--max-temp C]`: battery temperature at most C (default 35.0 [E]; a phone idling on USB power can read above it: pass `--max-temp`). Returns `battery_c`, `skin_c`, `thermal_status` (the last two only reported); a timeout (30) has them in `last`. 5 s, 900 s [E].
+Plain mode prints `key: value` lines (`ready`), the component (`wait activity`), the temperature (`wait cool`) or nothing (`wait gone`). In a session: `ready {min_free_mb?, unlocked?}`, `wait.gone {package}`, `wait.activity {activity}`, `wait.cool {max_temp?}`, all with `interval_ms?`, `timeout_ms?`. Listed in `help --json` as `wait` and `ready`.
+
 ## Recipes: exists today vs planned
 
 The full per-workflow matrix (status, route, ticket, app types) is [../COVERAGE.md](../COVERAGE.md).
@@ -212,7 +225,7 @@ The full per-workflow matrix (status, route, ticket, app types) is [../COVERAGE.
 | One property | `adb2 --json shell getprop ro.build.version.sdk`; in a session `agent.getprop` | `adb2 --json info` exists (many facts in one call, see above; `--json` is global, so it goes before the word) |
 | Many properties | one `getprop` with `names` in `serve` | same |
 | Is a device there | `adb2 --json devices`; in a session `devices` | `adb2 ready --timeout` |
-| Wait for a device or boot | `adb2 --json wait boot` (above); a device to appear: poll `devices` yourself with a deadline, `wait-for-*` is refused under `--json` | `adb2 wait activity/ui/gone/cool` |
+| Wait for a device or boot | `adb2 --json wait boot` / `ready` (above); a device to appear: poll `devices` yourself with a deadline, `wait-for-*` is refused under `--json` | |
 | Wait for a log line | `adb2 --json wait log '<regex>' --tag T` (above) | |
 | Run a command and read its exit code | `adb2 --json shell <cmd>`: `exit_code`, `stdout`, `stderr` | |
 | Install an APK, start it | `adb2 --json install app.apk`, then `adb2 --json shell am start -n pkg/.Main` (install is a stock passthrough, not time-limited) | `adb2 app run` |
@@ -222,7 +235,7 @@ The full per-workflow matrix (status, route, ticket, app types) is [../COVERAGE.
 | Push or pull | `adb2 push` / `adb2 pull` (stock speed, link-bound) | `adb2 sync` (hash-skip) |
 | Many devices | loop over `-s <serial>` yourself | `-s all` fan-out |
 | Time bound on a command | `adb2 --timeout <ms>`; `timeout_ms` in `serve` | wedged-device latch ([#47](https://github.com/uselflabs/adb2/issues/47)) |
-| Benchmark trial (stop, push config, launch, wait for a log marker, temps) | a loop of 15+ adb calls polling `logcat -d` | `adb2 trial` ([#39](https://github.com/uselflabs/adb2/issues/39)), `wait cool` ([#35](https://github.com/uselflabs/adb2/issues/35)) |
+| Benchmark trial (stop, push config, launch, wait for a log marker, temps) | a loop of 15+ adb calls polling `logcat -d` | `adb2 trial` ([#39](https://github.com/uselflabs/adb2/issues/39)); the temperature gate is `wait cool` (above) |
 | Look at the screen cheaply | `uiautomator dump` XML (~7k tokens per screen) | `adb2 observe` compact view with ids and diff ([#37](https://github.com/uselflabs/adb2/issues/37)) |
 | Know when the app crashes or the screen changes | poll `dumpsys window` / `logcat -d` | `adb2 watch` ([#62](https://github.com/uselflabs/adb2/issues/62)) |
 | Put the device back as it was | your own notes | `adb2 prep` / `checkpoint` / `restore` ([#63](https://github.com/uselflabs/adb2/issues/63)) |
