@@ -1,0 +1,401 @@
+diff --git a/bench/probes/resident-agent/cold.sh b/bench/probes/resident-agent/cold.sh
+new file mode 100755
+index 0000000..3253fc2
+--- /dev/null
++++ b/bench/probes/resident-agent/cold.sh
+@@ -0,0 +1,60 @@
++#!/usr/bin/env bash
++# First-call cost of the resident agent (#59), untimed by hyperfine (each sample changes the
++# device state): wall ms from the host clock (python perf_counter around the command).
++#  up_deploy      `agent up` with no binary and no secret on the device (push + secret + start)
++#  up_start       `agent up` with the binary deployed, daemon down (secret push + exec: start)
++#  trigger_to_hit a one-shot miss (daemon down, record stale) at t0; then hits with
++#                 ADB2_RESIDENT=connect are tried every 20 ms; ms until the first "via: agent"
++# Env: RA_PORT, RA_SERIAL, RA_DIST, N (10), N_DEPLOY (3), PROP, LABEL.
++# Removes only the files this run created (the agent binary of this build, its secret dir).
++set -euo pipefail
++cd "$(dirname "$0")"
++: "${RA_PORT:?}" "${RA_SERIAL:?}"
++export ANDROID_ADB_SERVER_PORT=$RA_PORT; unset ADB_SERVER_SOCKET ANDROID_ADB_SERVER_ADDRESS ANDROID_SERIAL
++export ADB_USB=${ADB_USB:-0} ADB_MDNS=0
++N=${N:-10}; N_DEPLOY=${N_DEPLOY:-3}; PROP=${PROP:-ro.build.id}; LABEL=${LABEL:-emulator}; S=$RA_SERIAL
++DIST=$(cd "${RA_DIST:-./dist}" && pwd); A2=$DIST/adb2
++R=$(pwd)/../../results/resident-agent/cold-$LABEL-$(date +%Y%m%d-%H%M%S); mkdir -p "$R"
++STATE=$(mktemp -d); export ADB2_STATE_DIR=$STATE ADB2_AGENT_DIR=$DIST
++trap '"$A2" -s "$S" agent down >/dev/null 2>&1; rm -rf "$STATE"; LC_ALL=C find "$R" -type f -exec sed -i "" "s/$S/SERIAL/g" {} +' EXIT
++ms() { python3 -Ic 'import subprocess,sys,time; t=time.perf_counter(); r=subprocess.run(sys.argv[1:],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL); print(f"{(time.perf_counter()-t)*1000:.1f}" if r.returncode==0 else "FAIL")' "$@"; }
++others=$(adb -s "$S" shell "pgrep -f '[a]db2-agent' | wc -l" | tr -d '\r ')
++[ "$others" = 0 ] || { echo "other adb2-agent processes on the device ($others): not deleting a shared binary"; exit 1; }
++"$A2" --json -s "$S" agent up > /dev/null
++BIN=$(adb -s "$S" shell "ps -A -o ARGS | grep '[a]db2-agent.*--listen'" | tr -d '\r' | awk '{print $1}' | head -1)
++SD=$(adb -s "$S" shell "ps -A -o ARGS | grep '[a]db2-agent.*--listen'" | tr -d '\r' | sed -n 's#.*--listen \(/data/local/tmp/adb2-s-[0-9a-f]*\)/.*#\1#p' | head -1)
++case "$BIN" in /*) ;; *) BIN=/data/local/tmp/$BIN;; esac
++echo "binary: ${BIN##*/} secret dir: ${SD##*/}" > "$R/cold.txt"
++kill_d() { "$A2" -s "$S" agent down >/dev/null 2>&1 || true; }
++for i in $(seq 1 "$N_DEPLOY"); do
++  kill_d; adb -s "$S" shell "rm -f $BIN; rm -rf $SD"; rm -f "$STATE"/*.rec "$STATE"/*.lock
++  echo "up_deploy $(ms "$A2" -s "$S" agent up)" >> "$R/cold.txt"
++done
++for i in $(seq 1 "$N"); do
++  kill_d; echo "up_start $(ms "$A2" -s "$S" agent up)" >> "$R/cold.txt"
++done
++for i in $(seq 1 "$N"); do
++  "$A2" -s "$S" agent up >/dev/null; ./prep_miss.sh "$A2" "$S" "$STATE"     # daemon gone, record stale
++  python3 -I - "$A2" "$S" "$PROP" >> "$R/cold.txt" <<'PY'
++import subprocess, sys, time, os
++a2, s, prop = sys.argv[1:4]
++t0 = time.perf_counter()
++r = subprocess.run([a2, "-s", s, "--via", "agent", "agent", "getprop", prop], capture_output=True)
++t1 = time.perf_counter()
++env = dict(os.environ, ADB2_RESIDENT="connect")
++while time.perf_counter() - t0 < 20:
++    h = subprocess.run([a2, "-s", s, "--via", "agent", "agent", "getprop", prop], capture_output=True, env=env)
++    if b"via: agent" in h.stderr: break
++    time.sleep(0.02)
++t2 = time.perf_counter()
++print(f"trigger_to_hit {(t2-t0)*1000:.1f} (trigger call itself {(t1-t0)*1000:.1f}, via {r.stderr.decode().strip()})")
++PY
++done
++python3 -I - "$R/cold.txt" <<'PY' | tee -a "$R/cold.txt"
++import sys, statistics as st, collections
++d = collections.defaultdict(list)
++for l in open(sys.argv[1]):
++    p = l.split()
++    if len(p) > 1 and p[0] in ("up_deploy", "up_start", "trigger_to_hit") and p[1] != "FAIL": d[p[0]].append(float(p[1]))
++for k, v in d.items(): print(f"summary {k}: median {st.median(v):.1f} ms, min {min(v):.1f}, max {max(v):.1f}, n {len(v)}")
++PY
+diff --git a/bench/probes/resident-agent/pooled.py b/bench/probes/resident-agent/pooled.py
+new file mode 100644
+index 0000000..547c971
+--- /dev/null
++++ b/bench/probes/resident-agent/pooled.py
+@@ -0,0 +1,17 @@
++#!/usr/bin/env python3
++"""Pooled per-run miss data of a run.sh result dir: medians and a bootstrap 95% CI of the median
++difference trigger - control (and the A/A control_b - control). Usage: pooled.py <dir>."""
++import json, glob, os, statistics as st, random, sys
++d = {}
++for p in glob.glob(os.path.join(sys.argv[1], "miss*.json")):
++    for r in json.load(open(p))["results"]:
++        d.setdefault(r["name"], []).extend(m["time_wall_clock"]["value"] * 1000 for m in r["measurements"])
++for k, v in sorted(d.items()): print(f"{k}: n={len(v)} median={st.median(v):.2f} mean={st.mean(v):.2f} sd={st.stdev(v):.2f}")
++random.seed(1)
++def ci(a, b, B=5000):
++    ds = sorted(st.median(random.choices(a, k=len(a))) - st.median(random.choices(b, k=len(b))) for _ in range(B))
++    return st.median(a) - st.median(b), ds[int(.025 * B)], ds[int(.975 * B)]
++for a, b in (("miss_trigger", "miss_control"), ("miss_trigger", "miss_control_b"), ("miss_control_b", "miss_control")):
++    m, lo, hi = ci(d[a], d[b]); print(f"pooled median {a} - {b}: {m:+.2f} ms, bootstrap 95% CI {lo:+.2f} .. {hi:+.2f}")
++m, lo, hi = ci(d["miss_trigger"], d["miss_control"] + d["miss_control_b"])
++print(f"pooled median trigger - both controls: {m:+.2f} ms, bootstrap 95% CI {lo:+.2f} .. {hi:+.2f} (bar: <= 1 ms)")
+diff --git a/bench/probes/resident-agent/prep_miss.sh b/bench/probes/resident-agent/prep_miss.sh
+index 0558c71..9dd8e72 100755
+--- a/bench/probes/resident-agent/prep_miss.sh
++++ b/bench/probes/resident-agent/prep_miss.sh
+@@ -1,9 +1,14 @@
+ #!/usr/bin/env bash
+ # hyperfine --prepare for the miss commands: wait for a background start to finish, then kill the
+ # daemon on the device but keep the host record (what a TTL expiry or a reboot leaves), and clear
+-# the start lock. Args: adb2 binary, serial, state dir.
+-A2=$1; S=$2; STATE=$3
+-for _ in $(seq 1 100); do ls "$STATE"/*.lock >/dev/null 2>&1 || break; sleep 0.05; done
+-adb -s "$S" shell "for p in \$(pgrep -f '[a]db2-agent.*--listen'); do kill \$p; done; true" >/dev/null 2>&1
+-for _ in $(seq 1 40); do adb -s "$S" shell "pgrep -f '[a]db2-agent.*--listen'" >/dev/null 2>&1 || break; sleep 0.05; done
++# the start lock. Args: adb2 binary, serial, state dir, [log file].
++# RA_KPAT (optional) narrows the kill to this run's daemon (its secret dir), so a shared phone's
++# other daemons are never touched. Each call appends "lock_waited_ms=.. lock_left=0|1 killed=N" to
++# the log: for miss_trigger runs killed=1 proves the background start really brought a daemon up.
++A2=$1; S=$2; STATE=$3; LOG=${4:-/dev/null}; PAT=${RA_KPAT:-[a]db2-agent.*--listen}
++w=0; for _ in $(seq 1 200); do ls "$STATE"/*.lock >/dev/null 2>&1 || break; sleep 0.05; w=$((w+50)); done
++left=0; ls "$STATE"/*.lock >/dev/null 2>&1 && left=1
++n=$(adb -s "$S" shell "c=0; for p in \$(pgrep -f '$PAT'); do kill \$p && c=\$((c+1)); done; echo \$c" 2>/dev/null | tr -d '\r')
++for _ in $(seq 1 40); do adb -s "$S" shell "pgrep -f '$PAT'" >/dev/null 2>&1 || break; sleep 0.05; done
+ rm -f "$STATE"/*.lock
++echo "lock_waited_ms=$w lock_left=$left killed=${n:-?}" >> "$LOG"
+diff --git a/bench/probes/resident-agent/race.sh b/bench/probes/resident-agent/race.sh
+new file mode 100755
+index 0000000..9998afe
+--- /dev/null
++++ b/bench/probes/resident-agent/race.sh
+@@ -0,0 +1,31 @@
++#!/usr/bin/env bash
++# Two daemon starts at the same moment (what a one-shot's background start and an `agent up` or a
++# `serve` inline start can do): N times, daemon down, then two `adb2 agent up` in parallel.
++# Counts failed starts and how many daemons of this run's secret are left (more than 1 = an orphan
++# the record does not point at, alive until its idle TTL).
++# Env: RA_PORT, RA_SERIAL, RA_DIST, N (20), LABEL. Result: results/resident-agent/race-<LABEL>-<ts>/
++set -uo pipefail
++cd "$(dirname "$0")"
++: "${RA_PORT:?}" "${RA_SERIAL:?}"
++export ANDROID_ADB_SERVER_PORT=$RA_PORT; unset ADB_SERVER_SOCKET ANDROID_ADB_SERVER_ADDRESS ANDROID_SERIAL
++export ADB_USB=${ADB_USB:-0} ADB_MDNS=0
++N=${N:-20}; LABEL=${LABEL:-emulator}; S=$RA_SERIAL; DIST=$(cd "${RA_DIST:-./dist}" && pwd); A2=$DIST/adb2
++R=$(pwd)/../../results/resident-agent/race-$LABEL-$(date +%Y%m%d-%H%M%S); mkdir -p "$R"
++STATE=$(mktemp -d); export ADB2_STATE_DIR=$STATE ADB2_AGENT_DIR=$DIST
++"$A2" -s "$S" agent up >/dev/null
++SD=$(adb -s "$S" shell "ps -A -o ARGS | grep '[a]db2-agent.*--listen'" | tr -d '\r' | sed -n 's#.*--listen \(/data/local/tmp/adb2-s-[0-9a-f]*\)/.*#\1#p' | head -1)
++PAT="[a]db2-agent.*--listen $SD/"
++killall_mine() { adb -s "$S" shell "pkill -f '$PAT'; true" >/dev/null 2>&1; }
++trap 'killall_mine; rm -rf "$STATE"; LC_ALL=C find "$R" -type f -exec sed -i "" "s/$S/SERIAL/g" {} +' EXIT
++fails=0; orphans=0
++for i in $(seq 1 "$N"); do
++  killall_mine; sleep 0.2
++  "$A2" --json -s "$S" agent up > "$R/a$i.json" 2>&1 & pa=$!
++  "$A2" --json -s "$S" agent up > "$R/b$i.json" 2>&1 & pb=$!
++  wait $pa; ea=$?; wait $pb; eb=$?
++  n=$(adb -s "$S" shell "pgrep -f '$PAT' | wc -l" | tr -d '\r ')
++  [ $ea = 0 ] || fails=$((fails+1)); [ $eb = 0 ] || fails=$((fails+1)); [ "$n" -gt 1 ] && orphans=$((orphans+1))
++  echo "iter $i exit_a=$ea exit_b=$eb daemons=$n" >> "$R/race.txt"
++done
++echo "N=$N pairs: failed starts=$fails (of $((2*N))), iterations leaving >1 daemon=$orphans" | tee -a "$R/race.txt"
++grep -ho '"message":"[^"]*"' "$R"/*.json | sort | uniq -c >> "$R/race.txt"
+diff --git a/bench/probes/resident-agent/run.sh b/bench/probes/resident-agent/run.sh
+index 1557f4a..cff5656 100755
+--- a/bench/probes/resident-agent/run.sh
++++ b/bench/probes/resident-agent/run.sh
+@@ -3,19 +3,26 @@
+ #   stock_shell_getprop   adb -s S shell getprop P
+ #   adb2_shell_getprop    adb2 -s S shell getprop P            (the native route: the 1.0x reference)
+ #   resident_hit          adb2 -s S --via agent agent getprop P   (daemon up: connect + one frame)
+-# and, per round, the miss call with and without its background start (the difference is what the
+-# start adds to the call that triggers it; bar: <= 1 ms):
+-#   miss_trigger          same command, daemon gone, record stale: native route + background start
++# Command order rotates every round (no position bias). After every round one untimed hit must
++# still say "via: agent" (the daemon did not die during the round).
++# Miss block, per round, all in `--shell sh` mode with a per-run prepare (daemon killed on the
++# device, record left behind, start lock cleared), so the miss cost is compared like for like:
++#   miss_trigger          daemon gone, record stale: native route + background start
+ #   miss_control          same, ADB2_RESIDENT=connect: native route, no start
+-# Every command's stdout is compared byte for byte (cmp) with `adb shell getprop` first.
++#   miss_control_b        the same control again: an A/A pair, the noise floor of trigger-control
++#   sh_adb2_shell_getprop / sh_stock_shell_getprop   the references in the same mode
++# Miss stderr is appended to via_<name>.log (both sides alike) and must never say "via: agent";
++# the trigger's prepare log must show killed=1 (its background start really brought a daemon up).
++# Every route's stdout is compared byte for byte (cmp) with stock for several properties first.
+ #
+ # Env: RA_PORT (private adb server port 5130-5199), RA_SERIAL, RA_DIST (dir with adb2 and
+ #      adb2-agent-<triple>; default ./dist), ROUNDS (8), RUNS (15), PROP (ro.build.id),
+ #      LABEL (emulator | usb-phone), WAIT_MAX (900 s for load1 < 5 and no rustc).
+ # Result: bench/results/resident-agent/<LABEL>-<ts>/ (hyperfine JSON per round, env.txt, summary.md).
++# The serial is replaced by "SERIAL" in every saved file at the end (LABEL names the device).
+ # The host secret lives in a temp state dir that is deleted at the end; nothing secret is saved.
+ # USB phone run: LABEL=usb-phone RA_SERIAL=<serial> ADB_USB=1 RA_PORT=<port> ./run.sh (an adb server
+-# that owns the phone; read-mostly: it pushes the agent to /data/local/tmp and removes it again).
++# that owns the phone; read-mostly: it pushes the agent to /data/local/tmp; remove it afterwards).
+ set -euo pipefail
+ cd "$(dirname "$0")"
+ : "${RA_PORT:?}" "${RA_SERIAL:?}"
+@@ -25,38 +32,73 @@ ROUNDS=${ROUNDS:-8}; RUNS=${RUNS:-15}; PROP=${PROP:-ro.build.id}; LABEL=${LABEL:
+ S=$RA_SERIAL; DIST=$(cd "${RA_DIST:-./dist}" && pwd); A2=$DIST/adb2
+ TS=$(date +%Y%m%d-%H%M%S); R=$(pwd)/../../results/resident-agent/$LABEL-$TS; mkdir -p "$R"
+ STATE=$(mktemp -d); export ADB2_STATE_DIR=$STATE ADB2_AGENT_DIR=$DIST
+-cleanup() { "$A2" -s "$S" agent down >/dev/null 2>&1 || true; rm -rf "$STATE"; }
++scrub() { LC_ALL=C find "$R" -type f -exec sed -i '' "s/$S/SERIAL/g" {} +; }
++cleanup() { "$A2" -s "$S" agent down >/dev/null 2>&1 || true; rm -rf "$STATE"; scrub; }
+ trap cleanup EXIT
+ load1() { sysctl -n vm.loadavg | awk '{print $2}'; }
+-waited=0; while { awk "BEGIN{exit !($(load1) >= 5)}" || pgrep -x rustc >/dev/null; } && [ $waited -lt "$WAIT_MAX" ]; do sleep 15; waited=$((waited+15)); done
+-gate=met; { awk "BEGIN{exit !($(load1) >= 5)}" || pgrep -x rustc >/dev/null; } && gate="NOT MET after ${WAIT_MAX}s (absolute ms inflated; use ratios)"
++busy() { awk "BEGIN{exit !($(load1) >= 5)}" || pgrep -x rustc >/dev/null; }
++waited=0; while busy && [ $waited -lt "$WAIT_MAX" ]; do sleep 15; waited=$((waited+15)); done
++gate=met; busy && gate="NOT MET after ${WAIT_MAX}s (absolute ms inflated; use ratios)"
+ { echo "date: $(date -u +%FT%TZ)"; echo "host: $(uname -sm) $(sysctl -n machdep.cpu.brand_string 2>/dev/null)"
+   echo "transport: $LABEL"; echo "quiet gate (load1<5, no rustc): $gate (waited ${waited}s)"
+   echo "loadavg_start: $(sysctl -n vm.loadavg)"
+   if [ "$LABEL" = emulator ]; then echo "device: $(adb -s "$S" shell 'echo $(getprop ro.product.model) sdk=$(getprop ro.build.version.sdk)')"; else echo "device: $LABEL (details withheld)"; fi
+-  echo "adb: $(adb version | sed -n 2p)"; echo "adb2: $("$A2" --version 2>&1 | head -1)"; echo "rounds=$ROUNDS runs=$RUNS prop=$PROP"; } > "$R/env.txt"
++  echo "adb: $(adb version | sed -n 2p)"; echo "adb2 sha256: $(shasum -a 256 "$A2" | cut -c1-16)"
++  for f in "$DIST"/adb2-agent-*; do echo "agent $(basename "$f") sha256: $(shasum -a 256 "$f" | cut -c1-16)"; done
++  echo "rounds=$ROUNDS runs=$RUNS prop=$PROP"; } > "$R/env.txt"
+ # --- daemon up, then byte-compare every route with stock
+ "$A2" --json -s "$S" agent up > "$R/up.json"; grep -q '"running":true' "$R/up.json" || { echo "agent up failed"; cat "$R/up.json"; exit 1; }
+-adb -s "$S" shell getprop "$PROP" | tr -d '\r' > "$R/want.txt"
+-"$A2" -s "$S" shell getprop "$PROP" > "$R/got_native.txt"
+-"$A2" -s "$S" --via agent agent getprop "$PROP" > "$R/got_hit.txt" 2> "$R/hit.err"
+-cmp "$R/want.txt" "$R/got_native.txt" && cmp "$R/want.txt" "$R/got_hit.txt" && echo "verify ok: stock == adb2 shell == resident hit (cmp)" > "$R/verify.txt"
+-grep -qx "via: agent" "$R/hit.err" || { echo "VERIFY FAIL: the hit did not route via agent: $(cat "$R/hit.err")" | tee -a "$R/verify.txt"; exit 1; }
+-echo "verify ok: hit routed via: agent" >> "$R/verify.txt"
+-rm -f "$R/got_native.txt" "$R/got_hit.txt" "$R/want.txt"   # property values of a phone stay out of the repo
+-# --- rounds
++# narrow the prepare's kill to this run's daemon (its secret dir): never another session's daemon
++SDIR=$(adb -s "$S" shell "ps -A -o ARGS | grep '[a]db2-agent.*--listen'" | tr -d '\r' | sed -n 's#.*--listen \(/data/local/tmp/adb2-s-[0-9a-f]*\)/.*#\1#p' | head -1)
++[ -n "$SDIR" ] || { echo "cannot find this run's daemon"; exit 1; }
++export RA_KPAT="[a]db2-agent.*--listen $SDIR/"
++echo "daemons on the device after up (should be 1): $(adb -s "$S" shell "pgrep -f '[a]db2-agent.*--listen' | wc -l" | tr -d '\r ')" >> "$R/env.txt"
++: > "$R/verify.txt"
++for p in "$PROP" ro.product.model ro.build.version.sdk adb2.no.such.prop; do
++  adb -s "$S" shell getprop "$p" | tr -d '\r' > "$R/want.txt"
++  "$A2" -s "$S" shell getprop "$p" > "$R/got_native.txt"
++  "$A2" -s "$S" --via agent agent getprop "$p" > "$R/got_hit.txt" 2> "$R/hit.err"
++  cmp "$R/want.txt" "$R/got_native.txt" && cmp "$R/want.txt" "$R/got_hit.txt" || { echo "VERIFY FAIL (cmp) for $p" | tee -a "$R/verify.txt"; exit 1; }
++  grep -qx "via: agent" "$R/hit.err" || { echo "VERIFY FAIL: hit for $p did not route via agent: $(cat "$R/hit.err")" | tee -a "$R/verify.txt"; exit 1; }
++  echo "verify ok: $p: stock == adb2 shell == resident hit (cmp, $(wc -c < "$R/want.txt" | tr -d ' ') bytes), hit via: agent" >> "$R/verify.txt"
++done
++rm -f "$R/got_native.txt" "$R/got_hit.txt" "$R/want.txt" "$R/hit.err"   # property values of a phone stay out of the repo
++# --- untimed proof that the miss commands do what they say
+ PREP="$(pwd)/prep_miss.sh"
+ MISS="$A2 -s $S --via agent agent getprop $PROP"
++"$PREP" "$A2" "$S" "$STATE" "$R/prep_proof.log"
++$MISS >/dev/null 2>"$R/proof_trigger.err"; sleep 3
++"$A2" --json -s "$S" agent status > "$R/proof_after_trigger.json" 2>&1 || true
++"$PREP" "$A2" "$S" "$STATE" "$R/prep_proof.log"
++ADB2_RESIDENT=connect $MISS >/dev/null 2>"$R/proof_control.err"; sleep 3
++"$A2" --json -s "$S" agent status > "$R/proof_after_control.json" 2>&1 || true
++ADB2_RESIDENT=connect "$A2" --json -s "$S" --via agent agent getprop "$PROP" 2>/dev/null | python3 -Ic 'import json,sys; j=json.load(sys.stdin); j["values"]={k:"(withheld)" for k in j.get("values",{})}; print(json.dumps(j))' > "$R/proof_miss_json.json" || true
++grep -q '"fallback_reason"' "$R/proof_miss_json.json" && echo "proof ok: a miss reports fallback_reason in JSON mode" >> "$R/verify.txt" || echo "PROOF FAIL: no fallback_reason on a miss" >> "$R/verify.txt"
++{ grep -q '"running":true' "$R/proof_after_trigger.json" && echo "proof ok: a miss_trigger leaves a daemon running" || echo "PROOF FAIL: no daemon after miss_trigger"
++  grep -q '"running":true' "$R/proof_after_control.json" && echo "PROOF FAIL: a daemon after miss_control" || echo "proof ok: a miss_control leaves no daemon"
++  grep -q "via: agent" "$R/proof_trigger.err" "$R/proof_control.err" && echo "PROOF FAIL: a miss said via: agent" || echo "proof ok: misses did not route via agent ($(head -1 "$R/proof_trigger.err"))"; } >> "$R/verify.txt"
++grep -q "PROOF FAIL" "$R/verify.txt" && { cat "$R/verify.txt"; exit 1; }
++# --- rounds
++H=( "stock_shell_getprop|adb -s $S shell getprop $PROP" "adb2_shell_getprop|$A2 -s $S shell getprop $PROP" "resident_hit|$A2 -s $S --via agent agent getprop $PROP" )
+ for r in $(seq 1 "$ROUNDS"); do
+-  echo "round $r loadavg $(sysctl -n vm.loadavg)" >> "$R/env.txt"
++  echo "round $r loadavg $(sysctl -n vm.loadavg) rustc=$(pgrep -x rustc | wc -l | tr -d ' ') other_5146_clients=$(lsof -nP -iTCP:$RA_PORT -sTCP:ESTABLISHED 2>/dev/null | grep -vc '^adb ')" >> "$R/env.txt"
++  # let the previous round's background start finish first: an `agent up` racing it can fail
++  # ("chmod: .../secret.part: No such file or directory", both write the same temp name)
++  for _ in $(seq 1 200); do ls "$STATE"/*.lock >/dev/null 2>&1 || break; sleep 0.05; done
+   "$A2" -s "$S" agent up >/dev/null    # daemon up for the hit commands
+-  hyperfine -N --style none -w 3 -r "$RUNS" --export-json "$R/round$r.json" \
+-    -n stock_shell_getprop "adb -s $S shell getprop $PROP" \
+-    -n adb2_shell_getprop "$A2 -s $S shell getprop $PROP" \
+-    -n resident_hit "$A2 -s $S --via agent agent getprop $PROP" >/dev/null 2>&1
+-  # per-run prepare: daemon killed on the device (record left behind), start lock cleared
+-  hyperfine --shell sh --style none -r "$RUNS" --prepare "$PREP $A2 $S $STATE" --export-json "$R/miss$r.json" \
+-    -n miss_trigger "$MISS" -n miss_control "ADB2_RESIDENT=connect $MISS" >/dev/null 2>&1
++  args=(); k=$(( (r-1) % 3 ))
++  for i in 0 1 2; do e=${H[$(( (i+k) % 3 ))]}; args+=(-n "${e%%|*}" "${e#*|}"); done
++  hyperfine -N --style none -w 3 -r "$RUNS" --export-json "$R/round$r.json" "${args[@]}" >/dev/null 2>&1
++  "$A2" -s "$S" --via agent agent getprop "$PROP" 2>&1 >/dev/null | grep -qx "via: agent" && echo "round $r: hit after the round via: agent" >> "$R/verify.txt" || echo "ROUND $r FAIL: hit after the round did not route via agent" >> "$R/verify.txt"
++  P="$PREP $A2 $S $STATE $R"
++  M=( "miss_trigger|$MISS 2>>$R/via_trigger.log|$P/prep_trigger$r.log"
++      "miss_control|ADB2_RESIDENT=connect $MISS 2>>$R/via_control.log|$P/prep_control$r.log"
++      "miss_control_b|ADB2_RESIDENT=connect $MISS 2>>$R/via_control_b.log|$P/prep_control_b$r.log"
++      "sh_adb2_shell_getprop|$A2 -s $S shell getprop $PROP|$P/prep_sh_adb2$r.log"
++      "sh_stock_shell_getprop|adb -s $S shell getprop $PROP|$P/prep_sh_stock$r.log" )
++  args=(); k=$(( (r-1) % 5 ))
++  for i in 0 1 2 3 4; do e=${M[$(( (i+k) % 5 ))]}; n=${e%%|*}; rest=${e#*|}; c=${rest%%|*}; p=${rest#*|}; args+=(-n "$n" --prepare "$p" "$c"); done
++  hyperfine --shell sh --style none -r "$RUNS" --export-json "$R/miss$r.json" "${args[@]}" >/dev/null 2>&1
+ done
+ echo "loadavg_end: $(sysctl -n vm.loadavg)" >> "$R/env.txt"
+ python3 -I summarize.py "$R" | tee "$R/summary.md"
+diff --git a/bench/probes/resident-agent/starts.sh b/bench/probes/resident-agent/starts.sh
+index 55ae976..90364bd 100755
+--- a/bench/probes/resident-agent/starts.sh
++++ b/bench/probes/resident-agent/starts.sh
+@@ -14,17 +14,18 @@ export ADB_USB=${ADB_USB:-0} ADB_MDNS=0
+ N=${N:-100}; LABEL=${LABEL:-emulator}; S=$RA_SERIAL; DIST=$(cd "${RA_DIST:-./dist}" && pwd); A2=$DIST/adb2
+ R=$(pwd)/../../results/resident-agent/starts-$LABEL-$(date +%Y%m%d-%H%M%S); mkdir -p "$R"
+ STATE=$(mktemp -d); export ADB2_STATE_DIR=$STATE ADB2_AGENT_DIR=$DIST
+-trap '"$A2" -s "$S" agent down >/dev/null 2>&1; rm -rf "$STATE"' EXIT
++trap '"$A2" -s "$S" agent down >/dev/null 2>&1; rm -rf "$STATE"; LC_ALL=C find "$R" -type f -exec sed -i "" "s/$S/SERIAL/g" {} +' EXIT
+ alive=0; vanished=0; late=0; failed=0; ms_sum=0
+ for i in $(seq 1 "$N"); do
+   out=$("$A2" --json -s "$S" agent up 2>&1) || { failed=$((failed+1)); echo "start $i FAILED: $out" >> "$R/starts.txt"; continue; }
+-  ms=$(echo "$out" | sed -n 's/.*"duration_ms":\([0-9]*\).*/\1/p'); ms_sum=$((ms_sum+${ms:-0}))
++  ms=$(echo "$out" | sed -n 's/.*"duration_ms":\([0-9]*\).*/\1/p'); ms_sum=$((ms_sum+${ms:-0})); echo "${ms:-NA}" >> "$R/up_ms.txt"
+   if "$A2" --json -s "$S" agent status | grep -q '"running":true'; then alive=$((alive+1)); else vanished=$((vanished+1)); echo "start $i VANISHED right after the start" >> "$R/starts.txt"; fi
+   sleep 1
+   if ! "$A2" --json -s "$S" agent status | grep -q '"running":true'; then late=$((late+1)); echo "start $i VANISHED within 1 s" >> "$R/starts.txt"; fi
+   "$A2" -s "$S" agent down >/dev/null 2>&1
+ done
+ echo "N=$N started_and_authenticated=$alive vanished_immediately=$vanished vanished_within_1s=$late start_failed=$failed mean_up_ms=$((ms_sum/N))" | tee -a "$R/starts.txt"
++echo "agent up duration_ms (cold start, binary already deployed): $(sort -n "$R/up_ms.txt" | awk '{a[NR]=$1} END{printf "median %s, min %s, max %s, n %d", (NR%2?a[(NR+1)/2]:(a[NR/2]+a[NR/2+1])/2), a[1], a[NR], NR}')" | tee -a "$R/starts.txt"
+ leftover=$(adb -s "$S" shell "pgrep -f '[a]db2-agent.*--listen' | wc -l" | tr -d '\r')
+ echo "daemons left on the device after the loop: $leftover" | tee -a "$R/starts.txt"
+ [ "$vanished" = 0 ] && [ "$late" = 0 ] && [ "$failed" = 0 ]
+diff --git a/bench/probes/resident-agent/summarize.py b/bench/probes/resident-agent/summarize.py
+index 36774e1..3734896 100755
+--- a/bench/probes/resident-agent/summarize.py
++++ b/bench/probes/resident-agent/summarize.py
+@@ -1,29 +1,71 @@
+ #!/usr/bin/env python3
+-"""Per-round ratios for run.sh: hit/native, hit/stock (worst round too), and the miss trigger's
+-extra time over the control. Input: a result dir with round<N>.json and miss<N>.json (hyperfine)."""
+-import json, statistics, sys, glob, os
++"""Per-round ratios for run.sh: hit/native, hit/stock (worst round too), the miss trigger's extra
++time over the control with an A/A noise floor (control_b - control), the miss cost against the
++native route in the same sh mode, noise (sd/mean > 25%) and stock drift across rounds (adb-bench:
++max/min of the stock medians <= 1.15), and the proofs (prepare logs, via logs, per-round checks).
++Input: a result dir with round<N>.json and miss<N>.json (hyperfine)."""
++import json, statistics as st, sys, glob, os, re
+ d = sys.argv[1]
++noisy = []
+ def named(path):
+     out = {}
+     for r in json.load(open(path))["results"]:
+-        ts = r.get("times") or [(m["time_wall_clock"]["value"] if isinstance(m["time_wall_clock"], dict) else m["time_wall_clock"]) for m in r["measurements"]]
+-        out[r.get("name") or r["command"]] = statistics.median(ts) * 1000
++        ts = r.get("times") or [(m["time_wall_clock"]["value"] if isinstance(m["time_wall_clock"], dict) else m["time_wall_clock"]) for m in r["measurements"]]; n = r.get("name") or r["command"]
++        out[n] = st.median(ts) * 1000
++        cv = st.stdev(ts) / st.mean(ts) if len(ts) > 1 else 0
++        if cv > 0.25: noisy.append(f"{os.path.basename(path)}:{n} sd/mean={cv:.0%}")
+     return out
++num = lambda p, pre: int(os.path.basename(p)[len(pre):-5])
+ rows = []
+-for p in sorted(glob.glob(os.path.join(d, "round*.json")), key=lambda x: int(os.path.basename(x)[5:-5])):
+-    m = named(p); n = os.path.basename(p)[5:-5]
++for p in sorted(glob.glob(os.path.join(d, "round*.json")), key=lambda x: num(x, "round")):
++    n = num(p, "round"); m = named(p)
+     mp = os.path.join(d, f"miss{n}.json"); x = named(mp) if os.path.exists(mp) else {}
+-    rows.append((n, m["stock_shell_getprop"], m["adb2_shell_getprop"], m["resident_hit"], x.get("miss_trigger"), x.get("miss_control")))
+-print("| round | stock ms | adb2 native ms | resident hit ms | hit/native | hit/stock | miss trigger ms | miss control ms | trigger-control ms |")
+-print("|---|---|---|---|---|---|---|---|---|")
+-rn, rs, dl = [], [], []
+-for n, s, a, h, t, c in rows:
+-    rn.append(h / a); rs.append(h / s)
+-    delta = (t - c) if t is not None and c is not None else None
+-    if delta is not None: dl.append(delta)
+-    f = lambda v: "-" if v is None else f"{v:.2f}"
+-    print(f"| {n} | {s:.2f} | {a:.2f} | {h:.2f} | {h/a:.3f} | {h/s:.3f} | {f(t)} | {f(c)} | {f(delta)} |")
++    rows.append((n, m, x))
++f = lambda v: "-" if v is None else f"{v:.2f}"
++print("## -N mode (no shell): hit vs native vs stock, medians per round (ms)\n")
++print("| round | stock | adb2 native | resident hit | hit/native | hit/stock | native/stock |")
++print("|---|---|---|---|---|---|---|")
++rn, rs, ns, stocks = [], [], [], []
++for n, m, _ in rows:
++    s, a, h = m["stock_shell_getprop"], m["adb2_shell_getprop"], m["resident_hit"]
++    rn.append(h / a); rs.append(h / s); ns.append(a / s); stocks.append(s)
++    print(f"| {n} | {s:.2f} | {a:.2f} | {h:.2f} | {h/a:.3f} | {h/s:.3f} | {a/s:.3f} |")
+ print()
+-print(f"hit/native: median of rounds {statistics.median(rn):.3f}, worst round {max(rn):.3f} (bar: median <= 0.60)")
+-print(f"hit/stock:  median of rounds {statistics.median(rs):.3f}, worst round {max(rs):.3f}")
+-if dl: print(f"background start adds (trigger - control): median {statistics.median(dl):.2f} ms, worst round {max(dl):.2f} ms (bar: <= 1 ms)")
++print(f"hit/native: median of rounds {st.median(rn):.3f}, best {min(rn):.3f}, worst round {max(rn):.3f} (bar: median <= 0.60)")
++print(f"hit/stock:  median of rounds {st.median(rs):.3f}, worst round {max(rs):.3f}")
++print(f"native/stock: median of rounds {st.median(ns):.3f}, worst round {max(ns):.3f}")
++print(f"stock median drift across rounds: max/min = {max(stocks)/min(stocks):.3f} (adb-bench: <= 1.15)")
++print(f"medians of round medians (ms): stock {st.median(stocks):.2f}, native {st.median([m['adb2_shell_getprop'] for _,m,_ in rows]):.2f}, hit {st.median([m['resident_hit'] for _,m,_ in rows]):.2f}")
++if any(x for _, _, x in rows):
++    print("\n## sh mode with a per-run prepare: miss path (ms)\n")
++    print("| round | sh stock | sh native | miss trigger | miss control | control_b | trigger-control | A/A control_b-control | control-native |")
++    print("|---|---|---|---|---|---|---|---|---|")
++    dl, aa, mc = [], [], []
++    for n, _, x in rows:
++        t, c, cb, sa, ss = (x.get(k) for k in ("miss_trigger", "miss_control", "miss_control_b", "sh_adb2_shell_getprop", "sh_stock_shell_getprop"))
++        dl.append(t - c); aa.append(cb - c); mc.append(c - sa)
++        print(f"| {n} | {f(ss)} | {f(sa)} | {f(t)} | {f(c)} | {f(cb)} | {t-c:+.2f} | {cb-c:+.2f} | {c-sa:+.2f} |")
++    print()
++    print(f"background start adds (trigger - control): median {st.median(dl):.2f} ms, worst round {max(dl):.2f} ms (bar: <= 1 ms)")
++    print(f"A/A noise floor (control_b - control): median {st.median(aa):+.2f} ms, range {min(aa):+.2f} .. {max(aa):+.2f} ms")
++    print(f"miss cost over native (control - sh native): median {st.median(mc):+.2f} ms; miss trigger / sh stock: median {st.median([x['miss_trigger']/x['sh_stock_shell_getprop'] for _,_,x in rows]):.3f}")
++print("\n## proofs\n")
++def kills(pat):
++    out = []
++    for p in sorted(glob.glob(os.path.join(d, pat))):
++        ks = [l for l in open(p).read().splitlines()]
++        out.append(ks)
++    return out
++for name, want in (("prep_trigger", 1), ("prep_control", 0), ("prep_control_b", 0), ("prep_sh_adb2", 0), ("prep_sh_stock", 0)):
++    logs = kills(f"{name}[0-9]*.log")
++    bad = sum(1 for ks in logs for l in ks[1:] if f"killed={want}" not in l)  # entry 1 follows another command
++    left = sum(1 for ks in logs for l in ks if "lock_left=1" in l)
++    print(f"{name}: runs 2..N with killed={want}: {sum(len(ks)-1 for ks in logs) - bad}/{sum(len(ks)-1 for ks in logs)}; stale locks: {left}")
++for v in ("via_trigger.log", "via_control.log", "via_control_b.log"):
++    p = os.path.join(d, v)
++    if os.path.exists(p):
++        ls = open(p).read().splitlines()
++        print(f"{v}: {len(ls)} lines, 'via: agent' lines: {sum(1 for l in ls if l.strip() == 'via: agent')}, distinct: {sorted(set(ls))[:3]}")
++vt = open(os.path.join(d, "verify.txt")).read()
++print(f"per-round post-hit checks: {len(re.findall(r'round \d+: hit after the round via: agent', vt))} ok, {len(re.findall('ROUND .* FAIL', vt))} failed")
++print("noise > 25% sd/mean: " + (", ".join(noisy) if noisy else "none"))
