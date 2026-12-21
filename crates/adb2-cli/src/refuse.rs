@@ -41,7 +41,10 @@ fn shell_is_interactive(rest: &[String]) -> bool {
 
 /// An argument as text whose BYTE length is the raw one: each byte of invalid UTF-8 becomes one
 /// `\x01`, where `to_string_lossy` would make a 3-byte U+FFFD. Stock measures the `-e` value with
-/// `strlen`, so a lone `0xff` is a valid one-byte escape. Only for parsing, never for output.
+/// `strlen`, so a lone `0xff` is a valid one-byte escape. Only for parsing and classifying: the one
+/// parsed value that goes on is the `-s` selector (the uipass probe sends it to the adb server and
+/// keys the marker with it), so a non-UTF-8 serial is not the device it names; the passthrough never
+/// serves an exact form then (`non_utf8`) and the native routes read the raw arguments themselves.
 pub fn byte_exact(a: &std::ffi::OsStr) -> String {
     let mut out = String::new();
     for chunk in a.as_encoded_bytes().utf8_chunks() {
@@ -54,7 +57,8 @@ pub fn byte_exact(a: &std::ffi::OsStr) -> String {
 /// What stock's `adb shell <rest>` does with its own arguments.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Session {
-    /// getopt or the `-e` check fails: stock exits locally and nothing reaches the device.
+    /// getopt, the `-e` check or `-x` followed by `-T` fails: stock exits locally and nothing
+    /// reaches the device.
     Rejected,
     /// No command and stdin left open: a login shell, or whatever arrives on stdin.
     Stdin,
@@ -93,7 +97,8 @@ struct ShellOpts {
     empty: bool,
 }
 
-/// Parse a `shell` argument list the way stock does, `None` when getopt rejects an option.
+/// Parse a `shell` argument list the way stock does, `None` when stock exits locally: getopt
+/// rejects an option, the `-e` value is bad, or `-x` is followed by `-T`.
 /// `-t` is cumulative (`Yes`, then `Definitely`), `-T` sets `No`, `-x` sets `Definitely`; the last
 /// one wins; the device is assumed to speak the shell protocol (a modern adbd).
 fn shell_scan(rest: &[String]) -> Option<ShellOpts> {
@@ -285,7 +290,7 @@ mod tests {
 
     #[test]
     fn x_then_big_t_is_rejected_locally_and_the_other_order_is_not() {
-        // `-x` ends the shell protocol, which has no raw mode (commandline.cpp:783-788)
+        // `-x` ends the shell protocol, which has no raw mode (`client/commandline.cpp:783-788` (android-17.0.0_r2))
         assert_eq!(shell_session(&["-xT"]), Session::Rejected);
         assert_eq!(shell_session(&["-x", "-T"]), Session::Rejected);
         assert_eq!(shell_session(&["-Tx"]), Session::Stdin);

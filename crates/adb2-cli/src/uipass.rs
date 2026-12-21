@@ -232,7 +232,8 @@ pub struct Req<'a> {
     pub word: &'a str,
     pub rest: &'a [&'a str],
     pub via_stock: bool,
-    /// Some argument is not valid UTF-8 (the others were read lossily): no exact form is served.
+    /// Some argument is not valid UTF-8 (the arguments were parsed with each invalid byte as
+    /// `\x01`, see `refuse::byte_exact`): no exact form is served.
     pub non_utf8: bool,
     /// False in `--json`: its envelope is stock's, so a live helper is only released.
     pub serve_ok: bool,
@@ -435,13 +436,13 @@ pub fn try_run(split: &Split, serve_ok: bool, started: Instant) -> Option<ExitCo
     if !matches!(word, "shell" | "exec-out") {
         return None;
     }
-    let lossy: Vec<std::borrow::Cow<str>> = split
+    let parsed: Vec<std::borrow::Cow<str>> = split
         .args
         .iter()
         .map(|a| crate::refuse::byte_exact(a).into())
         .collect();
     let non_utf8 = any_non_utf8(&split.args);
-    let args: Vec<&str> = lossy.iter().map(|a| &**a).collect();
+    let args: Vec<&str> = parsed.iter().map(|a| &**a).collect();
     let g = opts::parse_globals(&args, &|k| std::env::var_os(k)).ok()?;
     // everything else costs nothing more than this parse
     classify(word, g.rest)?;

@@ -1141,3 +1141,22 @@ fn an_empty_dump_body_is_named_and_not_called_a_connection_failure() {
     assert!(!msg.contains("failed twice"), "{v}");
     assert!(msg.contains("not XML"), "{v}");
 }
+
+#[test]
+fn a_one_raw_byte_escape_still_classifies_the_command_behind_it() {
+    // stock takes the lone 0xff as `-e`'s value; read lossily it is three bytes and "rejected",
+    // and the command would never be looked at (no probe, no release)
+    use std::os::unix::ffi::OsStringExt;
+    let args = vec![
+        "-s".into(),
+        "emu-1".into(),
+        "shell".into(),
+        "-e".into(),
+        std::ffi::OsString::from_vec(vec![0xff]),
+        "uiautomator".into(),
+        "dump".into(),
+        "/sdcard/x.xml".into(),
+    ];
+    let ops = passthrough_ops(Helper::RecordOps, "rawe", &args);
+    assert_eq!(ops, [0x21]);
+}
