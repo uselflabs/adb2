@@ -36,6 +36,9 @@ pub struct Device {
     pub serial: Mutex<String>,
     /// `rm` takes this long (ms) before it removes anything, as a loaded device would.
     pub rm_delay_ms: Mutex<u64>,
+    /// The connection of a push drops after its temporary file exists, as when the device or the
+    /// cable goes away mid-push.
+    pub drop_push: Mutex<bool>,
 }
 
 fn sha_hex(b: &[u8]) -> String {
@@ -99,6 +102,9 @@ fn serve_v2(dev: &Arc<Device>, cmd: &str, mut s: TcpStream) {
             .unwrap();
         // `head` creates the file when it starts, before any byte arrives
         dev.fs.lock().unwrap().insert(part.to_string(), Vec::new());
+        if *dev.drop_push.lock().unwrap() {
+            return;
+        }
         let ms = *dev.push_delay_ms.lock().unwrap();
         std::thread::sleep(std::time::Duration::from_millis(ms));
         // `mv` fails when something removed the temporary file meanwhile

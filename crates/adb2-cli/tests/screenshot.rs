@@ -86,12 +86,24 @@ fn adb2_sel(
     serial: Option<&str>,
     args: &[&str],
 ) -> Output {
+    adb2_env(t, port, stock, serial, &[], args)
+}
+
+fn adb2_env(
+    t: &Path,
+    port: Option<u16>,
+    stock: bool,
+    serial: Option<&str>,
+    envs: &[(&str, &str)],
+    args: &[&str],
+) -> Output {
     let mut c = Command::new(env!("CARGO_BIN_EXE_adb2"));
     c.hermetic().env("PATH", t);
     if stock {
         c.path_stock();
     }
     c.env("ADB2_STATE_DIR", t.join("state"));
+    c.envs(envs.iter().copied());
     c.env("ADB2_AGENT_DIR", agent_dir(t));
     if let Some(p) = port {
         c.args(["-P", &p.to_string()]);
@@ -212,6 +224,7 @@ fn plain_mode_prints_nothing_with_o_and_the_png_on_stdout_without_it() {
 fn a_cut_short_screencap_falls_back_to_stock_and_says_why() {
     let t = tempdir("short");
     let f = fake_with_frame();
+    seen(&t.0, f.addr.port());
     f.dev.raw.lock().unwrap().truncate(20);
     stock_stub(&t.0, &stock_png());
     let out = t.0.join("shot.png");
@@ -306,6 +319,7 @@ fn extra_screencap_arguments_take_the_stock_route() {
 fn a_device_without_shell_v2_takes_the_stock_route() {
     let t = tempdir("nov2");
     let f = fake_with_frame();
+    seen(&t.0, f.addr.port());
     *f.dev.no_v2.lock().unwrap() = true;
     stock_stub(&t.0, &stock_png());
     let out = t.0.join("shot.png");
@@ -375,6 +389,7 @@ fn a_server_that_never_answers_ends_at_the_budget() {
         ]
     };
     let f = Fake::start(vec![silent(), silent()]);
+    seen(&t.0, f.addr.port());
     let started = std::time::Instant::now();
     let o = adb2(
         &t.0,
@@ -543,6 +558,7 @@ fn a_fifo_target_is_a_usage_error_before_any_device_work() {
 fn a_cold_default_shot_is_stock_while_the_agent_installs_for_the_next_one() {
     let t = tempdir("cold");
     let f = cold_fake();
+    seen(&t.0, f.addr.port());
     stock_stub(&t.0, &stock_png());
     let out = t.0.join("shot.png");
     let o = adb2(
@@ -592,6 +608,7 @@ fn a_cold_default_shot_is_stock_while_the_agent_installs_for_the_next_one() {
 fn a_cold_shot_still_comes_when_the_agent_cannot_be_installed() {
     let t = tempdir("cold-noagent");
     let f = cold_fake();
+    seen(&t.0, f.addr.port());
     *f.dev.abi.lock().unwrap() = Some("armeabi-v7a".into());
     stock_stub(&t.0, &stock_png());
     let out = t.0.join("shot.png");
@@ -649,6 +666,7 @@ fn agent_present(f: &shot_device::Fake) -> bool {
 fn a_stalled_cold_push_is_abandoned_after_the_grace_and_leaves_no_part_file() {
     let t = tempdir("cold-stall");
     let f = cold_fake();
+    seen(&t.0, f.addr.port());
     *f.dev.push_delay_ms.lock().unwrap() = 8000;
     stock_stub(&t.0, &stock_png());
     let out = t.0.join("shot.png");
@@ -747,6 +765,7 @@ fn without_a_stock_adb_a_cold_default_shot_installs_then_captures_natively() {
 fn an_agent_that_cannot_execute_is_reported_and_not_probed_again() {
     let t = tempdir("noexec");
     let f = fake_with_frame();
+    seen(&t.0, f.addr.port());
     *f.dev.noexec.lock().unwrap() = true;
     stock_stub(&t.0, &stock_png());
     let out = t.0.join("shot.png");
@@ -787,6 +806,7 @@ fn an_agent_that_cannot_execute_is_reported_and_not_probed_again() {
 fn an_install_whose_agent_does_not_run_is_not_reported_as_installed() {
     let t = tempdir("noexec-cold");
     let f = cold_fake();
+    seen(&t.0, f.addr.port());
     *f.dev.noexec.lock().unwrap() = true;
     stock_stub(&t.0, &stock_png());
     let out = t.0.join("shot.png");
@@ -812,6 +832,7 @@ fn an_install_whose_agent_does_not_run_is_not_reported_as_installed() {
 fn a_slow_link_is_abandoned_once_then_installed_to_completion_then_warm() {
     let t = tempdir("slow-link");
     let f = cold_fake();
+    seen(&t.0, f.addr.port());
     *f.dev.push_delay_ms.lock().unwrap() = 700;
     stock_stub(&t.0, &stock_png());
     let out = t.0.join("shot.png");
@@ -871,6 +892,7 @@ fn skip_flags_follow_the_resolved_serial_not_the_selector() {
         ))
     };
     *f.dev.serial.lock().unwrap() = "AAA".into();
+    seen_as(&t.0, f.addr.port(), None);
     *f.dev.noexec.lock().unwrap() = true;
     let v = run();
     assert!(
@@ -881,6 +903,7 @@ fn skip_flags_follow_the_resolved_serial_not_the_selector() {
         "{v}"
     );
     *f.dev.serial.lock().unwrap() = "BBB".into();
+    seen_as(&t.0, f.addr.port(), None);
     *f.dev.noexec.lock().unwrap() = false;
     let v = run();
     assert_eq!(v["via"], "native", "{v}");
@@ -891,6 +914,7 @@ fn skip_flags_follow_the_resolved_serial_not_the_selector() {
 fn an_exec_failure_found_by_the_cold_install_is_remembered() {
     let t = tempdir("noexec-cold-flag");
     let f = cold_fake();
+    seen(&t.0, f.addr.port());
     *f.dev.noexec.lock().unwrap() = true;
     stock_stub(&t.0, &stock_png());
     let out = t.0.join("shot.png");
@@ -1012,6 +1036,7 @@ fn via_native_sends_no_cleanup_when_it_never_pushed() {
 fn a_timed_out_completing_install_keeps_the_slow_link_flag() {
     let t = tempdir("slow-timeout");
     let f = cold_fake();
+    seen(&t.0, f.addr.port());
     stock_stub(&t.0, &stock_png());
     let out = t.0.join("shot.png");
     let run = |timeout: &str| {
@@ -1053,4 +1078,225 @@ fn a_timed_out_completing_install_keeps_the_slow_link_flag() {
         "{v}"
     );
     assert_eq!(v["agent_installed"], true, "{v}");
+}
+
+/// The helper a cold call leaves behind, run in the foreground.
+fn run_helper(t: &Path, port: u16, envs: &[(&str, &str)]) -> (Output, std::time::Duration) {
+    let started = std::time::Instant::now();
+    let o = adb2_env(
+        t,
+        Some(port),
+        false,
+        Some("fake"),
+        envs,
+        &["screenshot", "--install-agent-background"],
+    );
+    (o, started.elapsed())
+}
+
+fn pushes(f: &shot_device::Fake) -> usize {
+    shot_device::device_services(&f.dev)
+        .iter()
+        .filter(|s| s.contains("head -c "))
+        .count()
+}
+
+fn warm_probes(f: &shot_device::Fake) -> usize {
+    shot_device::device_services(&f.dev)
+        .iter()
+        .filter(|s| s.contains("agent missing"))
+        .count()
+}
+
+/// Wait for the detached helper: its verify step shows in the device log, then its per-device
+/// lock is free again (it writes its install record before it lets go).
+fn wait_helper(t: &Path, f: &shot_device::Fake) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !shot_device::device_services(&f.dev)
+        .iter()
+        .any(|s| s.ends_with(" encode png-fast </dev/null"))
+    {
+        assert!(std::time::Instant::now() < end, "the helper never verified");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    for e in std::fs::read_dir(t.join("state")).unwrap().flatten() {
+        if e.file_name().to_string_lossy().ends_with(".start") {
+            let g = std::fs::File::open(e.path()).unwrap();
+            g.lock().unwrap();
+        }
+    }
+}
+
+/// Throw-away call with the opt-out: it only records that the device was seen, so the next call
+/// takes the inline install path these older tests are about.
+fn seen(t: &Path, port: u16) {
+    seen_as(t, port, Some("fake"));
+}
+
+fn seen_as(t: &Path, port: u16, serial: Option<&str>) {
+    let out = t.join("seen.png");
+    adb2_env(
+        t,
+        Some(port),
+        false,
+        serial,
+        &[("ADB2_NO_BACKGROUND", "1")],
+        &["--json", "screenshot", "-o", out.to_str().unwrap()],
+    );
+}
+
+#[test]
+fn a_cold_call_is_pure_stock_and_a_detached_helper_installs_for_the_next() {
+    let t = tempdir("bg");
+    let f = cold_fake();
+    stock_stub(&t.0, &stock_png());
+    let out = t.0.join("shot.png");
+    let run = || {
+        json(&adb2(
+            &t.0,
+            Some(f.addr.port()),
+            &["--json", "screenshot", "-o", out.to_str().unwrap()],
+        ))
+    };
+    let v = run();
+    assert_eq!(v["via"], "stock-adb", "{v}");
+    assert!(
+        v["fallback_reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("agent-installing-background"),
+        "{v}"
+    );
+    wait_helper(&t.0, &f);
+    assert_eq!(
+        warm_probes(&f),
+        0,
+        "{:?}",
+        shot_device::device_services(&f.dev)
+    );
+    assert_eq!(pushes(&f), 1);
+    assert!(agent_present(&f));
+    assert_eq!(part_files(&f), Vec::<String>::new());
+    let v = run();
+    assert_eq!(v["via"], "native", "{v}");
+    assert_eq!(stock_calls(&t.0).len(), 1);
+}
+
+#[test]
+fn the_opt_out_makes_call_one_pure_stock_and_call_two_installs_inline() {
+    let t = tempdir("bg-off");
+    let f = cold_fake();
+    stock_stub(&t.0, &stock_png());
+    let out = t.0.join("shot.png");
+    let run = || {
+        json(&adb2_env(
+            &t.0,
+            Some(f.addr.port()),
+            true,
+            Some("fake"),
+            &[("ADB2_NO_BACKGROUND", "1")],
+            &["--json", "screenshot", "-o", out.to_str().unwrap()],
+        ))
+    };
+    let v = run();
+    assert_eq!(v["via"], "stock-adb", "{v}");
+    assert!(
+        v["fallback_reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("agent-install-deferred"),
+        "{v}"
+    );
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(shot_device::device_services(&f.dev).len(), 0);
+    let v = run();
+    assert!(
+        v["fallback_reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("agent-installing:"),
+        "{v}"
+    );
+    assert_eq!(v["agent_installed"], true, "{v}");
+    assert_eq!(
+        json(&adb2(
+            &t.0,
+            Some(f.addr.port()),
+            &["--json", "screenshot", "-o", out.to_str().unwrap()]
+        ))["via"],
+        "native"
+    );
+}
+
+#[test]
+fn two_helpers_for_one_device_make_one_push() {
+    let t = tempdir("bg-single");
+    let f = cold_fake();
+    *f.dev.push_delay_ms.lock().unwrap() = 600;
+    let port = f.addr.port();
+    let (a, b) = std::thread::scope(|s| {
+        let a = s.spawn(|| run_helper(&t.0, port, &[]));
+        let b = s.spawn(|| run_helper(&t.0, port, &[]));
+        (a.join().unwrap(), b.join().unwrap())
+    });
+    assert!(a.0.status.success() && b.0.status.success());
+    assert_eq!(pushes(&f), 1);
+    assert!(agent_present(&f));
+}
+
+#[test]
+fn the_helper_holds_its_hard_deadline_and_removes_its_part_file() {
+    let t = tempdir("bg-deadline");
+    let f = cold_fake();
+    *f.dev.push_delay_ms.lock().unwrap() = 20_000;
+    let (o, took) = run_helper(&t.0, f.addr.port(), &[("ADB2_BG_DEADLINE_MS", "1500")]);
+    assert!(took < std::time::Duration::from_millis(1700), "{took:?}");
+    assert!(o.stdout.is_empty() && o.stderr.is_empty());
+    assert_eq!(part_files(&f), Vec::<String>::new());
+    assert!(!agent_present(&f));
+}
+
+#[test]
+fn the_helper_leaves_nothing_behind_when_the_device_vanishes_mid_push() {
+    let t = tempdir("bg-vanish");
+    let f = cold_fake();
+    *f.dev.drop_push.lock().unwrap() = true;
+    let (o, _) = run_helper(&t.0, f.addr.port(), &[]);
+    assert!(o.stdout.is_empty() && o.stderr.is_empty());
+    assert_eq!(part_files(&f), Vec::<String>::new());
+    assert!(!agent_present(&f));
+    // the server itself gone: quiet and fast
+    let (o, took) = run_helper(&t.0, 1, &[]);
+    assert!(o.stdout.is_empty() && o.stderr.is_empty());
+    assert!(took < std::time::Duration::from_secs(3), "{took:?}");
+}
+
+#[test]
+fn a_record_that_the_device_no_longer_matches_is_cleared_and_the_call_installs_inline() {
+    let t = tempdir("bg-wiped");
+    let f = cold_fake();
+    stock_stub(&t.0, &stock_png());
+    let out = t.0.join("shot.png");
+    let run = || {
+        json(&adb2(
+            &t.0,
+            Some(f.addr.port()),
+            &["--json", "screenshot", "-o", out.to_str().unwrap()],
+        ))
+    };
+    run();
+    wait_helper(&t.0, &f);
+    assert_eq!(run()["via"], "native");
+    f.dev.fs.lock().unwrap().clear();
+    let v = run();
+    assert_eq!(v["via"], "stock-adb", "{v}");
+    assert!(
+        v["fallback_reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("agent-installing:"),
+        "{v}"
+    );
+    assert_eq!(v["agent_installed"], true, "{v}");
+    assert_eq!(run()["via"], "native");
 }

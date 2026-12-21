@@ -45,6 +45,19 @@ const INSTALL_GRACE: Duration = Duration::from_millis(200);
 /// build) then lets the install finish, so a slow link costs one slow call, not a loop.
 const SLOW_LINK_MEMORY: Duration = Duration::from_secs(3600);
 
+/// The hard deadline of the detached install helper a cold call leaves behind. A push over a slow
+/// USB link takes seconds, never half a minute; a helper that is still running then is stuck and
+/// must not outlive its welcome on the user's machine. `ADB2_BG_DEADLINE_MS` overrides it (tests).
+const HELPER_DEADLINE: Duration = Duration::from_secs(30);
+
+/// How often a cold call may start a helper for one device: one per this window, so a helper that
+/// keeps failing (no agent for the ABI, unauthorised device) is not respawned on every call. The
+/// length of the resident agent's own start window (`resident::LOCK_WINDOW`).
+const HELPER_RESPAWN: Duration = Duration::from_secs(30);
+
+/// A host-side record that never expires by itself: it is cleared when the device stops matching.
+const RECORD_FOREVER: Duration = Duration::from_secs(10 * 365 * 24 * 3600);
+
 /// How long an agent that failed to execute (126/127) is skipped before the warm probe is tried
 /// again. Not keyed by boot id: reading it is a device round trip, the very cost the skip saves,
 /// and a reboot does not make a `noexec` mount or a wrong loader work. Same length as
@@ -123,6 +136,20 @@ pub fn try_run(
             split,
             "--via agent: 'screenshot' has no agent path (accepts --via auto|native|stock)",
         ));
+    }
+    if rest == [OsStr::new("--install-agent-background")] {
+        let args = Args {
+            output: None,
+            extra: Vec::new(),
+        };
+        let run = Run {
+            split,
+            args: &args,
+            budget: Budget::new(HELPER_DEADLINE.as_millis() as u64, started),
+            started,
+            key: std::cell::OnceCell::new(),
+        };
+        return Some(run.helper());
     }
     let args = match parse(&rest) {
         Ok(a) => a,
@@ -257,7 +284,7 @@ struct Run<'a> {
     args: &'a Args,
     budget: Budget,
     started: Instant,
-    key: std::cell::OnceCell<Option<String>>,
+    key: std::cell::OnceCell<Option<(String, String)>>,
 }
 
 /// A finished PNG and how it was made.
@@ -322,7 +349,7 @@ fn timed_out(e: &AgentError) -> bool {
 /// (never `Selector::Any` itself: two devices behind one server must not share a flag) and the
 /// agent file names (content-addressed, so a new agent build starts clean). `None` when the
 /// server cannot name one device; then nothing is flagged or skipped.
-fn device_key(srv: &Server, n: &opts::NativeShell) -> Option<String> {
+fn device_key(srv: &Server, n: &opts::NativeShell) -> Option<(String, String)> {
     let serial = match &n.selector {
         adb2_proto::smart::Selector::Serial(s) => s.clone(),
         sel => srv
@@ -334,12 +361,19 @@ fn device_key(srv: &Server, n: &opts::NativeShell) -> Option<String> {
         .iter()
         .map(|b| adb2_core::agent::remote_path(b))
         .collect();
-    Some(format!("{:?}|{serial}|{}", n.server, files.join(",")))
+    let key = format!("{:?}|{serial}|{}", n.server, files.join(","));
+    Some((serial, key))
 }
 
 fn flag(key: &Option<String>, what: &str) {
     if let (Some(k), Some(d)) = (key, StateDir::from_env()) {
         d.flag(&format!("{what}|{k}"));
+    }
+}
+
+fn unflag(key: &Option<String>, what: &str) {
+    if let (Some(k), Some(d)) = (key, StateDir::from_env()) {
+        d.unflag(&format!("{what}|{k}"));
     }
 }
 
@@ -352,6 +386,9 @@ enum Native {
     /// The agent is not on the device (or not usable): this shot goes to stock while it is installed.
     NeedsAgent(String),
     Done(Done),
+    /// The host has no record of this agent build on this device: no probe, stock takes the shot
+    /// and a detached helper installs the agent (the serial it will be told).
+    Unseen(String),
     /// The agent file is on the device but cannot be executed: stock takes the shot, no install.
     ExecFailed(String),
     /// Nothing usable came out of it; stock may take over, with this as the `fallback_reason`.
@@ -361,6 +398,7 @@ enum Native {
 
 impl Run<'_> {
     fn go(&self) -> ExitCode {
+        let mut helper: Option<String> = None;
         let (res, reason) = match self.split.via {
             Via::Stock => (self.stock(), Some("--via stock".to_owned())),
             _ if !self.args.extra.is_empty() => (
@@ -374,6 +412,42 @@ impl Run<'_> {
                 Native::Done(d) => (Ok(d), None),
                 Native::Fail(f) => (Err(f), None),
                 Native::NeedsAgent(why) => self.cold(&why),
+                Native::Unseen(serial) => {
+                    let off = std::env::var_os("ADB2_NO_BACKGROUND").is_some_and(|v| v == "1");
+                    if off {
+                        flag(&self.key.get().cloned().flatten().map(|d| d.1), "seen");
+                    }
+                    let shot = self.stock();
+                    if !off && shot.as_ref().is_err_and(|f| f.stock_unavailable) {
+                        // no stock to serve the shot: the install is the way to one
+                        self.cold("no record of an installed agent")
+                    } else if off {
+                        (
+                            shot.map(|mut d| {
+                                d.installed = Some(false);
+                                d
+                            }),
+                            Some(
+                                "agent-install-deferred: ADB2_NO_BACKGROUND=1, no background install; the next call installs it inline; this shot by stock `exec-out screencap -p`"
+                                    .to_owned(),
+                            ),
+                        )
+                    } else {
+                        if shot.is_ok() {
+                            helper = Some(serial);
+                        }
+                        (
+                            shot.map(|mut d| {
+                                d.installed = Some(false);
+                                d
+                            }),
+                            Some(
+                                "agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later"
+                                    .to_owned(),
+                            ),
+                        )
+                    }
+                }
                 Native::ExecFailed(why) if via == Via::Native => (
                     Err(Failed::new(
                         Kind::Server,
@@ -407,7 +481,7 @@ impl Run<'_> {
                 ),
             },
         };
-        match res {
+        let code = match res {
             Ok(d) => {
                 crate::via::note(d.via);
                 self.deliver(d, reason.as_deref())
@@ -416,7 +490,72 @@ impl Run<'_> {
                 crate::via::note(f.via);
                 self.fail(&f, reason.as_deref())
             }
+        };
+        if let Some(serial) = helper {
+            self.spawn_helper(&serial);
         }
+        code
+    }
+
+    /// After the shot is out: leave a detached `screenshot --install-agent-background` for this
+    /// device (the resident agent's own background pattern: `resident::detach`, its own process
+    /// group, stdio closed). At most one start per [`HELPER_RESPAWN`] per device and agent build.
+    fn spawn_helper(&self, serial: &str) {
+        let key = self.key.get().cloned().flatten().map(|d| d.1);
+        if flagged(&key, "bgspawn", HELPER_RESPAWN) {
+            return;
+        }
+        flag(&key, "bgspawn");
+        crate::resident::spawn_background(
+            &self.split.args[..self.split.command.unwrap_or(0)],
+            &["-s".to_owned(), serial.to_owned()],
+            &["screenshot", "--install-agent-background"],
+        );
+    }
+
+    /// The detached helper: install the agent, run it once, then write the install record. One at
+    /// a time per device (the resident agent's per-device start lock), a hard deadline of
+    /// [`HELPER_DEADLINE`], no output, no device setting touched. It stops quietly when the server
+    /// or the device is gone, after removing its own temporary file.
+    fn helper(&self) -> ExitCode {
+        let Ok(n) = self.device() else {
+            return ExitCode::SUCCESS;
+        };
+        let (Some(state), adb2_proto::smart::Selector::Serial(serial)) =
+            (StateDir::from_env(), &n.selector)
+        else {
+            return ExitCode::SUCCESS;
+        };
+        let Some(_one_at_a_time) = state.try_start_guard(serial) else {
+            return ExitCode::SUCCESS;
+        };
+        let total = std::env::var("ADB2_BG_DEADLINE_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .map_or(HELPER_DEADLINE, Duration::from_millis);
+        let end = Instant::now() + total;
+        let by = adb2_core::transport::Deadline::at(end - (total / 5).min(Duration::from_secs(2)));
+        let srv = Server::new(n.server).with_deadline(adb2_core::transport::Deadline::at(end));
+        let key = device_key(&srv, &n).map(|d| d.1);
+        if flagged(&key, "installed", RECORD_FOREVER) {
+            return ExitCode::SUCCESS;
+        }
+        let cleanup = || {
+            screenshot::remove_own_parts(
+                &Server::new(n.server),
+                &n.selector,
+                adb2_core::transport::Deadline::at(end),
+            )
+        };
+        match screenshot::install_agent(&srv, &n.selector, &agent_file, by) {
+            Ok((path, _)) => match screenshot::verify_agent_runs(&srv, &n.selector, &path, by) {
+                Ok(()) => flag(&key, "installed"),
+                Err(ShotError::AgentExec { .. }) => flag(&key, "noexec"),
+                Err(_) => cleanup(),
+            },
+            Err(_) => cleanup(),
+        }
+        ExitCode::SUCCESS
     }
 
     fn device(&self) -> Result<opts::NativeShell, String> {
@@ -435,7 +574,15 @@ impl Run<'_> {
             Err(why) => return Native::Decline(why),
         };
         let server = Server::new(n.server).with_deadline(self.budget.deadline());
-        let key = self.key.get_or_init(|| device_key(&server, &n)).clone();
+        let dev = self.key.get_or_init(|| device_key(&server, &n)).clone();
+        let key = dev.as_ref().map(|d| d.1.clone());
+        if self.split.via != Via::Native
+            && let Some((serial, _)) = &dev
+            && !flagged(&key, "installed", RECORD_FOREVER)
+            && !flagged(&key, "seen", RECORD_FOREVER)
+        {
+            return Native::Unseen(serial.clone());
+        }
         if self.split.via != Via::Native && flagged(&key, "noexec", NOEXEC_BACKOFF) {
             return Native::ExecFailed(
                 "the agent could not be executed on an earlier call; not probed again for 10 minutes"
@@ -467,22 +614,31 @@ impl Run<'_> {
                 height,
                 pushed,
                 ..
-            }) => Native::Done(Done {
-                png,
-                width,
-                height,
-                via: "native",
-                pushed: Some(pushed),
-                installed: None,
-            }),
-            Err(ShotError::AgentMissing { exit, stderr }) => Native::NeedsAgent(format!(
-                "agent not usable on the device (exit {exit}{})",
-                if stderr.trim().is_empty() {
-                    String::new()
-                } else {
-                    format!(": {}", stderr.trim())
+            }) => {
+                if !flagged(&key, "installed", RECORD_FOREVER) {
+                    flag(&key, "installed");
                 }
-            )),
+                Native::Done(Done {
+                    png,
+                    width,
+                    height,
+                    via: "native",
+                    pushed: Some(pushed),
+                    installed: None,
+                })
+            }
+            Err(ShotError::AgentMissing { exit, stderr }) => {
+                // a record that the device no longer matches (wiped, reflashed): forget it
+                unflag(&key, "installed");
+                Native::NeedsAgent(format!(
+                    "agent not usable on the device (exit {exit}{})",
+                    if stderr.trim().is_empty() {
+                        String::new()
+                    } else {
+                        format!(": {}", stderr.trim())
+                    }
+                ))
+            }
             Err(e @ ShotError::AgentExec { .. }) => {
                 flag(&key, "noexec");
                 Native::ExecFailed(e.to_string())
@@ -496,6 +652,9 @@ impl Run<'_> {
         }
     }
 
+    /// The inline install: reached when a recorded agent is gone from the device, on the call after
+    /// the `ADB2_NO_BACKGROUND=1` opt-out, and when stock cannot run (a first cold call otherwise
+    /// sends no probe and leaves the install to a detached helper, see [`Run::helper`]).
     /// The agent is missing: stock takes this shot (never slower than stock) while a second
     /// connection installs the agent, so the next call is warm. Once stock has delivered, the
     /// install gets [`INSTALL_GRACE`] more (never past `--timeout`); a push still running is then
@@ -521,7 +680,8 @@ impl Run<'_> {
             .get_or_init(|| {
                 device_key(&Server::new(addr).with_deadline(self.budget.deadline()), &n)
             })
-            .clone();
+            .clone()
+            .map(|d| d.1);
         let slow = flagged(&key, "slowpush", SLOW_LINK_MEMORY);
         std::thread::spawn(move || {
             let srv = Server::new(addr);
@@ -567,9 +727,10 @@ impl Run<'_> {
         match waited {
             Some(Install::Done(p)) => {
                 (installed, pushed) = (true, p);
-                if slow && let (Some(k), Some(d)) = (&key, StateDir::from_env()) {
-                    d.unflag(&format!("slowpush|{k}"));
+                if slow {
+                    unflag(&key, "slowpush");
                 }
+                flag(&key, "installed");
             }
             Some(Install::TimedOut) => {
                 reason = format!(

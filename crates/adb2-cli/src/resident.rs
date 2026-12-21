@@ -78,6 +78,15 @@ pub fn background_args(
     prefix: &[std::ffi::OsString],
     selector: &[String],
 ) -> Vec<std::ffi::OsString> {
+    background_args_for(prefix, selector, &["agent", "up", "--background"])
+}
+
+/// [`background_args`] with another command after the selector.
+pub fn background_args_for(
+    prefix: &[std::ffi::OsString],
+    selector: &[String],
+    tail: &[&str],
+) -> Vec<std::ffi::OsString> {
     let mut out = Vec::new();
     let mut it = prefix.iter();
     while let Some(a) = it.next() {
@@ -91,7 +100,7 @@ pub fn background_args(
         }
     }
     out.extend(selector.iter().map(std::ffi::OsString::from));
-    out.extend(["agent", "up", "--background"].map(std::ffi::OsString::from));
+    out.extend(tail.iter().map(std::ffi::OsString::from));
     out
 }
 
@@ -130,11 +139,20 @@ pub fn detach(c: &mut std::process::Command) {
 
 /// Start `adb2 <prefix> <selector> agent up --background` detached. The caller does not wait.
 pub fn spawn_background_start(prefix: &[std::ffi::OsString], selector: &[String]) {
+    spawn_args(background_args(prefix, selector));
+}
+
+/// Start `adb2 <prefix> <selector> <tail>` detached (see [`detach`]). The caller does not wait.
+pub fn spawn_background(prefix: &[std::ffi::OsString], selector: &[String], tail: &[&str]) {
+    spawn_args(background_args_for(prefix, selector, tail));
+}
+
+fn spawn_args(args: Vec<std::ffi::OsString>) {
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
     let mut c = std::process::Command::new(exe);
-    c.args(background_args(prefix, selector));
+    c.args(args);
     detach(&mut c);
     let _ = c.spawn();
 }
