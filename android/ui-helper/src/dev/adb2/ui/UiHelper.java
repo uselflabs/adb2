@@ -69,10 +69,10 @@ public final class UiHelper {
     /** Guards `idle`, `exiting` and every use of {@link #ua}. */
     static final Object lock = new Object();
     static final Idle idle = new Idle(System.nanoTime());
-    static int reconnects;
-    static int leakedConnects;
-    /** Reconnects after which the process ends with the slot, whatever the looper cleanup achieved. */
-    static final int MAX_RECONNECTS = 32;
+    /** Main-looper queues whose native half (an eventfd and an epoll fd) could not be disposed. */
+    static int undisposedQueues;
+    /** Undisposed queues after which the process ends with its slot instead of reconnecting. */
+    static final int MAX_UNDISPOSED = 32;
     static boolean exiting;
     static boolean firstDumpDone;
     static boolean reconnectable = true;
@@ -266,7 +266,6 @@ public final class UiHelper {
             wrapper = wr;
             ua = u;
             firstDumpDone = false; // the null-root retry belongs to the first dump after each connect
-            if (++reconnects > 1) leakedConnects++;
         } catch (Throwable t) {
             // connect() may have prepared the main looper and started its thread before it failed:
             // undo both, or every later attempt fails on "already prepared" and leaks a thread
@@ -308,9 +307,9 @@ public final class UiHelper {
     /**
      * The wrapper prepares the process's main looper on every connect and refuses a second one, so
      * a reconnect after a disconnect needs it cleared. The old looper's queue (an eventfd and an
-     * epoll fd that nothing releases: measured +2 fds per reconnect) is quit and disposed too.
-     * Hidden fields: false when this Android version does not let us clear it (then the process
-     * ends with its slot, see {@link #watchdog}).
+     * epoll fd that nothing releases, not even GC: measured +2 fds per reconnect on API 37) is quit
+     * and disposed too. Hidden fields: false when this Android version does not let us clear it
+     * (then the process ends with its slot, see {@link #watchdog}).
      */
     static boolean resetMainLooper() {
         try {
@@ -318,15 +317,22 @@ public final class UiHelper {
             f.setAccessible(true);
             Object old = f.get(null);
             f.set(null, null);
-            if (old != null) disposeQueue((android.os.Looper) old);
+            if (old != null && !disposeQueue((android.os.Looper) old)) undisposedQueues++;
             return true;
         } catch (Throwable t) {
             return false;
         }
     }
 
-    /** Best effort: the main queue is created with quitting not allowed, and nothing ever polls it. */
-    static void disposeQueue(android.os.Looper l) {
+    /**
+     * Quits the queue, so that a late post is dropped instead of waking a destroyed native queue,
+     * then disposes it directly: its looper thread is gone, which is the case dispose() allows
+     * besides the finalizer (MessageQueue.java dispose(), all three variants under
+     * frameworks/base/core/java/android/os/, android-17.0.0_r2). Calling next() instead could
+     * block under {@link #lock}. The main queue is created with quitting not allowed, hence the
+     * flag. True when the native queue is gone (mPtr == 0).
+     */
+    static boolean disposeQueue(android.os.Looper l) {
         try {
             java.lang.reflect.Field qf = android.os.Looper.class.getDeclaredField("mQueue");
             qf.setAccessible(true);
@@ -338,12 +344,14 @@ public final class UiHelper {
             java.lang.reflect.Method quit = mq.getDeclaredMethod("quit", boolean.class);
             quit.setAccessible(true);
             quit.invoke(q, false);
-            // next() on a quitting queue disposes the native queue (MessageQueue.java) and returns null
-            java.lang.reflect.Method next = mq.getDeclaredMethod("next");
-            next.setAccessible(true);
-            next.invoke(q);
-        } catch (Throwable ignored) {
-            // the two fds stay until the process ends; MAX_RECONNECTS bounds them
+            java.lang.reflect.Method dispose = mq.getDeclaredMethod("dispose");
+            dispose.setAccessible(true);
+            dispose.invoke(q);
+            java.lang.reflect.Field ptr = mq.getDeclaredField("mPtr");
+            ptr.setAccessible(true);
+            return ptr.getLong(q) == 0;
+        } catch (Throwable t) {
+            return false; // the two fds stay until the process ends; MAX_UNDISPOSED bounds them
         }
     }
 
@@ -379,9 +387,9 @@ public final class UiHelper {
                 // the ui clock decides the slot, the process clock the process: see Idle
                 if (ua != null && uiIdle >= ttlMs) {
                     disconnectUi();
-                    // no way back in (or too many reconnects): end the process with its slot;
+                    // no way back in (or too many leaked queues): end the process with its slot;
                     // the next client starts a new one
-                    if ((!reconnectable || leakedConnects >= MAX_RECONNECTS) && !otherServicesActive()) shutdown();
+                    if ((!reconnectable || undisposedQueues >= MAX_UNDISPOSED) && !otherServicesActive()) shutdown();
                 }
                 if (procIdle >= procTtlMs && !otherServicesActive()) shutdown();
                 if (procIdle >= 0) waitMs = Math.max(20, procTtlMs - procIdle);
