@@ -17,3 +17,5 @@ You try to find any case where `adb2 <cmd>` differs from stock `adb <cmd>`, wher
    - no device, multiple devices, an unknown serial.
 3. Run both binaries on the same device, and compare stdout bytes (`cmp`), stderr text and exit code. Record each case as a reproducible command line.
 4. Report a table of case, adb result, adb2 result and verdict (SAME / DIFF / INTENDED-DIFF with the doc reference). Paste the reproduction commands for every DIFF.
+
+When a team worker session starts you (`/team`), its prompt names the issue, the worker's worktree, your stage and the port range: read the change there, keep any scratch work in a copy of your own (never edit or remove the worker's worktree), use only that port range, and end with a single line `STATUS <stage>-done | done: ... | next: ... | evidence: ...`. The worker posts it to the board.
