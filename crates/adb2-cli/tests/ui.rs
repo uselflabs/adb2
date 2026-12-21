@@ -405,9 +405,16 @@ enum Helper {
     Busy,
     /// the same marker, arriving in two reads ("A2", then "BY")
     BusySplit,
-    /// a release that lost the race to another one: the helper is exiting, so it closes every
-    /// connection it already accepted without answering
+    /// a release that lost the race to another one: the helper is exiting, so it closes the
+    /// connections it had already accepted without answering, and its socket name is gone after
     Exiting,
+    /// answers every request OK and records its op byte, but drops a connection right after it
+    /// answered a dump (the transport or the helper went away under a cached session)
+    DropAfterDump,
+    /// records every op byte; the first release is closed unanswered, later requests are answered
+    DropFirstRelease,
+    /// `Other` with the slot left held: the helper the fix is about (the mutation of `Other`)
+    OtherKeepsSlot,
     /// ours and current (the embedded jar), and every dump fails with the helper's own `other`.
     /// Models the helper holding UiAutomation (the file `slot` beside the stock stub) from the
     /// dump on and giving it back before it answers `other`, as `UiHelper.handleUi` does.
@@ -426,6 +433,8 @@ fn helper_server(mode: Helper, state: PathBuf) -> u16 {
 
 fn helper_server_logged(mode: Helper, state: PathBuf) -> (u16, Payloads) {
     let slot = state.parent().unwrap().join("slot");
+    let gone = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let releases = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     use adb2_proto::agent::{STATUS_ERR, STATUS_OK};
     use adb2_proto::auth::{Server as AuthServer, ServerHello};
     use sha2::Digest;
@@ -448,12 +457,19 @@ fn helper_server_logged(mode: Helper, state: PathBuf) -> (u16, Payloads) {
             let state = state.clone();
             let log = log.clone();
             let slot = slot.clone();
+            let gone = gone.clone();
+            let releases = releases.clone();
             std::thread::spawn(move || {
                 if !req(&mut s).is_some_and(|r| r.starts_with("host:tport:")) {
                     return;
                 }
                 s.write_all(b"OKAY\x01\0\0\0\0\0\0\0").unwrap();
                 if !req(&mut s).is_some_and(|r| r.starts_with("localabstract:adb2-ui-")) {
+                    return;
+                }
+                if gone.load(std::sync::atomic::Ordering::SeqCst) {
+                    // adbd: "closed" when nothing listens on the name
+                    s.write_all(b"FAIL0006closed").unwrap();
                     return;
                 }
                 s.write_all(b"OKAY").unwrap();
@@ -507,14 +523,34 @@ fn helper_server_logged(mode: Helper, state: PathBuf) -> (u16, Payloads) {
                     if chan.feed(&buf[..n], |f| reqs.push(f)).is_err() {
                         return;
                     }
-                    if matches!(mode, Helper::Exiting) && !reqs.is_empty() {
+                    if matches!(mode, Helper::Exiting) && reqs.iter().any(|f| f.kind == 0x21) {
+                        gone.store(true, std::sync::atomic::Ordering::SeqCst);
                         return;
                     }
                     for f in reqs {
                         let mut out = Vec::new();
-                        if matches!(mode, Helper::Other) {
+                        if matches!(mode, Helper::DropAfterDump | Helper::DropFirstRelease) {
+                            log.lock().unwrap().push(vec![f.kind]);
+                            if matches!(mode, Helper::DropFirstRelease)
+                                && f.kind == 0x21
+                                && releases.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0
+                            {
+                                return;
+                            }
+                            chan.seal(STATUS_OK, f.id, b"<hierarchy/>", &mut out)
+                                .unwrap();
+                            s.write_all(&out).unwrap();
+                            if matches!(mode, Helper::DropAfterDump) && f.kind == 0x20 {
+                                return;
+                            }
+                            continue;
+                        }
+                        if matches!(mode, Helper::Other | Helper::OtherKeepsSlot) {
+                            // held from the dump on; the fixed helper gives it back before it answers
                             std::fs::write(&slot, b"held").unwrap();
-                            std::fs::remove_file(&slot).unwrap();
+                            if matches!(mode, Helper::Other) {
+                                std::fs::remove_file(&slot).unwrap();
+                            }
                         }
                         if matches!(mode, Helper::Ok) {
                             log.lock().unwrap().push(f.payload.clone());
@@ -731,7 +767,7 @@ fn a_release_that_lost_the_race_to_another_release_is_released() {
     let t = tempdir("rx");
     stock_stub(&t, b"unused");
     let port = helper_server(Helper::Exiting, t.join("state"));
-    // the first run makes the host secret; its own dump is closed on too and is not the subject
+    // the first run makes the host secret
     let _ = adb2_on(
         port,
         &["-s", "emu-1", "--json", "--via", "agent", "ui", "dump"],
@@ -750,4 +786,64 @@ fn a_release_that_lost_the_race_to_another_release_is_released() {
         (true.into(), true.into()),
         "{v}"
     );
+}
+
+fn ops_of(p: &Payloads) -> Vec<u8> {
+    p.lock().unwrap().iter().map(|v| v[0]).collect()
+}
+
+#[test]
+fn serve_release_on_a_dropped_cached_session_must_reach_the_helper() {
+    let t = tempdir("ry");
+    stock_stub(&t, b"unused");
+    let (port, log) = helper_server_logged(Helper::DropAfterDump, t.join("state"));
+    let r = serve_on(
+        port,
+        &t,
+        concat!(
+            r#"{"jsonrpc":"2.0","id":1,"method":"ui.dump","params":{"serial":"emu-1","via":"agent"}}"#,
+            "\n",
+            r#"{"jsonrpc":"2.0","id":2,"method":"ui.release","params":{"serial":"emu-1"}}"#,
+            "\n"
+        ),
+    );
+    // the cached connection was dropped after the dump: a close says nothing about the helper that
+    // is running now, so the release must be sent again on a fresh connection
+    assert_eq!(ops_of(&log), vec![0x20, 0x21], "{r:?}");
+    assert_eq!(r[1]["result"]["released"], true, "{r:?}");
+}
+
+#[test]
+fn a_close_after_the_handshake_leads_to_a_fresh_check_not_to_released() {
+    let t = tempdir("rz");
+    stock_stub(&t, b"unused");
+    let (port, log) = helper_server_logged(Helper::DropFirstRelease, t.join("state"));
+    let _ = adb2_on(
+        port,
+        &["-s", "emu-1", "--json", "--via", "agent", "ui", "dump"],
+        &t,
+    );
+    let o = adb2_on(port, &["-s", "emu-1", "--json", "ui", "release"], &t);
+    let v = envelope_of(&o);
+    assert_eq!(v["released"], true, "{v}");
+    // the first 0x21 was closed unanswered; the helper was still there on the fresh connection
+    assert_eq!(
+        ops_of(&log).iter().filter(|k| **k == 0x21).count(),
+        2,
+        "{:?}",
+        ops_of(&log)
+    );
+}
+
+#[test]
+fn a_helper_that_answers_other_and_keeps_the_slot_leaves_auto_with_slot_busy() {
+    // the mutation of `a_helpers_own_failure_sends_auto_to_the_recipe`: its fake must be able to
+    // fail the test, so the held slot has to reach the stock stub
+    let t = tempdir("rm");
+    let xml = fx("shell-file", "file.xml");
+    slot_aware_stock_stub(&t, &recipe_output(&fx("shell-file", "stdout"), 0, &xml, 0));
+    let port = helper_server(Helper::OtherKeepsSlot, t.join("state"));
+    let o = adb2_on(port, &["-s", "emu-1", "--json", "ui", "dump"], &t);
+    let v = envelope_of(&o);
+    assert_eq!(v["error"]["kind"], "ui_slot_busy", "{v}");
 }

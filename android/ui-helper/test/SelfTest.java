@@ -82,6 +82,11 @@ public class SelfTest {
         eq("and keeps the process busy", "-1", "" + idle.procIdleMs(now));
         idle.end(true, now);
         eq("ui clock restarts at its own end", "0", "" + idle.uiIdleMs(now));
+        eq("recycle: slot given back, no way back in", "true", "" + Idle.recycleDue(false, false, 0, 32, false));
+        eq("recycle: slot given back, queues leaked", "true", "" + Idle.recycleDue(false, true, 32, 32, false));
+        eq("recycle: not while the slot is held", "false", "" + Idle.recycleDue(true, false, 99, 32, false));
+        eq("recycle: not while a request runs", "false", "" + Idle.recycleDue(false, false, 99, 32, true));
+        eq("recycle: healthy helper stays", "false", "" + Idle.recycleDue(false, true, 31, 32, false));
         java.util.Locale.setDefault(java.util.Locale.forLanguageTag("ar-EG"));
         eq("hex is plain under ar-EG", "00ff10a5", hex(new byte[] {0, (byte) 0xff, 0x10, (byte) 0xa5}));
         java.util.Locale.setDefault(java.util.Locale.ROOT);

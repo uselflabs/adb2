@@ -387,11 +387,13 @@ public final class UiHelper {
                 long uiIdle = idle.uiIdleMs(now);
                 long procIdle = idle.procIdleMs(now);
                 // the ui clock decides the slot, the process clock the process: see Idle
-                if (ua != null && uiIdle >= ttlMs) {
-                    disconnectUi();
-                    // no way back in (or too many leaked queues): end the process with its slot;
-                    // the next client starts a new one
-                    if ((!reconnectable || undisposedQueues >= MAX_UNDISPOSED) && !otherServicesActive()) shutdown();
+                if (ua != null && uiIdle >= ttlMs) disconnectUi();
+                // no way back in (or too many leaked queues): end the process with its slot; the
+                // next client starts a new one. Asked after every kind of disconnect (TTL, a failed
+                // dump), not only this one: a helper whose dumps keep failing never reaches the TTL
+                if (Idle.recycleDue(ua != null, reconnectable, undisposedQueues, MAX_UNDISPOSED, procIdle < 0)
+                        && !otherServicesActive()) {
+                    shutdown();
                 }
                 if (procIdle >= procTtlMs && !otherServicesActive()) shutdown();
                 if (procIdle >= 0) waitMs = Math.max(20, procTtlMs - procIdle);

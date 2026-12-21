@@ -1,5 +1,5 @@
 //! Host side of the resident UI helper (`android/ui-helper`, ticket #73): a Java `app_process`
-//! that connects UiAutomation lazily, on its first request, keeps that one connection and serves
+//! that connects UiAutomation lazily, on its first `dump` (op 0x20), keeps that one connection and serves
 //! `dump` / `release` on an abstract socket,
 //! reached through adbd's `localabstract:` service, over the resident agent's authenticated
 //! session (`adb2_proto::auth`). Requests: `adb2_proto::ui`.
@@ -333,15 +333,19 @@ impl UiSession {
         }
     }
 
-    /// The helper disconnects UiAutomation, answers, and exits: the slot is free when this returns.
-    /// A close in place of the answer is a release too: a helper that is already releasing for
-    /// another client closes the connections it had accepted before its listener went, without
-    /// answering them, and the slot is free by then.
+    /// The helper disconnects UiAutomation, answers, and exits: the slot is free when this returns
+    /// `Ok`. A close in place of the answer is an error, not a release: it proves only that this
+    /// connection's helper is going away or that the transport died (a cached session can outlive
+    /// its helper while another one runs). [`release`] checks again on a fresh connection.
     pub fn release(&mut self, deadline: Deadline) -> Result<(), CallError> {
-        match self.call(OP_UI_RELEASE, &[], deadline) {
-            Ok(_) | Err(CallError::Agent(AgentError::Closed)) => Ok(()),
-            Err(CallError::Agent(AgentError::Io(e))) if is_gone(&e) => Ok(()),
-            Err(e) => Err(e),
+        self.call(OP_UI_RELEASE, &[], deadline).map(|_| ())
+    }
+
+    fn closed_on_release(e: &CallError) -> bool {
+        match e {
+            CallError::Agent(AgentError::Closed) => true,
+            CallError::Agent(AgentError::Io(e)) => is_gone(e),
+            _ => false,
         }
     }
 }
@@ -514,25 +518,45 @@ pub fn start(
     }
 }
 
+/// Tries after a close in place of the release answer.
+const RELEASE_TRIES: usize = 3;
+
 /// Free the UiAutomation slot: ask the helper (if there is one for this secret) to disconnect and
 /// exit. `Ok(false)`: none was running.
+///
+/// A close after the handshake does not answer the question. A helper that is already releasing for
+/// another client closes the connections it had accepted, and so does a dead transport; the next
+/// fresh connect tells them apart: nothing there (or closed before the greeting) means the helper
+/// is gone, a greeting means one is alive and gets its own release.
 pub fn release(
     server: &Server,
     sel: &Selector,
     secret: &[u8; 32],
     deadline: Deadline,
 ) -> Result<bool, ConnectError> {
-    match UiSession::connect(server, sel, secret, deadline) {
-        Ok(mut s) => {
-            s.release(deadline).map_err(|e| match e {
-                CallError::Agent(AgentError::Timeout) => ConnectError::Fatal(AgentError::Timeout),
-                e => ConnectError::Miss(Miss::Other(format!("release failed: {e}"))),
-            })?;
-            Ok(true)
+    let mut closed = false;
+    for _ in 0..RELEASE_TRIES {
+        match UiSession::connect(server, sel, secret, deadline) {
+            Ok(mut s) => match s.release(deadline) {
+                Ok(()) => return Ok(true),
+                Err(e) if UiSession::closed_on_release(&e) => closed = true,
+                Err(CallError::Agent(AgentError::Timeout)) => {
+                    return Err(ConnectError::Fatal(AgentError::Timeout));
+                }
+                Err(e) => {
+                    return Err(ConnectError::Miss(Miss::Other(format!(
+                        "release failed: {e}"
+                    ))));
+                }
+            },
+            // gone for good: after a close that is the release we asked for, else nothing was there
+            Err(ConnectError::Miss(Miss::NoSocket(_) | Miss::Gone(_))) => return Ok(closed),
+            Err(e) => return Err(e),
         }
-        Err(ConnectError::Miss(Miss::NoSocket(_) | Miss::Gone(_))) => Ok(false),
-        Err(e) => Err(e),
     }
+    Err(ConnectError::Miss(Miss::Other(
+        "release failed: the helper closed the connection every time".into(),
+    )))
 }
 
 /// How [`open`] got its session.

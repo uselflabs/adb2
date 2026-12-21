@@ -41,4 +41,15 @@ public final class Idle {
     public long procIdleMs(long nowNs) {
         return inflight > 0 ? -1 : (nowNs - lastNs) / 1_000_000L;
     }
+
+    /**
+     * True when the process must end with its slot because UiAutomation cannot be reconnected
+     * cleanly (the looper reset was refused, or too many queues could not be disposed). Every path
+     * that disconnects (TTL, release, a failed dump) leaves the same state behind, so the watchdog
+     * asks this whatever disconnected last; it never ends a process with a request running.
+     */
+    public static boolean recycleDue(boolean slotHeld, boolean reconnectable, int undisposedQueues,
+            int maxUndisposed, boolean requestRunning) {
+        return !slotHeld && !requestRunning && (!reconnectable || undisposedQueues >= maxUndisposed);
+    }
 }

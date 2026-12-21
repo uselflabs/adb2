@@ -15,7 +15,7 @@ Blocks: bracketed differentials (the verdict also counts DISTINCT screens by the
 at least 4), transitions with a live helper, release then stock, release then dump x20, the ui TTL, a --ttl
 reaching a warm helper (both directions), a non-ui op that must not hold the slot, a full helper
 (16 authenticated connections: busy, never squatted), a foreign UiAutomation owner left alone, 40
-TTL reconnects with the helper's fd count, idle CPU, and (with `timed`) timings. Every verdict feeds
+TTL reconnects with the helper's fd count, idle CPU, a helper failure (`other`) giving the slot back for the stock recipe, 10 rounds of 3 parallel releases, and (with `timed`) timings. Every verdict feeds
 the last line, `VERDICT`. The secret and the socket name derived from it are never logged.
 """
 import hashlib, hmac, json, os, statistics, struct, subprocess, sys, threading, time
@@ -376,6 +376,47 @@ t0 = ticks(); time.sleep(5); t1 = ticks(); time.sleep(5); t2 = ticks()
 say(f"  pid {pid}: {t1-t0} and {t2-t1} clock ticks (10 ms each) in two idle 5 s windows")
 verdict("idle CPU under 1 tick/s", (t2 - t0) <= 10)
 release()
+
+say("== a helper failure after UiAutomation connected gives the slot back (the stock recipe then runs)")
+release()
+w, _ = a2("--json", "--via", "agent", "ui", "dump")
+hp = helpers_running()
+dump_file = sh(f"ls /data/local/tmp/adb2-ui-*/dump-{hp[0]}.xml 2>/dev/null") if hp else ""
+if w.returncode == 0 and dump_file.endswith(".xml"):
+    # the helper rewrites its own dump file in place, so the directory alone being read-only is
+    # not enough to make it fail: remove that exact file too
+    d = dump_file.rsplit("/", 1)[0]
+    sh(f"rm -f {dump_file}; chmod 500 {d}")
+    p, _ = a2("--json", "ui", "dump")
+    v = json.loads(p.stdout or b"{}")
+    stock_rc = sh("uiautomator dump /sdcard/slice1.xml >/dev/null 2>&1; echo $?")
+    sh(f"chmod 700 {d}")
+    say(f"  auto dump: ok={v.get('ok')} via={v.get('via')} status={v.get('status')} reason={v.get('fallback_reason')!r}")
+    say(f"  stock uiautomator right after: rc={stock_rc}")
+    verdict("helper `other` frees the slot: auto falls back to a stock run that succeeds",
+            v.get("ok") is True and v.get("via") == "stock-adb"
+            and "the dumper wrote no file" in (v.get("fallback_reason") or "") and stock_rc == "0")
+else:
+    say("  setup failed: warm dump rc", w.returncode, "helpers", hp, "dump file", repr(dump_file))
+    verdict("helper `other` frees the slot: auto falls back to a stock run that succeeds", False)
+release()
+
+say("== three parallel `ui release` at once, 10 rounds: every one is released, none an error")
+tally = {}
+for _ in range(10):
+    a2("--via", "agent", "ui", "dump")
+    ps = [subprocess.Popen([adb2, "-s", serial, "--json", "ui", "release"], stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, env=env) for _ in range(3)]
+    for q in ps:
+        o = q.communicate()[0]
+        try:
+            v = json.loads(o)
+            key = (v.get("ok"), v.get("released"), v.get("status"))
+        except ValueError:
+            key = ("unparsable", o[:60])
+        tally[key] = tally.get(key, 0) + 1
+say("  (ok, released, status) x count:", tally)
+verdict("30 parallel releases: all ok and released, 0 failures", tally == {(True, True, 0): 30})
 
 if timed:
     def stats(xs):
