@@ -4,11 +4,12 @@
 #   team: the issue has board lines. owner: the earliest live CLAIM in comment order. stage: the newest
 #   STATUS's stage word. assignable: no owner, and ready, or a team ticket in review that is not review-ready
 #   (sent back or orphaned). wip: a team ticket a worker holds or the lead has yet to merge.
-# Usage: board.sh [--active] [--ready LABEL] [--from ISSUES.json --prs PRS.json]
+# Usage: board.sh [--active | --assignable] [--ready LABEL] [--from ISSUES.json --prs PRS.json]
 #   default ready label: ready-for-agent. --from/--prs read GraphQL issue nodes and PR rows from files
 #   instead of GitHub (board_test.sh uses them).
 #   --active: doing/review/blocked tickets plus assignable team tickets, then one
 #             {"counts":{...},"wip":N,"assignable":N} line. Use it on every lead tick.
+#   --assignable: every assignable ticket, team ones first, then by number. Use it when filling workers.
 # State is derived, never stored (SKILL.md, "The board is the only record"):
 #   blocked  an open blocker, or the needs-founder label
 #   review   an open PR that closes the issue, or the newest STATUS is "review-ready"
@@ -24,6 +25,7 @@ PRS_FILE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --active) ACTIVE=1 ;;
+    --assignable) ACTIVE=2 ;;
     --ready|--from|--prs)
       [ $# -ge 2 ] || { echo "board.sh: $1 needs a value" >&2; exit 2; }
       case "$1" in --ready) READY="$2" ;; --from) FROM="$2" ;; --prs) PRS_FILE="$2" ;; esac
@@ -52,7 +54,7 @@ jq -sc --arg ready "$READY" --argjson prs "$prs" --argjson active "$ACTIVE" '
     | . as $i
     | [ .comments.nodes | to_entries[]
         | {k: .key, at: .value.createdAt, l: (.value.body | split("\n")[0] | sub("\r$"; ""))}
-        | select(.l | test("^CLAIM \\S+ branch=\\S+ worktree=\\S+$|^RELEASE \\S+ reason=\\S+$|^STATUS \\S+ \\| |^ASK .+ \\| "))
+        | select(.l | test("^CLAIM \\S+ branch=\\S+ worktree=\\S+$|^RELEASE \\S+ reason=\\S+$|^STATUS \\S+ \\| |^ASK .+ \\| |^AGREE \\S+ \\S"))
         | . + {word: (.l | split(" ")[0]), who: (.l | split(" ")[1])} ] as $lines
     | (reduce $lines[] as $x ({};
          if $x.word == "CLAIM" then (if has($x.who) then . else .[$x.who] = $x.k end)
@@ -70,19 +72,21 @@ jq -sc --arg ready "$READY" --argjson prs "$prs" --argjson active "$ACTIVE" '
        elif $owner then "doing"
        elif ($labels | index($ready)) then "ready"
        else "backlog" end) as $state
-    | { n: .number, title, state: $state, team: $team,
+    | { n: .number, title, state: $state, team: $team, labels: $labels,
         owner: ($owner.key // null),
         stage: $stage,
         since: ($lines | last | .at // null),
         last: ($lines | last | .l // null),
         pr: ($pr.pr // null),
-        evidence: ($status.l // "" | capture("evidence: (?<e>.*)$").e // null),
+        evidence: ($status.l // "" | capture("\\| evidence: (?<e>.*)$").e // null),
         ask: (if ($labels | index("needs-founder")) then ($ask.l // null) else null end),
         assignable: ($owner == null and ($state == "ready"
                      or ($team and $state == "review" and $stage != "review-ready"))),
         wip: ($team and ($state == "doing" or $state == "review" or $state == "blocked")
               and ($owner != null or $stage == "review-ready")) } ]
-  | if $active == 1
+  | if $active == 2
+    then (map(select(.assignable)) | sort_by((.team | not), .n) | .[])
+    elif $active == 1
     then (.[] | select(.state == "doing" or .state == "review" or .state == "blocked" or (.team and .assignable))),
          {counts: (group_by(.state) | map({key: .[0].state, value: length}) | from_entries),
           wip: (map(select(.wip)) | length),

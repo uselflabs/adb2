@@ -17,7 +17,7 @@ The ordered stages a ticket passes, each with the agent type (or skill) that run
 Per stage: the evidence a STATUS must link before the worker moves on and the lead merges.
 
 ## WIP limit
-Max tickets in doing + review at once, and why that number (shared devices, CI minutes, review capacity). The lead enforces it when assigning.
+Max tickets counted as `wip` at once (held by a worker, or handed back and awaiting merge), and why that number (shared devices, CI minutes, review capacity). The lead enforces it when assigning.
 
 ## Priority
 How the lead orders ready tickets.
@@ -32,5 +32,5 @@ What always becomes an ASK: irreversible, outward-facing, money, scope or direct
 What every worker and subagent prompt must carry because no file in the repo says it: port ranges, worktree root, shared hardware.
 
 ## Stale window
-How long a doing ticket may go without a board line before the lead reclaims it.
+How long a doing or review ticket with an owner may go without a board line before the lead reclaims it.
 ```

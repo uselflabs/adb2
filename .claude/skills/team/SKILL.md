@@ -10,7 +10,7 @@ A small team: the **founder** (the human) sets goals and decides escalations; on
 
 - `lead`: follow [lead.md](lead.md).
 - `worker [#issue]`: follow [worker.md](worker.md).
-- `status`: run `board.sh --active`, then reply with the **digest** (below). Nothing else.
+- `status`: run `board.sh --active --ready <the binding's ready label>`, then reply with the **digest** (below). Nothing else.
 - `setup`: follow [setup.md](setup.md).
 
 ## The board is the only record
@@ -36,7 +36,7 @@ Every comment a team member writes has one of these as its first line, in exactl
 - `STATUS <stage> | done: <one line> | next: <one line> | evidence: <links>`: the async standup. Written only at a checkpoint: each pipeline stage handed back (`<stage>-done`), blocked, `review-ready`, or `returned` when the lead sends a hand-back back.
 - `ASK <question> | options: <a / b> | recommend: <x> | default: <what happens if nobody answers by when>`: an escalation, posted together with the `needs-founder` label. The label is what blocks, so removing it is the answer's last step.
 - `RELEASE <who> reason=<why>`: ends `<who>`'s own claim (handed back, lost a race, stale). Only the claim's owner, or the lead reclaiming it, posts one, and it names the claim's owner.
-- `AGREE <peer> <what>`: a decision two workers reached about a shared seam. Both post it on their own issue. It records, it does not change state.
+- `AGREE <peer> <what>`: a decision two workers reached about a shared seam. Both post it on their own issue. It records and resets `since`, but does not change state.
 
 Evidence is a link or path (PR, CI run, test output, result dir), never an adjective.
 

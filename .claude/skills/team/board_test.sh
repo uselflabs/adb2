@@ -28,7 +28,10 @@ R='{"name":"ready-for-agent"}'; F='{"name":"needs-founder"}'
   issue 13 "$R" 0 "$(c 0 'CLAIM worker-1 branch=a worktree=/x')" "$(c 1 'STATUS review-ready | done: x | next: merge | evidence: PR #200')" "$(c 2 'RELEASE worker-1 reason=handed-back')" "$(c 3 'STATUS returned | done: lead check | next: add the compat run | evidence: comment')"; echo ,
   issue 14 "$R" 0 "$(c 0 'CLAIM worker-1 branch=a worktree=/x')" "$(c 1 'STATUS implementer-done | done: x | next: reviewer | evidence: PR #260')" "$(c 2 'RELEASE worker-1 reason=stale')"; echo ,
   issue 15 "" 0; echo ,
-  issue 16 "$R" 0 "$(c 0 'CLAIM worker-3 branch=x worktree=/p but only after lunch')"
+  issue 16 "$R" 0 "$(c 0 'CLAIM worker-3 branch=x worktree=/p but only after lunch')"; echo ,
+  issue 17 '{"name":"todo"}' 0; echo ,
+  issue 18 "$R" 0 "$(c 0 'CLAIM worker-1 branch=a worktree=/x')" "$(c 1 'STATUS implementer-done | done: added evidence: capture | next: reviewer | evidence: PR #9')" "$(c 7 'AGREE worker-2 keep the codec signature')"; echo ,
+  issue 19 "$R" 0 "$(c 0 'ASK which? | options: a / b | recommend: a | default: a')"
   echo ']'
 } > "$tmp/issues.json"
 echo '[{"pr":300,"closes":[3]},{"pr":200,"closes":[]},{"pr":260,"closes":[14]},{"pr":150,"closes":[15]}]' > "$tmp/prs.json"
@@ -64,12 +67,23 @@ field 2 wip true "a handed-back ticket awaiting merge counts toward WIP"
 field 6 last null "STATUS prose is not a board line"
 field 7 last null "a board word on a later line is not a board line"
 field 2 evidence "PR #200" "evidence comes from the newest STATUS"
+field 18 evidence "PR #9" "evidence is the evidence field, not an earlier mention"
+field 18 since "2026-12-21T10:00:07Z" "an AGREE line resets since"
+field 3 since "2026-12-21T10:00:05Z" "since is the newest board line"
+field 19 ask null "no needs-founder label: no ask"
+field 19 state ready "an ASK without the label does not block"
 ask=$(jq -r 'select(.n == 4) | .ask' <<<"$out")
 case "$ask" in "ASK which?"*) echo "ok   #4 ask text carried";; *) echo "FAIL #4 ask='$ask'"; fail=1;; esac
 last9=$(jq -r 'select(.n == 9) | .last' <<<"$out")
 [ "$last9" = "CLAIM worker-1 branch=a worktree=/x" ] && echo "ok   #9 last has no CR" || { echo "FAIL #9 last='$last9'"; fail=1; }
 active=$("$here/board.sh" --active --from "$tmp/issues.json" --prs "$tmp/prs.json" | tail -1)
-[ "$active" = '{"counts":{"backlog":1,"blocked":2,"doing":4,"ready":5,"review":4},"wip":7,"assignable":6}' ] && echo "ok   --active counts" || { echo "FAIL --active $active"; fail=1; }
+[ "$active" = '{"counts":{"backlog":2,"blocked":2,"doing":5,"ready":6,"review":4},"wip":8,"assignable":7}' ] && echo "ok   --active counts" || { echo "FAIL --active $active"; fail=1; }
+todo=$("$here/board.sh" --ready todo --from "$tmp/issues.json" --prs "$tmp/prs.json" | jq -r 'select(.n == 17) | .state')
+[ "$todo" = ready ] && echo "ok   --ready LABEL takes effect" || { echo "FAIL --ready todo gave '$todo'"; fail=1; }
+rows=$("$here/board.sh" --active --from "$tmp/issues.json" --prs "$tmp/prs.json" | jq -sc '[.[] | .n // empty] | sort')
+[ "$rows" = '[1,2,3,4,5,8,9,12,13,14,15,18,19]' ] && echo "ok   --active rows" || { echo "FAIL --active rows $rows"; fail=1; }
+next=$("$here/board.sh" --assignable --from "$tmp/issues.json" --prs "$tmp/prs.json" | jq -sc '[.[].n]')
+[ "$next" = '[13,14,19,6,7,11,16]' ] && echo "ok   --assignable: team tickets first, then by number" || { echo "FAIL --assignable $next"; fail=1; }
 "$here/board.sh" --ready >/dev/null 2>&1 && rc=0 || rc=$?
 [ "$rc" = 2 ] && echo "ok   --ready without a value exits 2" || { echo "FAIL --ready without a value rc=$rc"; fail=1; }
 exit $fail
