@@ -13,7 +13,7 @@ The adb server on port 5037 and the AVDs are shared with other sessions and tool
    - For a server that must see no devices at all, add `ADB_LOCAL_TRANSPORT_MAX_PORT=5554` (disables the emulator port scan, `transport_emulator.cpp`).
    - Every server scans emulator ports 5555–5585 and attaches to other sessions' emulators too: always pass `-s <your serial>`.
 2. **Check for an existing device.** Run `adb devices -l` on your port. A physical phone the user plugged in is fine to use read-mostly; ask before installing or wiping anything on it.
-3. **Otherwise start your own emulator**, read-only, on an even console port in **5560–5584**. adb servers only auto-scan emulator adb ports 5555–5585 (`client/transport_emulator.cpp:51` at android-17.0.0_r2), so an emulator on console 5586 or higher is invisible to a freshly started server unless registered by hand. Give each parallel agent its own console port:
+3. **Otherwise start your own emulator**, read-only, on an even console port in **5560–5584**. adb servers only auto-scan emulator adb ports 5555–5585 (`client/transport_emulator.cpp:51` at android-17.0.0_r2), so an emulator on console 5586 or higher is invisible to a freshly started server unless registered by hand. Give each parallel agent its own console port (team workers: use your slice in `docs/agents/team.md`, Per-assignment facts):
    ```
    ANDROID_ADB_SERVER_PORT=<your port> ADB_USB=0 ADB_MDNS=0 \
    ~/Library/Android/sdk/emulator/emulator -avd Pixel_10_b -no-window -no-audio -no-boot-anim \
