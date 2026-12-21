@@ -286,6 +286,20 @@ pub static TABLE: &[Entry] = &[
         changes_device: true,
     },
     Entry {
+        name: "wait",
+        summary: "wait boot | wait log <RE>: end on boot_completed=1 / a log line logged after the call; waited_ms. Timeout 180 s / 60 s [E]. serve: wait.boot, wait.log",
+        args: "boot | log <regex> [--tag TAG] [--interval-ms N]",
+        route: Route::Stock,
+        via: &[Via::Native, Via::Stock],
+        evidence: None,
+        meta: false,
+        adb2_only: true,
+        exit: EXIT_CMD,
+        examples: &["adb2 --json -s emulator-5554 --timeout 120000 wait boot"],
+        stock: "poll adb shell -n 'getprop sys.boot_completed' / 'logcat -d -T <t0> -e RE -m 1'",
+        changes_device: false,
+    },
+    Entry {
         name: "help",
         summary: "this document (plain `adb2 help` is stock's text)",
         args: "--json",
@@ -603,10 +617,26 @@ mod tests {
     }
 
     #[test]
+    fn the_wait_row_stays_stock_until_a_benchmark_flips_it() {
+        let e = TABLE.iter().find(|e| e.name == "wait").expect("a wait row");
+        assert_eq!(
+            (e.route, e.adb2_only, e.changes_device),
+            (Route::Stock, true, false)
+        );
+        assert!(
+            e.evidence.is_none() && e.via.contains(&Via::Native) && e.via.contains(&Via::Stock)
+        );
+        assert!(!e.via.contains(&Via::Agent));
+        // the dispatch of `wait` reads this row by name (helpers/wait.rs `default_route`)
+        assert_eq!(TABLE.iter().filter(|e| e.name == "wait").count(), 1);
+    }
+
+    #[test]
     fn help_is_within_budget() {
+        // 8 KiB since #35 (the wait row): the 7 KiB the table had left no room for another row
         let v = serde_json::to_string(&help_value()).unwrap();
         assert!(
-            v.len() <= 7 * 1024,
+            v.len() <= 8 * 1024,
             "{} bytes leaves no room for the envelope",
             v.len()
         );

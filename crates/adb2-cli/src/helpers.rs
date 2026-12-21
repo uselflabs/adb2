@@ -15,6 +15,10 @@
 //!
 //! [`rpc`]: crate::rpc
 
+mod wait;
+
+pub(crate) use wait::{rpc_default_timeout_ms, rpc_wait};
+
 use crate::budget::{Budget, EXIT_TIMEOUT};
 use crate::json::{self, Kind};
 use crate::opts::{self, Plan, Split};
@@ -79,7 +83,7 @@ pub fn try_run(
         return None;
     }
     let word = split.word()?;
-    if word != "info" && word != "settings" {
+    if word != "info" && word != "settings" && word != "wait" {
         return None;
     }
     let at = split.command?;
@@ -96,6 +100,9 @@ pub fn try_run(
             split,
             &format!("'{word}' does not take the global 'server' / 'fork-server' word"),
         ));
+    }
+    if word == "wait" {
+        return Some(wait::try_run(split, &rest, started));
     }
     let req = match parse(word, &rest) {
         Ok(r) => r,
@@ -169,7 +176,7 @@ fn parse(word: &str, rest: &[&str]) -> Result<Request, String> {
 }
 
 /// An adb2-only usage error: exit 2 in both modes, an envelope under `--json`.
-fn usage(split: &Split, msg: &str) -> ExitCode {
+pub(super) fn usage(split: &Split, msg: &str) -> ExitCode {
     if split.json {
         return crate::json_run::usage(split, msg);
     }
@@ -186,16 +193,28 @@ struct Run<'a> {
 }
 
 /// How a run ended before there were sections to parse.
-struct Failed {
-    kind: Kind,
-    message: String,
+pub(super) struct Failed {
+    pub(super) kind: Kind,
+    pub(super) message: String,
     /// Nothing can have run on the device, so the default route may give the recipe to stock.
-    handoff: bool,
+    pub(super) handoff: bool,
     /// Stock's exit status and the signal that ended the run, for `128+n` and `exit_code`.
-    signal: Option<(i32, i32)>,
+    pub(super) signal: Option<(i32, i32)>,
     /// Stock itself was killed by this signal, which adb2 did not send: JSON status 20 and
     /// `exit_code` 128+n as `shell --json`; plain mode ends as passthrough does.
-    died: Option<i32>,
+    pub(super) died: Option<i32>,
+}
+
+impl Failed {
+    pub(super) fn new(kind: Kind, message: String) -> Self {
+        Failed {
+            kind,
+            message,
+            handoff: false,
+            signal: None,
+            died: None,
+        }
+    }
 }
 
 struct Done {
@@ -322,128 +341,16 @@ impl Run<'_> {
     }
 
     fn native_failure(&self, e: &Error) -> Failed {
-        let mut message = String::from_utf8_lossy(&e.message_bytes()).into_owned();
-        let started = e.command_may_have_started();
-        let kind = if e.is_timeout() {
-            // after the service request any timeout is ours; before it, only once the budget is
-            // spent (a short setup timeout inside a longer budget still goes to stock)
-            // With `--json` and no budget it is ours too, as for `shell --json`: stock has no
-            // read timeout, so an unbounded handoff could hang forever.
-            let ours = started || self.budget.map_or(self.split.json, |b| b.expired());
-            if let Some(b) = self.budget.filter(|_| ours) {
-                message = b.message();
-            }
-            return Failed {
-                kind: Kind::Timeout,
-                message,
-                handoff: !ours,
-                signal: None,
-                died: None,
-            };
-        } else {
-            match e {
-                Error::Fail(m) => json::classify_fail(m),
-                Error::ServiceRequested(inner) => match &**inner {
-                    Error::Fail(m) => json::classify_fail(m),
-                    Error::Eof | Error::Status(_) | Error::Protocol(_) => Kind::Protocol,
-                    _ => Kind::Server,
-                },
-                _ => Kind::Server,
-            }
-        };
-        // `shell --json` reports a server FAIL before the service request (no such serial,
-        // several devices) typed instead of handing it to stock; plain mode hands it over
-        let reported = self.split.json && matches!(e, Error::Fail(_));
-        Failed {
-            kind,
-            message,
-            handoff: !started && !reported,
-            signal: None,
-            died: None,
-        }
+        native_failure(self.split, self.budget, e)
     }
 
     /// One stock `adb shell -n '<command>'` per command, in order, each at most once.
     #[cfg(any(unix, windows))]
     fn stock(&self) -> Result<Done, Failed> {
-        let prefix: Vec<OsString> = self.split.args[..self.split.command.unwrap_or(0)].to_vec();
+        let prefix = &self.split.args[..self.split.command.unwrap_or(0)];
         let mut sections = Vec::with_capacity(self.cmds.len());
         for (name, cmd) in self.cmds {
-            let mut args = prefix.clone();
-            args.extend(["shell".into(), "-n".into(), cmd.into()]);
-            let c = crate::passthrough::run_captured(&args, CAP, self.budget.map(|b| b.end()))
-                .map_err(|m| Failed {
-                    kind: Kind::StockAdb,
-                    message: m,
-                    handoff: false,
-                    signal: None,
-                    died: None,
-                })?;
-            if c.timed_out {
-                return Err(Failed {
-                    kind: Kind::Timeout,
-                    message: self.budget.map_or_else(String::new, |b| b.message()),
-                    handoff: false,
-                    signal: None,
-                    died: None,
-                });
-            }
-            if let Some(sig) = c.signal {
-                return Err(Failed {
-                    kind: Kind::Interrupted,
-                    message: format!("interrupted by signal {sig}"),
-                    handoff: false,
-                    signal: Some((sig, c.code)),
-                    died: None,
-                });
-            }
-            if c.over_cap {
-                return Err(Failed {
-                    kind: Kind::OutputLimit,
-                    message: "stock printed more than the helper's output cap".into(),
-                    handoff: false,
-                    signal: None,
-                    died: None,
-                });
-            }
-            if let Some(n) = c.died_of {
-                return Err(Failed {
-                    kind: Kind::StockAdb,
-                    message: format!("stock adb was killed by signal {n}{}", signal_name(n)),
-                    handoff: false,
-                    signal: None,
-                    died: Some(n),
-                });
-            }
-            // stock names its errors with its own basename (`adb: `, `adb.exe: `)
-            let stderr = normalize_prefix(&c.stderr, &c.stock);
-            if c.code != 0
-                && let Some((kind, message)) = json::classify_stock_stderr(&stderr)
-            {
-                return Err(Failed {
-                    kind,
-                    message,
-                    handoff: false,
-                    signal: None,
-                    died: None,
-                });
-            }
-            if stock_itself_failed(c.code, &c.stdout, &stderr) {
-                // stock itself failed (server down, protocol fault): not the device command's own
-                // failure, so the recipe stops here instead of reading every field as unset
-                return Err(Failed {
-                    kind: Kind::Server,
-                    message: String::from_utf8_lossy(&stderr).trim_end().to_owned(),
-                    handoff: false,
-                    signal: None,
-                    died: None,
-                });
-            }
-            sections.push(Section {
-                name: name.clone(),
-                stdout: c.stdout,
-                code: c.code,
-            });
+            sections.push(stock_call(prefix, name, cmd, self.budget)?);
         }
         Ok(Done {
             sections,
@@ -626,6 +533,111 @@ impl Run<'_> {
             }
         }
     }
+}
+
+pub(super) fn native_failure(split: &Split, budget: Option<Budget>, e: &Error) -> Failed {
+    let mut message = String::from_utf8_lossy(&e.message_bytes()).into_owned();
+    let started = e.command_may_have_started();
+    let kind = if e.is_timeout() {
+        // after the service request any timeout is ours; before it, only once the budget is
+        // spent (a short setup timeout inside a longer budget still goes to stock)
+        // With `--json` and no budget it is ours too, as for `shell --json`: stock has no
+        // read timeout, so an unbounded handoff could hang forever.
+        let ours = started || budget.map_or(split.json, |b| b.expired());
+        if let Some(b) = budget.filter(|_| ours) {
+            message = b.message();
+        }
+        return Failed {
+            kind: Kind::Timeout,
+            message,
+            handoff: !ours,
+            signal: None,
+            died: None,
+        };
+    } else {
+        match e {
+            Error::Fail(m) => json::classify_fail(m),
+            Error::ServiceRequested(inner) => match &**inner {
+                Error::Fail(m) => json::classify_fail(m),
+                Error::Eof | Error::Status(_) | Error::Protocol(_) => Kind::Protocol,
+                _ => Kind::Server,
+            },
+            _ => Kind::Server,
+        }
+    };
+    // `shell --json` reports a server FAIL before the service request (no such serial,
+    // several devices) typed instead of handing it to stock; plain mode hands it over
+    let reported = split.json && matches!(e, Error::Fail(_));
+    Failed {
+        kind,
+        message,
+        handoff: !started && !reported,
+        signal: None,
+        died: None,
+    }
+}
+
+/// One stock `adb <prefix> shell -n '<cmd>'`, captured, and classified: a typed [`Failed`] when stock
+/// itself failed (device selection, server, signal, cap, timeout), else the device command's own
+/// section (whatever its exit status).
+#[cfg(any(unix, windows))]
+pub(super) fn stock_call(
+    prefix: &[OsString],
+    name: &str,
+    cmd: &str,
+    budget: Option<Budget>,
+) -> Result<Section, Failed> {
+    let mut args = prefix.to_vec();
+    args.extend(["shell".into(), "-n".into(), cmd.into()]);
+    let c = crate::passthrough::run_captured(&args, CAP, budget.map(|b| b.end()))
+        .map_err(|m| Failed::new(Kind::StockAdb, m))?;
+    if c.timed_out {
+        return Err(Failed::new(
+            Kind::Timeout,
+            budget.map_or_else(String::new, |b| b.message()),
+        ));
+    }
+    if let Some(sig) = c.signal {
+        return Err(Failed {
+            signal: Some((sig, c.code)),
+            ..Failed::new(Kind::Interrupted, format!("interrupted by signal {sig}"))
+        });
+    }
+    if c.over_cap {
+        return Err(Failed::new(
+            Kind::OutputLimit,
+            "stock printed more than the helper's output cap".into(),
+        ));
+    }
+    if let Some(n) = c.died_of {
+        return Err(Failed {
+            died: Some(n),
+            ..Failed::new(
+                Kind::StockAdb,
+                format!("stock adb was killed by signal {n}{}", signal_name(n)),
+            )
+        });
+    }
+    // stock names its errors with its own basename (`adb: `, `adb.exe: `)
+    let stderr = normalize_prefix(&c.stderr, &c.stock);
+    if c.code != 0
+        && let Some((kind, message)) = json::classify_stock_stderr(&stderr)
+    {
+        return Err(Failed::new(kind, message));
+    }
+    if stock_itself_failed(c.code, &c.stdout, &stderr) {
+        // stock itself failed (server down, protocol fault): not the device command's own
+        // failure, so the recipe stops here instead of reading every field as unset
+        return Err(Failed::new(
+            Kind::Server,
+            String::from_utf8_lossy(&stderr).trim_end().to_owned(),
+        ));
+    }
+    Ok(Section {
+        name: name.to_owned(),
+        stdout: c.stdout,
+        code: c.code,
+    })
 }
 
 /// Stock's stderr with its own `<basename>: ` prefix (`adb: `, `adb.exe: `, a renamed copy) made
@@ -898,9 +910,9 @@ fn sentinel_from(knob: Option<String>) -> String {
 
 /// A buffer that refuses bytes past [`CAP`] (`stop_on_write_error` then ends the stream).
 #[derive(Default)]
-struct LimitedBuf {
-    buf: Vec<u8>,
-    over: bool,
+pub(super) struct LimitedBuf {
+    pub(super) buf: Vec<u8>,
+    pub(super) over: bool,
 }
 
 impl Write for LimitedBuf {

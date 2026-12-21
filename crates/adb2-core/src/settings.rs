@@ -3,7 +3,7 @@
 //! for the device's shell. A put is followed by a read-back of the same key in the same call, so a
 //! result is verified, never just "exit 0".
 
-use crate::helper::Section;
+use crate::helper::{Section, quote};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ns {
@@ -46,11 +46,6 @@ pub fn valid_key(k: &str) -> bool {
 /// A value is any text without NUL or a line break (a line break could not be read back exactly).
 fn valid_value(v: &str) -> bool {
     !v.bytes().any(|b| b == 0 || b == b'\n' || b == b'\r')
-}
-
-/// POSIX single quoting: `'...'` with each `'` written as `'\''`.
-fn quote(v: &str) -> String {
-    format!("'{}'", v.replace('\'', "'\\''"))
 }
 
 pub fn get_plan(ns: Ns, keys: &[String]) -> Result<Vec<(String, String)>, String> {

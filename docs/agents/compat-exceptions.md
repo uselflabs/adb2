@@ -87,3 +87,11 @@ instead of as a regression. Nothing else may differ.
   JSON envelope is the contract's. Differential check against the stock recipe: `--via native` and `--via stock` give the same envelope once `via`, `fallback_reason`,
   `transport_id`, `duration_ms` (and for `info` the volatile `uptime_s`, `data_free_kb`) are dropped, and a value `put` stored reads back byte-identical through plain `adb shell settings get`.
 
+## 7. `adb2 wait boot` and `adb2 wait log` (adb2-only)
+
+- **Stock:** `adb wait` prints `adb: unknown command wait`, exit 1 (stock has `wait-for-<transport>-<state>`, which has no boot or log form). Under the name `adb`, adb2 hands `wait` to stock unchanged.
+- **adb2:** read-only waits that end on a device condition and say how long that took (`waited_ms`, `polls`). `wait boot` ends when `getprop sys.boot_completed` reads `1`. `wait log <regex> [--tag T]` ends on the first line logged after the call that matches (logcat's ECMAScript regex): older lines never match. Plain mode prints the log line (nothing for boot) and exits 0, 124 on `--timeout` (GNU `timeout`), 1 on any other failure, 2 on usage. Default timeouts when neither `--timeout` nor `ADB2_TIMEOUT_MS` is given: 180 s (boot), 60 s (log) [E].
+- **Global options go before `wait`.** `wait boot --timeout 5` is a usage error that says so.
+- **The regex is never on a device command line.** adbd logs every service string at I level, so a regex whose text was on the command line matched adbd's own log line and ended the wait at once [M, emulator and Samsung A04]. adb2 passes it as `printf '\x..'` escapes, so `adb2 wait log` works with a regex that matches its own command, which a hand-written `adb shell logcat -e RE -m 1` does not.
+- Differential check: `--via native` and `--via stock` give the same envelope once `via`, `fallback_reason`, `transport_id`, `duration_ms`, `waited_ms`, `polls` are dropped, and the same `line`.
+
