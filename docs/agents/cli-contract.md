@@ -434,7 +434,7 @@ different: one that names `uiautomator` (a token `uiautomator` or `*/uiautomator
 closed, nothing is read) are not sessions: nothing is released. Nothing else reads anything extra.
 
 - **Is a helper alive? Ask it.** A command that names `uiautomator` always makes one connect-only probe to the helper of this
-  host's secret on the selected device (a few ms, against about 930 ms for a stock `uiautomator` run; measured in `overhead.json`).
+  host's secret on the selected device (against about 930 ms for a stock `uiautomator` run). Measured [M] in `bench/results/ui-passthrough/20261222-034432-emu/overhead.json` (release builds, merge base f1feae5 against cc346d2, interleaved, N=40, load1 5.3, a host secret seeded so the probe connects, binary sha256 recorded, a counting proxy confirms the probe's `localabstract:` open): `shell echo uiautomator` +0.69 ms median (7.25 to 7.94; min +0.63), `shell uiautomator` +2.8 ms median inside about 927 ms (min -6.6: not visible), `shell true` -0.01 ms and a no-command `shell` -0.03 ms (no probe).
   No marker is needed, so a helper started by an adb2 that keeps none is found too: it runs another jar, so it is only released.
   The probe has its own deadline, a quarter of what `--timeout` leaves and at most 300 ms: when it ends, stock runs unreleased and
   has the rest of the budget (it shared the caller's deadline once, and `--timeout 280` turned a call stock completes into rc 124).
