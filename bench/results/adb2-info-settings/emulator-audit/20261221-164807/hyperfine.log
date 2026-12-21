@@ -1,0 +1,30 @@
+Benchmark 1: bench/results/adb2-info-settings/emulator-audit/20261221-164807/stock-recipe.sh (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    289.6 ms  ±     9.3 ms     278.4 ms  …   309.9 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s emulator-5570 shell -n settings get global adb_enabled (60 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     25.1 ms  ±     1.2 ms      23.2 ms  …    29.2 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: target/release/adb2 -s emulator-5570 --via native info (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     56.0 ms  ±     2.3 ms      54.2 ms  …    63.4 ms
+  Memory         2.3 MiB ±     0.0 MiB      2.3 MiB …     2.3 MiB
+ 
+Benchmark 1: target/release/adb2 -s emulator-5570 --via native settings get global adb_enabled (60 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     13.0 ms  ±     0.7 ms      11.7 ms  …    15.3 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+Benchmark 1: bench/results/adb2-info-settings/emulator-audit/20261221-164807/stock-recipe.sh (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    289.3 ms  ±     5.9 ms     281.7 ms  …   305.0 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s emulator-5570 shell -n settings get global adb_enabled (60 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     23.7 ms  ±     0.6 ms      22.4 ms  …    25.1 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 

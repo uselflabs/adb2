@@ -1,0 +1,5 @@
+perf-auditor, PR #137 at 0ed2525, release build, emulator-5570 (emulator TCP), private server 5136. [M]
+stock-a, native, stock-b from bench/probes/info_settings_bench.sh (unmodified): drift info +1.0%, settings_get -4.6%: VALID.
+Extra default-route and batched timings from this session were removed: the bracketing stock run drifted +22%/+75%
+(another session's emulator booted on the host), and a later script error re-ran them while rustc was running.
+They were re-measured in 20261221-165728. equality/: --json native vs stock vs default and plain adb outputs.

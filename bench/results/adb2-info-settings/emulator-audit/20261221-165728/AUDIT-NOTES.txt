@@ -1,0 +1,12 @@
+perf-auditor, PR #137 at 0ed2525, release build, emulator-5570 (emulator TCP), private server 5136. [M]
+Order: stock-a, native, stock-b (bench/probes/info_settings_bench.sh, unmodified); default (no --via), stock-c
+(default_route.sh); batched-stock-1, batched-native, batched-stock-2 (batched_extra.sh).
+Gates (compare.py --max-drift 15):
+  stock-a/stock-b: info -5.4%, settings_get +4.3%: VALID.
+  stock-b/stock-c: info -4.2% VALID; settings_get +22.8% INVALID (stock-c settings_get sd 39%).
+    -> default/info VALID (bracketed by stock-b, stock-c); default/settings_get indicative only.
+  batched-stock-1/batched-stock-2: -5.6% VALID.
+batched-*: stock adb running the same one-call script native sends (helper::script format, fixed sentinel)
+vs adb2 --via native, both via the same sh wrapper. bytes/cmp.txt: 9 stable sections of the batched call are
+byte-identical (cmp) to the same command as its own adb shell call.
+Host: another session's emulator (console 5562) was running during this run.
