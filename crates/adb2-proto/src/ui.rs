@@ -9,6 +9,10 @@
 //! OP_UI_DUMP_FILE payload: u32le idle_ms, then the UTF-8 path (absolute, no control characters)
 //!                                              -> OK (empty): the helper wrote the dump to that path with the
 //!                                                 platform's own dumper, as `uiautomator dump <path>` does.
+//! OK payload of 0x20 and 0x22: u32le slot_ttl_ms, then the body (0x20: the XML; 0x22: empty).
+//!                slot_ttl_ms is how long the helper keeps UiAutomation connected after this
+//!                reply unless another ui request comes (its ui idle TTL): the time during which
+//!                stock `uiautomator` is killed, so the client's marker expiry is now + this.
 //! OP_UI_RELEASE  payload: empty                -> the helper disconnects UiAutomation and stops
 //!                                                 accepting, then OK (empty), then exits
 //! ERR payload:   "<code>\n<message>"           code is one of the `ERR_*` tokens below
@@ -59,6 +63,12 @@ const KNOWN: [&str; 4] = [
 /// been sent to it: a client reads it as busy, never as a squatter (`--via agent` and a release
 /// report it, `auto` runs the stock route).
 pub const BUSY: &[u8; 4] = b"A2BY";
+
+/// The ok payload of a dump op: `(slot_ttl_ms, body)`.
+pub fn split_ok(p: &[u8]) -> Option<(u32, &[u8])> {
+    let (t, body) = p.split_at_checked(4)?;
+    Some((u32::from_le_bytes(t.try_into().ok()?), body))
+}
 
 /// `idle_ms` followed by the ui idle TTL the helper should apply from now on.
 pub fn dump_payload_ttl(idle_ms: u32, ttl_secs: u32) -> [u8; 8] {
@@ -131,6 +141,15 @@ mod tests {
     }
     fn arr<const N: usize>(s: &str) -> [u8; N] {
         unhex(s).try_into().unwrap()
+    }
+
+    #[test]
+    fn a_dump_reply_leads_with_the_slot_ttl() {
+        // 120000 ms = c0 d4 01 00, then the body
+        let p = [0xc0, 0xd4, 0x01, 0x00, b'<', b'x'];
+        assert_eq!(split_ok(&p), Some((120_000, &b"<x"[..])));
+        assert_eq!(split_ok(&p[..4]), Some((120_000, &b""[..])));
+        assert_eq!(split_ok(&p[..3]), None);
     }
 
     #[test]

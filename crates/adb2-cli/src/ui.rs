@@ -223,28 +223,29 @@ pub fn helper_dump(
                 (s, if o == Origin::Warm { "warm" } else { "started" })
             }
         };
-        let note_live = || {
-            // the helper now holds the slot until its ui idle TTL: passthrough `uiautomator` must know
+        let note_live = |reported_ms: Option<u32>| {
+            // the helper now holds the slot until its ui idle TTL (its own reply says how long, an
+            // error answer does not: then the TTL this call asked for): passthrough `uiautomator` must know
             if let Some(m) = crate::resident::state_dir() {
                 crate::uipass::marker_note(
                     &crate::uipass::marker_dir(&m.secret_path()),
                     &server.addr().to_string(),
                     &crate::uipass::selector_key(sel),
-                    ttl,
+                    reported_ms.map(|ms| u64::from(ms).div_ceil(1000)).or(ttl),
                     crate::uipass::unix_now(),
                 );
             }
         };
         match s.dump(idle_ms, ttl.and_then(|t| u32::try_from(t).ok()), dl) {
             Ok(xml) => {
-                note_live();
+                note_live(s.slot_ttl_ms());
                 *cache = Some(s);
                 return Ok((xml, origin));
             }
             Err(CallError::Ui(e)) => {
                 // a helper that could not dump has released UiAutomation (`other`) or never had it
                 if e.code == ERR_NOT_IDLE || e.code == ERR_NO_ROOT {
-                    note_live();
+                    note_live(s.slot_ttl_ms());
                 }
                 *cache = Some(s);
                 return Err(call_failure(e));

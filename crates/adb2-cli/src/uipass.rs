@@ -10,8 +10,9 @@
 //! "Known to be alive" is a host-side marker (one file per adb server and device selector in the
 //! state directory, see [`marker_note`]), written by every helper-served request with the expiry of
 //! the helper's ui idle TTL. It is only a hint: a hit is confirmed with a connect-only handshake, a
-//! miss costs nothing, and a stale entry expires by itself or is dropped, for its own device only,
-//! at the first "no helper" answer. A command that does not mention `uiautomator` never looks at the marker.
+//! miss costs nothing, and a stale entry expires by itself (expired files are deleted when met) or,
+//! at the first "no helper" answer, is dropped for the selector spelling that asked only: an entry
+//! written under another spelling of the same device stays until it expires. A command that does not mention `uiautomator` never looks at the marker.
 
 use crate::opts::{self, Split};
 use crate::route::Via;
@@ -87,6 +88,10 @@ fn servable_path(p: &str) -> bool {
 pub fn classify(word: &str, rest: &[&str]) -> Option<Cmd> {
     if !matches!(word, "shell" | "exec-out") {
         return None;
+    }
+    // no command: a session whose lines may start `uiautomator` (a script on stdin, a person)
+    if word == "shell" && rest.iter().all(|a| a.starts_with('-')) {
+        return Some(Cmd::Other);
     }
     let joined = rest.join(" ");
     // loose on purpose: a false hit only costs a release when a helper is alive
@@ -179,6 +184,8 @@ pub trait Helper {
     fn dump(&mut self) -> Result<Vec<u8>, CallError>;
     /// `None`: the path is not a valid request path.
     fn dump_file(&mut self, path: &str) -> Option<Result<(), CallError>>;
+    /// How long the helper says it keeps the slot after its latest dump reply (its ui idle TTL).
+    fn slot_ttl_ms(&self) -> Option<u32>;
     /// True when the helper answered the release: the slot is free.
     fn release(&mut self) -> bool;
 }
@@ -195,6 +202,8 @@ pub struct Req<'a> {
     pub word: &'a str,
     pub rest: &'a [&'a str],
     pub via_stock: bool,
+    /// Some argument is not valid UTF-8 (the others were read lossily): no exact form is served.
+    pub non_utf8: bool,
     /// False in `--json`: its envelope is stock's, so a live helper is only released.
     pub serve_ok: bool,
     /// Whether a served `shell` may skip reading stdin: stock's `shell` forwards it to the command.
@@ -219,7 +228,10 @@ pub struct Outcome {
 /// `uiautomator` command with a live marker, never with `--via stock`.
 pub fn route(req: &Req, connect: &mut dyn FnMut() -> Conn) -> Outcome {
     let mut out = Outcome::default();
-    let cmd = classify(req.word, req.rest);
+    let cmd = match classify(req.word, req.rest) {
+        Some(Cmd::Dump(_)) if req.non_utf8 => Some(Cmd::Other),
+        c => c,
+    };
     let action = decide(cmd.as_ref(), req.via_stock, || {
         marker_lookup(req.dir, req.addr, req.now)
     });
@@ -264,7 +276,13 @@ pub fn route(req: &Req, connect: &mut dyn FnMut() -> Conn) -> Outcome {
             return out;
         }
     };
-    marker_note(req.dir, req.addr, req.key, None, req.now);
+    marker_note(
+        req.dir,
+        req.addr,
+        req.key,
+        helper.slot_ttl_ms().map(|ms| u64::from(ms).div_ceil(1000)),
+        req.now,
+    );
     out.served = Some(compose(req.word, &form, xml.as_deref()));
     out.notes.push("ui-helper");
     out
@@ -279,35 +297,67 @@ impl Helper for Live {
     fn dump_file(&mut self, path: &str) -> Option<Result<(), CallError>> {
         self.0.dump_file(IDLE_MS, path, self.1)
     }
+    fn slot_ttl_ms(&self) -> Option<u32> {
+        self.0.slot_ttl_ms()
+    }
     fn release(&mut self) -> bool {
         self.0.release(self.1).is_ok()
     }
+}
+
+/// A helper of another jar (an older adb2): its replies may not have the format this client reads,
+/// so nothing is asked of it but a release; the route then runs stock.
+struct Stale(UiSession, Deadline);
+
+impl Helper for Stale {
+    fn dump(&mut self) -> Result<Vec<u8>, CallError> {
+        Err(stale())
+    }
+    fn dump_file(&mut self, _: &str) -> Option<Result<(), CallError>> {
+        Some(Err(stale()))
+    }
+    fn slot_ttl_ms(&self) -> Option<u32> {
+        None
+    }
+    fn release(&mut self) -> bool {
+        self.0.release(self.1).is_ok()
+    }
+}
+
+fn stale() -> CallError {
+    CallError::Ui(adb2_proto::ui::UiError {
+        code: adb2_proto::ui::ERR_OTHER,
+        message: "the helper runs another jar".into(),
+    })
 }
 
 /// Stock's `shell` copies its stdin to the command; a served dump has no command to give it to, so
 /// it may only be served when there is nothing to copy that stock would consume: a terminal, or
 /// `/dev/null`. Never reads stdin.
 fn stdin_is_tty_or_null() -> bool {
-    #[cfg(unix)]
-    {
-        // SAFETY: isatty and fstat only look at descriptor 0; `st` is a plain-old-data out buffer.
-        unsafe {
-            if libc::isatty(0) == 1 {
-                return true;
-            }
-            let (mut a, mut b): (libc::stat, libc::stat) = (std::mem::zeroed(), std::mem::zeroed());
-            let null = c"/dev/null";
-            libc::fstat(0, &mut a) == 0
-                && libc::stat(null.as_ptr(), &mut b) == 0
-                && a.st_rdev == b.st_rdev
-                && a.st_ino == b.st_ino
-                && (a.st_mode & libc::S_IFMT) == libc::S_IFCHR
+    fd_is_tty_or_null(0)
+}
+
+#[cfg(unix)]
+fn fd_is_tty_or_null(fd: i32) -> bool {
+    // SAFETY: isatty and fstat only look at the descriptor; the stat buffers are plain-old-data
+    // out parameters; the path is a NUL-terminated literal.
+    unsafe {
+        if libc::isatty(fd) == 1 {
+            return true;
         }
+        let (mut a, mut b): (libc::stat, libc::stat) = (std::mem::zeroed(), std::mem::zeroed());
+        libc::fstat(fd, &mut a) == 0
+            && libc::stat(c"/dev/null".as_ptr(), &mut b) == 0
+            && a.st_rdev == b.st_rdev
+            && a.st_ino == b.st_ino
+            && (a.st_mode & libc::S_IFMT) == libc::S_IFCHR
     }
-    #[cfg(not(unix))]
-    {
-        false
-    }
+}
+
+#[cfg(not(unix))]
+fn fd_is_tty_or_null(_fd: i32) -> bool {
+    false
 }
 
 pub fn selector_key(sel: &Selector) -> String {
@@ -332,11 +382,10 @@ pub fn try_run(split: &Split, serve_ok: bool, started: Instant) -> Option<ExitCo
     if !matches!(word, "shell" | "exec-out") {
         return None;
     }
-    let args: Vec<&str> = split
-        .args
-        .iter()
-        .map(|a| a.to_str())
-        .collect::<Option<_>>()?;
+    let lossy: Vec<std::borrow::Cow<str>> =
+        split.args.iter().map(|a| a.to_string_lossy()).collect();
+    let non_utf8 = split.args.iter().any(|a| a.to_str().is_none());
+    let args: Vec<&str> = lossy.iter().map(|a| &**a).collect();
     let g = opts::parse_globals(&args, &|k| std::env::var_os(k)).ok()?;
     let addr = g.server.ok()?;
     let addr_s = addr.to_string();
@@ -352,6 +401,7 @@ pub fn try_run(split: &Split, serve_ok: bool, started: Instant) -> Option<ExitCo
         word,
         rest: g.rest,
         via_stock: false,
+        non_utf8,
         serve_ok,
         stdin_ok: &stdin_is_tty_or_null,
         dir: &dir,
@@ -364,7 +414,8 @@ pub fn try_run(split: &Split, serve_ok: bool, started: Instant) -> Option<ExitCo
             return Conn::Failed;
         };
         match UiSession::connect(&Server::new(addr), &g.selector, &secret, dl) {
-            Ok(s) => Conn::Up(Box::new(Live(s, dl))),
+            Ok(s) if s.runs_jar(crate::ui::JAR) => Conn::Up(Box::new(Live(s, dl))),
+            Ok(s) => Conn::Up(Box::new(Stale(s, dl))),
             Err(ConnectError::Miss(Miss::NoSocket(_) | Miss::Gone(_))) => Conn::Gone,
             Err(_) => Conn::Failed,
         }
@@ -421,31 +472,48 @@ fn read_line(path: &Path) -> Option<Line> {
 
 /// Whether some device behind `addr` has a helper that has not passed its TTL. Any key counts:
 /// the passthrough's selector may spell the device differently from the `ui dump` that wrote it,
-/// and the connect that follows is what says whether this device has one.
+/// and the connect that follows is what says whether this device has one. Expired entries met on
+/// the way are deleted (best effort).
 pub fn marker_lookup(dir: &Path, addr: &str, now: u64) -> bool {
+    live_entries(dir, addr, now).next().is_some()
+}
+
+fn live_entries<'a>(dir: &Path, addr: &'a str, now: u64) -> impl Iterator<Item = Line> + 'a {
     let prefix = entry_prefix(addr);
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return false;
-    };
-    rd.flatten()
+    let found: Vec<(PathBuf, Option<Line>)> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
         .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
-        .filter_map(|e| read_line(&e.path()))
-        .any(|l| l.addr == addr && l.expiry >= now)
+        .map(|e| (e.path(), read_line(&e.path())))
+        .collect();
+    let mut live = Vec::new();
+    for (path, line) in found {
+        match line {
+            Some(l) if l.addr == addr && l.expiry < now => {
+                let _ = std::fs::remove_file(path);
+            }
+            Some(l) if l.addr == addr => live.push(l),
+            _ => {}
+        }
+    }
+    live.into_iter()
 }
 
 fn entry_path(dir: &Path, addr: &str, key: &str) -> PathBuf {
     dir.join(format!("{}{}", entry_prefix(addr), fnv(key)))
 }
 
-/// The helper served a ui request for (`addr`, `key`) at `now`: its slot is held until the ui idle
-/// TTL has passed. `ttl` is what the request set; without one the helper keeps the last, so the
-/// marker keeps its own (else the default). Atomic (temp file, rename in the same directory);
+/// The helper served a ui request for (`addr`, `key`) at `now`: its slot is held until its ui idle
+/// TTL has passed. `ttl` is what the helper reported in its reply (the authority, whatever selector
+/// spelling the request used). Only a reply without one (an error answer) falls back, to the longest
+/// TTL any live entry of this server has, else the default. Atomic (temp file, rename in the same directory);
 /// best effort, the marker is a hint.
 pub fn marker_note(dir: &Path, addr: &str, key: &str, ttl: Option<u64>, now: u64) {
     let path = entry_path(dir, addr, key);
     let prev = read_line(&path).filter(|l| l.expiry >= now);
     let ttl = ttl
-        .or(prev.as_ref().map(|l| l.ttl))
+        .or_else(|| live_entries(dir, addr, now).map(|l| l.ttl).max())
         .unwrap_or(DEFAULT_TTL_SECS);
     let expiry = now + ttl + SLACK_SECS;
     if prev.is_some_and(|l| l.expiry == expiry && l.ttl == ttl) {
@@ -553,7 +621,6 @@ mod tests {
             vec!["ls"],
             vec!["echo", "uiautomatorx"],
             vec!["getprop"],
-            vec![],
             vec!["dumpsys", "activity"],
         ] {
             assert_eq!(classify("shell", &rest), None, "{rest:?}");
@@ -697,7 +764,7 @@ mod tests {
                 .map(|i| {
                     let d = d.clone();
                     std::thread::spawn(move || {
-                        // same server, one key each, and every thread also writes a shared key
+                        // one server, one key each, plus one key every thread writes
                         marker_note(&d, A, &format!("s:{i}"), None, 100);
                         marker_note(&d, A, "shared", None, 100);
                     })
@@ -706,18 +773,47 @@ mod tests {
             for h in handles {
                 h.join().unwrap();
             }
-            for i in 0..8 {
-                marker_forget(&d, A, &format!("s:{i}"));
-                // after forgetting i, the others (and "shared") must still be live
-                assert!(
-                    marker_lookup(&d, A, 100),
-                    "round {round}, after forgetting {i}"
-                );
+            // each key's own file, not just "some entry is live" (the shared key would hide a loss)
+            for k in (0..8)
+                .map(|i| format!("s:{i}"))
+                .chain(["shared".to_owned()])
+            {
+                let line = read_line(&entry_path(&d, A, &k));
+                assert!(line.is_some(), "round {round}: the entry of {k} is missing");
             }
-            marker_forget(&d, A, "shared");
-            assert!(!marker_lookup(&d, A, 100));
             let _ = std::fs::remove_dir_all(&d);
         }
+    }
+
+    #[test]
+    fn expired_entries_are_deleted_when_met() {
+        let d = tmpdir("expire");
+        marker_note(&d, A, "s:old", Some(5), 100);
+        let f = entry_path(&d, A, "s:old");
+        assert!(f.exists());
+        assert!(!marker_lookup(&d, A, 100 + 5 + SLACK_SECS + 1));
+        assert!(!f.exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stdin_is_served_only_for_a_terminal_or_dev_null() {
+        use std::os::fd::AsRawFd;
+        let null = std::fs::File::open("/dev/null").unwrap();
+        assert!(fd_is_tty_or_null(null.as_raw_fd()));
+        let f = std::fs::File::open(std::env::current_exe().unwrap()).unwrap();
+        assert!(!fd_is_tty_or_null(f.as_raw_fd()), "a regular file");
+        let mut fds = [0i32; 2];
+        // SAFETY: pipe fills two descriptors we close below.
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        assert!(!fd_is_tty_or_null(fds[0]), "a pipe");
+        // SAFETY: closing the descriptors just opened.
+        unsafe {
+            libc::close(fds[0]);
+            libc::close(fds[1]);
+        }
+        assert!(!fd_is_tty_or_null(-1), "a closed descriptor");
     }
 
     // --- route: the decisions with a fake helper ---------------------------------------------
@@ -726,6 +822,7 @@ mod tests {
     struct Script {
         dump: Option<&'static str>, // Err code of the dump, None = ok
         release_ok: bool,
+        ttl_ms: Option<u32>,
     }
     struct Fake(Script, std::rc::Rc<std::cell::RefCell<Vec<&'static str>>>);
     impl Helper for Fake {
@@ -736,6 +833,9 @@ mod tests {
         fn dump_file(&mut self, _p: &str) -> Option<Result<(), CallError>> {
             self.1.borrow_mut().push("dump_file");
             Some(self.err().map_or(Ok(()), Err))
+        }
+        fn slot_ttl_ms(&self) -> Option<u32> {
+            self.0.ttl_ms
         }
         fn release(&mut self) -> bool {
             self.1.borrow_mut().push("release");
@@ -754,6 +854,8 @@ mod tests {
         dir: PathBuf,
         calls: std::rc::Rc<std::cell::RefCell<Vec<&'static str>>>,
         connects: std::cell::Cell<u32>,
+        non_utf8: std::cell::Cell<bool>,
+        fail: std::cell::Cell<bool>,
     }
     impl World {
         fn new(tag: &str, seeded: &[&str]) -> World {
@@ -765,6 +867,8 @@ mod tests {
                 dir,
                 calls: Default::default(),
                 connects: 0.into(),
+                non_utf8: false.into(),
+                fail: false.into(),
             }
         }
         #[allow(clippy::too_many_arguments)]
@@ -783,6 +887,7 @@ mod tests {
                 word,
                 rest,
                 via_stock,
+                non_utf8: self.non_utf8.get(),
                 serve_ok,
                 stdin_ok: &stdin,
                 dir: &self.dir,
@@ -793,6 +898,9 @@ mod tests {
             let calls = self.calls.clone();
             route(&req, &mut || {
                 self.connects.set(self.connects.get() + 1);
+                if self.fail.get() {
+                    return Conn::Failed;
+                }
                 match conn.clone() {
                     Some(s) => Conn::Up(Box::new(Fake(s, calls.clone()))),
                     None => Conn::Gone,
@@ -811,6 +919,7 @@ mod tests {
     const OK: Script = Script {
         dump: None,
         release_ok: true,
+        ttl_ms: None,
     };
     const DUMP: [&str; 3] = ["uiautomator", "dump", "/sdcard/x.xml"];
 
@@ -886,6 +995,7 @@ mod tests {
         let s = Script {
             dump: None,
             release_ok: false,
+            ttl_ms: None,
         };
         let o = w.go(
             "shell",
@@ -910,6 +1020,7 @@ mod tests {
             let s = Script {
                 dump: Some(code),
                 release_ok: true,
+                ttl_ms: None,
             };
             let o = w.go("exec-out", &DUMP, false, true, true, "any", Some(s));
             assert!(o.served.is_none(), "{code}");
@@ -921,6 +1032,7 @@ mod tests {
         let s = Script {
             dump: Some("not_idle"),
             release_ok: true,
+            ttl_ms: None,
         };
         let o = w.go("shell", &DUMP, false, true, true, "any", Some(s));
         assert_eq!(
@@ -942,5 +1054,78 @@ mod tests {
         );
         w.go("shell", &DUMP, false, true, true, "s:A", None);
         assert!(!marker_lookup(&w.dir, A, 1000));
+    }
+
+    #[test]
+    fn the_helpers_own_ttl_sets_the_expiry_whatever_the_selector_spelling() {
+        // `ui dump -s X --ttl 150`, then a passthrough spelled `-t 1`: its entry must last the
+        // helper's 150 s, not a guessed default (reviewer repro of round 2)
+        let w = World::new("ttl", &[]);
+        marker_note(&w.dir, A, "s:X", Some(30), 1000);
+        let s = Script {
+            ttl_ms: Some(150_000),
+            release_ok: true,
+            dump: None,
+        };
+        let o = w.go("exec-out", &DUMP, false, true, true, "t:1", Some(s));
+        assert_eq!(o.notes, ["ui-helper"]);
+        let t1 = read_line(&entry_path(&w.dir, A, "t:1")).unwrap();
+        assert_eq!((t1.ttl, t1.expiry), (150, 1000 + 150 + SLACK_SECS));
+        marker_forget(&w.dir, A, "s:X");
+        assert!(
+            marker_lookup(&w.dir, A, 1000 + 149),
+            "still held 149 s later"
+        );
+    }
+
+    #[test]
+    fn an_answer_without_a_ttl_keeps_the_longest_one_known_for_the_server() {
+        let w = World::new("ttlerr", &[]);
+        marker_note(&w.dir, A, "s:X", Some(600), 1000);
+        let s = Script {
+            dump: Some("not_idle"),
+            release_ok: true,
+            ttl_ms: None,
+        };
+        w.go("shell", &DUMP, false, true, true, "t:1", Some(s));
+        assert!(marker_lookup(&w.dir, A, 1000 + 590));
+        assert_eq!(read_line(&entry_path(&w.dir, A, "t:1")).unwrap().ttl, 600);
+    }
+
+    #[test]
+    fn a_helper_that_cannot_be_asked_leaves_the_command_and_the_marker_alone() {
+        let w = World::new("failed", &["any"]);
+        w.fail.set(true);
+        for rest in [&DUMP[..], &["uiautomator", "events"][..]] {
+            let o = w.go("exec-out", rest, false, true, true, "any", Some(OK));
+            assert!(o.served.is_none() && o.notes.is_empty());
+        }
+        assert!(w.calls().is_empty());
+        assert!(marker_lookup(&w.dir, A, 1000));
+    }
+
+    #[test]
+    fn a_non_utf8_argument_is_never_the_exact_form() {
+        let w = World::new("nonutf8", &["any"]);
+        w.non_utf8.set(true);
+        let o = w.go("shell", &DUMP, false, true, true, "any", Some(OK));
+        assert!(o.served.is_none());
+        assert_eq!(o.notes, ["ui-release"]);
+        assert_eq!(w.calls(), ["release"]);
+    }
+
+    #[test]
+    fn a_shell_with_no_command_releases_a_live_helper_and_costs_nothing_without_one() {
+        // `printf 'uiautomator dump x\n' | adb shell`: the lines come from stdin
+        assert_eq!(classify("shell", &[]), Some(Cmd::Other));
+        assert_eq!(classify("shell", &["-t"]), Some(Cmd::Other));
+        assert_eq!(classify("exec-out", &[]), None);
+        let w = World::new("interactive", &["any"]);
+        let o = w.go("shell", &[], false, true, true, "any", Some(OK));
+        assert!(o.served.is_none());
+        assert_eq!(o.notes, ["ui-release"]);
+        let w = World::new("interactive2", &[]);
+        let o = w.go("shell", &[], false, true, true, "any", Some(OK));
+        assert!(o.notes.is_empty() && w.connects.get() == 0);
     }
 }

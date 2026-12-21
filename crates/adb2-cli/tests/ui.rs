@@ -547,8 +547,7 @@ fn helper_server_logged(mode: Helper, state: PathBuf) -> (u16, Payloads) {
                             {
                                 return;
                             }
-                            chan.seal(STATUS_OK, f.id, b"<hierarchy/>", &mut out)
-                                .unwrap();
+                            chan.seal(STATUS_OK, f.id, &ok_dump(), &mut out).unwrap();
                             s.write_all(&out).unwrap();
                             if matches!(mode, Helper::DropAfterDump) && f.kind == 0x20 {
                                 return;
@@ -564,8 +563,7 @@ fn helper_server_logged(mode: Helper, state: PathBuf) -> (u16, Payloads) {
                         }
                         if matches!(mode, Helper::Ok) {
                             log.lock().unwrap().push(f.payload.clone());
-                            chan.seal(STATUS_OK, f.id, b"<hierarchy/>", &mut out)
-                                .unwrap();
+                            chan.seal(STATUS_OK, f.id, &ok_dump(), &mut out).unwrap();
                         } else {
                             chan.seal(
                                 STATUS_ERR,
@@ -582,6 +580,13 @@ fn helper_server_logged(mode: Helper, state: PathBuf) -> (u16, Payloads) {
         }
     });
     (port, payloads)
+}
+
+/// A dump reply: u32le slot_ttl_ms (120 s), then the XML.
+fn ok_dump() -> Vec<u8> {
+    let mut v = 120_000u32.to_le_bytes().to_vec();
+    v.extend_from_slice(b"<hierarchy/>");
+    v
 }
 
 #[test]

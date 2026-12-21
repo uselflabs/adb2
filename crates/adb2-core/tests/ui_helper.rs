@@ -161,7 +161,12 @@ fn helper(mode: Mode, s: &mut TcpStream, ops: &Mutex<Vec<(u8, Vec<u8>)>>) {
                 (OP_UI_DUMP, Some(2)) => chan
                     .seal(STATUS_ERR, f.id, b"not_idle\nno idle state", &mut out)
                     .unwrap(),
-                (OP_UI_DUMP, Some(_)) => chan.seal(STATUS_OK, f.id, XML, &mut out).unwrap(),
+                (OP_UI_DUMP, Some(_)) => {
+                    // slot_ttl_ms = 90 000 (90 s), then the XML
+                    let mut ok = vec![0x90, 0x5f, 0x01, 0x00];
+                    ok.extend_from_slice(XML);
+                    chan.seal(STATUS_OK, f.id, &ok, &mut out).unwrap()
+                }
                 (OP_UI_RELEASE, _) => chan.seal(STATUS_OK, f.id, &[], &mut out).unwrap(),
                 _ => unreachable!("unexpected op"),
             }
@@ -233,7 +238,9 @@ fn a_helper_error_is_typed() {
         Err(CallError::Ui(e)) => assert_eq!(e.code, ERR_NOT_IDLE),
         other => panic!("{other:?}"),
     }
+    assert_eq!(s.slot_ttl_ms(), None, "an error reply carries no TTL");
     assert_eq!(s.dump(1000, None, dl()).unwrap(), XML);
+    assert_eq!(s.slot_ttl_ms(), Some(90_000), "the helper's own TTL");
 }
 
 #[test]

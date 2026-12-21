@@ -16,7 +16,7 @@ use super::*;
 use adb2_proto::auth::{AuthError, Channel, Client, hmac_sha256};
 use adb2_proto::ui::{
     BUSY, OP_UI_DUMP, OP_UI_DUMP_FILE, OP_UI_RELEASE, UiError, dump_file_payload, dump_payload,
-    dump_payload_ttl, parse_error,
+    dump_payload_ttl, parse_error, split_ok,
 };
 
 /// How long the handshake may take on a helper that is up and idle.
@@ -122,6 +122,7 @@ pub struct UiSession {
     ready: std::collections::VecDeque<Frame>,
     next_id: u32,
     jar_sha: [u8; 32],
+    slot_ttl_ms: Option<u32>,
 }
 
 fn is_gone(e: &std::io::Error) -> bool {
@@ -269,7 +270,13 @@ impl UiSession {
             ready: Default::default(),
             next_id: 1,
             jar_sha: hello.sha256,
+            slot_ttl_ms: None,
         })
+    }
+
+    /// Whether the helper runs exactly `jar` (an older adb2's helper may reply in an older format).
+    pub fn runs_jar(&self, jar: &[u8]) -> bool {
+        self.jar_sha == sha256(jar)
     }
 
     /// SHA-256 of the jar the helper runs from (authenticated by its proof).
@@ -320,6 +327,23 @@ impl UiSession {
         }
     }
 
+    /// How long, in ms, the helper said it keeps the UiAutomation slot after its last dump reply
+    /// (its ui idle TTL), from the latest reply of this session; `None` before the first.
+    pub fn slot_ttl_ms(&self) -> Option<u32> {
+        self.slot_ttl_ms
+    }
+
+    fn dump_call(&mut self, op: u8, payload: &[u8], dl: Deadline) -> Result<Vec<u8>, CallError> {
+        let p = self.call(op, payload, dl)?;
+        let (ttl, body) = split_ok(&p).ok_or_else(|| {
+            AgentError::Protocol(
+                "UI helper: a dump reply without its TTL (an older helper?)".into(),
+            )
+        })?;
+        self.slot_ttl_ms = Some(ttl);
+        Ok(body.to_vec())
+    }
+
     /// The dump's XML bytes, exactly as `uiautomator dump` writes its file. `ttl_secs` sets the
     /// helper's ui idle TTL from this request on (`None`: leave it as it is).
     pub fn dump(
@@ -329,8 +353,8 @@ impl UiSession {
         deadline: Deadline,
     ) -> Result<Vec<u8>, CallError> {
         match ttl_secs {
-            Some(t) => self.call(OP_UI_DUMP, &dump_payload_ttl(idle_ms, t), deadline),
-            None => self.call(OP_UI_DUMP, &dump_payload(idle_ms), deadline),
+            Some(t) => self.dump_call(OP_UI_DUMP, &dump_payload_ttl(idle_ms, t), deadline),
+            None => self.dump_call(OP_UI_DUMP, &dump_payload(idle_ms), deadline),
         }
     }
 
@@ -344,7 +368,10 @@ impl UiSession {
         deadline: Deadline,
     ) -> Option<Result<(), CallError>> {
         let payload = dump_file_payload(idle_ms, path)?;
-        Some(self.call(OP_UI_DUMP_FILE, &payload, deadline).map(|_| ()))
+        Some(
+            self.dump_call(OP_UI_DUMP_FILE, &payload, deadline)
+                .map(|_| ()),
+        )
     }
 
     /// The helper disconnects UiAutomation, answers, and exits: the slot is free when this returns

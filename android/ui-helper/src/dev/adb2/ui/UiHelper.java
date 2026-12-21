@@ -520,7 +520,7 @@ public final class UiHelper {
                     if (procTtlMs < ttlMs) procTtlMs = ttlMs;
                 }
             }
-            if (target != null && !servable(target)) {
+            if (target != null && !Session.servable(target)) {
                 send(sess, out, STATUS_ERR, f.id, err("not_servable", "the target is not a plain file path"));
                 return false;
             }
@@ -532,6 +532,9 @@ public final class UiHelper {
                 return false;
             } catch (NoRootException e) {
                 send(sess, out, STATUS_ERR, f.id, err("no_root", e.getMessage()));
+                return false;
+            } catch (NotServableException e) {
+                send(sess, out, STATUS_ERR, f.id, err("not_servable", e.getMessage()));
                 return false;
             } catch (AlreadyRegisteredException e) {
                 send(sess, out, STATUS_ERR, f.id, err("already_registered", e.getMessage()));
@@ -545,7 +548,15 @@ public final class UiHelper {
                 send(sess, out, STATUS_ERR, f.id, err("other", root(t).toString()));
                 return false;
             }
-            send(sess, out, STATUS_OK, f.id, xml);
+            // every ui reply says how long the slot stays held after it: the host's route table
+            // for `uiautomator` passthrough lives off this, not off a guess of the TTL
+            long ttl;
+            synchronized (lock) {
+                ttl = Math.min(ttlMs, 0xffffffffL);
+            }
+            ByteBuffer ok = ByteBuffer.allocate(4 + xml.length).order(ByteOrder.LITTLE_ENDIAN);
+            ok.putInt((int) ttl).put(xml);
+            send(sess, out, STATUS_OK, f.id, ok.array());
             return false;
         }
         if (f.kind == OP_RELEASE) {
@@ -572,27 +583,9 @@ public final class UiHelper {
         return false;
     }
 
-    /**
-     * Whether writing the dump to `f` from this process is what `uiautomator dump f` would do in
-     * the caller's shell: the last component is missing or a regular file and not a link, and the
-     * directory it lives in does not resolve into /proc, /dev or /sys (names for the writer's own
-     * streams: `/proc/self/fd/1`, `/dev/stdout`, `/dev/tty` are a different thing here than in
-     * the client's command). A parent that is a link elsewhere (`/sdcard`) is fine.
-     */
-    static boolean servable(File f) {
-        try {
-            File parent = f.getParentFile();
-            if (parent == null) return false;
-            String dir = parent.getCanonicalPath() + "/";
-            for (String bad : new String[] {"/proc/", "/dev/", "/sys/"}) {
-                if (dir.startsWith(bad)) return false;
-            }
-            java.nio.file.Path p = f.toPath();
-            if (java.nio.file.Files.isSymbolicLink(p)) return false;
-            return !java.nio.file.Files.exists(p, java.nio.file.LinkOption.NOFOLLOW_LINKS)
-                    || java.nio.file.Files.isRegularFile(p, java.nio.file.LinkOption.NOFOLLOW_LINKS);
-        } catch (IOException | RuntimeException e) {
-            return false;
+    static final class NotServableException extends Exception {
+        NotServableException(String m) {
+            super(m);
         }
     }
 
@@ -629,6 +622,9 @@ public final class UiHelper {
             android.graphics.Point p = new android.graphics.Point();
             disp.getRealSize(p);
             if (target != null) {
+                // checked again after the idle wait (up to 10 s): a link planted meanwhile by the
+                // shell user is refused. What is left is the dumper's own open of the path.
+                if (!Session.servable(target)) throw new NotServableException("the target changed during the idle wait");
                 dumpToFile.invoke(null, root, target, disp.getRotation(), p.x, p.y);
                 return new byte[0];
             }

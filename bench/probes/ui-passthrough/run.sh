@@ -51,6 +51,8 @@ form() { # form <name> <file-or-empty> <word> <remote args...>
   run "$n.A" "$file" $ADB "$w" "$@"
   "$ADB2" ui dump > /dev/null || { say "  helper did not start"; FAILS=$((FAILS+1)); return; }
   run "$n.H" "$file" "$ADB2" "$w" "$@"
+  # FORCE_FAIL=1 proves the counter counts: it corrupts the adb2 output before the comparison
+  [ -n "${FORCE_FAIL:-}" ] && echo corrupt >> "$OUT/$n.H.out"
   "$ADB2" ui release >/dev/null 2>&1
   run "$n.B" "$file" $ADB "$w" "$@"
   for s in out err rc file mode; do same "$n" "$s"; done
@@ -87,6 +89,20 @@ ADB2_VIA_LOG=$L "$ADB2" shell uiautomator dump /sdcard/adb2-uipass-s.xml > "$OUT
 say "  /dev/null: rc=$? route log: $(tr '\n' ' ' < "$L")"
 $ADB shell rm -f /sdcard/adb2-uipass-s.xml
 
+say "== no command: lines on stdin are run by the device shell (they may start uiautomator)"
+SCRIPT='uiautomator dump /sdcard/adb2-uipass-i.xml\necho done\nexit\n'
+"$ADB2" ui release >/dev/null 2>&1
+printf "$SCRIPT" | $ADB shell > "$OUT/inter.A.out" 2> "$OUT/inter.A.err"; echo $? > "$OUT/inter.A.rc"
+$ADB shell rm -f /sdcard/adb2-uipass-i.xml
+"$ADB2" ui dump >/dev/null; : > "$L"
+printf "$SCRIPT" | ADB2_VIA_LOG=$L "$ADB2" shell > "$OUT/inter.H.out" 2> "$OUT/inter.H.err"; echo $? > "$OUT/inter.H.rc"
+$ADB shell rm -f /sdcard/adb2-uipass-i.xml
+"$ADB2" ui release >/dev/null 2>&1
+printf "$SCRIPT" | $ADB shell > "$OUT/inter.B.out" 2> "$OUT/inter.B.err"; echo $? > "$OUT/inter.B.rc"
+$ADB shell rm -f /sdcard/adb2-uipass-i.xml
+for s in out err rc; do same inter "$s"; done
+say "  route log: $(tr '\n' ' ' < "$L")"
+
 say "== route log (one line per adb2 call that was served or released)"
 sort "$ADB2_VIA_LOG" | uniq -c | tee -a "$OUT/summary.txt"
 
@@ -117,7 +133,7 @@ say "  rc=$rc, $(python3 -c "print(round($t1-$t0,2))") s from the release to the
 [ "$rc" = 0 ] || FAILS=$((FAILS+1))
 
 say "== no helper: passthrough unchanged (adb2 vs stock, no marker)"
-"$ADB2" ui release >/dev/null 2>&1; rm -f "$STATE/ui-live"
+"$ADB2" ui release >/dev/null 2>&1; find "$STATE" -maxdepth 1 -name 'ui-live.*' -delete
 : > "$ADB2_VIA_LOG"
 run np.A "" $ADB shell uiautomator dump /dev/tty
 run np.H "" "$ADB2" shell uiautomator dump /dev/tty

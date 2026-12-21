@@ -427,23 +427,41 @@ UiAutomation slot. Serve methods: `ui.dump` (`serial`, `idle_ms`, `via`, `ttl_se
 ### `uiautomator` through `shell` / `exec-out` while our helper holds the slot (#73 slice 2)
 
 Stock `uiautomator dump` is killed (137) while our helper holds UiAutomation, so `shell` and `exec-out` (plain and
-`--json`; also under the name `adb`) look at the command before they run it, and only a command that names `uiautomator`
-(a token `uiautomator` or `*/uiautomator`) does anything different. Other commands never look at anything extra.
+`--json`; also under the name `adb`) look at the command before they run it. Only three kinds of command do anything
+different: one that names `uiautomator` (a token `uiautomator` or `*/uiautomator`, also in a non-UTF-8 argument), and a
+`shell` with no command (interactive, or lines on stdin: they may start `uiautomator`). Nothing else reads anything extra.
 
-- **Is a helper alive?** `ui dump` writes `<state dir>/ui-live` (`<adb server addr> <expiry unix s> <ttl s>`, expiry = last
-  ui request + the helper's ui TTL + 2 s), `ui release` removes the line. It is a hint: a line that has not expired is confirmed by one
-  connect-only handshake to the helper of this host's secret on the selected device (`localabstract:`); no socket, or a close before
-  the greeting, drops the line. adb2 never starts a helper for a passthrough command.
-- **Served** (plain mode, not `--via stock`): exactly `uiautomator dump`, `uiautomator dump <abs path>` and
-  `uiautomator dump /dev/tty`, as `shell` or `exec-out`, where the path has only `A-Za-z0-9._/+-`, no `..`, no trailing `/`,
-  and is not under `/dev`, `/proc`, `/sys`. The helper writes the file itself with the platform's dumper (op `0x22`), so the
-  file, its owner and the swallowed-write-error behaviour are stock's. Output is stock's bytes: stdout `UI hierchary dumped to: <path>`
-  (typo kept; default path `/sdcard/window_dump.xml`), exit status 0; `/dev/tty` prints only that line under `shell` (no pty, the XML is
-  lost) and the XML followed by it under `exec-out`. A screen that never idles gives stock's `ERROR: could not get idle state.` (stderr under `shell`, the same
-  stream as stdout under `exec-out`, status 0, the file untouched).
-- **Anything else that names `uiautomator`** (`--compressed`, `--windows`, `events`, `runtest`, `sh -c ...`, a relative path, shell
-  flags, `--json`): our slot is released first (`ui release` semantics; cheap), then the command runs unchanged. If a served dump fails (no root, a helper error, a
-  foreign owner, a timeout) the slot is released too and stock runs.
-- **Not covered:** `am instrument`, Appium and other UiAutomation clients, and a helper that another host started.
-- `--via stock` is the pure passthrough: no marker lookup, no release. Routes in `ADB2_VIA_LOG`: `ui-helper` (served) or `ui-release`
-  (released first, followed by the line of the route that then ran).
+- **Is a helper alive?** `ui dump` (and every served passthrough dump) writes one marker file per (adb server, device
+  selector spelling): `<state dir>/ui-live.<h(addr)>.<h(key)>`, content `addr key expiry ttl`, written atomically (temp
+  file and rename), so writers never share a read-modify-write. The expiry is the time of the reply plus the TTL **the helper
+  reported in that reply** (every ui reply starts with `u32le slot_ttl_ms`, its ui idle TTL, which is how long it keeps the
+  slot) plus 2 s of watchdog slack; the selector spelling does not change it. An error answer carries no TTL: then the TTL the call
+  asked for, else the longest one any live entry of the server has, else 120 s. `ui release` removes its own spelling's file;
+  expired files are deleted when met. The marker is a hint: any live entry of the server triggers one connect-only handshake
+  (to the helper of this host's secret on the selected device); no socket, or a close before the greeting, removes the entry of
+  the spelling that asked only, so an entry another spelling of the same device wrote stays until it expires (one wasted connect
+  per passthrough `uiautomator`). adb2 never starts a helper for a passthrough command. A helper of another jar is released and
+  stock runs.
+- **Served** (plain mode, not `--via stock`): exactly `uiautomator dump`, `uiautomator dump <path>` and
+  `uiautomator dump /dev/tty`, as `shell` or `exec-out`. The path is absolute with only `A-Za-z0-9._/+-`, no empty, `.`
+  or `..` segment (so no `//`, `/./`), no trailing `/`, and is not `/dev`, `/proc`, `/sys` or under them (only exactly
+  `/dev/tty` is the tty form). `shell` is served only when its stdin is a terminal or `/dev/null` (stock's `shell` forwards
+  stdin to the command; adb2 never reads it): a piped or file stdin releases and runs stock. The helper writes the file itself with the
+  platform's dumper (op `0x22`) and refuses (`not_servable`) a last component that is a link or not a regular file, and a parent that
+  resolves into /proc, /dev or /sys, checking again after the idle wait; the client then releases and runs stock. The file, its
+  owner and mode (the helper runs with the shell's umask: 666 under /data/local/tmp) and the swallowed-write-error behaviour are stock's.
+  Output is stock's bytes: stdout `UI hierchary dumped to: <path>` (typo kept; default path `/sdcard/window_dump.xml`), exit status 0;
+  `/dev/tty` prints only that line under `shell` (no pty, the XML is lost) and the XML followed by it under `exec-out`. A screen that
+  never idles gives stock's `ERROR: could not get idle state.` (stderr under `shell`, the stdout stream under `exec-out`, status 0, the file untouched).
+- **Released first, then run unchanged:** any other command that names `uiautomator` (`--compressed`, `--windows`, `events`, `runtest`,
+  `sh -c ...`, a relative path, shell flags, `--json`), a `shell` with no command, a stdin that is not a terminal or `/dev/null`, and a
+  served dump that fails (no root, `not_servable`, a helper error, a foreign owner, a timeout). A failed release keeps the marker
+  and logs `ui-release-failed`.
+- **Not covered, limits:** `am instrument`, Appium and other UiAutomation clients; a helper another host started; on-device scripts
+  (`sh script.sh`) and commands whose text hides the word (`ui""automator`): they still get 137 while our helper is live, until
+  `adb2 ui release` or the ui idle TTL (**workaround: `adb2 ui release`**); a helper at its 16-connection limit (the handshake
+  answers busy: no release is possible, stock runs and is killed until a connection frees; pathological, no retry); a link planted by
+  the same shell user inside the dumper's own open of the path after the second check.
+- `--via stock` is the pure passthrough: no marker lookup, no release. Routes in `ADB2_VIA_LOG`: `ui-helper` (served), `ui-release`
+  (released first, followed by the line of the route that then ran), `ui-release-failed` (the release was not answered; the line of the route that
+  then ran follows).
