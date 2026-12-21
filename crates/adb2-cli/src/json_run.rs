@@ -204,16 +204,25 @@ pub fn run(sp: &Split, budget: Option<Budget>, mode: Mode) -> ExitCode {
         };
         return out.error(Kind::Usage, e);
     }
-    let refused = if sp.server_mode {
-        Some("a server process")
+    // (the word the refusal names, what it is)
+    let refused: Option<(String, &str)> = if sp.server_mode {
+        Some(("server".to_owned(), "a server process"))
     } else {
-        // `wait-for-*` ends on its own once the device arrives; with a time limit it is bounded,
-        // so it runs as a captured stock command and an expired limit is the typed timeout
-        word.as_deref()
-            .filter(|w| !(w.starts_with("wait-for-") && budget.is_some()))
-            .and_then(|w| refusal(w, &rest))
+        // a bare `wait-for-*` ends on its own once the device arrives, so with a time limit it
+        // runs as a captured stock command and an expired limit is the typed timeout. Stock runs
+        // the rest of the line as a second command (`client/commandline.cpp:1730-1746`,
+        // android-17.0.0_r2), so a chained `logcat` or `shell` is judged as that command.
+        let (judged, tail): (Option<&str>, &[String]) = match (word.as_deref(), rest.split_first())
+        {
+            (Some(w), Some((next, tail))) if w.starts_with("wait-for-") && budget.is_some() => {
+                (Some(next.as_str()), tail)
+            }
+            (Some(w), None) if w.starts_with("wait-for-") && budget.is_some() => (None, &[]),
+            (w, _) => (w, &rest[..]),
+        };
+        judged.and_then(|w| refusal(w, tail).map(|what| (w.to_owned(), what)))
     };
-    if let Some(what) = refused {
+    if let Some((w, what)) = refused {
         let out = Out {
             op: word.clone().unwrap_or_default(),
             via: None,
@@ -222,8 +231,7 @@ pub fn run(sp: &Split, budget: Option<Budget>, mode: Mode) -> ExitCode {
             transport_id: None,
             started,
         };
-        let w = word.as_deref().unwrap_or("server");
-        return out.error(Kind::Usage, &refusal_text(w, what));
+        return out.error(Kind::Usage, &refusal_text(&w, what));
     }
     let env = |k: &str| std::env::var_os(k);
     let strict = mode.strict_native;
@@ -294,6 +302,13 @@ pub fn usage(sp: &Split, msg: &str) -> ExitCode {
 }
 
 fn refusal_text(word: &str, what: &str) -> String {
+    if word.starts_with("wait-for-") {
+        return format!(
+            "'{word}' is {what} and does not end on its own, so --json mode refuses it without a \
+             limit; add --timeout MS (an expired limit is a typed timeout, status 30), or run it \
+             without --json (docs/agents/cli-contract.md)"
+        );
+    }
     format!(
         "'{word}' is {what} and does not end on its own, so --json mode refuses it; run it \
          without --json, or use a bounded form (docs/agents/cli-contract.md)"

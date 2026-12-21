@@ -651,7 +651,7 @@ fn the_new_kinds_have_their_documented_names_defaults_and_probes() {
     }
 }
 
-/// A three-section kind (`ready`) through the watcher: same verdict and round as the stock rounds,
+/// A four-section kind (`ready`) through the watcher: same verdict and round as the stock rounds,
 /// at every chunking, with the A04 captures as section bodies.
 #[test]
 fn the_watcher_cuts_a_multi_section_round_like_the_stock_rounds() {
@@ -756,4 +756,52 @@ fn the_emulator_captures_parse_like_the_a04_ones() {
     .evaluate(&[sec("foreground", &e("foreground.txt"), 0)])
     .unwrap();
     assert!(o.done);
+}
+
+// ---- review round 2 (#177) ----
+
+fn cool_thermal(t: &[u8]) -> Option<f64> {
+    let o = Kind::Cool { max_temp: 50.0 }
+        .evaluate(&[sec("battery", b"300\n", 0), sec("thermal", t, 0)])
+        .unwrap();
+    match field(&o, "skin_c") {
+        Val::Float(v) => Some(*v),
+        Val::Null => None,
+        other => panic!("skin_c is {other:?}"),
+    }
+}
+
+#[test]
+fn a_nan_or_infinite_skin_value_is_dropped_not_reported() {
+    // `Temperature.getValue()` "could be NaN" (frameworks/base Temperature.java:149, android-17.0.0_r2)
+    let only_nan = b"Current temperatures from HAL:\n\tTemperature{mValue=NaN, mType=3, mName=SKIN, mStatus=0}\nCurrent cooling devices from HAL:\n";
+    assert_eq!(cool_thermal(only_nan), None);
+    let inf = b"Current temperatures from HAL:\n\tTemperature{mValue=inf, mType=3, mName=SKIN, mStatus=0}\nCurrent cooling devices from HAL:\n";
+    assert_eq!(cool_thermal(inf), None);
+    let mixed = b"Current temperatures from HAL:\n\tTemperature{mValue=NaN, mType=3, mName=a, mStatus=0}\n\tTemperature{mValue=31.5, mType=3, mName=b, mStatus=0}\nCurrent cooling devices from HAL:\n";
+    assert_eq!(cool_thermal(mixed), Some(31.5));
+}
+
+#[test]
+fn skin_is_read_from_the_live_hal_block_only() {
+    // without the live block the cached one is all there is, and it can be stale ([M] A04: cached
+    // 40.0, live 38.0), so the answer is null
+    let cached_only = b"Thermal Status: 0\nCached temperatures:\n\tTemperature{mValue=40.0, mType=3, mName=SKIN, mStatus=0}\nHAL Ready: true\n";
+    assert_eq!(cool_thermal(cached_only), None);
+    let a04 = fixture("a04/thermalservice.txt");
+    assert_eq!(cool_thermal(&a04), Some(38.0));
+}
+
+#[test]
+fn data_free_below_min_needs_every_other_condition_met() {
+    let k = ready_kind(Some(20_000), false);
+    // booted, pm down, below min: the blocker is pm, so a plain timeout
+    let mut round = a04_ready_round(b"1\n");
+    round[1] = sec("pm", b"cmd: Can't find service: package\n", 20);
+    let o = k.evaluate(&round).unwrap();
+    assert_eq!(k.timeout_reason(&o), None, "pm never answered");
+    // booted, pm up, still locked under --unlocked, below min: the blocker includes the lock
+    let k2 = ready_kind(Some(20_000), true);
+    let o = k2.evaluate(&a04_ready_round(b"1\n")).unwrap();
+    assert_eq!(k2.timeout_reason(&o), None, "locked as well as short");
 }

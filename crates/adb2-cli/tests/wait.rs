@@ -1,7 +1,9 @@
-//! `adb2 wait boot` and `adb2 wait log` (issue #35, PR 1), through the binary. Two stand-ins: a
+//! `adb2 wait boot`, `wait log` (issue #35, PR 1), `ready`, `wait gone|activity|cool` (PR 2), and
+//! `--json wait-for-*` with a limit, through the binary. Two stand-ins: a
 //! stock `adb` shell stub that answers its Nth call from a script of answers and logs its argv, and
 //! the scripted fake adb server for the native one-stream route. Device output literals are
-//! captures (`adb2-core/tests/fixtures/wait/`, Android 17 emulator).
+//! captures (`adb2-core/tests/fixtures/wait/`: Android 17 emulator and the A04 probe, except
+//! `a04/keyguard.txt` and `a04/battery_get_temp.txt`, which are hand-made until recaptured).
 #![cfg(unix)]
 
 #[path = "support/envelope.rs"]
@@ -444,7 +446,7 @@ fn boot_stops_at_once_on_errors_that_waiting_cannot_fix() {
     assert_eq!(calls(&t).len(), 1);
 }
 
-/// `absent()` decides which typed selection errors `wait boot` waits out: the device may still
+/// `absent()` decides which typed selection errors `wait boot` and `ready` wait out: the device may still
 /// appear (no device, not found, offline), but nothing waits fixes an unauthorized or ambiguous one.
 #[test]
 fn boot_waits_out_absent_kinds_and_stops_at_once_on_the_others() {
@@ -2172,4 +2174,92 @@ fn a_json_wait_for_with_a_limit_is_a_typed_timeout_and_stops_stock() {
                 .contains("does not end on its own")
         );
     }
+}
+
+#[test]
+fn a_json_wait_for_that_chains_a_refused_command_is_judged_by_that_command() {
+    // stock runs the rest of the line once the device is there (`client/commandline.cpp:1730-1746`,
+    // android-17.0.0_r2), so `wait-for-device logcat` is a logcat that follows, limit or not
+    for chain in [
+        &["wait-for-device", "logcat"][..],
+        &["wait-for-device", "shell"],
+        &["wait-for-usb-device", "track-devices"],
+        &["wait-for-any-device", "shell", ""],
+    ] {
+        let t = tempdir("wfchain");
+        blocking_stub(&t);
+        let mut args = vec!["--json", "--timeout", "400", "-s", "emu-1"];
+        args.extend(chain);
+        let o = adb2(&args, &t);
+        assert_eq!(o.status.code(), Some(2), "{chain:?}: {}", stdout(&o));
+        let v = env_json(&o);
+        assert_eq!(v["error"]["kind"], "usage", "{chain:?}");
+        assert!(
+            v["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("'{}'", chain[1])),
+            "{chain:?}: {v}"
+        );
+        assert!(calls(&t).is_empty(), "{chain:?}: stock ran {:?}", calls(&t));
+    }
+    // a bounded chained command keeps the limit's meaning: it is stock's, run and stopped on time
+    let t = tempdir("wfchain-ok");
+    blocking_stub(&t);
+    let o = adb2(
+        &[
+            "--json",
+            "--timeout",
+            "400",
+            "-s",
+            "emu-1",
+            "wait-for-device",
+            "shell",
+            "echo",
+            "hi",
+        ],
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(30), "{}", stdout(&o));
+    assert_eq!(calls(&t), vec!["-s|emu-1|wait-for-device|shell|echo|hi"]);
+    assert!(!alive(&t));
+}
+
+#[test]
+fn the_refusal_of_a_json_wait_for_without_a_limit_names_the_timeout_flag() {
+    let t = tempdir("wf-nolimit");
+    blocking_stub(&t);
+    let o = adb2(&["--json", "-s", "emu-1", "wait-for-device"], &t);
+    assert_eq!(o.status.code(), Some(2));
+    let m = env_json(&o)["error"]["message"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(m.contains("--timeout"), "{m}");
+    assert!(calls(&t).is_empty());
+}
+
+#[test]
+fn a_min_free_mb_beyond_what_the_envelope_can_hold_is_a_usage_error() {
+    let t = tempdir("minfree-big");
+    for big in ["9223372036854775808", "18446744073709551615"] {
+        let o = adb2(
+            &["--json", "-s", "emu-1", "ready", "--min-free-mb", big],
+            &t,
+        );
+        assert_eq!(o.status.code(), Some(2), "{big}: {}", stdout(&o));
+        assert_eq!(env_json(&o)["error"]["kind"], "usage");
+    }
+    assert!(calls(&t).is_empty());
+}
+
+#[test]
+fn gone_on_a_cut_stream_is_protocol_14_on_the_stock_route_like_the_native_one() {
+    // stock `adb shell` exits 255 when the stream ends without an exit packet
+    // (`client/commandline.cpp:299`, android-17.0.0_r2); the contract's cut stream is status 14
+    let t = tempdir("g-cut");
+    stock_stub(&t, &[("", "", 255)]);
+    let o = adb2(&["--json", "-s", "emu-1", "wait", "gone", "com.x"], &t);
+    assert_eq!(o.status.code(), Some(14), "{}", stdout(&o));
+    assert_eq!(env_json(&o)["error"]["kind"], "protocol");
 }

@@ -473,7 +473,7 @@ fn dispatch_inner(
             let r = loop {
                 let script = w.script(dl.remaining().map_or(timeout_ms, |d| d.as_millis() as u64));
                 let r = ops.shell_v2_watch(serial, &script, dl, &mut w.sink);
-                // `wait boot` outlives a device that is not there yet (right after a reboot): the
+                // `wait boot` and `ready` outlive a device that is not there yet (right after a reboot): the
                 // server's FAIL comes before any service request, so nothing ran and asking again
                 // repeats nothing. The same kinds as the CLI route; the budget still ends it.
                 match &r {
@@ -1592,7 +1592,7 @@ mod tests {
         assert_eq!(f.calls.len(), 4);
         // the three absent attempts count as polls, as the CLI counts them
         assert_eq!(r["result"]["polls"], 4, "{r}");
-        // only `wait.boot` waits for the device: `wait.log` on an absent device ends at once
+        // only `wait.boot` and `ready` wait for the device: `wait.log` on an absent device ends at once
         let mut f = Fake {
             watch: Some(boot_rounds(&["1"])),
             watch_fails: vec!["device 'emu-1' not found"; 3],
@@ -1826,6 +1826,7 @@ mod tests {
             r#"{"jsonrpc":"2.0","id":1,"method":"wait.cool","params":{"max_temp":"hot"}}"#,
             r#"{"jsonrpc":"2.0","id":1,"method":"wait.cool","params":{"max_temp":120}}"#,
             r#"{"jsonrpc":"2.0","id":1,"method":"ready","params":{"min_free_mb":-1}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":"ready","params":{"min_free_mb":18446744073709551615}}"#,
             r#"{"jsonrpc":"2.0","id":1,"method":"ready","params":{"unlocked":"yes"}}"#,
             r#"{"jsonrpc":"2.0","id":1,"method":"ready","params":{"interval_ms":1}}"#,
         ] {

@@ -92,24 +92,30 @@ impl Kind {
     }
 
     /// The reason a timeout is not just a timeout, read off the last complete round: `ready` with a
-    /// `--min-free-mb` that the booted device is still under (JSON status 20).
+    /// `--min-free-mb` that is the only condition the device still misses (JSON status 20).
     pub fn timeout_reason(&self, last: &Obs) -> Option<&'static str> {
         let Kind::Ready {
             min_free_mb: Some(min),
-            ..
+            unlocked,
         } = self
         else {
             return None;
         };
-        let booted = last
-            .fields
-            .iter()
-            .any(|(k, v)| *k == "boot_completed" && *v == Val::Bool(true));
+        let is = |name: &str, want: bool| {
+            last.fields
+                .iter()
+                .any(|(k, v)| *k == name && *v == Val::Bool(want))
+        };
+        // free space is named only when it is the one thing left: an agent that frees space and
+        // retries must not meet a different blocker (pm down, still locked) next
+        let ready_but_space = is("boot_completed", true)
+            && is("package_manager", true)
+            && (!unlocked || is("keyguard_locked", false));
         let below = last
             .fields
             .iter()
             .any(|(k, v)| *k == "data_free_mb" && matches!(v, Val::Int(n) if (*n as u64) < *min));
-        (booted && below).then_some("data_free_below_min")
+        (ready_but_space && below).then_some("data_free_below_min")
     }
 
     /// Pause between rounds when `--interval-ms` is not given. [E]
@@ -326,12 +332,13 @@ fn thermal_status(text: &str) -> Option<i64> {
 }
 
 /// The hottest skin sensor, by `mType=3` (`Temperature.TYPE_SKIN`), never by name: vendors name
-/// it differently. The live HAL block is read when there is one; the cached block above it can be
-/// older ([M] A04: cached 40.0, live 38.0).
+/// it differently. Only the live HAL block counts: the cached block above it can be older
+/// ([M] A04: cached 40.0, live 38.0), and AOSP prints the live one only while the HAL is ready
+/// (`ThermalManagerService.java:999-1007`, android-17.0.0_r2), so without it the answer is null.
+/// A non-finite value is no reading: `Temperature.getValue()` "could be NaN" (`Temperature.java:149`).
 fn skin_c(text: &str) -> Option<f64> {
-    let live = text
-        .find("Current temperatures from HAL:")
-        .map_or(text, |at| &text[at..]);
+    let at = text.find("Current temperatures from HAL:")?;
+    let live = &text[at..];
     let live = live.split("Current cooling devices").next().unwrap_or(live);
     live.lines()
         .filter(|l| l.contains("Temperature{") && l.contains("mType=3,"))
@@ -343,6 +350,7 @@ fn skin_c(text: &str) -> Option<f64> {
                 .trim()
                 .parse::<f64>()
                 .ok()
+                .filter(|v| v.is_finite())
         })
         .fold(None, |m: Option<f64>, v| Some(m.map_or(v, |m| m.max(v))))
 }

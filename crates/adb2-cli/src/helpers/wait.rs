@@ -1,15 +1,16 @@
-//! `adb2 wait boot` and `adb2 wait log <RE> [--tag T]` (issue #35, PR 1): read-only waits that end
+//! `adb2 wait boot`, `wait log <RE> [--tag T]` (issue #35, PR 1) and `ready`, `wait gone`,
+//! `wait activity`, `wait cool` (PR 2): read-only waits that end
 //! on a device condition and report how long that took. Both routes feed one verdict function
 //! ([`adb2_core::wait`]): the stock route polls with one `adb shell -n` per probe and sleeps on the
 //! host; the native route runs the same probe text in a device-side loop inside one shell-v2
 //! stream, for `wait log` too (a blocking `logcat -T <time>` saw 20/56, 22/24 and 12/12 of the new lines in three
 //! emulator sessions [M], see `docs/research/wait/emulator-probe.txt`). A wait is read-only, so nothing here
 //! is retried after the service request went out: a native timeout or a cut stream is final, never
-//! handed to stock and never reopened (a `wait boot` before the device exists is the exception:
-//! the server answered FAIL before any service request, so nothing ran).
+//! handed to stock and never reopened (`wait boot` and `ready` before the device exists are the
+//! exception: the server answered FAIL before any service request, so nothing ran).
 //!
-//! The default route is read from the `wait` row of [`crate::route::TABLE`]: it stays stock until
-//! a saved benchmark flips the row. `--via native` always runs the one-stream path.
+//! The default route is read from the `wait` row of [`crate::route::TABLE`] (the `ready` row for
+//! `ready`): it stays stock until a saved benchmark flips the row. `--via native` always runs the one-stream path.
 
 use super::{Failed, LimitedBuf, native_failure, sentinel};
 use crate::budget::{Budget, EXIT_TIMEOUT};
@@ -130,9 +131,15 @@ pub(crate) fn parse(rest: &[&str]) -> Result<Params, String> {
             }
             ("--min-free-mb", v) if *sub == "ready" => {
                 let t = value("--min-free-mb", v)?;
-                min_free = Some(t.parse::<u64>().map_err(|_| {
-                    format!("--min-free-mb takes a number of megabytes, got '{t}'")
-                })?);
+                // the envelope's `min_free_mb` is an i64
+                min_free = Some(
+                    t.parse::<u64>()
+                        .ok()
+                        .filter(|m| i64::try_from(*m).is_ok())
+                        .ok_or_else(|| {
+                            format!("--min-free-mb takes a number of megabytes, got '{t}'")
+                        })?,
+                );
             }
             ("--unlocked", None) if *sub == "ready" => unlocked = true,
             // the default spelled out: `ready` always includes the boot flag
@@ -411,7 +418,7 @@ impl<'a> Wait<'a> {
             for (name, cmd) in kind.probes() {
                 match stock_call(&prefix, &name, &cmd, Some(self.budget)) {
                     Ok(s) => sections.push(s),
-                    // the device is not there yet: nothing ran, so keep waiting (boot only)
+                    // the device is not there yet: nothing ran, so keep waiting (`wait boot` and `ready`)
                     Err(f) if boot && absent(f.kind) => {
                         not_yet = true;
                         break;
@@ -420,6 +427,23 @@ impl<'a> Wait<'a> {
                 }
             }
             if !not_yet {
+                // stock's `adb shell` exits 255 when the stream ended without an exit packet
+                // (`client/commandline.cpp:299`, android-17.0.0_r2): a cut stream, status 14 as on
+                // the native route, not a `pidof` that failed on the device
+                if matches!(self.params.which, Which::Gone(_))
+                    && sections.first().is_some_and(|s| s.code == 255)
+                {
+                    return Err(Stopped {
+                        f: Failed::new(
+                            Kind::Protocol,
+                            "the shell stream ended without an exit status (device gone or connection reset)".into(),
+                        ),
+                        polls,
+                        last: last.clone(),
+                        waited_ms: first.elapsed().as_millis(),
+                        exit_code: None,
+                    });
+                }
                 let obs = kind.evaluate(&sections).map_err(|m| Stopped {
                     f: Failed::new(Kind::Server, m),
                     polls,
@@ -835,7 +859,7 @@ pub(crate) fn conclude(
 
 /// Why a native attempt did not finish.
 enum Attempt {
-    /// `wait boot` only: the server answered FAIL (no device yet), before any service request.
+    /// `wait boot` and `ready` only: the server answered FAIL (no device yet), before any service request.
     NotYet,
     Stopped(Box<Stopped>),
 }
@@ -851,7 +875,7 @@ fn absent(k: Kind) -> bool {
     matches!(k, Kind::NoDevice | Kind::DeviceNotFound | Kind::Offline)
 }
 
-/// A server FAIL text (serve's `OpErr::msg`) that `wait boot` waits out, as [`absent`] does.
+/// A server FAIL text (serve's `OpErr::msg`) that `wait boot` and `ready` wait out, as [`absent`] does.
 pub(crate) fn rpc_absent(msg: &str) -> bool {
     absent(json::classify_fail(msg.as_bytes()))
 }
@@ -897,7 +921,7 @@ pub(crate) struct RpcWait {
     interval_ms: u64,
     sentinel: String,
     pub(crate) sink: core::Watcher,
-    /// Setup attempts that found no device (`wait boot`): the CLI counts them as polls too.
+    /// Setup attempts that found no device (`wait boot`, `ready`): the CLI counts them as polls too.
     pub(crate) retries: usize,
 }
 
@@ -964,6 +988,7 @@ pub(crate) fn rpc_wait(method: &str, params: &serde_json::Value) -> Result<RpcWa
                 None => None,
                 Some(v) => Some(
                     v.as_u64()
+                        .filter(|m| i64::try_from(*m).is_ok())
                         .ok_or("params.min_free_mb must be a non-negative integer")?,
                 ),
             },
