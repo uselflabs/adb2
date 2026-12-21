@@ -45,7 +45,12 @@ Every `STATUS` links evidence per CLAUDE.md's evidence rule.
 3 tickets counted by `board.sh` as `wip` (held by a worker, or handed back and awaiting merge; PRs from outside the team don't count), and at most 3 worker sessions. Cause: one Mac running emulators on the team's ports (above), and the Windows GPU is shared with another project.
 
 ## Priority
-Bugs before features, then lowest issue number first, unless the founder's latest answer to an `ASK` sets an order.
+Founder order (2026-12-21): what real users run comes first: LeziBook (WSL2 + Windows-side emulators + USB phone; ranked list in #17) and the company PC. Assign in this order:
+1. `user-priority` bugs, then `user-priority` features (lowest number first).
+2. Bugs a user can hit. Internal test, docs and hardening bugs come after any `user-priority` ticket.
+3. Everything else: bugs before features, then the lowest issue number.
+
+The founder's latest answer to an `ASK` overrides this order. The lead adds `user-priority` when a consumer reports a need.
 
 ## Merge policy
 The lead merges (squash, `--match-head-commit` at the reviewed head) once the PR's pipeline stages are done with clean evidence and CI is green, or CI is skipped by design (the `.github/workflows/ci.yml` paths filter skips docs-only PRs). Then it removes the worktree. The team does not delete merged branches: the repo's git hook blocks forced local deletion, and deleting remote branches is the founder's call. Never force-push, push to main, or rewrite main.
