@@ -623,7 +623,10 @@ fn direct_resident(s: &Settings, names: &[String]) -> Result<Vec<Vec<u8>>, Direc
     .map(|(_, vals)| vals)
     .map_err(|e| match e {
         ConnectError::Miss(m) => Direct::Miss(m.to_string()),
-        ConnectError::Fatal(_) => Direct::Timeout,
+        // the caller's budget ran out: stock would get no time either. With no `--timeout` the
+        // internal 10 s bound is not the user's: that is a miss and stock runs
+        ConnectError::Fatal(_) if s.budget.is_some() => Direct::Timeout,
+        ConnectError::Fatal(e) => Direct::Miss(e.to_string()),
     })
 }
 
@@ -683,13 +686,91 @@ fn agent_getprop_call(s: &Settings, names: &[String]) -> Result<GetpropOk, Getpr
     })
 }
 
+/// `agent getprop` in `--via auto`: a connect to the resident daemon recorded for `-s SERIAL`, and
+/// nothing else. `Ok(Err(why))` is a miss with nothing sent that could run anything (no serial, no
+/// record, the daemon gone or not the recorded one, any transport trouble): the caller runs the
+/// stock recipe. A hit prints what stock prints (each value's raw bytes, nothing on stderr), or the JSON envelope.
+/// Only an exhausted `--timeout` ends the call here, as a timeout, because stock would get no time
+/// either. No daemon is started: a one-shot never pays for a session (ADR-0004 §4).
+pub fn resident_hit(
+    sp: &crate::opts::Split,
+    started: Instant,
+) -> Result<Result<ExitCode, String>, Usage> {
+    let word = sp.word().unwrap_or("agent");
+    let owned = utf8_args(sp, word)?;
+    let strs: Vec<&str> = owned.iter().map(String::as_str).collect();
+    let p = parse(&strs, word)?;
+    let names = getprop_names(&p.positional)?;
+    let Ok(server) = p.g.server else {
+        return Ok(Err("this server option has no resident route".into()));
+    };
+    if crate::resident::Resident::for_oneshot() == crate::resident::Resident::Off {
+        return Ok(Err("ADB2_RESIDENT=off".into()));
+    }
+    let s = Settings {
+        server,
+        selector: p.selector.clone(),
+        timeout_ms: None,
+        budget: sp
+            .timeout_ms
+            .map(|ms| crate::budget::Budget::new(ms, started)),
+        first_list: FIRST_LIST_TIMEOUT,
+        resident: crate::resident::Resident::OneShot { start_bg: false },
+    };
+    let r = match direct_resident(&s, &names) {
+        Ok(vals) => {
+            if !sp.json {
+                // stock prints each value's bytes and a newline, and nothing on stderr
+                let mut out = std::io::stdout().lock();
+                for v in &vals {
+                    let _ = out.write_all(v);
+                    let _ = out.write_all(b"\n");
+                }
+                let _ = out.flush();
+                return Ok(Ok(ExitCode::SUCCESS));
+            }
+            Ok(getprop_ok(&names, &rpc::values_json(&vals, "agent")))
+        }
+        Err(Direct::Miss(why)) => return Ok(Err(why)),
+        Err(Direct::Timeout) => Err(GetpropErr {
+            kind: crate::json::Kind::Timeout,
+            message: s.budget.map_or_else(|| "timeout".into(), |b| b.message()),
+        }),
+    };
+    Ok(Ok(if sp.json {
+        crate::json_run::agent_getprop(&p.selector, started, r)
+    } else {
+        print_getprop(&s, r)
+    }))
+}
+
 /// Plain `agent getprop`: values one per line on stdout, route on stderr; a timeout is exit 124.
 fn agent_getprop(s: &Settings, names: &[String]) -> ExitCode {
-    match agent_getprop_call(s, names) {
+    print_getprop(s, agent_getprop_call(s, names))
+}
+
+fn print_getprop(s: &Settings, r: Result<GetpropOk, GetpropErr>) -> ExitCode {
+    match r {
         Ok(r) => {
-            for v in &r.values {
-                let _ = writeln!(std::io::stdout(), "{}", v.as_deref().unwrap_or_default());
+            // the value's own bytes, as stock prints them (a non-UTF-8 value is in `b64`)
+            let mut out = std::io::stdout().lock();
+            for (i, v) in r.values.iter().enumerate() {
+                match v {
+                    Some(t) => {
+                        let _ = out.write_all(t.as_bytes());
+                    }
+                    None => {
+                        let raw = r
+                            .b64
+                            .get(i)
+                            .and_then(|b| b.as_deref())
+                            .and_then(rpc::unbase64);
+                        let _ = out.write_all(&raw.unwrap_or_default());
+                    }
+                }
+                let _ = out.write_all(b"\n");
             }
+            let _ = out.flush();
             let _ = writeln!(std::io::stderr(), "via: {}", r.via);
             ExitCode::SUCCESS
         }

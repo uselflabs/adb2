@@ -1,0 +1,7 @@
+ok: 'getprop ro.build.id': stock == adb2 default (resident hit; --json via agent), stdout cmp-identical and stderr empty
+ok: three names: stock == adb2 default (cmp)
+ok: 1470 of the device's 1470 property names (chunks of 40; the rest are not legal getprop arguments): stock == adb2 default (cmp)
+ok: bare 'getprop' (no name; not an agent getprop form): stock == adb2 shell getprop, native (cmp)
+ok: stale record (first call drops it) and no record: stdout == stock (cmp), stderr empty; --json says via stock-adb + a fallback_reason (the stale one names the socket)
+ok: the default call started no daemon on a miss
+ok: no cold call started a daemon (all rounds)
