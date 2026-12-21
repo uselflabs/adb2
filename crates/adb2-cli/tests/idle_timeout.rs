@@ -635,15 +635,16 @@ fn an_explicit_limit_is_refused_before_every_early_route() {
     let marker = tripwire(&t);
     let routes: &[&[&str]] = &[
         &["info"],
-        &["-s", SERIAL, "info", "battery"],
+        &["-s", SERIAL, "info"],
         &["settings", "get", "global", "x"],
-        &["-s", SERIAL, "settings", "put", "global", "x", "1"],
+        &["-s", SERIAL, "settings", "put", "global", "x=1"],
         &["-s", SERIAL, "agent", "status"],
         &["-s", SERIAL, "agent", "getprop", "ro.x"],
         &["-s", SERIAL, "agent", "up"],
         &["serve", "--stdio"],
         &["devices"],
         &["version"],
+        &["--adb2-version"],
         &["help"],
         &["kill-server"],
         &["logcat", "-d"],
@@ -668,9 +669,10 @@ fn an_explicit_limit_is_refused_before_every_early_route() {
     }
 }
 
-/// `FeatureQuery` must delegate `is_timeout`: a stalled feature query under `--timeout` is the
-/// budget's timeout (plain: `adb2: timed out after 1500 ms`, 124; JSON: that message, status 30),
-/// not the 5 s setup line, whichever fires.
+/// `FeatureQuery` must delegate `is_timeout`: when the budget runs out before the 5 s setup cap, a
+/// stalled feature query under `--timeout` is the budget's timeout (plain: `adb2: timed out after
+/// 1500 ms`, 124). If the cap fires first the setup line prints. Only the plain `shell` path tags
+/// the feature query (`tag_feature_query_failures`), so JSON mode never sees `FeatureQuery`.
 #[test]
 fn a_stalled_feature_query_under_a_budget_reports_the_budget() {
     let t = tempdir("fq");
@@ -689,19 +691,22 @@ fn a_stalled_feature_query_under_a_budget_reports_the_budget() {
     assert_eq!(o.status.code(), Some(124), "{}", stderr(&o));
     assert_eq!(stderr(&o), "adb2: timed out after 1500 ms\n");
     assert!(took < Duration::from_millis(4500), "{took:?}");
-    let f = stall();
-    let port = f.addr.port().to_string();
-    let (o, _) = run(
-        &args(
-            &port,
-            &["--json", "--timeout", "1500", "--idle-timeout", "5"],
-            &["shell", "ls"],
-        ),
-        &t,
-    );
-    assert_eq!(o.status.code(), Some(30));
-    let v = envelope(&o);
-    assert_eq!(v["error"]["kind"], "timeout");
-    assert_eq!(v["error"]["message"], "timed out after 1500 ms");
     assert!(!marker.exists());
+}
+
+/// A bad idle value is a usage error on every route, `--adb2-version` included (review round 7).
+#[test]
+fn a_bad_idle_value_is_a_usage_error_even_with_adb2_version() {
+    let t = tempdir("badidle");
+    for a in [
+        &["--idle-timeout", "abc", "--adb2-version"][..],
+        &["--idle-timeout", "1", "--idle-timeout=2", "--adb2-version"],
+        &["--json", "--idle-timeout", "-1", "--adb2-version"],
+    ] {
+        let (o, _) = run(a, &t);
+        assert_eq!(o.status.code(), Some(2), "{a:?}: {}", stderr(&o));
+    }
+    // `0` is a valid value and `--adb2-version` still answers
+    let (o, _) = run(&["--idle-timeout", "0", "--adb2-version"], &t);
+    assert_eq!(o.status.code(), Some(0));
 }

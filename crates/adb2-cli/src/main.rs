@@ -44,7 +44,8 @@ fn main() -> ExitCode {
     }
     // Static half of the rule that an explicit limit is never dropped: a route that has no idle timer
     // is refused. It is the first thing after argv parsing, ahead of every early-return route
-    // below (helpers, serve, resident, agent), so a new route cannot bypass it; the guard test
+    // below (helpers, serve, resident, agent); `selfversion::try_run`, which runs earlier still,
+    // defers to it for the same reason it defers on a bad `--timeout`. A new route cannot bypass it; the guard test
     // `an_explicit_limit_is_refused_before_every_early_route` lists them. The runtime half (native
     // declines before the stream opens) is in native.rs and json_run.rs.
     if split.idle().explicit && !idle_enforceable(&split) {
