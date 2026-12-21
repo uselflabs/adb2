@@ -520,8 +520,9 @@ fn adb2(args: &[&str]) -> std::process::Output {
         .args(args)
         .env("ADB2_STOCK_ADB", "/nonexistent-stock-adb")
         .env_remove("ADB2_JSON")
-        // the ambient server variables (the project sets a placeholder port) are not this test's
-        .env_remove("ANDROID_ADB_SERVER_PORT")
+        // the ambient server variables (the project sets a placeholder port) are not this test's;
+        // port 1 never reaches the shared 5037 if a usage check regresses
+        .env("ANDROID_ADB_SERVER_PORT", "1")
         .env_remove("ADB_SERVER_SOCKET")
         .env_remove("ANDROID_ADB_SERVER_ADDRESS")
         .stdin(Stdio::null())

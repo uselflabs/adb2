@@ -29,6 +29,19 @@ check 0 'adb -P 5145 devices'
 check 0 'adb -L tcp:localhost:5145 devices'
 check 0 'adb devices'
 check 0 'adb2 --json version'
+# allowed: device-lab step 1 (unset other variables) before a private-port call, and a hermetic private call
+check 0 'unset ADB_SERVER_SOCKET ANDROID_ADB_SERVER_ADDRESS ANDROID_SERIAL; ANDROID_ADB_SERVER_PORT=5145 adb devices'
+check 0 'unset ADB_SERVER_SOCKET ANDROID_ADB_SERVER_ADDRESS ANDROID_SERIAL && ANDROID_ADB_SERVER_PORT=5145 adb devices'
+check 0 'unset ADB_SERVER_SOCKET ANDROID_ADB_SERVER_ADDRESS ANDROID_SERIAL
+export ANDROID_ADB_SERVER_PORT=5145
+adb devices'
+check 0 'unset ANDROID_SERIAL; export ANDROID_ADB_SERVER_PORT=5145; adb2 --json devices'
+check 0 'env -u ANDROID_SERIAL ANDROID_ADB_SERVER_PORT=5145 adb devices'
+check 0 'env -i ANDROID_ADB_SERVER_PORT=5145 PATH=$PATH adb devices'
+check 2 'unset ANDROID_SERIAL ANDROID_ADB_SERVER_PORT; adb devices'
+check 2 'unset ANDROID_SERIAL
+unset ANDROID_ADB_SERVER_PORT
+adb devices'
 # allowed: 5037 or the variable without adb in command position
 check 0 'lsof -nP -iTCP:5037 -sTCP:LISTEN'
 check 0 'unset ANDROID_ADB_SERVER_PORT'
@@ -39,14 +52,17 @@ check 0 'cargo nextest run --workspace'
 echo 'not json' | "$HOOK" >/dev/null 2>&1; [ $? = 0 ] && echo "ok   0: malformed input" || { echo "FAIL malformed input"; fail=1; }
 
 # settings.json env default: a bare stock adb must refuse, not autostart a server on 5037
-want='ANDROID_ADB_SERVER_PORT'
-val=$(jq -r ".env.$want // empty" "$ROOT/.claude/settings.json")
-if [ -z "$val" ]; then echo "FAIL settings.json has no env.$want"; fail=1
+val=$(jq -r '.env.ANDROID_ADB_SERVER_PORT // empty' "$ROOT/.claude/settings.json")
+listeners() { lsof -nP -iTCP:5037 -sTCP:LISTEN 2>/dev/null | sort; }
+if [ -z "$val" ]; then echo "FAIL settings.json has no env.ANDROID_ADB_SERVER_PORT"; fail=1
+elif [[ $val =~ ^[0-9]+$ ]]; then echo "FAIL settings.json env value $val is numeric: stock adb would start a server"; fail=1
 elif ! command -v adb >/dev/null; then echo "skip env-default check: stock adb not installed"
 else
+  before=$(listeners)
   out=$(ANDROID_ADB_SERVER_PORT=$val adb devices 2>&1); rc=$?
-  if [ $rc != 0 ] && echo "$out" | grep -q 'must be a positive number' && [ -z "$(lsof -nP -iTCP:5037 -sTCP:LISTEN 2>/dev/null)" ]; then
-    echo "ok   env default: stock adb refuses ($out)"
+  after=$(listeners)
+  if [ $rc != 0 ] && echo "$out" | grep -q 'must be a positive number' && [ "$before" = "$after" ]; then
+    echo "ok   env default: stock adb refuses, rc=$rc, no new 5037 listener ($out)"
   else echo "FAIL env default: rc=$rc out=$out"; fail=1; fi
 fi
 exit $fail
