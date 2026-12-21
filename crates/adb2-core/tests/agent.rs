@@ -1769,6 +1769,7 @@ fn a_bounded_start_gives_up_on_a_held_lock_quickly_and_starts_nothing() {
     assert!(!device_log(&f).iter().any(|l| l == "daemon:started"));
 }
 
+#[cfg(unix)]
 #[test]
 fn a_hung_mark_expires_and_is_cleared_by_a_store_or_a_remove() {
     let st = StateDir::at(sock_dir("state"));
@@ -1786,4 +1787,16 @@ fn a_hung_mark_expires_and_is_cleared_by_a_store_or_a_remove() {
     st.mark_hung("S");
     st.remove("S");
     assert!(!st.hung_within("S", w));
+}
+
+#[cfg(unix)]
+#[test]
+fn try_start_guard_does_not_wait_for_a_start_in_progress() {
+    let st = StateDir::at(sock_dir("state"));
+    let held = st
+        .start_guard("S", Deadline::after(Duration::from_secs(1)))
+        .unwrap();
+    assert!(st.try_start_guard("S").is_none());
+    drop(held);
+    assert!(st.try_start_guard("S").is_some());
 }

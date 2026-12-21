@@ -752,9 +752,25 @@ fn agent_getprop(s: &Settings, names: &[String]) -> ExitCode {
 fn print_getprop(s: &Settings, r: Result<GetpropOk, GetpropErr>) -> ExitCode {
     match r {
         Ok(r) => {
-            for v in &r.values {
-                let _ = writeln!(std::io::stdout(), "{}", v.as_deref().unwrap_or_default());
+            // the value's own bytes, as stock prints them (a non-UTF-8 value is in `b64`)
+            let mut out = std::io::stdout().lock();
+            for (i, v) in r.values.iter().enumerate() {
+                match v {
+                    Some(t) => {
+                        let _ = out.write_all(t.as_bytes());
+                    }
+                    None => {
+                        let raw = r
+                            .b64
+                            .get(i)
+                            .and_then(|b| b.as_deref())
+                            .and_then(rpc::unbase64);
+                        let _ = out.write_all(&raw.unwrap_or_default());
+                    }
+                }
+                let _ = out.write_all(b"\n");
             }
+            let _ = out.flush();
             let _ = writeln!(std::io::stderr(), "via: {}", r.via);
             ExitCode::SUCCESS
         }

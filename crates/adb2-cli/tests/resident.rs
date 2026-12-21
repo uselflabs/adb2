@@ -523,6 +523,10 @@ impl Backend for Be2 {
                 std::thread::sleep(Duration::from_millis(1500));
                 Ok(b"late".to_vec())
             }
+            "hang.x" => {
+                std::thread::sleep(Duration::from_secs(60));
+                Ok(vec![])
+            }
             "panic.x" => panic!("daemon dies mid-request"),
             _ => Ok(format!("v-{n}").into_bytes()),
         }
@@ -710,7 +714,7 @@ fn a_reply_slower_than_the_handshake_budget_is_still_a_hit() {
 }
 
 #[test]
-fn a_reply_slower_than_the_budget_is_a_timeout_not_a_stock_run() {
+fn a_reply_slower_than_the_budget_falls_back_to_stock_with_what_is_left() {
     let h = rv_daemon("x5b", None, [0x42; 32]);
     let (stock, log) = logging_stub("x5b");
     let o = adb2_stock(
@@ -718,8 +722,70 @@ fn a_reply_slower_than_the_budget_is_a_timeout_not_a_stock_run() {
         &h,
         &stock,
     );
-    assert_eq!(o.status.code(), Some(124), "{o:?}");
-    assert_eq!(calls(&log), 0, "no time was left for stock");
+    // the reply wait is half of what is left, so stock still has time
+    assert_eq!(o.status.code(), Some(0), "{o:?}");
+    assert_eq!(o.stdout, b"stock-slow.x\n");
+    assert_eq!(calls(&log), 1);
+}
+
+#[test]
+fn a_daemon_wedged_after_the_handshake_falls_back_fast_and_is_then_skipped() {
+    let h = rv_daemon("wd", None, [0x42; 32]);
+    let (stock, log) = logging_stub("wd");
+    for (extra, max) in [(vec!["--timeout", "5000"], 3500), (vec![], 3500)] {
+        let mut args = extra;
+        args.extend(["-s", "X", "agent", "getprop", "hang.x"]);
+        let t = std::time::Instant::now();
+        let o = adb2_stock(&args, &h, &stock);
+        assert!(
+            t.elapsed() < Duration::from_millis(max),
+            "{:?}",
+            t.elapsed()
+        );
+        assert_eq!(o.stdout, b"stock-hang.x\n", "{o:?}");
+        // the first call marked the daemon hung: the second does not wait again
+        let t = std::time::Instant::now();
+        let j = json(&adb2_stock(
+            &["--json", "-s", "X", "agent", "getprop", "hang.x"],
+            &h,
+            &stock,
+        ));
+        assert!(
+            t.elapsed() < Duration::from_millis(500),
+            "{:?}",
+            t.elapsed()
+        );
+        assert!(
+            j["fallback_reason"]
+                .as_str()
+                .unwrap()
+                .contains("not retried"),
+            "{j}"
+        );
+        // forget the mark for the next round of the loop
+        for e in std::fs::read_dir(&h.st).unwrap() {
+            let p = e.unwrap().path();
+            if p.extension().is_some_and(|x| x == "hung") {
+                std::fs::remove_file(p).unwrap();
+            }
+        }
+    }
+    assert_eq!(calls(&log), 4);
+}
+
+#[test]
+fn via_agent_prints_non_utf8_bytes_raw_and_names_its_route_on_stderr() {
+    let h = rv_daemon("va", None, [0x42; 32]);
+    let (stock, _) = logging_stub("va");
+    let o = adb2_stock(
+        &[
+            "--via", "agent", "-s", "X", "agent", "getprop", "ro.a", "bin.x",
+        ],
+        &h,
+        &stock,
+    );
+    assert_eq!(o.stdout, b"v-ro.a\na\xffb\n", "{o:?}");
+    assert_eq!(o.stderr, b"via: agent\n");
 }
 
 #[test]

@@ -58,6 +58,7 @@ gate=met; busy && gate="NOT MET after ${WAIT_MAX}s (absolute ms inflated; use ra
 fail() { echo "VERIFY FAIL: $*" | tee -a "$R/verify.txt"; exit 1; }
 # --- daemon up
 "$A2" --json -s "$S" agent up > "$R/up.json"; grep -q '"running":true' "$R/up.json" || { cat "$R/up.json"; exit 1; }
+mkdir -p "$WORK/recbak"; cp "$STATE"/*.rec "$WORK/recbak/"
 # --- verify with cmp (stdout), hit path
 adb -s "$S" shell getprop "$PROP" | tr -d '\r' > "$WORK/want"
 "$A2" -s "$S" agent getprop "$PROP" > "$WORK/got" 2> "$WORK/err"
@@ -79,9 +80,21 @@ for c in "$WORK"/chunk.??; do
   [ -s "$c.ok" ] || continue
   nused=$((nused + $(wc -l < "$c.ok")))
   script=$(sed 's/^/getprop /' "$c.ok" | paste -sd';' -)
-  adb -s "$S" shell "$script" | tr -d '\r' >> "$WORK/want"
+  adb -s "$S" shell "$script" | tr -d '\r' > "$c.want"
   # shellcheck disable=SC2046
-  "$A2" -s "$S" agent getprop $(cat "$c.ok") >> "$WORK/got" 2>> "$WORK/err_all" || fail "agent getprop failed on a chunk"
+  "$A2" -s "$S" agent getprop $(cat "$c.ok") > "$c.got" 2>> "$WORK/err_all" || fail "agent getprop failed on a chunk"
+  if ! cmp -s "$c.want" "$c.got"; then
+    # a property may change between the two reads: read each name as stock, adb2, stock. If the
+    # two stock reads differ it is volatile (logged by name, never by value); if they agree and
+    # adb2 differs, that is a real difference
+    while read -r n; do
+      s1=$(adb -s "$S" shell getprop "$n" | tr -d '\r'); a=$("$A2" -s "$S" agent getprop "$n" 2>/dev/null); s2=$(adb -s "$S" shell getprop "$n" | tr -d '\r')
+      if [ "$s1" = "$s2" ] && [ "$a" != "$s1" ]; then fail "property $n: adb2 differs from two agreeing stock reads"; fi
+      [ "$s1" = "$s2" ] || echo "note: $n is volatile (two stock reads differ); not compared" >> "$R/verify.txt"
+    done < "$c.ok"
+    cp "$c.got" "$c.want"
+  fi
+  cat "$c.want" >> "$WORK/want"; cat "$c.got" >> "$WORK/got"
 done
 cmp "$WORK/want" "$WORK/got" || fail "the all-properties sweep differs"
 [ ! -s "$WORK/err_all" ] || fail "the sweep wrote to stderr"
@@ -98,13 +111,17 @@ killd
 adb -s "$S" shell getprop "$PROP" | tr -d '\r' > "$WORK/want"
 "$A2" -s "$S" agent getprop "$PROP" > "$WORK/got" 2> "$WORK/err"
 cmp "$WORK/want" "$WORK/got" && [ ! -s "$WORK/err" ] || fail "stale-record fallback differs or is not silent: $(cat "$WORK/err")"
+# that miss found its socket gone and dropped the record (F6 of #133)
+ls "$STATE"/*.rec >/dev/null 2>&1 && fail "a miss on a gone daemon kept its record"
+cp "$WORK/recbak"/*.rec "$STATE/"
 "$A2" --json -s "$S" agent getprop "$PROP" > "$R/fallback_stale.json"
 grep -q '"via":"stock-adb"' "$R/fallback_stale.json" && grep -q '"fallback_reason"' "$R/fallback_stale.json" || fail "JSON fallback lacks via/fallback_reason"
+grep -q 'no resident agent socket' "$R/fallback_stale.json" || fail "the stale-record reason does not name the socket"
 sed -i "" 's/"values":{[^}]*}/"values":{"redacted":""}/' "$R/fallback_stale.json"
 rm -f "${STATE:?}"/*.rec
 "$A2" -s "$S" agent getprop "$PROP" > "$WORK/got" 2> "$WORK/err"
 cmp "$WORK/want" "$WORK/got" && [ ! -s "$WORK/err" ] || fail "no-record fallback differs or is not silent"
-echo "ok: no record / stale record: stdout == stock (cmp), stderr empty; --json says via stock-adb + fallback_reason" >> "$R/verify.txt"
+echo "ok: stale record (first call drops it) and no record: stdout == stock (cmp), stderr empty; --json says via stock-adb + a fallback_reason (the stale one names the socket)" >> "$R/verify.txt"
 if adb -s "$S" shell "pgrep -f '$PAT'" >/dev/null 2>&1; then fail "a miss started a daemon on the device"; fi
 echo "ok: the default call started no daemon on a miss" >> "$R/verify.txt"
 # --- rounds

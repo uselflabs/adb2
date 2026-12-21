@@ -16,6 +16,8 @@ use std::path::PathBuf;
 /// or wedged, and the call must still have time left for the native path.
 /// How long a one-shot skips a daemon that accepted and then said nothing.
 pub const HUNG_BACKOFF: Duration = Duration::from_secs(30);
+/// How long the early reply is waited for (the handshake has [`HANDSHAKE_BUDGET`]).
+const REPLY_CAP: Duration = Duration::from_secs(2);
 const HANDSHAKE_BUDGET: Duration = Duration::from_millis(300);
 
 /// `(size, mtime ns)` of the host's agent file for an ABI triple (a stat, not a read).
@@ -406,16 +408,7 @@ impl StateDir {
         serial: &str,
         deadline: Deadline,
     ) -> Result<std::fs::File, AgentError> {
-        self.create_dir()?;
-        let p = self.0.join(format!(
-            "dev-{}.start",
-            &hex(&sha256(serial.as_bytes()))[..16]
-        ));
-        let mut o = std::fs::OpenOptions::new();
-        o.create(true).truncate(false).write(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-        let f = o.open(p)?;
+        let f = self.open_guard(serial)?;
         loop {
             match f.try_lock() {
                 Ok(()) => return Ok(f),
@@ -426,6 +419,25 @@ impl StateDir {
                 Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
             }
         }
+    }
+
+    fn open_guard(&self, serial: &str) -> std::io::Result<std::fs::File> {
+        self.create_dir()?;
+        let p = self.0.join(format!(
+            "dev-{}.start",
+            &hex(&sha256(serial.as_bytes()))[..16]
+        ));
+        let mut o = std::fs::OpenOptions::new();
+        o.create(true).truncate(false).write(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+        o.open(p)
+    }
+
+    /// [`start_guard`](Self::start_guard) without waiting: `None` when a start holds it.
+    pub fn try_start_guard(&self, serial: &str) -> Option<std::fs::File> {
+        let f = self.open_guard(serial).ok()?;
+        f.try_lock().ok().map(|()| f)
     }
 
     pub fn finish_start(&self, serial: &str, outcome: StartOutcome) {
@@ -558,10 +570,16 @@ fn connect(
                 Error::ServiceRequested(inner)
                     if matches!(&*inner, Error::Fail(m) if m.as_slice() == b"closed") =>
                 {
-                    // nothing listens on the recorded name: the daemon is gone (idle TTL, reboot).
-                    // Drop the record (only if it is still the one we read) so later calls skip
-                    // this round trip
-                    if state.load(serial).is_some_and(|r| r.name == rec.name) {
+                    // nothing listens on the recorded name: usually the daemon is gone (idle TTL,
+                    // reboot), so drop the record and later calls skip this round trip. adbd also
+                    // answers `closed` when it kicks the transport (sockets.cpp:955-959, 100-111,
+                    // 631-636), so the daemon may be alive: then the next `agent up` finds no
+                    // record and starts another (low impact, documented). Only under the start
+                    // guard (never while a start is writing a record) and only if the record is
+                    // still the one we read
+                    if let Some(_guard) = state.try_start_guard(serial)
+                        && state.load(serial).is_some_and(|r| r.name == rec.name)
+                    {
                         state.remove(serial);
                     }
                     miss(Miss::NoSocket(inner.to_string()))
@@ -653,13 +671,21 @@ fn connect(
             c.feed(&[], |f| ready.push_back(f))
                 .map_err(|e| miss(Miss::Other(format!("{e:?}"))))?;
         }
-        // the reply is the work itself, not the handshake: wait for it as long as the call allows
-        sess.io.set_deadline(Some(deadline));
+        // The reply is the work itself, so it gets more than the handshake, but not the whole call:
+        // a daemon that wedges after the handshake must leave time for stock. If the wait ends
+        // with budget left it is a miss (stock runs; GETPROP_MANY may run twice, which is
+        // harmless because it only reads) and the daemon is marked hung.
+        let left = deadline.remaining().unwrap_or_default();
+        sess.io
+            .set_deadline(Some(Deadline::after(REPLY_CAP.min(left / 2))));
         let f = sess.recv().map_err(|e| match e {
             AgentError::Timeout if deadline.remaining().is_err() => {
                 ConnectError::Fatal(AgentError::Timeout)
             }
-            AgentError::Timeout => timed_out(&e),
+            AgentError::Timeout => {
+                state.mark_hung(serial);
+                miss(Miss::Other(format!("no reply in time ({e})")))
+            }
             e => miss(Miss::Other(e.to_string())),
         })?;
         Some(AgentSession::check(f, 1).map_err(|e| miss(Miss::Other(e.to_string())))?)
