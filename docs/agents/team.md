@@ -10,7 +10,7 @@ Lead and workers open in the main checkout (`/Users/tronglb/Task/adb2`), on `mai
 
 ## Per-assignment facts
 The lead puts these in every assignment, and the worker in every subagent prompt:
-- Ports 5130-5145 only, a narrowing of device-lab's 5130-5199. Port 5146 is the A32's server, 5147-5199 are left to sessions outside the team, and 5037 is never used.
+- Ports 5130-5145 only, a narrowing of device-lab's 5130-5199. Port 5146 is the USB phones' server (A32, A04), 5147-5199 are left to sessions outside the team, and 5037 is never used.
 - Each worker gets its own slice, and its subagents stay inside it (two agents once shared an emulator by accident):
 
   | Session | adb server ports | emulator console ports (even, inside device-lab's 5560-5584) |
@@ -22,7 +22,8 @@ The lead puts these in every assignment, and the worker in every subagent prompt
 
   Never put an emulator console on a server port (5130-5199): console N also takes N+1.
   Inside a slice, every subagent that runs at the same time gets its own server port and console, written in its prompt (e.g. reviewer 5130, compat-auditor 5131). Two agents on one port see each other's traffic and invalidate each other's results.
-- The A32 (server 5146) takes one agent at a time. Message the lead `A32 take #<n>` before using it and `A32 release` after; the lead grants it in order. Never stop or restart the 5146 server.
+- Only the 5146 server opens USB. The project settings set `ADB_USB=0` for every session, so a server you start never grabs a phone from 5146 (`adb.cpp:1258`, android-17.0.0_r2). Never pass `ADB_USB=1` to your own server; use the phone through 5146 with the lease. If the 5146 server itself must be restarted, the lead does it, with `ADB_USB=1`.
+- The USB phones on 5146 (A32, A04) take one agent at a time each. Message the lead `A32 take #<n>` (or `A04 take #<n>`) before using it and `… release` after; the lead grants it in order. Workers never stop or restart the 5146 server.
 - Host load: an emulator may run beside the A32 while load1 < 8 (`sysctl -n vm.loadavg`). The same-session stock drift gate (adb-bench, <=15%) still decides whether a bench run counts.
 - Worktree root: `/Users/tronglb/Task/adb2-wt/`.
 
