@@ -263,10 +263,11 @@ fn under_the_name_adb_wait_goes_to_stock_untouched() {
     assert_eq!(calls(&t), vec!["wait|boot".to_owned()]);
 }
 
-/// `wait` has no agent route, so the stock hand-off under the name `adb` must not point at
-/// `--via agent` (review of #166, N2).
+/// Under the name `adb`, `wait` has no row of its own: it is the `*` stock hand-off, so the
+/// envelope is `op` `wait`, `via` `stock-adb`, status 20 with no `fallback_reason` (in particular
+/// none that points at `--via agent`, which `wait` does not have).
 #[test]
-fn under_the_name_adb_the_hand_off_hint_does_not_mention_the_agent() {
+fn under_the_name_adb_wait_is_a_plain_stock_hand_off_envelope() {
     use std::os::unix::process::CommandExt;
     let t = tempdir("a1");
     stock_stub(&t, &[("", "adb: unknown command wait\n", 1)]);
