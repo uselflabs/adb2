@@ -21,6 +21,7 @@ The lead puts these in every assignment, and the worker in every subagent prompt
   | lead | 5145 | 5584 |
 
   Never put an emulator console on a server port (5130-5199): console N also takes N+1.
+  Inside a slice, every subagent that runs at the same time gets its own server port and console, written in its prompt (e.g. reviewer 5130, compat-auditor 5131). Two agents on one port see each other's traffic and invalidate each other's results.
 - The A32 (server 5146) takes one agent at a time. Message the lead `A32 take #<n>` before using it and `A32 release` after; the lead grants it in order. Never stop or restart the 5146 server.
 - Host load: an emulator may run beside the A32 while load1 < 8 (`sysctl -n vm.loadavg`). The same-session stock drift gate (adb-bench, <=15%) still decides whether a bench run counts.
 - Worktree root: `/Users/tronglb/Task/adb2-wt/`.
