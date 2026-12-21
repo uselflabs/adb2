@@ -575,3 +575,135 @@ fn a_hostile_value_cannot_forge_a_section() {
     assert_eq!(env_json(&o)["values"], json!({"k": "@@other@@ E s0 0"}));
     f.finish();
 }
+
+// ======== fixes for the PR #137 review ========
+
+fn run_native_get(out: Vec<u8>) -> Output {
+    let t = tempdir("r1");
+    let f = native_server(&[("s0", "settings get global k")], out);
+    let port = f.addr.port().to_string();
+    let o = adb2(
+        &[
+            "-P",
+            &port,
+            "-s",
+            "emulator-5572",
+            "--via",
+            "native",
+            "--json",
+            "settings",
+            "get",
+            "global",
+            "k",
+        ],
+        &t,
+        &[],
+    );
+    f.finish();
+    o
+}
+
+fn exe_stub(dir: &Path, body: &str) {
+    let p = dir.join("adb");
+    std::fs::write(&p, body).unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// F1: stock itself failing (not the device command) is an adb-level failure: typed `server`,
+/// status 14, and the recipe stops at the first such call.
+#[test]
+fn f1_stock_adb_level_failure_fails_the_envelope_and_stops_the_recipe() {
+    for stderr in [
+        "adb: protocol fault (couldn't read status): Connection reset by peer",
+        "error: closed",
+    ] {
+        let t = tempdir("f1");
+        exe_stub(
+            &t,
+            &format!(
+                "#!/bin/sh\necho x >> '{}'\necho \"{stderr}\" >&2\nexit 1\n",
+                t.join("calls.log").display()
+            ),
+        );
+        for args in [
+            &["--json", "info"][..],
+            &["--json", "settings", "get", "global", "k"][..],
+            &["--json", "settings", "put", "global", "k=1"][..],
+        ] {
+            let _ = std::fs::remove_file(t.join("calls.log"));
+            let o = adb2(args, &t, &[]);
+            let v = env_json(&o);
+            assert_eq!(v["ok"], false, "{args:?} {stderr}");
+            assert_eq!(v["error"]["kind"], "server", "{args:?}");
+            assert_eq!(v["status"], 14);
+            assert_eq!(o.status.code(), Some(14));
+            assert!(v["error"]["message"].as_str().unwrap().contains(stderr));
+            assert_eq!(
+                calls(&t).len(),
+                1,
+                "the recipe must stop at the first failure"
+            );
+        }
+    }
+}
+
+/// F2: a read that failed on the device is not "unset".
+#[test]
+fn f2_a_failed_get_is_not_null_on_either_route() {
+    let o = run_native_get(device_out(&[("s0", b"", 255)]));
+    let v = env_json(&o);
+    assert_eq!(v["ok"], false);
+    assert_eq!(v["status"], 20);
+    assert_eq!(v["errors"], json!({"k": 255}));
+    assert_eq!(v["values"], json!({"k": null}));
+    assert_eq!(o.status.code(), Some(20));
+
+    let t = tempdir("f2s");
+    exe_stub(&t, "#!/bin/sh\nexit 255\n");
+    let o = adb2(&["--json", "settings", "get", "global", "k"], &t, &[]);
+    let v = env_json(&o);
+    assert_eq!(v["ok"], false);
+    assert_eq!(v["errors"], json!({"k": 255}));
+    assert_eq!(o.status.code(), Some(20));
+    // plain mode: a failure, not a `null` line
+    let o = adb2(&["settings", "get", "global", "k"], &t, &[]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(o.stdout.is_empty());
+}
+
+/// F3: `put k=null` can never verify (`get` prints `null` for unset), so it is a usage error.
+#[test]
+fn f3_put_of_the_word_null_is_a_usage_error_and_nothing_runs() {
+    let t = tempdir("f3");
+    stock_stub(&t, "");
+    let o = adb2(&["--json", "settings", "put", "global", "k=null"], &t, &[]);
+    assert_eq!(o.status.code(), Some(2));
+    assert_eq!(env_json(&o)["error"]["kind"], "usage");
+    assert!(calls(&t).is_empty());
+}
+
+/// F5: a global `server` must not be forwarded to every stock call.
+#[test]
+fn f5_global_server_is_a_usage_error() {
+    let t = tempdir("f5");
+    stock_stub(&t, "");
+    let o = adb2(&["--json", "server", "info"], &t, &[]);
+    assert_eq!(o.status.code(), Some(2));
+    assert_eq!(env_json(&o)["error"]["kind"], "usage");
+    assert!(calls(&t).is_empty());
+}
+
+/// F6: the documented spelling works; `--json` after the word is still not accepted.
+#[test]
+fn f6_json_is_global_so_the_doc_must_say_so() {
+    let doc = std::fs::read_to_string(format!(
+        "{}/../../docs/agents/USING-ADB2.md",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    assert!(
+        !doc.contains("adb2 info --json"),
+        "USING-ADB2.md documents a form that is rc 2"
+    );
+    assert!(doc.contains("adb2 --json info"));
+}

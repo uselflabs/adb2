@@ -83,6 +83,12 @@ pub fn try_run(
         Some(r) => r,
         None => return Some(usage(split, "arguments must be valid UTF-8")),
     };
+    if split.server_mode {
+        return Some(usage(
+            split,
+            &format!("'{word}' does not take the global 'server' / 'fork-server' word"),
+        ));
+    }
     let req = match parse(word, &rest) {
         Ok(r) => r,
         Err(m) => return Some(usage(split, &m)),
@@ -330,6 +336,14 @@ impl Run<'_> {
             {
                 return Err(Failed { kind, message });
             }
+            if c.code != 0 && adb_level_failure(&c.stderr) {
+                // stock itself failed (server down, protocol fault): not the device command's own
+                // failure, so the recipe stops here instead of reading every field as unset
+                return Err(Failed {
+                    kind: Kind::Server,
+                    message: String::from_utf8_lossy(&c.stderr).trim_end().to_owned(),
+                });
+            }
             sections.push(Section {
                 name: name.clone(),
                 stdout: c.stdout,
@@ -420,15 +434,37 @@ impl Run<'_> {
             }
             Request::Get { keys, .. } => {
                 let vals = settings::get_results(&d.sections);
+                let failed: Vec<(&String, i32)> = keys
+                    .iter()
+                    .zip(&d.sections)
+                    .filter(|(_, s)| s.code != 0)
+                    .map(|(k, s)| (k, s.code))
+                    .collect();
                 if self.split.json {
-                    let mut s = self.head(true, Some(d.via), reason, d.transport_id);
+                    let mut s = self.head(failed.is_empty(), Some(d.via), reason, d.transport_id);
                     let obj: Vec<String> = keys
                         .iter()
                         .zip(&vals)
                         .map(|(k, v)| format!("{}:{}", json::string(k), opt_str(v.as_deref())))
                         .collect();
                     s.push_str(&format!(",\"values\":{{{}}}", obj.join(",")));
-                    return self.tail(s, 0);
+                    if !failed.is_empty() {
+                        let e: Vec<String> = failed
+                            .iter()
+                            .map(|(k, c)| format!("{}:{c}", json::string(k)))
+                            .collect();
+                        s.push_str(&format!(",\"errors\":{{{}}}", e.join(",")));
+                    }
+                    return self.tail(s, if failed.is_empty() { 0 } else { 20 });
+                }
+                if !failed.is_empty() {
+                    for (k, c) in &failed {
+                        let _ = writeln!(
+                            std::io::stderr(),
+                            "adb2: settings get {k}: the device command exited {c}"
+                        );
+                    }
+                    return ExitCode::from(1);
                 }
                 let text: String = vals
                     .iter()
@@ -473,6 +509,14 @@ impl Run<'_> {
             }
         }
     }
+}
+
+/// A stock stderr line that stock adb itself wrote (`adb: ...`, `error: ...`), as opposed to the
+/// device command's own stderr, which shell v2 forwards without such a prefix.
+fn adb_level_failure(stderr: &[u8]) -> bool {
+    String::from_utf8_lossy(stderr)
+        .lines()
+        .any(|l| l.starts_with("adb: ") || l.starts_with("error: "))
 }
 
 fn opt_str(v: Option<&str>) -> String {
@@ -557,9 +601,22 @@ fn info_plain(i: &Info) -> String {
 /// cannot forge a section. `ADB2_TEST_SENTINEL` pins it for tests (the service string is compared
 /// byte for byte by the scripted fake server).
 fn sentinel() -> String {
-    if let Ok(s) = std::env::var("ADB2_TEST_SENTINEL") {
+    sentinel_from(std::env::var("ADB2_TEST_SENTINEL").ok())
+}
+
+fn sentinel_from(knob: Option<String>) -> String {
+    // The knob exists only in debug builds (tests); a release build never reads it. It must be a
+    // plain token so it cannot be spliced into the device script as shell text.
+    #[cfg(debug_assertions)]
+    if let Some(s) = knob
+        && s.len() >= 8
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"@_-".contains(&b))
+    {
         return s;
     }
+    #[cfg(not(debug_assertions))]
+    let _ = knob;
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
@@ -584,5 +641,41 @@ impl Write for LimitedBuf {
     }
     fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sentinel_from;
+
+    /// F4: no knob means a nonce: not empty, carries the pid, and differs between runs.
+    #[test]
+    fn the_production_sentinel_is_a_non_empty_non_constant_nonce() {
+        let a = sentinel_from(None);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let b = sentinel_from(None);
+        assert!(a.starts_with("@@adb2-") && a.ends_with("@@"), "{a}");
+        assert!(a.contains(&std::process::id().to_string()), "{a}");
+        assert!(a.len() > 20, "{a}");
+        assert_ne!(a, b);
+    }
+
+    /// F4: a knob is only honoured when it is a plain token; it is never spliced raw into the script.
+    #[test]
+    fn a_weak_or_hostile_knob_is_ignored() {
+        for bad in [
+            "",
+            "x",
+            "x'; reboot; echo '",
+            "has space abcdefgh",
+            "a\nb12345678",
+        ] {
+            let s = sentinel_from(Some(bad.into()));
+            assert!(s.starts_with("@@adb2-"), "{bad:?} -> {s}");
+        }
+        assert_eq!(
+            sentinel_from(Some("@@test-sentinel@@".into())),
+            "@@test-sentinel@@"
+        );
     }
 }

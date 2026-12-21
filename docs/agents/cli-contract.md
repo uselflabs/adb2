@@ -277,13 +277,13 @@ Default-route envelopes carry `fallback_reason`. Every envelope has the usual `s
 | op | extra fields | notes |
 |---|---|---|
 | `info` | `info`: `model`, `sdk`, `release`, `abi`, `locale`, `screen {width,height,density}`, `battery {level,status,powered}`, `foreground`, `ime`, `uptime_s`, `data_free_kb` | a field whose command failed or printed something unrecognised is `null`; the envelope is still `ok` |
-| `settings get <system\|secure\|global> <key>...` | `values`: object key -> string, or `null` for unset | `settings get` prints `null` for an unset key, so a key whose value is the text `null` reads as unset too |
+| `settings get <system\|secure\|global> <key>...` | `values`: object key -> string, or `null` for unset | `settings get` prints `null` for an unset key, so a key whose value is the text `null` reads as unset too. A key whose device command exited non-zero is `null` in `values` **and** listed in `errors` (`{key: exit code}`); the envelope is then `ok: false`, status 20 |
 | `settings put <ns> <key>=<value>...` | `results`: array of `{key, value, ok}`; `value` is what a `settings get` right after the put returned | `ok` needs exit 0 **and** a read-back equal to the request; any `ok: false` makes the envelope `ok: false`, status 20 |
 
-Keys are `[A-Za-z0-9_.:@-]`, at most 128 bytes, no leading `-`; values may not contain NUL or a line break; a key twice,
-an unknown namespace and any option (`--save`, `--restore`: save/restore is #63) are usage errors (status 2) and nothing runs.
+Keys are `[A-Za-z0-9_.:@-]`, at most 128 bytes, no leading `-`; values may not contain NUL or a line break, nor be the word `null` (it could never be verified); a key twice,
+a global `server` / `fork-server`, an unknown namespace and any option (`--save`, `--restore`: save/restore is #63) are usage errors (status 2) and nothing runs.
 Plain mode: `info` prints `key: value` lines (`unknown` for null); `settings get` prints one value per line (`null` as stock's tool
-does); `settings put` prints nothing and exits 0, or one `adb2: ...` line per mismatch and exits 1. Not answered under the name `adb`.
+does); `settings put` prints nothing and exits 0, or one `adb2: ...` line per mismatch and exits 1. If stock adb itself fails (a stderr line starting `adb: ` or `error: ` with a non-zero exit) the run stops at that call: `ok: false`, `error.kind` `server` (or the device-selection kind), status 14. Not answered under the name `adb`.
 Not yet in the route table (`help --json` does not list them) nor a `serve --stdio` method: both wait for #133 (same files).
 
 ## Registry

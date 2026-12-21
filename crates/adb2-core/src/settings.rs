@@ -78,6 +78,12 @@ pub fn put_plan(ns: Ns, pairs: &[(String, String)]) -> Result<Vec<(String, Strin
         if !valid_key(k) {
             return Err(format!("bad settings key '{k}'"));
         }
+        if v == "null" {
+            // `settings get` prints `null` for an unset key, so a stored `null` could never be verified
+            return Err(format!(
+                "the value of '{k}' is the word null, which `settings get` also prints for an unset key and so cannot be verified"
+            ));
+        }
         if !valid_value(v) {
             return Err(format!(
                 "the value of '{k}' has a NUL or a line break, which cannot be verified"

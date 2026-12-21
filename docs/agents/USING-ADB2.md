@@ -200,7 +200,7 @@ The full per-workflow matrix (status, route, ticket, app types) is [../COVERAGE.
 
 | Task | Today | Planned helper |
 |---|---|---|
-| One property | `adb2 --json shell getprop ro.build.version.sdk`; in a session `agent.getprop` | `adb2 info --json` exists (many facts in one call, see above) |
+| One property | `adb2 --json shell getprop ro.build.version.sdk`; in a session `agent.getprop` | `adb2 --json info` exists (many facts in one call, see above; `--json` is global, so it goes before the word) |
 | Many properties | one `getprop` with `names` in `serve` | same |
 | Is a device there | `adb2 --json devices`; in a session `devices` | `adb2 ready --timeout` |
 | Wait for a device or boot | poll `devices` yourself with a deadline; `wait-for-*` is refused under `--json` | `adb2 wait boot/activity/ui/log` |
