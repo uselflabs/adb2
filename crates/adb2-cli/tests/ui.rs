@@ -69,6 +69,21 @@ fn stock_stub(dir: &Path, answer: &[u8]) {
     std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+/// Like [`stock_stub`], but stock fails as the real one does while someone else holds the
+/// UiAutomation slot (the file `slot` in `dir`): `uiautomator dump` is killed (137) and writes no file.
+fn slot_aware_stock_stub(dir: &Path, answer: &[u8]) {
+    stock_stub(dir, answer);
+    std::fs::write(dir.join("held"), recipe_output(b"", 137, b"", 1)).unwrap();
+    let body = format!(
+        "#!/bin/sh\nPATH=/usr/bin:/bin\nIFS='|'; echo \"$*\" >> '{log}'\nunset IFS\nif [ -e '{slot}' ]; then cat '{held}'; else cat '{ans}'; fi\n",
+        log = dir.join("calls.log").display(),
+        slot = dir.join("slot").display(),
+        held = dir.join("held").display(),
+        ans = dir.join("answer").display()
+    );
+    std::fs::write(dir.join("adb"), body).unwrap();
+}
+
 fn adb2(args: &[&str], stock_dir: &Path) -> Output {
     Command::new(env!("CARGO_BIN_EXE_adb2"))
         .hermetic()
@@ -388,7 +403,14 @@ fn the_ttl_variable_is_not_looked_at_where_no_helper_is_used() {
 enum Helper {
     /// at its connection limit: the busy marker in place of the greeting, then close
     Busy,
-    /// ours and current (the embedded jar), and every dump fails with the helper's own `other`
+    /// the same marker, arriving in two reads ("A2", then "BY")
+    BusySplit,
+    /// a release that lost the race to another one: the helper is exiting, so it closes every
+    /// connection it already accepted without answering
+    Exiting,
+    /// ours and current (the embedded jar), and every dump fails with the helper's own `other`.
+    /// Models the helper holding UiAutomation (the file `slot` beside the stock stub) from the
+    /// dump on and giving it back before it answers `other`, as `UiHelper.handleUi` does.
     Other,
     /// ours and current: every dump answers OK, and its request payload is recorded
     Ok,
@@ -403,6 +425,7 @@ fn helper_server(mode: Helper, state: PathBuf) -> u16 {
 }
 
 fn helper_server_logged(mode: Helper, state: PathBuf) -> (u16, Payloads) {
+    let slot = state.parent().unwrap().join("slot");
     use adb2_proto::agent::{STATUS_ERR, STATUS_OK};
     use adb2_proto::auth::{Server as AuthServer, ServerHello};
     use sha2::Digest;
@@ -424,6 +447,7 @@ fn helper_server_logged(mode: Helper, state: PathBuf) -> (u16, Payloads) {
             let Ok(mut s) = s else { return };
             let state = state.clone();
             let log = log.clone();
+            let slot = slot.clone();
             std::thread::spawn(move || {
                 if !req(&mut s).is_some_and(|r| r.starts_with("host:tport:")) {
                     return;
@@ -435,6 +459,13 @@ fn helper_server_logged(mode: Helper, state: PathBuf) -> (u16, Payloads) {
                 s.write_all(b"OKAY").unwrap();
                 if matches!(mode, Helper::Busy) {
                     s.write_all(adb2_proto::ui::BUSY).unwrap();
+                    return;
+                }
+                if matches!(mode, Helper::BusySplit) {
+                    s.write_all(&adb2_proto::ui::BUSY[..2]).unwrap();
+                    s.flush().unwrap();
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                    s.write_all(&adb2_proto::ui::BUSY[2..]).unwrap();
                     return;
                 }
                 let secret: [u8; 32] = std::fs::read(state.join("secret"))
@@ -476,8 +507,15 @@ fn helper_server_logged(mode: Helper, state: PathBuf) -> (u16, Payloads) {
                     if chan.feed(&buf[..n], |f| reqs.push(f)).is_err() {
                         return;
                     }
+                    if matches!(mode, Helper::Exiting) && !reqs.is_empty() {
+                        return;
+                    }
                     for f in reqs {
                         let mut out = Vec::new();
+                        if matches!(mode, Helper::Other) {
+                            std::fs::write(&slot, b"held").unwrap();
+                            std::fs::remove_file(&slot).unwrap();
+                        }
                         if matches!(mode, Helper::Ok) {
                             log.lock().unwrap().push(f.payload.clone());
                             chan.seal(STATUS_OK, f.id, b"<hierarchy/>", &mut out)
@@ -542,7 +580,7 @@ fn a_full_helper_is_busy_on_every_route_and_never_a_squatter() {
 fn a_helpers_own_failure_sends_auto_to_the_recipe() {
     let t = tempdir("n");
     let xml = fx("shell-file", "file.xml");
-    stock_stub(&t, &recipe_output(&fx("shell-file", "stdout"), 0, &xml, 0));
+    slot_aware_stock_stub(&t, &recipe_output(&fx("shell-file", "stdout"), 0, &xml, 0));
     let port = helper_server(Helper::Other, t.join("state"));
     let o = adb2_on(port, &["-s", "emu-1", "--json", "ui", "dump"], &t);
     let v = envelope_of(&o);
@@ -670,5 +708,46 @@ fn every_ttl_source_rides_in_the_dump_request_and_none_leaves_it_out() {
             "e803000007000000", // the flag beats the variable
             "e803000005000000", // serve ttl_secs
         ]
+    );
+}
+
+#[test]
+fn a_busy_marker_split_across_reads_is_still_busy() {
+    let t = tempdir("rv");
+    stock_stub(&t, b"unused");
+    let port = helper_server(Helper::BusySplit, t.join("state"));
+    let o = adb2_on(
+        port,
+        &["-s", "emu-1", "--json", "--via", "agent", "ui", "dump"],
+        &t,
+    );
+    assert_eq!(envelope_of(&o)["error"]["kind"], "ui_busy");
+    let o = adb2_on(port, &["-s", "emu-1", "--json", "ui", "release"], &t);
+    assert_eq!(envelope_of(&o)["error"]["kind"], "ui_busy");
+}
+
+#[test]
+fn a_release_that_lost_the_race_to_another_release_is_released() {
+    let t = tempdir("rx");
+    stock_stub(&t, b"unused");
+    let port = helper_server(Helper::Exiting, t.join("state"));
+    // the first run makes the host secret; its own dump is closed on too and is not the subject
+    let _ = adb2_on(
+        port,
+        &["-s", "emu-1", "--json", "--via", "agent", "ui", "dump"],
+        &t,
+    );
+    let o = adb2_on(port, &["-s", "emu-1", "--json", "ui", "release"], &t);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
+    let v = envelope_of(&o);
+    assert_eq!(
+        (v["ok"].clone(), v["released"].clone()),
+        (true.into(), true.into()),
+        "{v}"
     );
 }

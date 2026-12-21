@@ -1,5 +1,6 @@
 //! Host side of the resident UI helper (`android/ui-helper`, ticket #73): a Java `app_process`
-//! that keeps one UiAutomation connection and serves `dump` / `release` on an abstract socket,
+//! that connects UiAutomation lazily, on its first request, keeps that one connection and serves
+//! `dump` / `release` on an abstract socket,
 //! reached through adbd's `localabstract:` service, over the resident agent's authenticated
 //! session (`adb2_proto::auth`). Requests: `adb2_proto::ui`.
 //!
@@ -193,6 +194,10 @@ impl UiSession {
         io.set_deadline(Some(Deadline::after(handshake.min(left))));
         let mut client = Client::new(*secret, nonce);
         let (mut buf, mut sent) = ([0u8; 1024], false);
+        // The first bytes are held back while they could still be the busy marker: a stream may
+        // split it, and the greeting must not see "A2" alone.
+        let mut head: Vec<u8> = Vec::new();
+        let mut head_settled = false;
         let (hello, est) = loop {
             let n = match io.read(&mut buf) {
                 // An exiting helper closes its listener and drops what is queued, so an EOF here is
@@ -219,11 +224,20 @@ impl UiSession {
                 Err(e) if is_gone(&e) => return Err(miss(Miss::Gone(e.to_string()))),
                 Err(e) => return Err(miss(Miss::Other(e.to_string()))),
             };
-            if !sent && buf[..n].starts_with(BUSY) {
-                return Err(miss(Miss::Busy));
+            let mut chunk = buf[..n].to_vec();
+            if !sent && !head_settled {
+                head.extend_from_slice(&chunk);
+                if head.starts_with(BUSY) {
+                    return Err(miss(Miss::Busy));
+                }
+                if head.len() < BUSY.len() && BUSY.starts_with(&head) {
+                    continue;
+                }
+                head_settled = true;
+                chunk = std::mem::take(&mut head);
             }
             let mut out = Vec::new();
-            let r = client.feed(&buf[..n], &mut out).map_err(|e| match e {
+            let r = client.feed(&chunk, &mut out).map_err(|e| match e {
                 AuthError::BadProof => miss(Miss::BadProof),
                 AuthError::BadVersion(v) => miss(Miss::Version(format!("auth v{v}"))),
                 e => miss(Miss::Other(format!("not a UI helper socket ({e:?})"))),
@@ -320,8 +334,15 @@ impl UiSession {
     }
 
     /// The helper disconnects UiAutomation, answers, and exits: the slot is free when this returns.
+    /// A close in place of the answer is a release too: a helper that is already releasing for
+    /// another client closes the connections it had accepted before its listener went, without
+    /// answering them, and the slot is free by then.
     pub fn release(&mut self, deadline: Deadline) -> Result<(), CallError> {
-        self.call(OP_UI_RELEASE, &[], deadline).map(|_| ())
+        match self.call(OP_UI_RELEASE, &[], deadline) {
+            Ok(_) | Err(CallError::Agent(AgentError::Closed)) => Ok(()),
+            Err(CallError::Agent(AgentError::Io(e))) if is_gone(&e) => Ok(()),
+            Err(e) => Err(e),
+        }
     }
 }
 

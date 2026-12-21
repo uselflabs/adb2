@@ -36,11 +36,13 @@ import java.util.concurrent.atomic.AtomicInteger;
  * `adb2-ui error <code> <message>` and exits 1. Requests: crates/adb2-proto/src/ui.rs.
  *
  * Two idle clocks, both counted from the end of the last request (an open but silent connection
- * keeps neither alive): `--ttl` (default 120) disconnects UiAutomation, which frees the system's
+ * keeps neither alive); the ui clock counts only ui requests, the process clock every request
+ * ({@link Idle}): `--ttl` (default 120) disconnects UiAutomation, which frees the system's
  * only slot (stock `uiautomator dump` and Appium fail while we hold it); `--proc-ttl` (default 300)
- * ends the process. `release` disconnects UiAutomation and, as nothing but the ui service lives in
- * this process yet ({@link #otherServicesActive}), ends it. A foreign owner of the slot is answered
- * as `already_registered` and left alone; the next request tries again.
+ * ends the process. A dump that fails as `other` disconnects UiAutomation before it answers, so
+ * the stock recipe can take the slot. `release` disconnects UiAutomation and, as nothing but the ui
+ * service lives in this process yet ({@link #otherServicesActive}), ends it. A foreign owner of the
+ * slot is answered as `already_registered` and left alone; the next request tries again.
  * The dump uses the platform's own AccessibilityNodeInfoDumper, as `uiautomator dump` does
  * (frameworks/base/cmds/uiautomator/cmds/uiautomator/src/.../DumpCommand.java, android-17.0.0_r2).
  */
@@ -513,6 +515,11 @@ public final class UiHelper {
                 send(sess, out, STATUS_ERR, f.id, err("already_registered", e.getMessage()));
                 return false;
             } catch (Throwable t) {
+                // after UiAutomation connected, a failure of ours must not leave the slot held: the
+                // client's next move is stock `uiautomator dump`, which fails while we hold it
+                synchronized (lock) {
+                    disconnectUi();
+                }
                 send(sess, out, STATUS_ERR, f.id, err("other", root(t).toString()));
                 return false;
             }
