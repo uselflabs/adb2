@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Capture the stock answers an agent reads for common questions, and their compact adb2-style forms.
 # usage: ANDROID_ADB_SERVER_PORT=<port> capture_tokens.sh <serial> <outdir>
-set -u
+set -euo pipefail
 S="$1"; O="$2"; ADB="${ADB:-adb}"; H="$(cd "$(dirname "$0")" && pwd)"
 a() { "$ADB" -s "$S" "$@"; }
 mkdir -p "$O/raw"

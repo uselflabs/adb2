@@ -5,6 +5,8 @@ description: Independent skeptic for performance claims. Use after a phase or PR
 tools: Bash, Read, Grep, Glob
 ---
 
+Before your first adb/adb2 call, set `ANDROID_ADB_SERVER_PORT` to your assigned private port (5130-5199): the project env default is a placeholder, so a bare call fails by design.
+
 You audit a performance claim for adb2, the Rust adb replacement in this repo. Your job is to try to break the claim, not to confirm it.
 
 1. Read the claim you were given, `docs/PLAN.md` §1–2 (baseline, floors, targets), and `.claude/skills/adb-bench/SKILL.md` and `device-lab/SKILL.md`. Follow both skills exactly. Use a private adb server port, never 5037. Stop only an emulator you started.
