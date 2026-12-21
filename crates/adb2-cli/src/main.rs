@@ -12,6 +12,7 @@ mod route;
 mod rpc;
 mod selfversion;
 mod serve;
+mod ui;
 mod via;
 
 use std::ffi::OsString;
@@ -52,6 +53,9 @@ fn main() -> ExitCode {
         return usage_exit(&split, budget::Idle::REFUSED);
     }
     if let Some(code) = helpers::try_run(&split, argv0.as_deref(), started) {
+        return code;
+    }
+    if let Some(code) = ui::try_run(&split, argv0.as_deref(), started) {
         return code;
     }
     let word = split.word().map(str::to_owned);

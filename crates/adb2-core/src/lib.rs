@@ -10,4 +10,5 @@ pub mod info;
 pub mod ops;
 pub mod settings;
 pub mod transport;
+pub mod uidump;
 pub mod wait;

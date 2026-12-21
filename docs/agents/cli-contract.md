@@ -375,3 +375,51 @@ Plain mode: `ready` prints `key: value` for each field of the table, `wait activ
 Native ops are `adb2_core::ops::Op` implementations (`NAMES`): a typed request and response per op,
 with output streamed into the writers of `Io`. Plain mode renders the result as stock does; JSON
 mode renders it as above. Both modes call the same `Op::run`.
+
+## `ui dump` and `ui release` (#73)
+
+`adb2 [-s S] [--json] [--via auto|agent|stock] ui dump [--idle MS] [--ttl SECS]` prints the UI tree XML:
+exactly the bytes `uiautomator dump <f>; cat <f>` gives, nothing else (plain mode). `ui release` frees the
+UiAutomation slot. Serve methods: `ui.dump` (`serial`, `idle_ms`, `via`, `ttl_secs`), `ui.release`.
+
+- **Helper route** (default, `--via agent`): a resident `app_process` (jar embedded in adb2, pushed on demand to
+  `/data/local/tmp/adb2-ui-<hash>/`, shell uid, no root, no APK) answers over the resident agent's authenticated
+  session (`docs/agent-protocol.md`, "UI helper"). With no helper running, `ui dump` starts one inline.
+- **The slot is taken lazily and given back.** The helper listens without holding UiAutomation; the first `ui` request
+  connects it, `ui release` and the ui idle TTL disconnect it. While it is connected, stock `uiautomator dump` is killed
+  (exit 137) and so are Appium/instrumentation starts. `ui release` disconnects first and ends the helper process (nothing
+  else lives in it yet), and the helper stops accepting before it answers, so a `ui dump` right after a `ui release`
+  starts a fresh helper. Our own connect never kills an owner: "already registered" is answered `ui_slot_busy` and the owner is left alone.
+- **TTLs** count from the end of the last request; an open silent connection keeps neither alive. Two clocks: the ui
+  idle TTL (frees the slot) counts only `ui` ops, the process TTL counts every op. `--ttl SECS` (or `ADB2_UI_TTL_SECS`,
+  also honoured by `serve` and by `ttl_secs`) is the ui idle TTL, default 120, range 1..=86400. When one is given it
+  rides in the dump request, so it applies to a warm helper too and the latest one wins; a dump without one leaves the
+  helper's TTL as it is. A bad flag or variable is a usage error (status 2); the variable
+  is read only on the helper routes (not `--via stock`), and empty means unset. The helper process itself ends after 300 s
+  without any request (or after the ui TTL, if longer).
+- **A full helper** (16 open connections, e.g. 16 idle `serve` sessions) answers a new client with a busy marker before any
+  handshake: `--via agent` gives `ui_busy` (20), `auto` runs the recipe with a `fallback_reason` (stock then fails with
+  `ui_slot_busy` while the helper holds the slot), and `ui release` gives `ui_busy` ("did not happen"), never `released:false`.
+  A release cannot reach a full helper either: close idle sessions and retry.
+- A helper's own failure (`other`: no dump file, a failed connect) is a fallback reason on `auto` and `ui_unavailable` on `--via agent`.
+- **Stock route** (`--via stock`, and `auto` when the helper cannot be used): `uiautomator dump F` with a fresh `F`
+  per call, then `cat F`, in one `adb shell` call. Stock exits 0 with `ERROR: could not get idle state.` on stderr and
+  leaves the previous file; the recipe removes `F` first and checks the text, the status and the file header, so a stale
+  tree is never returned. `fallback_reason` names why stock ran (jar or API < 30 missing, root adbd, bad proof, a full helper, the helper's own
+  `other` error, no state dir).
+  Stock's wait is fixed at 1000 ms, so `--idle N` with N != 1000 is an error there, never a silent change.
+- **Typed errors are the same on both routes** (`error.kind`, status):
+
+  | kind | status | helper route | stock route |
+  |---|---|---|---|
+  | `ui_not_idle` | 20 | `not_idle` | `ERROR: could not get idle state.` |
+  | `ui_no_root` | 20 | `no_root` | `ERROR: null root node returned by UiTestAutomationBridge.` |
+  | `ui_slot_busy` | 20 | `already_registered` (a foreign owner, left alone) | `uiautomator` killed, exit 137 |
+  | `ui_busy` | 20 | our own helper at its 16-connection limit (`--via agent`, `ui release`) | not used: `auto` runs the recipe |
+  | `ui_unavailable` | 14 | helper could not be used (`--via agent`) | the recipe failed otherwise |
+  | `device_not_found`, `no_device`, ... | 10-13 | device selection failed (any route, `--json`) | same |
+  | `timeout` / `usage` | 30 / 2 | | |
+
+- Envelope: `{"op":"ui dump","ok":true,"via":"agent"|"stock-adb","helper":"warm"|"started","fallback_reason"?,"idle_ms":N,"bytes":N,"xml"|"xml_b64":...}`
+  (`serve`: `via` `agent` or `shell-v2`). `ui release` without a host secret yet answers `released:false` without touching the device.
+  `released` in the `ui release` envelope: `true` = this host's helper was running and is gone now (released by this call, or a close seen on the release's own fresh connection shows a concurrent one ended it); a closed cached `serve` session counts as first contact (its close can be old), so finding no helper then is `false`; `false` = no helper of this host was found running at first contact, so nothing was released, and the slot may still be held by another owner (another host's helper, Appium, `uiautomator`): a stock dump can still give 137. `ok:true` therefore does not mean "slot free". `ui release` ends the helper process but leaves `/data/local/tmp/adb2-ui-<hash>/` (jar, secret, `start.out`) so the next start reuses the hash-checked jar. "Within 1 s of a release" means the slot is free at once; a stock dump after it still takes its own ~2 s.

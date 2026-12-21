@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 pub mod resident;
+pub mod ui_helper;
 
 const REMOTE_DIR: &str = "/data/local/tmp";
 /// Requests per write in a pipelined batch: small enough that the whole write fits the socket
