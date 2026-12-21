@@ -76,7 +76,9 @@ fn depth() -> u32 {
 /// source (an unset variable is listed too, so the error says what was looked at). `env` reads
 /// the environment, so a test can pass a fake one.
 fn sdk_candidates(env: &dyn Fn(&str) -> Option<OsString>) -> Vec<(String, Option<PathBuf>)> {
-    let tool = |root: PathBuf| root.join("platform-tools").join("adb");
+    // a relative root is taken relative to the cwd, like `path_candidates` does
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let tool = |root: PathBuf| cwd.join(root).join("platform-tools").join("adb");
     let from_var = |name: &str| (format!("${name}"), env(name).filter(|v| !v.is_empty()));
     let mut v: Vec<(String, Option<PathBuf>)> = ["ANDROID_HOME", "ANDROID_SDK_ROOT"]
         .iter()
@@ -162,7 +164,18 @@ fn resolve_stock(me: &Option<sys::FileId>) -> Result<PathBuf, String> {
                     .find(|c| sys::can_execute(c) && !same_file(c, me));
                 match found {
                     Some(c) => return Ok(c),
-                    None => tried.push(base.display().to_string()),
+                    None => {
+                        let is_me = sys::candidate_names(base.as_os_str())
+                            .into_iter()
+                            .map(PathBuf::from)
+                            .any(|c| sys::can_execute(&c) && same_file(&c, me));
+                        let note = if is_me {
+                            " (skipped: is adb2 itself)"
+                        } else {
+                            ""
+                        };
+                        tried.push(format!("{}{note}", base.display()));
+                    }
                 }
             }
             Err(format!(
@@ -183,7 +196,7 @@ fn prepare() -> Result<(PathBuf, u32), String> {
             format!("set ${STOCK_ENV} to the stock adb")
         };
         return Err(format!(
-            "adb2 re-ran itself {depth} times (a wrapper or a copy of adb2 named adb on PATH?); {hint}"
+            "adb2 re-ran itself {depth} times (a wrapper, or a copy of adb2 named adb on PATH or in an SDK platform-tools dir?); {hint}"
         ));
     }
     let me = std::env::current_exe().ok().and_then(|p| sys::file_id(&p));

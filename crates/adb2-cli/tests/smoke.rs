@@ -532,7 +532,9 @@ fn an_sdk_candidate_that_is_adb2_itself_is_skipped() {
         &[("ANDROID_HOME", me.to_str().unwrap())],
     );
     assert_eq!(o.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&o.stderr).contains("stock adb not found"));
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(err.contains("stock adb not found"), "{err}");
+    assert!(err.contains("(skipped: is adb2 itself)"), "{err}");
 }
 
 #[test]
@@ -560,4 +562,59 @@ fn the_not_found_error_is_one_line_and_lists_every_candidate_tried() {
     ] {
         assert!(err.contains(want), "missing {want:?} in {err}");
     }
+}
+
+#[test]
+fn android_sdk_root_beats_the_default_dir() {
+    let home = tempdir("rv-home");
+    sdk_adb(&home_sdk(&home), "from-default-sdk");
+    let root = tempdir("rv-root");
+    sdk_adb(&root, "from-sdk-root");
+    let o = run(
+        &["shell", "true"],
+        "/nonexistent",
+        &[
+            ("HOME", home.to_str().unwrap()),
+            ("ANDROID_SDK_ROOT", root.to_str().unwrap()),
+        ],
+    );
+    assert!(out(&o).starts_with("from-sdk-root\n"), "{}", out(&o));
+}
+
+#[test]
+fn empty_sdk_env_values_count_as_unset() {
+    let o = run(
+        &["shell", "true"],
+        "/nonexistent",
+        &[("HOME", ""), ("ANDROID_HOME", ""), ("ANDROID_SDK_ROOT", "")],
+    );
+    assert_eq!(o.status.code(), Some(1));
+    let err = String::from_utf8(o.stderr).unwrap();
+    assert!(err.contains("$ANDROID_HOME (unset)"), "{err}");
+    assert!(err.contains("$ANDROID_SDK_ROOT (unset)"), "{err}");
+    assert!(err.contains("Android/") && err.contains("(unset)"), "{err}");
+    assert!(
+        !err.contains("platform-tools"),
+        "an empty value must not make a candidate: {err}"
+    );
+}
+
+#[test]
+fn a_relative_sdk_root_is_launched_by_absolute_path() {
+    let cwd = tempdir("rel-cwd");
+    let tools = cwd.join("sdk/platform-tools");
+    std::fs::create_dir_all(&tools).unwrap();
+    let p = tools.join("adb");
+    std::fs::write(&p, "#!/bin/sh\necho \"$0\"\n").unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut c = Command::new(adb2_bin());
+    c.args(["shell", "true"]).current_dir(&*cwd);
+    let o = run_cmd(c, "/nonexistent", &[("ANDROID_HOME", "sdk")]);
+    let got = out(&o);
+    let got = got.trim_end();
+    assert!(
+        Path::new(got).is_absolute(),
+        "launch target not absolute: {got:?}"
+    );
+    assert!(got.ends_with("sdk/platform-tools/adb"), "{got:?}");
 }

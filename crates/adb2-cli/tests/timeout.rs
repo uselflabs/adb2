@@ -63,6 +63,7 @@ fn command(args: &[&str], envs: &[(&str, &str)], stock_dir: &Path) -> Command {
         .env_remove("ADB2_STOCK_ADB")
         .env("HOME", "/nonexistent-home") // no real SDK adb may be found (#105)
         .env_remove("ANDROID_HOME")
+        .env("LOCALAPPDATA", "/nonexistent-localappdata")
         .env_remove("ANDROID_SDK_ROOT")
         .env_remove("ADB2_VIA_LOG")
         .env("PATH", format!("{}:/bin:/usr/bin", stock_dir.display()))

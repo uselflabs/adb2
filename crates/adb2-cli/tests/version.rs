@@ -15,6 +15,7 @@ fn run_env(args: &[&str], env: &[(&str, &str)]) -> std::process::Output {
         .env("PATH", "/nonexistent")
         .env("HOME", "/nonexistent-home") // no real SDK adb may be found (#105)
         .env_remove("ANDROID_HOME")
+        .env("LOCALAPPDATA", "/nonexistent-localappdata")
         .env_remove("ANDROID_SDK_ROOT");
     for (k, v) in env {
         c.env(k, v);
@@ -100,6 +101,7 @@ fn under_the_name_adb_it_is_stock_identical_and_not_intercepted() {
         .env("PATH", "/nonexistent")
         .env("HOME", "/nonexistent-home") // no real SDK adb may be found (#105)
         .env_remove("ANDROID_HOME")
+        .env("LOCALAPPDATA", "/nonexistent-localappdata")
         .env_remove("ANDROID_SDK_ROOT")
         .env_remove("ADB2_JSON")
         .output()

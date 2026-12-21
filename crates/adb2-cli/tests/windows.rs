@@ -574,3 +574,36 @@ fn hardlink_of_adb2_named_adb_first_on_path_is_skipped_without_a_hop() {
     );
     assert!(out(&o).ends_with("depth:1\n"), "{}", out(&o));
 }
+
+#[test]
+fn localappdata_android_sdk_is_the_last_resort() {
+    let local = tempdir("localappdata");
+    let tools = local.join("Android").join("Sdk").join("platform-tools");
+    std::fs::create_dir_all(&tools).unwrap();
+    fake_adb(&tools);
+    let o = run(
+        &["shell", "true"],
+        "C:\\nonexistent-path",
+        &[("LOCALAPPDATA", local.to_str().unwrap())],
+    );
+    assert!(o.status.success(), "{}", err(&o));
+    assert!(out(&o).starts_with("platform-tools\n"), "{}", out(&o));
+}
+
+#[test]
+fn empty_android_home_counts_as_unset() {
+    let o = run(
+        &["shell", "true"],
+        "C:\\nonexistent-path",
+        &[
+            ("ANDROID_HOME", ""),
+            ("ANDROID_SDK_ROOT", ""),
+            ("LOCALAPPDATA", ""),
+        ],
+    );
+    assert_eq!(o.status.code(), Some(1));
+    let e = err(&o);
+    assert!(e.contains("$ANDROID_HOME (unset)"), "{e}");
+    assert!(e.contains("%LOCALAPPDATA%\\Android\\Sdk (unset)"), "{e}");
+    assert!(!e.contains("platform-tools"), "{e}");
+}
