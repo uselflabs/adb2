@@ -21,7 +21,7 @@ A speedup exists only as a saved run compared against the stock-adb baseline on 
 6. **Report.** Give a table per workload: stock median, adb2 median, ratio, floor (from `docs/PLAN.md` §1), and the paths of both result dirs. Done when every claimed ratio cites two result dirs.
 
 ## Rules
-- A stock run is valid only if a second stock run in the same session agrees within 15% on every median: `python3 -I bench/compare.py <stock1> <stock2> --max-drift 15` exits 0. Otherwise the device is not settled: wait and rerun. Report a known-bimodal workload (uidump) as a range.
+- A stock run is valid only if a second stock run in the same session agrees within 15% on every median: `python3 -I bench/compare.py <stock1> <stock2> --max-drift 15` exits 0. Otherwise the device is not settled: wait and rerun. Report a known-bimodal workload (uidump) as a range. `bench/showcase.py` enforces this: a workload whose same-session stock runs drift more than 15% shows "no ratio (stock drift X%)", and otherwise its ratio is a range against every valid stock run, never only the nearest one.
 - Get ratios from `python3 -I bench/compare.py <stock> <adb2>`, never by hand.
 - Compare medians. Treat a stddev above 25% of the mean as noise: rerun with more runs before claiming anything.
 - Name the transport (emulator TCP, USB 2, USB 3, wifi) next to every number.

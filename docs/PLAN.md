@@ -70,7 +70,7 @@ Section 1 claims, re-checked (verdict rule as in the audit: the claim, at its st
 | raw `abb_exec` pm list | 3.4 | 2.52 | refuted as stated (faster now) |
 | 50× getprop in one shell | 120.8 | 123.2 | confirmed |
 | persistent sh, 50 round trips | 194 | 180.9 | refuted as stated (faster now) |
-| client overhead ~15 ms per call | ~15 | 12.6 (stock 16.1 − raw 3.51) | refuted: ~12.6 ms |
+| client overhead ~15 ms per call | ~15 | 12.6 (stock 16.1 − raw 3.51) | refuted: ~12.6 ms. A native call saves ~12–15 ms of fixed client overhead [M]; on USB the device round trip (25+ ms on the phones) dominates, so the saving is a smaller share of the call there (#28) |
 | persistent client 3–4× on one shell call | 3–4× | 4.6× (16.1 / 3.51) | refuted: 4.6× |
 | ~9× on `pm`-style calls via abb_exec | ~9× | 10.3–10.8× (26.0–27.1 / 2.52) | refuted: ~10.5× |
 | process spawn floor 2.0 ms (empty binary) | 2.0 | not re-measured; adb2 `devices` 2.1 total bounds it at ≤ ~1.95 | consistent |
@@ -178,7 +178,7 @@ Each phase ends **green**: tests pass, `bench/run.sh` verification passes, and i
   - `adb2-proto` smart-socket codec and `adb2-core` `Transport::Server`, with the `Op` registry skeleton.
   - `adb2 devices|shell|exec-out --json`, plus passthrough to stock adb for everything else.
   - Exit criterion: `adb2 shell true` ≤8 ms median on the emulator (stock 20.6 [M]), and output byte-identical to stock adb (`BENCH_VERIFY_ONLY=1` passes 14/14 via native or passthrough).
-  - **Met, 2026-12-21 (#6):** 6.8 ms [M] vs stock 16.1–16.2 ms in the same session (`bench/results/adb2/20261221-032335`), 14/14 verified, 36/36 `cmp`-identical extra cases on the emulator and on usb-a04 (`bench/results/phase1-signoff/AUDIT.md`). Native `devices` and `exec-out` measured at 5.8× and 2.6× on the emulator; passthrough costs +2.1–2.4 ms per call (#28), and `--timeout` that is not reached costs < 0.6 ms (#31).
+  - **Met, 2026-12-21 (#6):** 6.8 ms [M] vs stock 16.1–16.2 ms in the same session (`bench/results/adb2/20261221-032335`), 14/14 verified, 36/36 `cmp`-identical extra cases on the emulator and on usb-a04 (`bench/results/phase1-signoff/AUDIT.md`). Native `devices` and `exec-out` measured at 5.8× and 2.6× on the emulator; passthrough costs +2.1–2.4 ms per call (0.84–0.88× on `version` and `get-state`, emulator and USB [M], `bench/results/phase1-signoff/AUDIT.md`; likely adb2's own process start before it execs stock, not profiled [E]; #28), and `--timeout` that is not reached costs < 0.6 ms (#31).
 - **Phase 1.5, showcase (decided by the user 2026-12-20: the benefit over stock adb must be dramatic and visible early)**:
   - M1 + M2 spike pulled forward, starting right after the native-shell tracer (#7): a resident `adb2-agent` plus `adb2 serve --stdio`,
     with M1's kill test run on the emulator **and** the USB phone (stock: 50 sequential getprop = 2989 ms on USB [M], provisional run

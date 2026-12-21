@@ -77,8 +77,20 @@
             "passthrough": true,
             "via": "stock-adb"
           },
-          "ratio": 0.862,
-          "ratio_range": null,
+          "ratio": 0.856,
+          "ratio_range": [
+            0.856,
+            0.862
+          ],
+          "stock_drift_pct": 0.8,
+          "session_stock": {
+            "min_ms": 11.644,
+            "max_ms": 11.736,
+            "dirs": [
+              "bench/results/stock-adb/20261221-032611",
+              "bench/results/stock-adb/20261221-031553"
+            ]
+          },
           "ratio_kind": "passthrough",
           "ratio_text": "0.86× (passthrough via stock adb)",
           "pair": {
@@ -125,9 +137,21 @@
             "via": "stock-adb"
           },
           "ratio": 0.867,
-          "ratio_range": null,
+          "ratio_range": [
+            0.867,
+            0.912
+          ],
+          "stock_drift_pct": 5.2,
+          "session_stock": {
+            "min_ms": 12.174,
+            "max_ms": 12.812,
+            "dirs": [
+              "bench/results/stock-adb-usb/20261220-210619",
+              "bench/results/stock-adb-usb/20261220-210212"
+            ]
+          },
           "ratio_kind": "passthrough",
-          "ratio_text": "0.87× (passthrough via stock adb)",
+          "ratio_text": "0.87–0.91× (passthrough via stock adb)",
           "pair": {
             "stock_dir": "bench/results/stock-adb-usb/20261220-210619",
             "adb2_dir": "bench/results/adb2-usb/20261220-210416",
@@ -169,18 +193,25 @@
             "passthrough": true,
             "via": "stock-adb"
           },
-          "ratio": 0.881,
+          "ratio": null,
           "ratio_range": null,
-          "ratio_kind": "passthrough",
-          "ratio_text": "0.88× (passthrough via stock adb)",
+          "stock_drift_pct": 16.6,
+          "session_stock": {
+            "min_ms": 11.96,
+            "max_ms": 13.942,
+            "dirs": [
+              "bench/results/stock-adb-usb-a04/20261221-033139",
+              "bench/results/stock-adb-usb-a04/20261221-032652"
+            ]
+          },
+          "ratio_kind": null,
+          "ratio_text": "no ratio (stock drift 16.6%)",
           "pair": {
             "stock_dir": "bench/results/stock-adb-usb-a04/20261221-033139",
             "adb2_dir": "bench/results/adb2-usb-a04/20261221-032918",
             "delta_s": 142
           },
-          "caveats": [
-            "passthrough ratio outside 0.9–1.1: investigate, not a speedup"
-          ],
+          "caveats": [],
           "missed": null,
           "target_missed": null,
           "na": [],
@@ -218,10 +249,22 @@
             "passthrough": true,
             "via": "stock-adb"
           },
-          "ratio": 0.895,
-          "ratio_range": null,
+          "ratio": 0.878,
+          "ratio_range": [
+            0.878,
+            0.895
+          ],
+          "stock_drift_pct": 1.9,
+          "session_stock": {
+            "min_ms": 11.919,
+            "max_ms": 12.149,
+            "dirs": [
+              "bench/results/stock-adb-usb-a32/20261221-100108",
+              "bench/results/stock-adb-usb-a32/20261221-095552"
+            ]
+          },
           "ratio_kind": "passthrough",
-          "ratio_text": "0.90× (passthrough via stock adb)",
+          "ratio_text": "0.88–0.90× (passthrough via stock adb)",
           "pair": {
             "stock_dir": "bench/results/stock-adb-usb-a32/20261221-100108",
             "adb2_dir": "bench/results/adb2-usb-a32/20261221-095903",
@@ -265,9 +308,21 @@
             "via": "native"
           },
           "ratio": 5.747,
-          "ratio_range": null,
+          "ratio_range": [
+            5.747,
+            5.818
+          ],
+          "stock_drift_pct": 1.2,
+          "session_stock": {
+            "min_ms": 12.147,
+            "max_ms": 12.297,
+            "dirs": [
+              "bench/results/stock-adb/20261221-032611",
+              "bench/results/stock-adb/20261221-031553"
+            ]
+          },
           "ratio_kind": "native",
-          "ratio_text": "5.7×",
+          "ratio_text": "5.75–5.82×",
           "pair": {
             "stock_dir": "bench/results/stock-adb/20261221-032611",
             "adb2_dir": "bench/results/adb2/20261221-032335",
@@ -310,9 +365,21 @@
             "via": "stock-adb"
           },
           "ratio": 0.88,
-          "ratio_range": null,
+          "ratio_range": [
+            0.88,
+            0.903
+          ],
+          "stock_drift_pct": 2.5,
+          "session_stock": {
+            "min_ms": 12.566,
+            "max_ms": 12.886,
+            "dirs": [
+              "bench/results/stock-adb-usb/20261220-210619",
+              "bench/results/stock-adb-usb/20261220-210212"
+            ]
+          },
           "ratio_kind": "passthrough",
-          "ratio_text": "0.88× (passthrough via stock adb)",
+          "ratio_text": "0.88–0.90× (passthrough via stock adb)",
           "pair": {
             "stock_dir": "bench/results/stock-adb-usb/20261220-210619",
             "adb2_dir": "bench/results/adb2-usb/20261220-210416",
@@ -355,9 +422,21 @@
             "via": "native"
           },
           "ratio": 5.924,
-          "ratio_range": null,
+          "ratio_range": [
+            5.924,
+            6.678
+          ],
+          "stock_drift_pct": 12.7,
+          "session_stock": {
+            "min_ms": 12.389,
+            "max_ms": 13.966,
+            "dirs": [
+              "bench/results/stock-adb-usb-a04/20261221-033139",
+              "bench/results/stock-adb-usb-a04/20261221-032652"
+            ]
+          },
           "ratio_kind": "native",
-          "ratio_text": "5.9×",
+          "ratio_text": "5.92–6.68×",
           "pair": {
             "stock_dir": "bench/results/stock-adb-usb-a04/20261221-033139",
             "adb2_dir": "bench/results/adb2-usb-a04/20261221-032918",
@@ -401,10 +480,22 @@
             "passthrough": false,
             "via": "native"
           },
-          "ratio": 5.805,
-          "ratio_range": null,
+          "ratio": 5.668,
+          "ratio_range": [
+            5.668,
+            5.805
+          ],
+          "stock_drift_pct": 2.4,
+          "session_stock": {
+            "min_ms": 12.552,
+            "max_ms": 12.855,
+            "dirs": [
+              "bench/results/stock-adb-usb-a32/20261221-100108",
+              "bench/results/stock-adb-usb-a32/20261221-095552"
+            ]
+          },
           "ratio_kind": "native",
-          "ratio_text": "5.8×",
+          "ratio_text": "5.67–5.81×",
           "pair": {
             "stock_dir": "bench/results/stock-adb-usb-a32/20261221-100108",
             "adb2_dir": "bench/results/adb2-usb-a32/20261221-095903",
@@ -474,9 +565,21 @@
             "via": "native"
           },
           "ratio": 2.362,
-          "ratio_range": null,
+          "ratio_range": [
+            2.362,
+            2.37
+          ],
+          "stock_drift_pct": 0.4,
+          "session_stock": {
+            "min_ms": 16.114,
+            "max_ms": 16.174,
+            "dirs": [
+              "bench/results/stock-adb/20261221-032611",
+              "bench/results/stock-adb/20261221-031553"
+            ]
+          },
           "ratio_kind": "native",
-          "ratio_text": "2.4×",
+          "ratio_text": "2.36–2.37×",
           "pair": {
             "stock_dir": "bench/results/stock-adb/20261221-032611",
             "adb2_dir": "bench/results/adb2/20261221-032335",
@@ -518,10 +621,22 @@
             "passthrough": false,
             "via": "native"
           },
-          "ratio": 1.459,
-          "ratio_range": null,
+          "ratio": 1.322,
+          "ratio_range": [
+            1.322,
+            1.459
+          ],
+          "stock_drift_pct": 10.4,
+          "session_stock": {
+            "min_ms": 50.436,
+            "max_ms": 55.689,
+            "dirs": [
+              "bench/results/stock-adb-usb/20261220-210619",
+              "bench/results/stock-adb-usb/20261220-210212"
+            ]
+          },
           "ratio_kind": "native",
-          "ratio_text": "1.5×",
+          "ratio_text": "1.32–1.46×",
           "pair": {
             "stock_dir": "bench/results/stock-adb-usb/20261220-210619",
             "adb2_dir": "bench/results/adb2-usb/20261220-210416",
@@ -564,10 +679,22 @@
             "passthrough": false,
             "via": "native"
           },
-          "ratio": 1.394,
-          "ratio_range": null,
+          "ratio": 1.306,
+          "ratio_range": [
+            1.306,
+            1.394
+          ],
+          "stock_drift_pct": 6.7,
+          "session_stock": {
+            "min_ms": 39.59,
+            "max_ms": 42.247,
+            "dirs": [
+              "bench/results/stock-adb-usb-a04/20261221-033139",
+              "bench/results/stock-adb-usb-a04/20261221-032652"
+            ]
+          },
           "ratio_kind": "native",
-          "ratio_text": "1.4×",
+          "ratio_text": "1.31–1.39×",
           "pair": {
             "stock_dir": "bench/results/stock-adb-usb-a04/20261221-033139",
             "adb2_dir": "bench/results/adb2-usb-a04/20261221-032918",
@@ -615,9 +742,21 @@
             "via": "native"
           },
           "ratio": 1.661,
-          "ratio_range": null,
+          "ratio_range": [
+            1.661,
+            1.681
+          ],
+          "stock_drift_pct": 1.2,
+          "session_stock": {
+            "min_ms": 33.352,
+            "max_ms": 33.756,
+            "dirs": [
+              "bench/results/stock-adb-usb-a32/20261221-100108",
+              "bench/results/stock-adb-usb-a32/20261221-095552"
+            ]
+          },
           "ratio_kind": "native",
-          "ratio_text": "1.7×",
+          "ratio_text": "1.66–1.68×",
           "pair": {
             "stock_dir": "bench/results/stock-adb-usb-a32/20261221-100108",
             "adb2_dir": "bench/results/adb2-usb-a32/20261221-095903",
@@ -663,9 +802,21 @@
             "via": "native"
           },
           "ratio": 1.908,
-          "ratio_range": null,
+          "ratio_range": [
+            1.908,
+            1.948
+          ],
+          "stock_drift_pct": 2.1,
+          "session_stock": {
+            "min_ms": 17.966,
+            "max_ms": 18.338,
+            "dirs": [
+              "bench/results/stock-adb/20261221-032611",
+              "bench/results/stock-adb/20261221-031553"
+            ]
+          },
           "ratio_kind": "native",
-          "ratio_text": "1.9×",
+          "ratio_text": "1.91–1.95×",
           "pair": {
             "stock_dir": "bench/results/stock-adb/20261221-032611",
             "adb2_dir": "bench/results/adb2/20261221-032335",
@@ -708,9 +859,21 @@
             "via": "native"
           },
           "ratio": 1.275,
-          "ratio_range": null,
+          "ratio_range": [
+            1.275,
+            1.299
+          ],
+          "stock_drift_pct": 1.9,
+          "session_stock": {
+            "min_ms": 64.439,
+            "max_ms": 65.644,
+            "dirs": [
+              "bench/results/stock-adb-usb/20261220-210619",
+              "bench/results/stock-adb-usb/20261220-210212"
+            ]
+          },
           "ratio_kind": "native",
-          "ratio_text": "1.3×",
+          "ratio_text": "1.28–1.30×",
           "pair": {
             "stock_dir": "bench/results/stock-adb-usb/20261220-210619",
             "adb2_dir": "bench/results/adb2-usb/20261220-210416",
@@ -750,10 +913,22 @@
             "passthrough": false,
             "via": "native"
           },
-          "ratio": 1.234,
-          "ratio_range": null,
+          "ratio": 1.132,
+          "ratio_range": [
+            1.132,
+            1.234
+          ],
+          "stock_drift_pct": 9.0,
+          "session_stock": {
+            "min_ms": 55.64,
+            "max_ms": 60.641,
+            "dirs": [
+              "bench/results/stock-adb-usb-a04/20261221-033139",
+              "bench/results/stock-adb-usb-a04/20261221-032652"
+            ]
+          },
           "ratio_kind": "native",
-          "ratio_text": "1.2×",
+          "ratio_text": "1.13–1.23×",
           "pair": {
             "stock_dir": "bench/results/stock-adb-usb-a04/20261221-033139",
             "adb2_dir": "bench/results/adb2-usb-a04/20261221-032918",
@@ -798,9 +973,21 @@
             "via": "native"
           },
           "ratio": 1.278,
-          "ratio_range": null,
+          "ratio_range": [
+            1.278,
+            1.387
+          ],
+          "stock_drift_pct": 8.6,
+          "session_stock": {
+            "min_ms": 43.235,
+            "max_ms": 46.94,
+            "dirs": [
+              "bench/results/stock-adb-usb-a32/20261221-100108",
+              "bench/results/stock-adb-usb-a32/20261221-095552"
+            ]
+          },
           "ratio_kind": "native",
-          "ratio_text": "1.3×",
+          "ratio_text": "1.28–1.39×",
           "pair": {
             "stock_dir": "bench/results/stock-adb-usb-a32/20261221-100108",
             "adb2_dir": "bench/results/adb2-usb-a32/20261221-095903",
@@ -843,9 +1030,21 @@
             "via": "native"
           },
           "ratio": 2.584,
-          "ratio_range": null,
+          "ratio_range": [
+            2.584,
+            2.619
+          ],
+          "stock_drift_pct": 1.3,
+          "session_stock": {
+            "min_ms": 15.785,
+            "max_ms": 15.996,
+            "dirs": [
+              "bench/results/stock-adb/20261221-032611",
+              "bench/results/stock-adb/20261221-031553"
+            ]
+          },
           "ratio_kind": "native",
-          "ratio_text": "2.6×",
+          "ratio_text": "2.58–2.62×",
           "pair": {
             "stock_dir": "bench/results/stock-adb/20261221-032611",
             "adb2_dir": "bench/results/adb2/20261221-032335",
@@ -888,9 +1087,21 @@
             "via": "stock-adb"
           },
           "ratio": 0.921,
-          "ratio_range": null,
+          "ratio_range": [
+            0.921,
+            0.925
+          ],
+          "stock_drift_pct": 0.4,
+          "session_stock": {
+            "min_ms": 50.32,
+            "max_ms": 50.53,
+            "dirs": [
+              "bench/results/stock-adb-usb/20261220-210619",
+              "bench/results/stock-adb-usb/20261220-210212"
+            ]
+          },
           "ratio_kind": "passthrough",
-          "ratio_text": "0.92× (passthrough via stock adb)",
+          "ratio_text": "0.92–0.93× (passthrough via stock adb)",
           "pair": {
             "stock_dir": "bench/results/stock-adb-usb/20261220-210619",
             "adb2_dir": "bench/results/adb2-usb/20261220-210416",
@@ -930,10 +1141,22 @@
             "passthrough": false,
             "via": "native"
           },
-          "ratio": 1.337,
-          "ratio_range": null,
+          "ratio": 1.234,
+          "ratio_range": [
+            1.234,
+            1.337
+          ],
+          "stock_drift_pct": 8.3,
+          "session_stock": {
+            "min_ms": 39.206,
+            "max_ms": 42.465,
+            "dirs": [
+              "bench/results/stock-adb-usb-a04/20261221-033139",
+              "bench/results/stock-adb-usb-a04/20261221-032652"
+            ]
+          },
           "ratio_kind": "native",
-          "ratio_text": "1.3×",
+          "ratio_text": "1.23–1.34×",
           "pair": {
             "stock_dir": "bench/results/stock-adb-usb-a04/20261221-033139",
             "adb2_dir": "bench/results/adb2-usb-a04/20261221-032918",
@@ -978,9 +1201,21 @@
             "via": "native"
           },
           "ratio": 1.567,
-          "ratio_range": null,
+          "ratio_range": [
+            1.567,
+            1.713
+          ],
+          "stock_drift_pct": 9.3,
+          "session_stock": {
+            "min_ms": 33.545,
+            "max_ms": 36.67,
+            "dirs": [
+              "bench/results/stock-adb-usb-a32/20261221-100108",
+              "bench/results/stock-adb-usb-a32/20261221-095552"
+            ]
+          },
           "ratio_kind": "native",
-          "ratio_text": "1.6×",
+          "ratio_text": "1.57–1.71×",
           "pair": {
             "stock_dir": "bench/results/stock-adb-usb-a32/20261221-100108",
             "adb2_dir": "bench/results/adb2-usb-a32/20261221-095903",
@@ -1050,9 +1285,21 @@
             "via": "native"
           },
           "ratio": 2.089,
-          "ratio_range": null,
+          "ratio_range": [
+            2.089,
+            2.206
+          ],
+          "stock_drift_pct": 5.6,
+          "session_stock": {
+            "min_ms": 939.712,
+            "max_ms": 992.23,
+            "dirs": [
+              "bench/results/stock-adb/20261221-032611",
+              "bench/results/stock-adb/20261221-031553"
+            ]
+          },
           "ratio_kind": "native",
-          "ratio_text": "2.1×",
+          "ratio_text": "2.09–2.21×",
           "pair": {
             "stock_dir": "bench/results/stock-adb/20261221-032611",
             "adb2_dir": "bench/results/adb2/20261221-032335",
@@ -1098,9 +1345,21 @@
             "via": "native"
           },
           "ratio": 1.131,
-          "ratio_range": null,
+          "ratio_range": [
+            1.131,
+            1.152
+          ],
+          "stock_drift_pct": 1.9,
+          "session_stock": {
+            "min_ms": 3088.916,
+            "max_ms": 3147.82,
+            "dirs": [
+              "bench/results/stock-adb-usb/20261220-210619",
+              "bench/results/stock-adb-usb/20261220-210212"
+            ]
+          },
           "ratio_kind": "native",
-          "ratio_text": "1.1×",
+          "ratio_text": "1.13–1.15×",
           "pair": {
             "stock_dir": "bench/results/stock-adb-usb/20261220-210619",
             "adb2_dir": "bench/results/adb2-usb/20261220-210416",
@@ -1145,10 +1404,22 @@
             "passthrough": false,
             "via": "native"
           },
-          "ratio": 1.239,
-          "ratio_range": null,
+          "ratio": 1.137,
+          "ratio_range": [
+            1.137,
+            1.239
+          ],
+          "stock_drift_pct": 9.0,
+          "session_stock": {
+            "min_ms": 2816.089,
+            "max_ms": 3069.986,
+            "dirs": [
+              "bench/results/stock-adb-usb-a04/20261221-033139",
+              "bench/results/stock-adb-usb-a04/20261221-032652"
+            ]
+          },
           "ratio_kind": "native",
-          "ratio_text": "1.2×",
+          "ratio_text": "1.14–1.24×",
           "pair": {
             "stock_dir": "bench/results/stock-adb-usb-a04/20261221-033139",
             "adb2_dir": "bench/results/adb2-usb-a04/20261221-032918",
@@ -1196,9 +1467,21 @@
             "via": "native"
           },
           "ratio": 1.335,
-          "ratio_range": null,
+          "ratio_range": [
+            1.335,
+            1.337
+          ],
+          "stock_drift_pct": 0.2,
+          "session_stock": {
+            "min_ms": 2418.569,
+            "max_ms": 2422.615,
+            "dirs": [
+              "bench/results/stock-adb-usb-a32/20261221-100108",
+              "bench/results/stock-adb-usb-a32/20261221-095552"
+            ]
+          },
           "ratio_kind": "native",
-          "ratio_text": "1.3×",
+          "ratio_text": "1.33–1.34×",
           "pair": {
             "stock_dir": "bench/results/stock-adb-usb-a32/20261221-100108",
             "adb2_dir": "bench/results/adb2-usb-a32/20261221-095903",
@@ -1244,9 +1527,21 @@
             "via": "native"
           },
           "ratio": 1.077,
-          "ratio_range": null,
+          "ratio_range": [
+            1.077,
+            1.094
+          ],
+          "stock_drift_pct": 1.6,
+          "session_stock": {
+            "min_ms": 127.944,
+            "max_ms": 129.956,
+            "dirs": [
+              "bench/results/stock-adb/20261221-032611",
+              "bench/results/stock-adb/20261221-031553"
+            ]
+          },
           "ratio_kind": "native",
-          "ratio_text": "1.1×",
+          "ratio_text": "1.08–1.09×",
           "pair": {
             "stock_dir": "bench/results/stock-adb/20261221-032611",
             "adb2_dir": "bench/results/adb2/20261221-032335",
@@ -1288,10 +1583,22 @@
             "passthrough": false,
             "via": "native"
           },
-          "ratio": 1.003,
-          "ratio_range": null,
+          "ratio": 0.997,
+          "ratio_range": [
+            0.997,
+            1.003
+          ],
+          "stock_drift_pct": 0.7,
+          "session_stock": {
+            "min_ms": 1375.053,
+            "max_ms": 1384.053,
+            "dirs": [
+              "bench/results/stock-adb-usb/20261220-210619",
+              "bench/results/stock-adb-usb/20261220-210212"
+            ]
+          },
           "ratio_kind": "native",
-          "ratio_text": "1.0×",
+          "ratio_text": "1.00×",
           "pair": {
             "stock_dir": "bench/results/stock-adb-usb/20261220-210619",
             "adb2_dir": "bench/results/adb2-usb/20261220-210416",
@@ -1332,9 +1639,21 @@
             "via": "native"
           },
           "ratio": 1.023,
-          "ratio_range": null,
+          "ratio_range": [
+            1.023,
+            1.026
+          ],
+          "stock_drift_pct": 0.3,
+          "session_stock": {
+            "min_ms": 1043.792,
+            "max_ms": 1046.671,
+            "dirs": [
+              "bench/results/stock-adb-usb-a04/20261221-033139",
+              "bench/results/stock-adb-usb-a04/20261221-032652"
+            ]
+          },
           "ratio_kind": "native",
-          "ratio_text": "1.0×",
+          "ratio_text": "1.02–1.03×",
           "pair": {
             "stock_dir": "bench/results/stock-adb-usb-a04/20261221-033139",
             "adb2_dir": "bench/results/adb2-usb-a04/20261221-032918",
@@ -1379,9 +1698,21 @@
             "via": "native"
           },
           "ratio": 0.99,
-          "ratio_range": null,
+          "ratio_range": [
+            0.99,
+            1.007
+          ],
+          "stock_drift_pct": 1.7,
+          "session_stock": {
+            "min_ms": 746.299,
+            "max_ms": 758.889,
+            "dirs": [
+              "bench/results/stock-adb-usb-a32/20261221-100108",
+              "bench/results/stock-adb-usb-a32/20261221-095552"
+            ]
+          },
           "ratio_kind": "native",
-          "ratio_text": "1.0×",
+          "ratio_text": "0.99–1.01×",
           "pair": {
             "stock_dir": "bench/results/stock-adb-usb-a32/20261221-100108",
             "adb2_dir": "bench/results/adb2-usb-a32/20261221-095903",
@@ -1438,9 +1769,21 @@
             "via": "native"
           },
           "ratio": 2.255,
-          "ratio_range": null,
+          "ratio_range": [
+            2.255,
+            2.348
+          ],
+          "stock_drift_pct": 4.1,
+          "session_stock": {
+            "min_ms": 26.024,
+            "max_ms": 27.099,
+            "dirs": [
+              "bench/results/stock-adb/20261221-032611",
+              "bench/results/stock-adb/20261221-031553"
+            ]
+          },
           "ratio_kind": "native",
-          "ratio_text": "2.3×",
+          "ratio_text": "2.25–2.35×",
           "pair": {
             "stock_dir": "bench/results/stock-adb/20261221-032611",
             "adb2_dir": "bench/results/adb2/20261221-032335",
@@ -1485,10 +1828,19 @@
             "passthrough": false,
             "via": "native"
           },
-          "ratio": 0.851,
+          "ratio": null,
           "ratio_range": null,
-          "ratio_kind": "native",
-          "ratio_text": "0.9×",
+          "stock_drift_pct": 39.6,
+          "session_stock": {
+            "min_ms": 73.559,
+            "max_ms": 102.668,
+            "dirs": [
+              "bench/results/stock-adb-usb/20261220-210619",
+              "bench/results/stock-adb-usb/20261220-210212"
+            ]
+          },
+          "ratio_kind": null,
+          "ratio_text": "no ratio (stock drift 39.6%)",
           "pair": {
             "stock_dir": "bench/results/stock-adb-usb/20261220-210619",
             "adb2_dir": "bench/results/adb2-usb/20261220-210416",
@@ -1532,9 +1884,21 @@
             "via": "native"
           },
           "ratio": 1.151,
-          "ratio_range": null,
+          "ratio_range": [
+            1.151,
+            1.174
+          ],
+          "stock_drift_pct": 2.0,
+          "session_stock": {
+            "min_ms": 102.212,
+            "max_ms": 104.262,
+            "dirs": [
+              "bench/results/stock-adb-usb-a04/20261221-033139",
+              "bench/results/stock-adb-usb-a04/20261221-032652"
+            ]
+          },
           "ratio_kind": "native",
-          "ratio_text": "1.2×",
+          "ratio_text": "1.15–1.17×",
           "pair": {
             "stock_dir": "bench/results/stock-adb-usb-a04/20261221-033139",
             "adb2_dir": "bench/results/adb2-usb-a04/20261221-032918",
@@ -1582,9 +1946,21 @@
             "via": "native"
           },
           "ratio": 1.266,
-          "ratio_range": null,
+          "ratio_range": [
+            1.266,
+            1.267
+          ],
+          "stock_drift_pct": 0.1,
+          "session_stock": {
+            "min_ms": 95.601,
+            "max_ms": 95.707,
+            "dirs": [
+              "bench/results/stock-adb-usb-a32/20261221-100108",
+              "bench/results/stock-adb-usb-a32/20261221-095552"
+            ]
+          },
           "ratio_kind": "native",
-          "ratio_text": "1.3×",
+          "ratio_text": "1.27×",
           "pair": {
             "stock_dir": "bench/results/stock-adb-usb-a32/20261221-100108",
             "adb2_dir": "bench/results/adb2-usb-a32/20261221-095903",
@@ -1644,9 +2020,21 @@
             "via": "stock-adb"
           },
           "ratio": 0.992,
-          "ratio_range": null,
+          "ratio_range": [
+            0.992,
+            1.058
+          ],
+          "stock_drift_pct": 6.6,
+          "session_stock": {
+            "min_ms": 181.285,
+            "max_ms": 193.251,
+            "dirs": [
+              "bench/results/stock-adb/20261221-032611",
+              "bench/results/stock-adb/20261221-031553"
+            ]
+          },
           "ratio_kind": "passthrough",
-          "ratio_text": "0.99× (passthrough via stock adb)",
+          "ratio_text": "0.99–1.06× (passthrough via stock adb)",
           "pair": {
             "stock_dir": "bench/results/stock-adb/20261221-032611",
             "adb2_dir": "bench/results/adb2/20261221-032335",
@@ -1690,10 +2078,22 @@
             "passthrough": true,
             "via": "stock-adb"
           },
-          "ratio": 1.001,
-          "ratio_range": null,
+          "ratio": 0.948,
+          "ratio_range": [
+            0.948,
+            1.001
+          ],
+          "stock_drift_pct": 5.6,
+          "session_stock": {
+            "min_ms": 2744.619,
+            "max_ms": 2898.51,
+            "dirs": [
+              "bench/results/stock-adb-usb/20261220-210619",
+              "bench/results/stock-adb-usb/20261220-210212"
+            ]
+          },
           "ratio_kind": "passthrough",
-          "ratio_text": "1.00× (passthrough via stock adb)",
+          "ratio_text": "0.95–1.00× (passthrough via stock adb)",
           "pair": {
             "stock_dir": "bench/results/stock-adb-usb/20261220-210619",
             "adb2_dir": "bench/results/adb2-usb/20261220-210416",
@@ -1733,8 +2133,20 @@
             "passthrough": true,
             "via": "stock-adb"
           },
-          "ratio": 1.003,
-          "ratio_range": null,
+          "ratio": 1.001,
+          "ratio_range": [
+            1.001,
+            1.003
+          ],
+          "stock_drift_pct": 0.2,
+          "session_stock": {
+            "min_ms": 3066.868,
+            "max_ms": 3072.43,
+            "dirs": [
+              "bench/results/stock-adb-usb-a04/20261221-033139",
+              "bench/results/stock-adb-usb-a04/20261221-032652"
+            ]
+          },
           "ratio_kind": "passthrough",
           "ratio_text": "1.00× (passthrough via stock adb)",
           "pair": {
@@ -1780,10 +2192,22 @@
             "passthrough": true,
             "via": "stock-adb"
           },
-          "ratio": 1.008,
-          "ratio_range": null,
+          "ratio": 1.004,
+          "ratio_range": [
+            1.004,
+            1.008
+          ],
+          "stock_drift_pct": 0.4,
+          "session_stock": {
+            "min_ms": 4692.405,
+            "max_ms": 4709.714,
+            "dirs": [
+              "bench/results/stock-adb-usb-a32/20261221-100108",
+              "bench/results/stock-adb-usb-a32/20261221-095552"
+            ]
+          },
           "ratio_kind": "passthrough",
-          "ratio_text": "1.01× (passthrough via stock adb)",
+          "ratio_text": "1.00–1.01× (passthrough via stock adb)",
           "pair": {
             "stock_dir": "bench/results/stock-adb-usb-a32/20261221-100108",
             "adb2_dir": "bench/results/adb2-usb-a32/20261221-095903",
@@ -1825,10 +2249,22 @@
             "passthrough": true,
             "via": "stock-adb"
           },
-          "ratio": 1.066,
-          "ratio_range": null,
+          "ratio": 0.995,
+          "ratio_range": [
+            0.995,
+            1.066
+          ],
+          "stock_drift_pct": 7.1,
+          "session_stock": {
+            "min_ms": 416.096,
+            "max_ms": 445.665,
+            "dirs": [
+              "bench/results/stock-adb/20261221-032611",
+              "bench/results/stock-adb/20261221-031553"
+            ]
+          },
           "ratio_kind": "passthrough",
-          "ratio_text": "1.07× (passthrough via stock adb)",
+          "ratio_text": "1.00–1.07× (passthrough via stock adb)",
           "pair": {
             "stock_dir": "bench/results/stock-adb/20261221-032611",
             "adb2_dir": "bench/results/adb2/20261221-032335",
@@ -1870,10 +2306,22 @@
             "passthrough": true,
             "via": "stock-adb"
           },
-          "ratio": 0.992,
-          "ratio_range": null,
+          "ratio": 0.97,
+          "ratio_range": [
+            0.97,
+            0.992
+          ],
+          "stock_drift_pct": 2.3,
+          "session_stock": {
+            "min_ms": 2398.436,
+            "max_ms": 2452.776,
+            "dirs": [
+              "bench/results/stock-adb-usb/20261220-210619",
+              "bench/results/stock-adb-usb/20261220-210212"
+            ]
+          },
           "ratio_kind": "passthrough",
-          "ratio_text": "0.99× (passthrough via stock adb)",
+          "ratio_text": "0.97–0.99× (passthrough via stock adb)",
           "pair": {
             "stock_dir": "bench/results/stock-adb-usb/20261220-210619",
             "adb2_dir": "bench/results/adb2-usb/20261220-210416",
@@ -1913,8 +2361,20 @@
             "passthrough": true,
             "via": "stock-adb"
           },
-          "ratio": 0.993,
-          "ratio_range": null,
+          "ratio": 0.988,
+          "ratio_range": [
+            0.988,
+            0.993
+          ],
+          "stock_drift_pct": 0.5,
+          "session_stock": {
+            "min_ms": 3778.947,
+            "max_ms": 3798.653,
+            "dirs": [
+              "bench/results/stock-adb-usb-a04/20261221-033139",
+              "bench/results/stock-adb-usb-a04/20261221-032652"
+            ]
+          },
           "ratio_kind": "passthrough",
           "ratio_text": "0.99× (passthrough via stock adb)",
           "pair": {
@@ -1961,7 +2421,19 @@
             "via": "stock-adb"
           },
           "ratio": 0.998,
-          "ratio_range": null,
+          "ratio_range": [
+            0.998,
+            0.998
+          ],
+          "stock_drift_pct": 0.0,
+          "session_stock": {
+            "min_ms": 3781.16,
+            "max_ms": 3781.292,
+            "dirs": [
+              "bench/results/stock-adb-usb-a32/20261221-100108",
+              "bench/results/stock-adb-usb-a32/20261221-095552"
+            ]
+          },
           "ratio_kind": "passthrough",
           "ratio_text": "1.00× (passthrough via stock adb)",
           "pair": {
@@ -2033,9 +2505,21 @@
             "via": "stock-adb"
           },
           "ratio": 1.002,
-          "ratio_range": null,
+          "ratio_range": [
+            1.002,
+            1.008
+          ],
+          "stock_drift_pct": 0.6,
+          "session_stock": {
+            "min_ms": 198.933,
+            "max_ms": 200.109,
+            "dirs": [
+              "bench/results/stock-adb/20261221-032611",
+              "bench/results/stock-adb/20261221-031553"
+            ]
+          },
           "ratio_kind": "passthrough",
-          "ratio_text": "1.00× (passthrough via stock adb)",
+          "ratio_text": "1.00–1.01× (passthrough via stock adb)",
           "pair": {
             "stock_dir": "bench/results/stock-adb/20261221-032611",
             "adb2_dir": "bench/results/adb2/20261221-032335",
@@ -2077,10 +2561,22 @@
             "passthrough": true,
             "via": "stock-adb"
           },
-          "ratio": 1.084,
-          "ratio_range": null,
+          "ratio": 0.98,
+          "ratio_range": [
+            0.98,
+            1.084
+          ],
+          "stock_drift_pct": 10.6,
+          "session_stock": {
+            "min_ms": 372.482,
+            "max_ms": 411.931,
+            "dirs": [
+              "bench/results/stock-adb-usb/20261220-210619",
+              "bench/results/stock-adb-usb/20261220-210212"
+            ]
+          },
           "ratio_kind": "passthrough",
-          "ratio_text": "1.08× (passthrough via stock adb)",
+          "ratio_text": "0.98–1.08× (passthrough via stock adb)",
           "pair": {
             "stock_dir": "bench/results/stock-adb-usb/20261220-210619",
             "adb2_dir": "bench/results/adb2-usb/20261220-210416",
@@ -2120,8 +2616,20 @@
             "passthrough": true,
             "via": "stock-adb"
           },
-          "ratio": 1.002,
-          "ratio_range": null,
+          "ratio": 1.001,
+          "ratio_range": [
+            1.001,
+            1.002
+          ],
+          "stock_drift_pct": 0.2,
+          "session_stock": {
+            "min_ms": 2526.622,
+            "max_ms": 2530.465,
+            "dirs": [
+              "bench/results/stock-adb-usb-a04/20261221-033139",
+              "bench/results/stock-adb-usb-a04/20261221-032652"
+            ]
+          },
           "ratio_kind": "passthrough",
           "ratio_text": "1.00× (passthrough via stock adb)",
           "pair": {
@@ -2167,10 +2675,22 @@
             "passthrough": true,
             "via": "stock-adb"
           },
-          "ratio": 1.001,
-          "ratio_range": null,
+          "ratio": 0.995,
+          "ratio_range": [
+            0.995,
+            1.001
+          ],
+          "stock_drift_pct": 0.6,
+          "session_stock": {
+            "min_ms": 750.292,
+            "max_ms": 754.854,
+            "dirs": [
+              "bench/results/stock-adb-usb-a32/20261221-100108",
+              "bench/results/stock-adb-usb-a32/20261221-095552"
+            ]
+          },
           "ratio_kind": "passthrough",
-          "ratio_text": "1.00× (passthrough via stock adb)",
+          "ratio_text": "0.99–1.00× (passthrough via stock adb)",
           "pair": {
             "stock_dir": "bench/results/stock-adb-usb-a32/20261221-100108",
             "adb2_dir": "bench/results/adb2-usb-a32/20261221-095903",
@@ -2226,10 +2746,22 @@
             "passthrough": false,
             "via": "native"
           },
-          "ratio": 1.16,
-          "ratio_range": null,
+          "ratio": 1.069,
+          "ratio_range": [
+            1.069,
+            1.16
+          ],
+          "stock_drift_pct": 8.5,
+          "session_stock": {
+            "min_ms": 578.656,
+            "max_ms": 627.713,
+            "dirs": [
+              "bench/results/stock-adb/20261221-032611",
+              "bench/results/stock-adb/20261221-031553"
+            ]
+          },
           "ratio_kind": "native",
-          "ratio_text": "1.2×",
+          "ratio_text": "1.07–1.16×",
           "pair": {
             "stock_dir": "bench/results/stock-adb/20261221-032611",
             "adb2_dir": "bench/results/adb2/20261221-032335",
@@ -2274,10 +2806,22 @@
             "passthrough": true,
             "via": "stock-adb"
           },
-          "ratio": 1.108,
-          "ratio_range": null,
+          "ratio": 0.979,
+          "ratio_range": [
+            0.979,
+            1.108
+          ],
+          "stock_drift_pct": 13.2,
+          "session_stock": {
+            "min_ms": 1421.601,
+            "max_ms": 1609.117,
+            "dirs": [
+              "bench/results/stock-adb-usb/20261220-210619",
+              "bench/results/stock-adb-usb/20261220-210212"
+            ]
+          },
           "ratio_kind": "passthrough",
-          "ratio_text": "1.11× (passthrough via stock adb)",
+          "ratio_text": "0.98–1.11× (passthrough via stock adb)",
           "pair": {
             "stock_dir": "bench/results/stock-adb-usb/20261220-210619",
             "adb2_dir": "bench/results/adb2-usb/20261220-210416",
@@ -2320,9 +2864,21 @@
             "via": "native"
           },
           "ratio": 1.0,
-          "ratio_range": null,
+          "ratio_range": [
+            1.0,
+            1.028
+          ],
+          "stock_drift_pct": 2.7,
+          "session_stock": {
+            "min_ms": 827.068,
+            "max_ms": 849.595,
+            "dirs": [
+              "bench/results/stock-adb-usb-a04/20261221-033139",
+              "bench/results/stock-adb-usb-a04/20261221-032652"
+            ]
+          },
           "ratio_kind": "native",
-          "ratio_text": "1.0×",
+          "ratio_text": "1.00–1.03×",
           "pair": {
             "stock_dir": "bench/results/stock-adb-usb-a04/20261221-033139",
             "adb2_dir": "bench/results/adb2-usb-a04/20261221-032918",
@@ -2370,9 +2926,21 @@
             "via": "native"
           },
           "ratio": 1.011,
-          "ratio_range": null,
+          "ratio_range": [
+            1.011,
+            1.033
+          ],
+          "stock_drift_pct": 2.2,
+          "session_stock": {
+            "min_ms": 690.408,
+            "max_ms": 705.367,
+            "dirs": [
+              "bench/results/stock-adb-usb-a32/20261221-100108",
+              "bench/results/stock-adb-usb-a32/20261221-095552"
+            ]
+          },
           "ratio_kind": "native",
-          "ratio_text": "1.0×",
+          "ratio_text": "1.01–1.03×",
           "pair": {
             "stock_dir": "bench/results/stock-adb-usb-a32/20261221-100108",
             "adb2_dir": "bench/results/adb2-usb-a32/20261221-095903",
@@ -2443,6 +3011,8 @@
             0.99,
             0.995
           ],
+          "stock_drift_pct": null,
+          "session_stock": null,
           "ratio_kind": "native",
           "ratio_text": "1.0–1.0×",
           "pair": {
@@ -2501,6 +3071,8 @@
             0.995,
             1.009
           ],
+          "stock_drift_pct": null,
+          "session_stock": null,
           "ratio_kind": "passthrough",
           "ratio_text": "1.0–1.0× (passthrough via stock adb)",
           "pair": {
@@ -2554,6 +3126,8 @@
             0.997,
             1.004
           ],
+          "stock_drift_pct": null,
+          "session_stock": null,
           "ratio_kind": "native",
           "ratio_text": "1.0–1.0×",
           "pair": {
@@ -2614,6 +3188,8 @@
             1.01,
             1.016
           ],
+          "stock_drift_pct": null,
+          "session_stock": null,
           "ratio_kind": "native",
           "ratio_text": "1.0–1.0×",
           "pair": {

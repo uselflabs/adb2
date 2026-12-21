@@ -13,6 +13,10 @@ Principle: unknown -> no ratio. A ratio is shown only when all of this is positi
   ratio tagged passthrough (flagged outside 0.9-1.1). Missing or anything else: "no ratio (path unknown)".
 - A workload is n/a (with reason) if `<w>.na` exists, verify.log lacks `PASS <w>` or has `FAIL <w>`, or any hyperfine
   exit_code != 0. Legacy stock runs without verify.log are kept with a caveat; adb2 runs without verify.log are n/a.
+- Drift gate: the ratio of a non-bimodal workload is shown only if the session's valid stock runs agree (max/min - 1 <= DRIFT_MAX,
+  15%, the adb-bench rule); else "no ratio (stock drift X%)". With two or more valid stock runs the ratio is a RANGE against every one
+  of them (e.g. "1.07–1.16×"), never only the nearest run; `ratio` holds the conservative end. One stock run: no drift is knowable,
+  a single ratio is shown as before.
 - BIMODAL workloads: stock min-max across the session's stock runs; ratio is a range, or refused with a single stock run.
 Every number is [M] with its result dir; PLAN section 2 targets are [E].
 Optional files: NOTES.md (keywords -> caveats; full text kept in JSON), INVALID.md (run excluded, first line is the reason),
@@ -22,6 +26,7 @@ import argparse, datetime as dt, hashlib, json, pathlib, re, sys
 
 START, END = "<!-- showcase:start -->", "<!-- showcase:end -->"
 WINDOW_S = 2 * 3600
+DRIFT_MAX = 15.0  # percent: same-session stock runs must agree within this, else no ratio (adb-bench skill)
 LOAD_MAX = 4.0  # 1-min loadavg above this is "loaded" on the 12-core M2 Pro host
 PASS_BAND = (0.9, 1.1)
 BIMODAL = {"d_uidump"}
@@ -295,7 +300,7 @@ def build(results_root, plan_path):
                 if t not in baseline and not cands:
                     continue
                 row = {"workload": w, "title": title, "transport": t, "stock": None, "stock_range": None, "adb2": None,
-                       "ratio": None, "ratio_range": None, "ratio_kind": None, "ratio_text": "not measured", "pair": None,
+                       "ratio": None, "ratio_range": None, "stock_drift_pct": None, "session_stock": None, "ratio_kind": None, "ratio_text": "not measured", "pair": None,
                        "caveats": [], "missed": None, "target_missed": None, "na": [], "unpaired_adb2_dirs": [],
                        "superseded_adb2_dirs": [c["dir"] for c in cands[1:]]}
                 caveats = []
@@ -331,13 +336,27 @@ def build(results_root, plan_path):
                                 row["ratio_kind"] = "passthrough" if via == "stock-adb" else "native"
                                 row["ratio_text"] = f"{lo:.1f}–{hi:.1f}×" + (" (passthrough via stock adb)" if via == "stock-adb" else "")
                         else:
-                            raw = sm / am
-                            row["ratio"] = round(raw, 3)
-                            if via == "native":
-                                row["ratio_kind"], row["ratio_text"] = "native", f"{raw:.1f}×"
+                            meds = [x["workloads"][w]["median_ms"] for _, x in pairs]
+                            drift = (max(meds) / min(meds) - 1) * 100 if len(meds) > 1 else None
+                            row["stock_drift_pct"] = round(drift, 1) if drift is not None else None
+                            row["session_stock"] = {"min_ms": round(min(meds), 3), "max_ms": round(max(meds), 3),
+                                                    "dirs": [x["dir"] for _, x in pairs]}
+                            kind = "native" if via == "native" else "passthrough"
+                            tag = "" if via == "native" else " (passthrough via stock adb)"
+                            if drift is not None and drift > DRIFT_MAX:
+                                row["ratio_text"] = f"no ratio (stock drift {drift:.1f}%)"
+                            elif drift is not None:
+                                # every valid stock run of the session, not only the nearest: range, conservative end in `ratio`
+                                lo, hi = min(meds) / am, max(meds) / am
+                                row["ratio_range"], row["ratio"], row["ratio_kind"] = [round(lo, 3), round(hi, 3)], round(lo, 3), kind
+                                row["ratio_text"] = (f"{lo:.2f}×" if f"{lo:.2f}" == f"{hi:.2f}" else f"{lo:.2f}–{hi:.2f}×") + tag
                             else:
-                                row["ratio_kind"], row["ratio_text"] = "passthrough", f"{raw:.2f}× (passthrough via stock adb)"
-                                if not PASS_BAND[0] <= raw <= PASS_BAND[1]:
+                                raw = sm / am
+                                row["ratio"], row["ratio_kind"] = round(raw, 3), kind
+                                row["ratio_text"] = f"{raw:.1f}×" if via == "native" else f"{raw:.2f}× (passthrough via stock adb)"
+                            if kind == "passthrough" and row["ratio"] is not None:
+                                ends = row["ratio_range"] or [row["ratio"]]
+                                if not all(PASS_BAND[0] <= e <= PASS_BAND[1] for e in ends):
                                     caveats.append(f"passthrough ratio outside {PASS_BAND[0]}–{PASS_BAND[1]}: investigate, not a speedup")
                         tgt = target_ms(info["target"]["text"])
                         if w == PRIMARY.get(cid) and tgt is not None and via == "native" and am > tgt:
@@ -378,7 +397,8 @@ def render_markdown(data):
     out = ["*Generated by `python3 -I bench/showcase.py` from `bench/results/`. Do not edit by hand.*", "",
            "Stock adb medians are [M] (measured, saved runs). Targets are [E] (estimates from [docs/PLAN.md](docs/PLAN.md) §2). "
            "A ratio appears only against a stock run proven to be from the same session (same boot, device, transport, binary and command); "
-           "otherwise \"not measured\", \"n/a\" or \"no ratio\".", ""]
+           "otherwise \"not measured\", \"n/a\" or \"no ratio\". With two or more stock runs in the session the ratio is a range against every one "
+           "of them, and it is withheld (\"no ratio (stock drift X%)\") when they disagree by more than 15%.", ""]
     head = ["Class", "Workload"] + [f"Stock, {t['label']} [M]" for t in ts] + ["adb2 [M]", "Target [E], ms"]
     out += ["| " + " | ".join(head) + " |", "|" + "|".join(["---"] * 2 + ["---:"] * len(ts) + ["---", "---"]) + "|"]
     foot, cav, unpaired, superseded = [], [], [], []
@@ -404,9 +424,14 @@ def render_markdown(data):
                     cav.append(f"{r['title']} ({t['id']}): " + "; ".join(extra))
                 mark = "‡" if extra and r["adb2"] else ""
                 if r["adb2"]:
-                    foot.append(f"[{len(foot) + 1}] adb2 `{r['pair']['adb2_dir']}` vs stock `{r['pair']['stock_dir']}` ({r['title']}, {t['id']}, Δ {r['pair']['delta_s']} s)")
-                    s_ms = f"{r['stock']['median_ms']:.1f}" if r["stock"] else "?"
-                    cell = f"{t['id']}: {r['adb2']['median_ms']:.1f} ms vs stock {s_ms} ms = {r['ratio_text']} [M][{len(foot)}]{mark}"
+                    sd = (r["session_stock"] or {}).get("dirs") or [r["pair"]["stock_dir"]]
+                    stock_dirs = ", ".join(f"`{d}`" for d in sd)
+                    foot.append(f"[{len(foot) + 1}] adb2 `{r['pair']['adb2_dir']}` vs stock {stock_dirs} ({r['title']}, {t['id']}, Δ {r['pair']['delta_s']} s)")
+                    ss = r["session_stock"]
+                    s_ms = (f"{ss['min_ms']:.1f}–{ss['max_ms']:.1f}" if ss and ss["min_ms"] != ss["max_ms"] and r["stock_drift_pct"] is not None
+                            else f"{r['stock']['median_ms']:.1f}" if r["stock"] else "?")
+                    eq = f"({r['ratio_text']})" if r["ratio_text"].startswith("no ratio") else f"= {r['ratio_text']}"
+                    cell = f"{t['id']}: {r['adb2']['median_ms']:.1f} ms vs stock {s_ms} ms {eq} [M][{len(foot)}]{mark}"
                     if r["target_missed"]:
                         cell += f" target missed ({r['target_missed']['cause']})"
                     adb2.append(cell)

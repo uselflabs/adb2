@@ -68,12 +68,14 @@ def ratio_cell(r):
     a = r.get("adb2")
     rng = r.get("ratio_range")
     x = r.get("ratio")
+    if a and x is None and not rng and r.get("stock_drift_pct") is not None:  # stock runs of the session disagree
+        return f'<td class="num na">no ratio <span class="via">(stock drift {r["stock_drift_pct"]:.1f}%)</span></td>'
     if not a or (x is None and not rng):
         return '<td class="num na">not measured</td>'
     if a.get("passthrough"):
         t = f"{ratio_fmt(rng[0])}\u2013{ratio_fmt(rng[1])}" if rng else ratio_fmt(x)
         return f'<td class="pass num">{e(t)}\u00d7 <span class="via">passthrough, not a speedup</span></td>'
-    if x is None:  # native bimodal workload: a range, judged by its whole span
+    if rng:  # a range against every valid stock run of the session (or a bimodal workload), judged by its whole span
         t = f"{ratio_fmt(rng[0])}\u2013{ratio_fmt(rng[1])}\u00d7"
         if rng[0] >= WIN_AT:
             return f'<td class="win num">{t} faster</td>'

@@ -185,7 +185,9 @@ class Charts(unittest.TestCase):
                 self.assertEqual("bar-pass" in b["class"], bool(r["adb2"]["passthrough"]), b)
         self.assertIn("via stock", svg)
         self.assertIn("log scale", svg)
-        self.assertIn("slower", svg)  # the USB pm list miss is drawn, not hidden
+        # USB pm list: its two stock runs drift 39.6% (> 15%), so no ratio is drawn for it, only the bare numbers
+        import re
+        self.assertRegex(svg, r'usb, adb2: 86\.4 ms</title></rect></a><text [^>]*class="vl"[^>]*>86\.4 ms</text>')
 
     def test_every_svg_is_accessible_and_responsive(self):
         for svg in (build.chart_hero(SHOWCASE), build.chart_split(SHOWCASE), build.chart_session(build.load_session(ROOT))):

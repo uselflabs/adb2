@@ -437,3 +437,68 @@ class Readme(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StockDrift(Base):
+    """adb-bench: a stock run is valid only if a second same-session stock run agrees within 15%; ratio is a range vs all."""
+    def two_stock(self, m1, m2, adb2_ms, w="d_screencap"):
+        run_dir(self.root, "stock-adb", "a", date="2026-12-20T10:00:00Z", medians={w: m1})
+        run_dir(self.root, "stock-adb", "b", date="2026-12-20T10:20:00Z", medians={w: m2})
+        run_dir(self.root, "adb2", "c", **{**A2, "date": "2026-12-20T10:25:00Z"}, medians={w: adb2_ms})
+        return self.row(self.build(), w)
+
+    def test_issue_numbers_render_a_range_not_a_bare_1_2x(self):
+        r = self.two_stock(578.7, 627.7, 541.1)
+        self.assertEqual(r["ratio_range"], [1.069, 1.16])
+        self.assertEqual(r["ratio_text"], "1.07–1.16×")
+        self.assertNotIn("1.2×", r["ratio_text"])
+        self.assertEqual(r["ratio_kind"], "native")
+        self.assertEqual(r["stock_drift_pct"], 8.5)
+
+    def test_markdown_shows_range_and_every_stock_dir(self):
+        self.two_stock(578.7, 627.7, 541.1)
+        md = self.md()
+        self.assertIn("= 1.07–1.16× [M]", md)
+        self.assertNotIn("= 1.2×", md)
+        self.assertIn("bench/results/stock-adb/a", md)
+        self.assertIn("bench/results/stock-adb/b", md)
+
+    def test_drift_over_15_percent_has_no_ratio(self):
+        r = self.two_stock(100.0, 120.0, 50.0)
+        self.assertEqual((r["ratio"], r["ratio_range"]), (None, None))
+        self.assertEqual(r["ratio_text"], "no ratio (stock drift 20.0%)")
+        self.assertIn("no ratio (stock drift 20.0%)", self.md())
+
+    def test_drift_exactly_15_percent_is_shown(self):
+        r = self.two_stock(100.0, 115.0, 50.0)
+        self.assertEqual(r["ratio_text"], "2.00–2.30×")
+
+    def test_single_stock_run_keeps_single_ratio(self):
+        run_dir(self.root, "stock-adb", "a", medians=W)
+        run_dir(self.root, "adb2", "b", **A2, medians={"d_shell_true": 5.0})
+        r = self.row(self.build())
+        self.assertEqual((r["ratio"], r["ratio_range"], r["ratio_text"]), (4.0, None, "4.0×"))
+
+    def test_passthrough_range_keeps_the_tag(self):
+        run_dir(self.root, "stock-adb", "a", date="2026-12-20T10:00:00Z", medians={"d_shell_true": 20.0})
+        run_dir(self.root, "stock-adb", "b", date="2026-12-20T10:20:00Z", medians={"d_shell_true": 21.0})
+        run_dir(self.root, "adb2", "c", **{**A2, "via": "stock-adb", "date": "2026-12-20T10:25:00Z"}, medians={"d_shell_true": 23.0})
+        r = self.row(self.build())
+        self.assertEqual(r["ratio_text"], "0.87–0.91× (passthrough via stock adb)")
+        self.assertEqual(r["ratio_kind"], "passthrough")
+
+    def test_bimodal_is_not_drift_gated(self):
+        r = self.two_stock(2104.0, 2723.0, 1000.0, w="d_uidump")
+        self.assertEqual(r["ratio_text"], "2.1–2.7×")
+
+    def test_equal_ends_collapse_to_one_number(self):
+        r = self.two_stock(100.0, 100.4, 50.0)
+        self.assertEqual(r["ratio_text"], "2.00–2.01×")
+
+    def test_identical_ends_collapse_to_one_number(self):
+        r = self.two_stock(100.0, 100.0, 50.0)
+        self.assertEqual(r["ratio_text"], "2.00×")
+
+    def test_gated_row_still_shows_both_numbers_and_the_reason(self):
+        self.two_stock(100.0, 120.0, 50.0)
+        self.assertIn("50.0 ms vs stock 100.0–120.0 ms (no ratio (stock drift 20.0%))", self.md())
