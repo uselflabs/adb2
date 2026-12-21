@@ -1,0 +1,6 @@
+home-cold round 5: adb2 differs from both stocks of round 5 (control identical). Order in round 5: stock_again, stock, adb2 (adb2 last).
+adb2 r05 vs stock r05: {"w":720,"h":1600,"identical":false,"diff_pixels":186,"max_channel_diff":217}
+adb2 r05 vs stock r06 (next shot after it): {"w":720,"h":1600,"identical":true,"diff_pixels":0,"max_channel_diff":0}
+adb2 r05 vs stock_again r06: {"w":720,"h":1600,"identical":true,"diff_pixels":0,"max_channel_diff":0}
+diff bbox adb2 r05 vs stock r05 (x0,y0,x1,y1): (110, 15, 124, 36) = status-bar clock area
+stock PNG bytes change between round 5 (1275103) and round 6 (1275119): the clock minute ticked between stock r05 and adb2 r05.
