@@ -10,6 +10,7 @@ mod refuse;
 mod resident;
 mod route;
 mod rpc;
+mod screenshot;
 mod selfversion;
 mod serve;
 mod ui;
@@ -53,6 +54,9 @@ fn main() -> ExitCode {
         return usage_exit(&split, budget::Idle::REFUSED);
     }
     if let Some(code) = helpers::try_run(&split, argv0.as_deref(), started) {
+        return code;
+    }
+    if let Some(code) = screenshot::try_run(&split, argv0.as_deref(), started) {
         return code;
     }
     if let Some(code) = ui::try_run(&split, argv0.as_deref(), started) {

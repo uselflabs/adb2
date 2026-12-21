@@ -1,0 +1,28 @@
+load1 10.60
+screencap_raw	n=10	median_ms=593.5	min=541.8	max=619.8	all=[541.8, 544.6, 571.7, 582.0, 582.4, 604.6, 605.1, 607.8, 614.8, 619.8]
+screencap_png	n=10	median_ms=1207.3	min=1162.1	max=1241.8	all=[1162.1, 1191.1, 1201.0, 1202.5, 1205.8, 1208.8, 1235.4, 1241.3, 1241.6, 1241.8]
+rawenc_pngfast_frozen_wall	n=10	median_ms=83.7	min=77.5	max=88.0	all=[77.5, 83.0, 83.1, 83.2, 83.5, 83.9, 84.1, 84.3, 85.8, 88.0]
+screencap_pipe_pngfast	n=10	median_ms=681.2	min=617.0	max=703.9	all=[617.0, 665.2, 666.5, 667.1, 673.3, 689.1, 696.9, 701.3, 702.1, 703.9]
+screencap_raw	n=10	median_ms=610.2	min=559.5	max=618.6	all=[559.5, 600.0, 602.1, 608.0, 609.2, 611.3, 611.3, 617.3, 618.2, 618.6]
+screencap_png	n=10	median_ms=1227.1	min=1178.8	max=1247.3	all=[1178.8, 1210.9, 1221.3, 1223.2, 1223.4, 1230.9, 1234.1, 1236.2, 1245.3, 1247.3]
+rawenc_pngfast_frozen_wall	n=10	median_ms=84.0	min=74.0	max=86.0	all=[74.0, 83.0, 83.5, 83.7, 83.9, 84.1, 84.5, 84.5, 84.5, 86.0]
+screencap_pipe_pngfast	n=10	median_ms=686.7	min=631.9	max=704.8	all=[631.9, 668.7, 670.4, 685.6, 686.4, 686.9, 695.4, 698.3, 701.8, 704.8]
+--- rawenc internal timings on the frozen frame (stderr) ---
+codec=png-fast w=720 h=1600 in=4608016 out=1534645 capture_ms=6.9 encode_ms=21.3 write_ms=0.1
+codec=png-fast w=720 h=1600 in=4608016 out=1534645 capture_ms=8.8 encode_ms=25.7 write_ms=0.1
+codec=png-fast w=720 h=1600 in=4608016 out=1534645 capture_ms=9.6 encode_ms=25.8 write_ms=0.1
+codec=png-fast w=720 h=1600 in=4608016 out=1534645 capture_ms=9.8 encode_ms=25.4 write_ms=0.2
+codec=png-fast w=720 h=1600 in=4608016 out=1534645 capture_ms=7.1 encode_ms=22.5 write_ms=0.1
+codec=png-fast w=720 h=1600 in=4608016 out=1534645 capture_ms=7.3 encode_ms=22.5 write_ms=0.1
+codec=png-fast w=720 h=1600 in=4608016 out=1534645 capture_ms=7.5 encode_ms=24.8 write_ms=0.1
+codec=png-fast w=720 h=1600 in=4608016 out=1534645 capture_ms=9.7 encode_ms=25.5 write_ms=0.1
+codec=png-fast w=720 h=1600 in=4608016 out=1534645 capture_ms=9.4 encode_ms=25.4 write_ms=0.1
+codec=png-fast w=720 h=1600 in=4608016 out=1534645 capture_ms=10.1 encode_ms=25.5 write_ms=0.1
+--- toybox time ---
+## screencap
+    0m00.53s real     0m00.35s user     0m00.15s system
+## screencap -p
+    0m01.24s real     0m01.03s user     0m00.18s system
+## screencap | /data/local/tmp/rawenc png-fast
+    0m00.61s real     0m00.39s user     0m00.20s system
+load1 35.71

@@ -334,6 +334,69 @@ Default route and `via`: native; the stock recipe, with `fallback_reason`, when 
 
 `serve --stdio` methods `info`, `settings.get` and `settings.put` run the same recipes in one shell-v2 call each; `rpc.discover` and `help --json` list the three rows.
 
+## `screenshot` (#74, adb2-only)
+
+`adb2 [-s SERIAL] [--json] screenshot [-o FILE|-]` writes one PNG, pixel-identical to `adb exec-out screencap -p`
+(stock's PNG bytes differ from run to run, so exactness is a pixel comparison, `bench/probes/screen-ui/rawenc/src/bin/pixcmp.rs`).
+- **Native route** (default, `--via native`): one `shell,v2` call (no PTY) running `screencap | <agent> encode png-fast`.
+  The agent (`adb2-agent-<triple>` in the agent folder) is pushed once and verified like `serve`'s. Header of the raw frame:
+  `w, h, format, dataspace`, four little-endian u32 (`frameworks/base/cmds/screencap/screencap.cpp:246-255`, android-17.0.0_r2).
+  The encoder accepts only RGBA_8888, dataspace word 1 (sRGB), every alpha 255, a 16-byte header and exactly `w*h*4` pixel bytes
+  (it writes stock's `sBIT 08080808` and `sRGB 00` chunks after IHDR); anything else makes it exit 2 (wrong byte count: `screencap` failed
+  or was cut short), 3 (format, dataspace, alpha or size not verified) or 4 (I/O) with one line on stderr and nothing on stdout. The
+  dataspace word is `dataSpaceToInt` (1 sRGB, 2 Display-P3, 0 any other: `frameworks/base/cmds/screencap/screencap.cpp:113-121`,
+  android-17.0.0_r2), not an `ADATASPACE_*` value. The host also checks the PNG signature, IHDR and the closing IEND before it writes the file.
+- **Fallback** (default route, never with `--via native`): the stock recipe `exec-out screencap -p`, with `fallback_reason`,
+  when the device lacks `shell_v2`, no agent exists for the ABI, adbd runs as root, the global arguments have no native path, the
+  encoder exited non-zero, or `screenshot` got arguments other than `-o` (they go to `screencap -p` as written: `-d <id>`). A screenshot
+  only reads the device, so stock may run after a failed attempt. `--via stock` runs it directly. `--via agent` is a usage error.
+- **Output**: `-o FILE`. Only a regular file or `/dev/null` can be a target; any other device (a tty can block a write), a pipe,
+  socket, directory or block device is a usage error before any device work, and again if the target changes between that check and the
+  write (every open is non-blocking and checked with `fstat` on its descriptor, so a swap fails at once, never hangs; that checked descriptor is the one written only for `/dev/null`, a regular file is written to the `O_EXCL` temporary file and renamed).
+  A regular file, existing or new, also through a symlink or a dangling one (written at the path the link points to), is replaced through
+  a new file with a short random name (`.adb2-XXXXXXXX`, `O_EXCL|O_NOFOLLOW`) in the same directory and a rename. The replacement keeps the
+  old file's permission bits and is a new inode, so hard links to the old file are not updated. A failure (a directory where the temporary
+  file cannot be made, a file that is not writable, as shell `>` refuses too, a full disk) never leaves a partial file or loses the old one:
+  plain mode `adb2: cannot write '<file>': <error>` on stderr, exit 1; `--json` `error.kind` `server`, status 14. `/dev/null` is written
+  directly. The PNG goes to stdout in plain mode with no `-o` or `-o -` (refused when stdout is a terminal). The file name is kept as
+  bytes, not text. `--json` needs `-o` (the envelope owns stdout) and refuses an `-o` that is its own
+  stdout (same device and inode as descriptor 1, or `/dev/stdout`, `/dev/fd/1`), unless that is `/dev/null`, as a usage error before any
+  device work.
+- **Warm and cold.** A warm shot is one device round trip: one `shell,v2` command that checks the agent (owner `-O`, executable, size of the
+  content-addressed file, and a root-adbd guard) and runs `screencap | agent encode png-fast`; the ABI is not queried and nothing is hashed
+  on the device (the file name is the content hash and was verified when it was pushed).
+  **A cold call costs exactly what stock costs.** The host keeps a record per server, device serial and agent build
+  (`$ADB2_STATE_DIR`, the resident agent's state directory) that the agent was installed and run once. With no record the call sends no
+  probe and nothing on its own connection: stock `exec-out screencap -p` takes the shot, and after the shot is written the process starts
+  a detached helper (`adb2 ... -s SERIAL screenshot --install-agent-background`, started like the resident agent's background start:
+  its own process group, stdio closed, no inherited descriptors) and exits. `--json`: `via: "stock-adb"`, `fallback_reason` starting
+  `agent-installing-background`, `agent_installed: false`: the agent lands within ~0.5 s of the call (measured on the A04). A call 2 that comes back-to-back, inside that window while the helper is still pushing, is stock too and costs a little more than stock once per device per agent build: +55 ms on the home screen and +39 ms on Settings (0.97x of stock), A04 over USB 2.0, n=13 [M] (`bench/results/screenshot-fast/20261222-002555-a04-r9`, in this PR; the A04's serial is redacted as `<A04>`). The helper takes a per-device lock of its own (`dev-*.install`, the resident agent's guard mechanism under another name, so `agent up` and session starts are never blocked by it; one
+  helper per device, a second exits at once), pushes to a temporary name and renames, runs the agent once, and only then writes the install
+  record. Its hard deadline is 30 s (`HELPER_DEADLINE`); it prints nothing, changes no device setting, and when the server or device is
+  gone or the deadline passes it removes its own `.part` file (only if a push had started) and exits quietly. `ADB2_BG_DEADLINE_MS` can shorten the deadline in debug builds only. At most one helper is started per device per 30 s, so a
+  helper that keeps failing is not respawned on every call. If stock cannot run at all, the call installs inline and captures natively.
+  **No writable state directory** (`$ADB2_STATE_DIR`, `$XDG_STATE_HOME`, `$HOME` unset or read-only): no record can prove an install, so the call probes and completes the install inline after stock's shot, and `fallback_reason` (`agent-installing-complete`) says so. **Global options go before `screenshot`:** `--json`, `--via`, `--timeout`, `--idle-timeout`, `-s` after it are a usage error (exit 2) with that hint, not screencap arguments; real `screencap` arguments such as `-d ID` still take the stock route. **Opt-out:** `ADB2_NO_BACKGROUND=1` means adb2 never installs the agent itself: no helper, no inline install. Without an install record the call is stock with no probe and no push (`fallback_reason` starting `agent-not-installed`, which says to run `adb2 agent up`); with a record the call probes, and a miss (wiped device) is stock too and forgets the record. `adb2 agent up` deploys the same content-addressed file and writes the install record, so after it the next call is native. With no writable state directory the opt-out probes on every call (no record is possible), so a call is warm once the agent is on the device. (`--via native` is an explicit request and still installs.) Without the opt-out, if there is a record but the probe misses (a wiped or reflashed
+  device) the record is cleared and that call does the inline install: stock takes the shot while a second connection installs the agent
+  (`fallback_reason` starting `agent-installing:`). Once stock has delivered, that install gets 200 ms more; a push still running is
+  abandoned (its connection closes with the process) and this process's temporary files are removed, so the call costs stock + the grace (up to 200 ms,
+  cut at `--timeout`) + that cleanup, which the run's `--timeout` deadline bounds. An abandoned push is remembered per server, device serial
+  and agent build, and the next inline install lets the install finish after stock's shot, bounded by `--timeout` (`fallback_reason` starts
+  `agent-installing-slow-link`; if `--timeout` is too short for the push the flag stays and `fallback_reason` starts
+  `agent-install-timeout`). With no writable state directory nothing can remember an abandoned push, so every probe miss does this complete install
+  (`fallback_reason` starts `agent-installing-complete`): one slow call, then native, because every call probes. If the push is slower than `--timeout` there is nowhere to remember the failure, so every call pays up to `--timeout`; the remedies are a writable state directory, or `ADB2_NO_BACKGROUND=1` plus `adb2 agent up`. An install must finish by `--timeout` minus a short reserve on both routes; a `--via native` install cut off
+  by it gets the same cleanup, sent only when that call started a push. `agent_installed` is true only after the pushed agent was run
+  once and started. An agent that is on the device but cannot be executed
+  (exit 126/127) is not "missing": `fallback_reason` starts `agent-exec-failed`, `agent_installed` is false, and later calls skip the
+  warm probe for that server, device serial and agent file for 10 minutes and go straight to stock. `--via native` never uses stock: with no agent it installs first, then
+  captures natively, which can be slower than stock once. Success envelope: the usual fields plus
+  `path`, `bytes`, `width`, `height`, `format: "png"`, and on the native route `encoder: "png-fast"`, `agent_pushed`.
+- **Failures** (JSON): `usage` 2; device selection errors typed as for `shell` (10-13); `timeout` 30 (`--timeout`, else a 30 s default for the
+  whole run, so no wait is unbounded); `protocol` 14 when stock printed text instead of a PNG (`exec-out` has no exit status; the text, e.g.
+  `screencap`'s own error, is in `error.message`); `server` 14 for `--via native` when the native route could not produce a PNG; stock's own
+  failure `20` with `exit_code`. Plain: `adb2: <message>` on stderr, exit 1 (124 on timeout, 2 usage).
+- Plain-mode `exec-out screencap -p` keeps stock's bytes (this contract's plain-mode rule), so it is not rerouted; use `screenshot`.
+Covered by `crates/adb2-cli/tests/screenshot.rs`, `crates/adb2-core/tests/screenshot.rs`, `crates/adb2-agent/src/pngenc.rs`.
+
 ## `wait boot` and `wait log` (issue #35, adb2-only, read-only)
 
 `adb2 [globals] wait boot [--interval-ms N]` and `adb2 [globals] wait log <regex> [--tag T] [--interval-ms N]`. Global options go before `wait` (`wait boot --timeout 5` is a usage error that says so). Stock has no `wait` command (`adb: unknown command wait`).

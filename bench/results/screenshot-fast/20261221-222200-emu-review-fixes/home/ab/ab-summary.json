@@ -1,0 +1,31 @@
+{
+ "stock": {
+  "cmd": "/Users/tronglb/Library/Android/sdk/platform-tools/adb -s emulator-5560 exec-out screencap -p > /dev/null",
+  "median_ms": 586.7215842008591,
+  "min_ms": 576.5033750794828,
+  "max_ms": 643.2435000315309,
+  "n": 3,
+  "speedup_vs_baseline_median_of_round_ratios": 1.0
+ },
+ "adb2": {
+  "cmd": "/Users/tronglb/Task/adb2-wt/screenshot-fast/target/release/adb2 -s emulator-5560 screenshot -o /Users/tronglb/Task/adb2-wt/screenshot-fast/bench/results/screenshot-fast/20261221-222200-emu-review-fixes/home/t.png",
+  "median_ms": 127.12429091334343,
+  "min_ms": 123.40691685676575,
+  "max_ms": 154.65349983423948,
+  "n": 3,
+  "speedup_vs_baseline_median_of_round_ratios": 4.615338107182115
+ },
+ "stock_again": {
+  "cmd": "/Users/tronglb/Library/Android/sdk/platform-tools/adb -s emulator-5560 exec-out screencap -p > /dev/null",
+  "median_ms": 909.2282499186695,
+  "min_ms": 576.1671247892082,
+  "max_ms": 923.9322082139552,
+  "n": 3,
+  "speedup_vs_baseline_median_of_round_ratios": 0.6962020528269914
+ },
+ "_load1": {
+  "min": 8.1103515625,
+  "max": 8.38134765625,
+  "median": 8.38134765625
+ }
+}

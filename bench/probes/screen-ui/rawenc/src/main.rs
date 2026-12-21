@@ -5,11 +5,16 @@
 //!
 //! usage: rawenc <png-fast|png-default|lz4|zstd1|zstd3|raw> [--self-capture] [--in lz4|zstd]
 //! `--in` decodes a container written by this tool first (host side: device lz4 -> host PNG).
+//! `--loop` (#74 resident probe): read raw frames from stdin back to back until EOF and write each
+//! encoded frame as a u32 little-endian length plus the bytes, flushed per frame.
 use std::io::{Read, Write};
 use std::time::Instant;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--loop") {
+        return encode_loop();
+    }
     let codec = args.get(1).map(String::as_str).unwrap_or("png-fast").to_string();
     let self_capture = args.iter().any(|a| a == "--self-capture");
     let t0 = Instant::now();
@@ -108,4 +113,32 @@ fn main() {
         t_enc.as_secs_f64() * 1e3,
         t2.elapsed().as_secs_f64() * 1e3
     );
+}
+
+fn encode_loop() {
+    let mut stdin = std::io::stdin().lock();
+    let mut stdout = std::io::stdout().lock();
+    let mut hdr = [0u8; 16];
+    let mut px = Vec::new();
+    while stdin.read_exact(&mut hdr).is_ok() {
+        let w = u32::from_le_bytes(hdr[0..4].try_into().unwrap());
+        let h = u32::from_le_bytes(hdr[4..8].try_into().unwrap());
+        px.resize((w * h * 4) as usize, 0);
+        stdin.read_exact(&mut px).expect("short frame");
+        let t = Instant::now();
+        let mut v = Vec::with_capacity(4 << 20);
+        {
+            let mut e = png::Encoder::new(&mut v, w, h);
+            e.set_color(png::ColorType::Rgba);
+            e.set_depth(png::BitDepth::Eight);
+            e.set_compression(png::Compression::Fast);
+            e.set_filter(png::FilterType::Up);
+            e.set_adaptive_filter(png::AdaptiveFilterType::NonAdaptive);
+            e.write_header().unwrap().write_image_data(&px).unwrap();
+        }
+        stdout.write_all(&(v.len() as u32).to_le_bytes()).unwrap();
+        stdout.write_all(&v).unwrap();
+        stdout.flush().unwrap();
+        eprintln!("loop w={w} h={h} out={} encode_ms={:.1}", v.len(), t.elapsed().as_secs_f64() * 1e3);
+    }
 }

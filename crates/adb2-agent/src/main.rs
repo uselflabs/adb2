@@ -1,5 +1,6 @@
 //! adb2-agent: started by adb2 over `exec:`, speaks `docs/agent-protocol.md` on stdin/stdout.
 //! `--listen <secret-file> [--ttl <secs>]` instead becomes a resident daemon on an abstract socket.
+//! `encode png-fast` is a one-shot filter (raw `screencap` in, PNG out) and does not serve.
 
 #[cfg(unix)]
 fn main() {
@@ -7,12 +8,30 @@ fn main() {
     if args.first().map(String::as_str) == Some("--listen") {
         std::process::exit(listen_main(&args[1..]));
     }
+    if args.first().map(String::as_str) == Some("encode") {
+        std::process::exit(encode_main(&args[1..]));
+    }
     let r = adb2_agent::serve(
         std::io::stdin().lock(),
         std::io::stdout().lock(),
         &mut adb2_agent::sys::Sys::new(),
     );
     std::process::exit(if r.is_ok() { 0 } else { 1 });
+}
+
+/// `encode png-fast`: raw `screencap` on stdin, a PNG on stdout (`adb2_agent::pngenc`). Exit 2/3/4
+/// tell the host why nothing was written; 64 is a usage error.
+#[cfg(unix)]
+fn encode_main(args: &[String]) -> i32 {
+    if args != ["png-fast"] {
+        eprintln!("usage: adb2-agent encode png-fast  (raw screencap on stdin, PNG on stdout)");
+        return 64;
+    }
+    adb2_agent::pngenc::run(
+        &mut std::io::stdin().lock(),
+        &mut std::io::stdout().lock(),
+        &mut std::io::stderr(),
+    )
 }
 
 /// Prints one line `adb2-agent listening <socket name> <boot_id> <sha256 hex>` and exits 0 once

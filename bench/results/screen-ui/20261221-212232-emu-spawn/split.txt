@@ -1,0 +1,23 @@
+host_load_before: { 7.78 10.51 10.42 }
+load: 0.56 1.45 2.10 1/2711 8756
+toybox true	median_ms=9.4 min=8.0 max=14.1 n=10
+sh -c :	median_ms=5.6 min=5.0 max=6.7 n=10
+wm size (cmd, binder)	median_ms=10.6 min=9.1 max=11.8 n=10
+screencap -h	median_ms=41.4 min=38.7 max=58.6 n=10
+screencap raw	median_ms=67.8 min=55.4 max=77.8 n=10
+libload libbinder+libui+libgui	median_ms=9.4 min=8.6 max=10.0 n=10
+libload libhwui	median_ms=32.1 min=29.1 max=36.7 n=10
+libload libjnigraphics	median_ms=42.5 min=40.6 max=51.1 n=10
+java one-shot ShotSrv once sf cpu	median_ms=154.6 min=127.0 max=257.8 n=10
+--- toybox time (user/sys) ---
+screencap -h	Real time (s): 0.032616 User time (s): 0.019823 System time (s): 0.011725 Max RSS (KiB): 48508 Minor faults: 4399 
+screencap -h	Real time (s): 0.040002 User time (s): 0.015642 System time (s): 0.023339 Max RSS (KiB): 48624 Minor faults: 4391 
+screencap -h	Real time (s): 0.040412 User time (s): 0.021498 System time (s): 0.017324 Max RSS (KiB): 48428 Minor faults: 4385 
+screencap	Real time (s): 0.049141 User time (s): 0.019146 System time (s): 0.019011 Max RSS (KiB): 52808 Minor faults: 6680 
+screencap	Real time (s): 0.049452 User time (s): 0.019164 System time (s): 0.019387 Max RSS (KiB): 52396 Minor faults: 6682 
+screencap	Real time (s): 0.049583 User time (s): 0.026628 System time (s): 0.011436 Max RSS (KiB): 52548 Minor faults: 6682 
+toybox true	Real time (s): 0.002741 User time (s): 0.000000 System time (s): 0.002413 Max RSS (KiB): 5148 Minor faults: 478 
+toybox true	Real time (s): 0.002878 User time (s): 0.002710 System time (s): 0.000000 Max RSS (KiB): 5184 Minor faults: 478 
+toybox true	Real time (s): 0.002211 User time (s): 0.000000 System time (s): 0.002037 Max RSS (KiB): 5232 Minor faults: 479 
+load: 0.59 1.45 2.09 1/2711 9441
+host_load_after: { 8.68 10.65 10.47 }

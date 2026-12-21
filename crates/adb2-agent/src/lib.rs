@@ -6,6 +6,7 @@ use std::io::{Read, Write};
 
 #[cfg(unix)]
 pub mod listen;
+pub mod pngenc;
 pub mod secure_io;
 #[cfg(unix)]
 pub mod sys;

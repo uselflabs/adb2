@@ -562,6 +562,20 @@ impl Server {
         c.wait(|b| d.feed(b))
     }
 
+    /// `host[-serial:..]:get-serialno`: the serial of the device the selector resolves to. Answered
+    /// by the adb server from its device list; nothing reaches the device. With no device, or
+    /// several and no selector, the server answers FAIL with the reason (`adb.cpp:1503-1513`,
+    /// `acquire_one_transport` ambiguity at `transport.cpp:1032`, android-17.0.0_r2), which is an
+    /// `Err` here.
+    pub fn serialno(&self, sel: &Selector) -> Result<String, Error> {
+        let mut c = Conn::connect(self.addr, self.deadline)?;
+        c.send_request(&smart::host_query(sel, "get-serialno"))?;
+        c.expect_okay()?;
+        let mut d = LenDecoder::new();
+        let b = c.wait(|b| d.feed(b))?;
+        Ok(String::from_utf8_lossy(&b).trim().to_owned())
+    }
+
     /// Open `shell,v2` on one connection (`host:tport:` then the service; no version preflight),
     /// after checking that the device advertises `shell_v2` (ADR-0002 §1).
     pub fn open_shell(

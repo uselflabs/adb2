@@ -356,6 +356,32 @@ impl StateDir {
             .is_some_and(|age| age < window)
     }
 
+    fn flag_path(&self, key: &str) -> PathBuf {
+        self.0
+            .join(format!("flag-{}", &hex(&sha256(key.as_bytes()))[..16]))
+    }
+
+    /// Remember `key` (any string a caller derives from a device and a fact about it) until
+    /// [`flagged_within`](Self::flagged_within) stops reporting it. Best effort: no state dir, no flag.
+    pub fn flag(&self, key: &str) {
+        if self.create_dir().is_ok() {
+            let _ = std::fs::write(self.flag_path(key), b"");
+        }
+    }
+
+    pub fn unflag(&self, key: &str) {
+        let _ = std::fs::remove_file(self.flag_path(key));
+    }
+
+    /// Whether [`flag`](Self::flag) was called for `key` less than `window` ago.
+    pub fn flagged_within(&self, key: &str, window: Duration) -> bool {
+        std::fs::metadata(self.flag_path(key))
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age < window)
+    }
+
     fn lock_path(&self, serial: &str) -> PathBuf {
         self.0.join(format!(
             "dev-{}.lock",
@@ -422,9 +448,13 @@ impl StateDir {
     }
 
     fn open_guard(&self, serial: &str) -> std::io::Result<std::fs::File> {
+        self.open_guard_as(serial, "start")
+    }
+
+    fn open_guard_as(&self, serial: &str, name: &str) -> std::io::Result<std::fs::File> {
         self.create_dir()?;
         let p = self.0.join(format!(
-            "dev-{}.start",
+            "dev-{}.{name}",
             &hex(&sha256(serial.as_bytes()))[..16]
         ));
         let mut o = std::fs::OpenOptions::new();
@@ -438,6 +468,19 @@ impl StateDir {
     pub fn try_start_guard(&self, serial: &str) -> Option<std::fs::File> {
         let f = self.open_guard(serial).ok()?;
         f.try_lock().ok().map(|()| f)
+    }
+
+    /// The same kind of guard under its own name, for the screenshot agent install: it never
+    /// blocks (or is blocked by) a resident agent start for the device. `None` when held.
+    pub fn try_install_guard(&self, serial: &str) -> Option<std::fs::File> {
+        let f = self.open_guard_as(serial, "install").ok()?;
+        f.try_lock().ok().map(|()| f)
+    }
+
+    /// Whether files can be created in the state directory (it is made when missing). Callers
+    /// whose records are the only proof of something need to know before they rely on them.
+    pub fn writable(&self) -> bool {
+        self.create_dir().is_ok() && std::fs::write(self.0.join(".probe"), b"").is_ok()
     }
 
     pub fn finish_start(&self, serial: &str, outcome: StartOutcome) {

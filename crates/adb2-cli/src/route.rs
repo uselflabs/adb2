@@ -286,6 +286,26 @@ pub static TABLE: &[Entry] = &[
         changes_device: true,
     },
     Entry {
+        name: "screenshot",
+        summary: "PNG of the screen, encoded on the device; stock if not covered",
+        args: "[-o FILE]",
+        route: Route::Native,
+        via: &[Via::Native, Via::Stock],
+        evidence: Some(Evidence {
+            emulator: &["bench/results/screenshot-fast/20261221-220102-emu"],
+            usb: &[
+                "bench/results/screen-ui/20261221-211822-a04-nopowersave",
+                "bench/results/screenshot-fast/20261222-002555-a04-r9",
+            ],
+        }),
+        meta: false,
+        adb2_only: true,
+        exit: EXIT_CMD,
+        examples: &["adb2 --json screenshot -o s.png"],
+        stock: "adb exec-out screencap -p > s.png",
+        changes_device: false,
+    },
+    Entry {
         name: "ui dump",
         summary: "UI tree XML, same bytes as `uiautomator dump`, via a resident helper (`ui release` frees its UiAutomation slot)",
         args: "[--idle MS] [--ttl SECS]",
@@ -392,7 +412,7 @@ pub fn entry_for(word: Option<&str>, rest: &[String], json: bool) -> &'static En
             _ => entry("agent getprop"),
         },
         Some("help") if rest == ["--json"] || (json && rest.is_empty()) => entry("help"),
-        Some(w @ ("shell" | "exec-out" | "devices" | "serve" | "info")) => entry(w),
+        Some(w @ ("shell" | "exec-out" | "devices" | "serve" | "info" | "screenshot")) => entry(w),
         Some("ui") => match rest.first().map(String::as_str) {
             Some("dump") => entry("ui dump"),
             Some("release") => entry("ui release"),

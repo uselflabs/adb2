@@ -1,0 +1,16 @@
+token: no SurfaceControl.getInternalDisplayToken
+token: SurfaceControl.getPhysicalDisplayToken
+init_ms=6,0 route=sf readback=cpu
+capture_ms=67,5 readback_ms=13,0 write_ms=0,8
+sf cpu rc=0
+token: no SurfaceControl.getInternalDisplayToken
+token: SurfaceControl.getPhysicalDisplayToken
+init_ms=3,9 route=sf readback=gpu
+capture_ms=60,5 readback_ms=588,0 write_ms=0,3
+sf gpu rc=0
+init_ms=5,3 route=wm readback=cpu
+capture_ms=77,0 readback_ms=10,9 write_ms=0,5
+wm cpu rc=0
+init_ms=5,9 route=wm readback=gpu
+capture_ms=75,1 readback_ms=392,3 write_ms=0,2
+wm gpu rc=0

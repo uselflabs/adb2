@@ -327,6 +327,27 @@ pub fn deploy_via(
     deadline: Deadline,
     force: Option<PushRoute>,
 ) -> Result<(String, bool), AgentError> {
+    deploy_tracked(
+        server,
+        sel,
+        bin,
+        deadline,
+        force,
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+}
+
+/// [`deploy_via`], and `push_started` is set just before the push command is sent: from then on a
+/// temporary file may exist on the device, so a caller whose deploy did not finish knows whether
+/// it has anything to remove.
+pub fn deploy_tracked(
+    server: &Server,
+    sel: &Selector,
+    bin: &[u8],
+    deadline: Deadline,
+    force: Option<PushRoute>,
+    push_started: &std::sync::atomic::AtomicBool,
+) -> Result<(String, bool), AgentError> {
     let hash = hex(&sha256(bin));
     let path = remote_path(bin);
     if verified(server, sel, &path, &hash, deadline)? {
@@ -353,6 +374,7 @@ pub fn deploy_via(
         Some(v) => v,
         None => PushRoute::pick(server, sel, deadline)?,
     };
+    push_started.store(true, std::sync::atomic::Ordering::SeqCst);
     let r = capture(server, sel, &cmd, Some(bin), deadline, via)?;
     if via == PushRoute::ShellV2 && r.exit != Some(0) {
         let code = r.exit.map_or("none".to_string(), |c| c.to_string());
