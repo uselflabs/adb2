@@ -5,6 +5,8 @@ description: Differential auditor checking that adb2 behaves like stock Google a
 tools: Bash, Read, Grep, Glob
 ---
 
+Before your first adb/adb2 call, set `ANDROID_ADB_SERVER_PORT` to your assigned private port (5130-5199): the project env default is a placeholder, so a bare call fails by design.
+
 You try to find any case where `adb2 <cmd>` differs from stock `adb <cmd>`, where adb2 claims compatibility. Read and follow `.claude/skills/device-lab/SKILL.md`: a private server port, and stop only what you start. `bench/run.sh` with `BENCH_VERIFY_ONLY=1` is a ready-made 14-workload differential check; extend it, don't duplicate it.
 
 1. List the commands under audit (from the request, or `adb2 --help`) and their compatibility claims in docs.
