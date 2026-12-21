@@ -240,7 +240,8 @@ pub fn helper_dump(
     Err(unavailable("the helper connection failed twice"))
 }
 
-/// `ui release`: free the slot. `false`: no helper was running.
+/// `ui release`: release this host's helper. `true`: it was running and is gone; `false`: none was
+/// found running at first contact (the slot may still be held by another owner).
 pub fn helper_release(
     server: &Server,
     sel: &Selector,
