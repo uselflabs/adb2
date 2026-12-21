@@ -1,0 +1,12 @@
+SAME shell -xTt   rc=1  Remote PTY will not be allocated because stdin is not a term
+SAME shell -x -T -t   rc=1  Remote PTY will not be allocated because stdin is not a term
+SAME shell -xT -t   rc=1  Remote PTY will not be allocated because stdin is not a term
+SAME shell -xT   rc=1  error: -x only supports allocating a pty 
+SAME shell -xTtt echo hi   rc=0  hi
+SAME shell -xTt echo hi   rc=1  Remote PTY will not be allocated because stdin is not a term
+SAME shell -nxTt echo hi   rc=1  Remote PTY will not be allocated because stdin is not a term
+SAME shell -Tx echo hi   rc=0  hi
+SAME shell -xt echo hi   rc=0  hi
+SAME shell -x echo hi   rc=0  hi
+SAME shell -T echo hi   rc=0  hi
+DIFFS=0
