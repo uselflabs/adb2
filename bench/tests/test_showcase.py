@@ -435,9 +435,6 @@ class Readme(Base):
         self.assertIn("new note", js.read_text())
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class StockDrift(Base):
     """adb-bench: a stock run is valid only if a second same-session stock run agrees within 15%; ratio is a range vs all."""
@@ -502,3 +499,7 @@ class StockDrift(Base):
     def test_gated_row_still_shows_both_numbers_and_the_reason(self):
         self.two_stock(100.0, 120.0, 50.0)
         self.assertIn("50.0 ms vs stock 100.0–120.0 ms (no ratio (stock drift 20.0%))", self.md())
+
+
+if __name__ == "__main__":
+    unittest.main()

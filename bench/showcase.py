@@ -13,8 +13,10 @@ Principle: unknown -> no ratio. A ratio is shown only when all of this is positi
   ratio tagged passthrough (flagged outside 0.9-1.1). Missing or anything else: "no ratio (path unknown)".
 - A workload is n/a (with reason) if `<w>.na` exists, verify.log lacks `PASS <w>` or has `FAIL <w>`, or any hyperfine
   exit_code != 0. Legacy stock runs without verify.log are kept with a caveat; adb2 runs without verify.log are n/a.
-- Drift gate: the ratio of a non-bimodal workload is shown only if the session's valid stock runs agree (max/min - 1 <= DRIFT_MAX,
-  15%, the adb-bench rule); else "no ratio (stock drift X%)". With two or more valid stock runs the ratio is a RANGE against every one
+- Drift gate (related to, not the same as, the adb-bench `compare.py --max-drift 15` rule): per workload, the ratio of a non-bimodal
+  workload is shown only if the session's valid stock runs agree (max/min - 1 <= DRIFT_MAX, 15%, order-independent). compare.py instead
+  checks every median of the whole run as (stock2 - stock1) / stock1, which depends on the order of the dirs, and rejects the run if any
+  workload drifts. So the two can disagree on the same dirs. Else "no ratio (stock drift X%)". With two or more valid stock runs the ratio is a RANGE against every one
   of them (e.g. "1.07–1.16×"), never only the nearest run; `ratio` holds the conservative end. One stock run: no drift is knowable,
   a single ratio is shown as before.
 - BIMODAL workloads: stock min-max across the session's stock runs; ratio is a range, or refused with a single stock run.

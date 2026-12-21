@@ -57,9 +57,9 @@ class Devices(unittest.TestCase):
         r["ratio_range"] = [0.996, 1.005]
         d = data([r])
         d["transports"] = [{"id": "usb-a04", "label": "A04"}]
-        self.assertIn("1.00\u20131.00\u00d7 about the same", build.render(d, TPL))
+        self.assertIn("1.00\u00d7 about the same", build.render(d, TPL))
         r["ratio_range"] = [3.0, 4.2]
-        self.assertIn('class="win num">3.0\u20134.2\u00d7 faster', build.render(d, TPL))
+        self.assertIn('class="win num">3.00\u20134.20\u00d7 faster', build.render(d, TPL))
 
     def test_two_device_data_without_transports_key_is_unchanged(self):
         d = data([row("w", "emulator", stock(20), a2(7, "native"), 2.857, "native")])
@@ -131,6 +131,36 @@ class Check(unittest.TestCase):
         pathlib.Path(self.args[3]).write_text("<html></html>")
         with self.assertRaises(ValueError):
             build.main(self.args)
+
+
+class Ranges(unittest.TestCase):
+    def row(self, **kw):
+        base = {"workload": "w", "title": "w", "transport": "emulator", "stock": stock(20.0), "adb2": dict(stock(10.0), passthrough=False, dir="bench/results/adb2/A"),
+                "ratio": None, "ratio_range": None, "stock_range": None, "session_stock": None, "stock_drift_pct": None}
+        return base | kw
+
+    def test_equal_ends_collapse_and_close_ends_keep_two_decimals(self):
+        cell = build.ratio_cell(self.row(ratio=2.2556, ratio_range=[2.2556, 2.2556]))
+        self.assertIn("2.26", cell)
+        self.assertNotRegex(cell, r">(\d+\.\d+)\u2013\1")
+        cell = build.ratio_cell(self.row(ratio=2.0, ratio_range=[2.0, 2.04]))
+        self.assertIn("2.00\u20132.04\u00d7", cell)
+        self.assertNotIn("2.0\u20132.0\u00d7", cell)
+
+    def test_gated_row_says_no_ratio_with_the_drift(self):
+        self.assertIn("no ratio", build.ratio_cell(self.row(stock_drift_pct=39.6)))
+
+    def test_stock_cell_shows_the_session_range_the_ratio_uses(self):
+        r = self.row(session_stock={"min_ms": 578.7, "max_ms": 627.7, "dirs": []}, stock_drift_pct=8.5)
+        self.assertIn("578.7\u2013627.7 ms", build.stock_cell(r))
+
+    def test_hero_label_is_the_range_not_one_end_of_it(self):
+        # stock bar is the nearest run (55.689 ms); label must not claim 1.32x against bars that show 1.46x
+        r = next(r for r in (x for c in SHOWCASE["classes"] for x in c["rows"]) if (r["workload"], r["transport"]) == ("d_shell_true", "usb"))
+        self.assertEqual(len(r["ratio_range"]), 2)
+        svg = build.chart_hero(SHOWCASE)
+        lo, hi = build.range_fmt(*r["ratio_range"]).split("\u2013")
+        self.assertIn(f"{lo}\u2013{hi}\u00d7 faster", svg)
 
 
 class Repo(unittest.TestCase):

@@ -43,6 +43,12 @@ def ratio_fmt(r):
     return f"{r:.1f}" if r >= 2 else f"{r:.2f}"
 
 
+def range_fmt(lo, hi):
+    """'1.07–1.16' with two decimals, or one number when both ends print the same."""
+    a, b = f"{lo:.2f}", f"{hi:.2f}"
+    return a if a == b else f"{a}\u2013{b}"
+
+
 def link(d, text):
     return f'<a href="{e(REPO + d)}">{e(text)}</a>'
 
@@ -52,6 +58,9 @@ def stock_cell(r):
     if not s:
         return '<td class="num na">not measured</td>'
     rng = r.get("stock_range")
+    ss = r.get("session_stock")
+    if not rng and ss and r.get("stock_drift_pct") is not None and ss["min_ms"] != ss["max_ms"]:
+        rng = ss  # the session range the ratio is computed from, not only the nearest run
     text = f"{num(rng['min_ms'])}\u2013{num(rng['max_ms'])} ms" if rng else f"{num(s['median_ms'])} ms"
     return f'<td class="num">{link(s["dir"], text)}</td>'
 
@@ -73,10 +82,10 @@ def ratio_cell(r):
     if not a or (x is None and not rng):
         return '<td class="num na">not measured</td>'
     if a.get("passthrough"):
-        t = f"{ratio_fmt(rng[0])}\u2013{ratio_fmt(rng[1])}" if rng else ratio_fmt(x)
+        t = range_fmt(*rng) if rng else ratio_fmt(x)
         return f'<td class="pass num">{e(t)}\u00d7 <span class="via">passthrough, not a speedup</span></td>'
     if rng:  # a range against every valid stock run of the session (or a bimodal workload), judged by its whole span
-        t = f"{ratio_fmt(rng[0])}\u2013{ratio_fmt(rng[1])}\u00d7"
+        t = range_fmt(*rng) + "\u00d7"
         if rng[0] >= WIN_AT:
             return f'<td class="win num">{t} faster</td>'
         if rng[1] < MISS_AT:
@@ -182,9 +191,21 @@ def verdict(ratio, passthrough):
     return "t-same", f"{r}\u00d7 about the same"
 
 
+def verdict_range(rng, passthrough):
+    """Like verdict, for a ratio range: a win only if the whole range is, a miss only if the whole range is."""
+    t = range_fmt(*rng)
+    if passthrough:
+        return "t-pass", f"via stock, {t}\u00d7"
+    if rng[0] >= WIN_AT:
+        return "t-win", f"{t}\u00d7 faster"
+    if rng[1] < MISS_AT:
+        return "t-miss", f"{t}\u00d7 slower"
+    return "t-same", f"{t}\u00d7 about the same"
+
+
 def chart_hero(data):
     rows = {(r["workload"], r["transport"]): r for c in data["classes"] for r in c.get("rows", [])}
-    lo, hi, x0, w = math.log10(5), math.log10(5000), 62, 250
+    lo, hi, x0, w = math.log10(5), math.log10(5000), 62, 205
     gx = lambda ms: x0 + (math.log10(max(ms, 5)) - lo) / (hi - lo) * w
     ghead, grow = 20, 15
     gh = ghead + 4 * grow + 10
@@ -223,7 +244,8 @@ def chart_hero(data):
                 label = f"{num(ms)} ms"
                 vc = ""
                 if side == "adb2" and r.get("ratio") is not None:
-                    vc, words = verdict(r["ratio"], pt)
+                    # the stock bar is the nearest run; the label is the range over every valid stock run of the session
+                    vc, words = verdict_range(r["ratio_range"], pt) if r.get("ratio_range") else verdict(r["ratio"], pt)
                     label += f" \u00b7 {words}"
                 out.append(text(gx(ms) + 4, y + 10, label, vc or "vl"))
     out.append("</svg>")
