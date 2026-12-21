@@ -7,7 +7,10 @@
 #[path = "../../adb2-core/tests/fake_server.rs"]
 mod fake_server;
 
+#[path = "support/hermetic.rs"]
+mod hermetic;
 use fake_server::*;
+use hermetic::Hermetic;
 use std::io::Write;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
@@ -65,13 +68,13 @@ fn fake_stock(dir: &Path) {
 
 fn adb2(args: &[&str], envs: &[(&str, &str)], stdin: &[u8], stock_dir: &Path) -> Output {
     let mut c = Command::new(env!("CARGO_BIN_EXE_adb2"));
+    c.hermetic();
     c.args(args)
         .env_remove("ADB_SERVER_SOCKET")
         .env_remove("ANDROID_ADB_SERVER_ADDRESS")
-        .env_remove("ANDROID_ADB_SERVER_PORT")
         .env_remove("ANDROID_SERIAL")
         .env_remove("ADB2_JSON")
-        .env_remove("ADB2_STOCK_ADB")
+        .path_stock()
         .env("HOME", "/nonexistent-home") // no real SDK adb may be found (#105)
         .env_remove("ANDROID_HOME")
         .env("LOCALAPPDATA", "/nonexistent-localappdata")

@@ -8,7 +8,10 @@
 #[path = "../../adb2-core/tests/fake_server.rs"]
 mod fake_server;
 
+#[path = "support/hermetic.rs"]
+mod hermetic;
 use fake_server::*;
+use hermetic::Hermetic;
 use serde_json::{Value, json};
 use std::io::Write;
 #[cfg(unix)]
@@ -53,14 +56,14 @@ fn stock(dir: &Path, body: &str) {
 
 fn command(args: &[&str], envs: &[(&str, &str)], stock_dir: &Path) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_adb2"));
+    c.hermetic();
     c.args(args)
         .env_remove("ADB_SERVER_SOCKET")
         .env_remove("ANDROID_ADB_SERVER_ADDRESS")
-        .env_remove("ANDROID_ADB_SERVER_PORT")
         .env_remove("ANDROID_SERIAL")
         .env_remove("ADB2_JSON")
         .env_remove("ADB2_TIMEOUT_MS")
-        .env_remove("ADB2_STOCK_ADB")
+        .path_stock()
         .env("HOME", "/nonexistent-home") // no real SDK adb may be found (#105)
         .env_remove("ANDROID_HOME")
         .env("LOCALAPPDATA", "/nonexistent-localappdata")
@@ -798,7 +801,10 @@ fn stdio_of(fd: i32) -> Stdio {
 /// job (the script ends with a `sleep`), because the terminal hangs up when its session leader exits.
 fn tty_session(script: &str, t: &Path, slave: i32) -> std::process::Child {
     let mut sh = Command::new("/bin/sh");
-    sh.arg("-c")
+    // The shell passes its environment to the adb2 its script runs.
+    sh.hermetic()
+        .path_stock()
+        .arg("-c")
         .arg(script)
         .env("PATH", format!("{}:/bin:/usr/bin", t.display()))
         .stdin(stdio_of(slave))
