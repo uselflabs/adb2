@@ -1,0 +1,27 @@
+diff bboxes (x0,y0,x1,y1; RGB difference) of every non-identical pair behind the pixel tables; screen 720x1600, status bar y<~40
+home r 2 S2 vs S3 (110, 15, 246, 38)
+home r 6 coldA vs S1 (524, 27, 541, 38)
+home r 6 coldA vs S2 (112, 15, 541, 38)
+home r 6 S0 vs S1 (95, 15, 247, 38)
+home r 6 S1 vs S2 (112, 15, 126, 36)
+home r 6 S2 vs S3 (95, 15, 126, 36)
+home r 10 S1 vs S2 None
+settings r 0 S2 vs S3 None
+settings r 6 S1 vs S2 None
+settings r 10 S0 vs S1 (524, 27, 540, 38)
+settings r 10 S2 vs S3 (111, 15, 247, 38)
+home warm r 3 adb2 vs stock None
+home warm r 3 pipe vs stock (111, 15, 246, 38)
+home warm r 3 adb2 vs pipe (111, 15, 246, 38)
+home warm r 3 stock vs stock_again None
+settings warm r 8 adb2 vs stock (112, 15, 247, 38)
+settings warm r 8 pipe vs stock (112, 15, 247, 38)
+settings warm r 8 adb2 vs pipe None
+settings warm r 8 stock vs stock_again (112, 15, 247, 38)
+settings warm r 11 adb2 vs stock (524, 27, 540, 38)
+settings warm r 11 pipe vs stock (524, 27, 540, 38)
+settings warm r 11 adb2 vs pipe None
+settings warm r 11 stock vs stock_again None
+settings warm r11 order: [('0', 'stock_again'), ('1', 'stock'), ('2', 'adb2'), ('3', 'pipe')]
+negative control home (supersedes negative_control_after_r0_vs_S0_plus1 in the pixcmp json, which compared against a non-identical stock in settings): after r0 vs S1 -> identical=True; after r0 vs S1+1px -> {'w': 720, 'h': 1600, 'identical': False, 'diff_pixels': 1, 'max_channel_diff': 1}
+negative control settings (supersedes negative_control_after_r0_vs_S0_plus1 in the pixcmp json, which compared against a non-identical stock in settings): after r0 vs S2 -> identical=True; after r0 vs S2+1px -> {'w': 720, 'h': 1600, 'identical': False, 'diff_pixels': 1, 'max_channel_diff': 1}
