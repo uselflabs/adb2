@@ -118,6 +118,30 @@ fn write_counting_progress(
     Ok(())
 }
 
+/// Forward `stdin` to the device as STDIN packets and end it with CLOSE_STDIN at EOF. The end of
+/// input goes through the same retry loop as the data, so a send timeout cannot drop it.
+fn pump(mut stdin: impl Read, mut writer: TcpStream, track_writes: bool, stamp: impl Fn()) {
+    let mut buf = vec![0u8; 5 + 64 * 1024];
+    loop {
+        let n = match stdin.read(&mut buf[5..]) {
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => 0,
+        };
+        if n == 0 {
+            let mut p = Vec::with_capacity(5);
+            shell::encode_packet(shell::ID_CLOSE_STDIN, &[], &mut p);
+            let _ = write_counting_progress(&mut writer, &p, track_writes, &stamp);
+            return;
+        }
+        buf[0] = shell::ID_STDIN;
+        buf[1..5].copy_from_slice(&(n as u32).to_le_bytes());
+        if write_counting_progress(&mut writer, &buf[..5 + n], track_writes, &stamp).is_err() {
+            return;
+        }
+    }
+}
+
 /// Bound the next stream read by what is left of the deadline and by the idle limit, whichever is
 /// sooner. `Err(TimedOut)` once the deadline has passed. Best effort on the socket option: macOS
 /// refuses setsockopt (EINVAL) once the peer's RST has arrived, and a readable stream must not
@@ -748,7 +772,7 @@ impl ShellSession {
     /// As [`ShellSession::run`], but says whether the code came from the device.
     pub fn run_outcome(
         self,
-        mut stdin: impl Read + Send + 'static,
+        stdin: impl Read + Send + 'static,
         out: &mut impl Write,
         err: &mut impl Write,
         stop_on_write_error: bool,
@@ -782,35 +806,13 @@ impl ShellSession {
             let _ = stream.set_write_timeout(Some(WRITE_SLICE));
         }
 
-        let mut writer = stream.try_clone()?;
+        let writer = stream.try_clone()?;
         // Detached on purpose: it may sit in a blocking stdin read until the process exits
         // (stock does the same, `commandline.cpp:692`).
-        std::thread::spawn(move || {
-            let mut buf = vec![0u8; 5 + 64 * 1024];
-            let stamp = || {
-                pump_progress.store(base.elapsed().as_millis() as u64, Ordering::Relaxed);
-            };
-            loop {
-                let n = match stdin.read(&mut buf[5..]) {
-                    Ok(n) => n,
-                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                    Err(_) => 0,
-                };
-                if n == 0 {
-                    // through the retry loop: a send timeout must not drop the end of input
-                    let mut p = Vec::with_capacity(5);
-                    shell::encode_packet(shell::ID_CLOSE_STDIN, &[], &mut p);
-                    let _ = write_counting_progress(&mut writer, &p, track_writes, stamp);
-                    return;
-                }
-                buf[0] = shell::ID_STDIN;
-                buf[1..5].copy_from_slice(&(n as u32).to_le_bytes());
-                if write_counting_progress(&mut writer, &buf[..5 + n], track_writes, stamp).is_err()
-                {
-                    return;
-                }
-            }
-        });
+        let stamp = move || {
+            pump_progress.store(base.elapsed().as_millis() as u64, Ordering::Relaxed);
+        };
+        std::thread::spawn(move || pump(stdin, writer, track_writes, stamp));
 
         let mut dec = Decoder::new();
         let mut code = NO_EXIT_PACKET;
@@ -1187,5 +1189,51 @@ mod tests {
         assert!(stamps.get() >= 1);
         assert_eq!(&all[all.len() - close.len()..], &close[..]);
         assert!(all.len() >= filled);
+    }
+
+    /// Fill both kernel buffers of a connected pair while the peer does not read; returns the
+    /// writer (with the pump's send timeout), the peer and the bytes queued.
+    fn full_pair() -> (TcpStream, TcpStream, usize) {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut w = TcpStream::connect(l.local_addr().unwrap()).unwrap();
+        let (peer, _) = l.accept().unwrap();
+        w.set_nonblocking(true).unwrap();
+        let chunk = vec![0u8; 65536];
+        let mut filled = 0usize;
+        loop {
+            let mut moved = 0;
+            while let Ok(n) = w.write(&chunk) {
+                moved += n;
+            }
+            while let Ok(n) = w.write(&chunk[..1]) {
+                moved += n;
+            }
+            filled += moved;
+            std::thread::sleep(Duration::from_millis(100));
+            if moved == 0 {
+                break;
+            }
+        }
+        w.set_nonblocking(false).unwrap();
+        w.set_write_timeout(Some(WRITE_SLICE)).unwrap();
+        (w, peer, filled)
+    }
+
+    /// The end of input must reach the device even when the first thing the pump writes meets a
+    /// full socket: with an empty stdin CLOSE_STDIN is that first write, and a plain `write_all`
+    /// at the call site would lose it to the send timeout.
+    #[test]
+    fn close_stdin_survives_a_full_socket() {
+        let (w, mut peer, filled) = full_pair();
+        let reader = std::thread::spawn(move || {
+            std::thread::sleep(WRITE_SLICE * 4);
+            let mut all = Vec::new();
+            peer.read_to_end(&mut all).unwrap();
+            all
+        });
+        pump(std::io::empty(), w, true, || {});
+        let all = reader.join().unwrap();
+        assert!(all.len() >= filled + 5);
+        assert_eq!(&all[all.len() - 5..], b"\x04\0\0\0\0");
     }
 }

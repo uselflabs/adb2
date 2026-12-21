@@ -3,7 +3,8 @@
 //!
 //! The decline boundary is the shell service request. Before it is written nothing can have run on
 //! the device (server down, FAIL from `host:tport`, no `shell_v2`, a setup timeout), so stock may
-//! take over and print its own message. From the request on adbd may already have forked the
+//! take over and print its own message, unless `--idle-timeout` is explicit: stock has no idle
+//! timer, so the call ends here (`end_natively`). From the request on adbd may already have forked the
 //! command (it starts it before sending READY, adb.cpp:529-543), so a failure there is ours:
 //! `error: <msg>` and exit 1, as stock's `RemoteShell` does (`commandline.cpp:649-651`).
 //!
@@ -67,7 +68,8 @@ fn server(addr: std::net::SocketAddr, budget: Option<Budget>) -> Server {
 /// `--timeout` ran out: `adb2: timed out after <ms> ms`, exit 124 (GNU `timeout`). Only for a
 /// timeout the budget caused: after the service request any timeout is ours (the command may be
 /// running, stock must not run it again); before it, only once the budget is spent, so a 5 s setup
-/// timeout inside a longer budget still hands over to stock, which then gets what is left.
+/// timeout inside a longer budget still hands over to stock, which then gets what is left (with an
+/// explicit `--idle-timeout` it does not: `end_natively`).
 fn timed_out(e: &Error, budget: Option<Budget>) -> Option<ExitCode> {
     let b = budget?;
     if !e.is_timeout() || !(e.command_may_have_started() || b.expired()) {
@@ -127,24 +129,25 @@ fn shell(n: NativeShell, budget: Option<Budget>, idle: Idle, strict: bool) -> Op
             Some(ExitCode::from(1))
         }
         Err(e) if strict => Some(strict_fail(&e)),
-        Err(e) if idle.explicit => Some(end_natively(&e, SHELL_FAIL_CODE)),
+        Err(e) if idle.explicit => Some(end_natively(&e)),
         Err(_) => None,
     }
 }
 
-/// Exit codes stock gives for a server `FAIL` before the service request: `shell` 1, `exec-out` 255.
-const SHELL_FAIL_CODE: u8 = 1;
-const EXEC_FAIL_CODE: u8 = 255;
-
 /// With an explicit `--idle-timeout` stock never runs, because it has no idle timer. A decline
-/// before the stream opened therefore ends here: a server `FAIL` (wrong serial, offline) as
-/// `error: <message>` with stock's exit code for the command, a stalled setup as a timeout (124,
-/// like a `--timeout` expiry), and anything else (server down, stale server, no `shell_v2`, a
-/// protocol failure, all cases where stock would have served the command) as a refusal (2).
-fn end_natively(e: &Error, fail_code: u8) -> ExitCode {
+/// before the stream opened therefore ends here: a server `FAIL` (wrong serial, offline) as stock's
+/// own `adb: <message>`, exit 1 (`error_exit` for the feature query, `client/commandline.cpp:709`,
+/// `:1464-1471` (android-17.0.0_r2)); a stalled setup as a timeout (124, like a `--timeout`
+/// expiry); anything else (server down, stale server, no `shell_v2`, a protocol failure, all cases
+/// where stock would have served the command) as a refusal (2). Only `shell` reaches the `FAIL`
+/// branch: `exec-out` prints its own `error: <msg>`, 255 before this is called.
+fn end_natively(e: &Error) -> ExitCode {
     if matches!(e, Error::Fail(_)) {
-        error_line(e);
-        return ExitCode::from(fail_code);
+        let mut line = b"adb: ".to_vec();
+        line.extend_from_slice(&e.message_bytes());
+        line.push(b'\n');
+        let _ = std::io::stderr().write_all(&line);
+        return ExitCode::from(1);
     }
     if e.is_timeout() {
         let _ = writeln!(
@@ -167,7 +170,8 @@ fn refuse_decline(e: &Error) -> ExitCode {
 /// `exec-out`: `host:tport:` then `exec:`, device output copied raw to stdout, stdin untouched.
 /// A failure of the device selection (`FAIL` to `host:tport:`) is also stock's `error: <msg>`,
 /// exit 255 (`return -1`, commandline.cpp:1824-1828), so it is printed here rather than handed
-/// over; only failures that carry no such message (server down, odd replies) go to stock.
+/// over; only failures that carry no such message (server down, odd replies) go to stock, or end
+/// in `end_natively` when `--idle-timeout` is explicit.
 fn exec_out(n: NativeExec, budget: Option<Budget>, idle: Idle, strict: bool) -> Option<ExitCode> {
     let req = ExecOutRequest {
         selector: n.selector,
@@ -200,7 +204,7 @@ fn exec_out(n: NativeExec, budget: Option<Budget>, idle: Idle, strict: bool) -> 
             Some(ExitCode::from(255))
         }
         Err(e) if strict => Some(strict_fail(&e)),
-        Err(e) if idle.explicit => Some(end_natively(&e, EXEC_FAIL_CODE)),
+        Err(e) if idle.explicit => Some(end_natively(&e)),
         Err(_) => None,
     }
 }

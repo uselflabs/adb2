@@ -443,7 +443,11 @@ fn a_runtime_decline_refuses_an_explicit_limit_and_names_the_default_hand_over()
         let (o, _) = run(&args(&port, &["--idle-timeout", "5"], cmd), &t);
         assert_eq!(o.status.code(), Some(2), "{name}: {}", stderr(&o));
         assert!(
-            stderr(&o).contains("cannot be enforced"),
+            stderr(&o).starts_with(
+                "adb2: --idle-timeout cannot be enforced: the native path did not serve this command ("
+            ) && stderr(&o).ends_with(
+                ") and stock adb has no idle timer; use --timeout <ms> or --idle-timeout 0\n"
+            ),
             "{name}: {}",
             stderr(&o)
         );
@@ -587,7 +591,18 @@ fn a_device_error_or_stalled_setup_ends_natively_with_an_explicit_limit() {
                 let port = f.addr.port().to_string();
                 let (o, _) = run(&args(&port, &["--idle-timeout", "5"], cmd), t);
                 assert_eq!(o.status.code(), Some(plain_rc), "{name}: {}", stderr(&o));
-                assert!(!stderr(&o).is_empty(), "{name}: no message");
+                // the exact plain-mode line: stock's `adb: <msg>` for a shell FAIL (error_exit,
+                // client/commandline.cpp:709, :1464-1471), `error: <msg>` for exec-out, the setup timeout
+                let want = if plain_rc == 124 {
+                    "adb2: timed out: the server did not answer a setup request within 5 s\n"
+                } else if cmd[0] == "exec-out" {
+                    "error: device 'emulator-5572' not found\n"
+                } else if name.contains("offline") {
+                    "adb: device offline\n"
+                } else {
+                    "adb: device 'emulator-5572' not found\n"
+                };
+                assert_eq!(stderr(&o), want, "{name}");
                 assert!(
                     !marker.exists(),
                     "{name}: stock ran with an explicit limit (plain)"
