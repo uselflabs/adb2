@@ -101,7 +101,7 @@ $ adb2 --json -s emulator-5574 get-state        # not native: stock ran, output 
 {"schema":1,"op":"get-state","ok":true,"via":"stock-adb","exit_code":0,"stdout":"device\n","stderr":"","status":0,"duration_ms":15}
 
 $ adb2 --json -s emulator-5574 logcat
-{"schema":1,"op":"logcat","ok":false,"error":{"kind":"usage","message":"'logcat' does not end on its own, so --json mode refuses it; run it without --json, or use a bounded form (docs/agents/cli-contract.md)"},"status":2,"duration_ms":0}
+{"schema":1,"op":"logcat","ok":false,"error":{"kind":"usage","message":"'logcat' is a logcat that follows the log; --json refuses it, with or without --timeout: run it without --json, or use a bounded form (docs/agents/cli-contract.md)"},"status":2,"duration_ms":0}
 ```
 
 ## Exit codes (JSON mode only)
@@ -198,8 +198,7 @@ kill it). Run `adb start-server` without a timeout, or give it a few seconds.
 
 A timeout after the service request is final: the device command may still be running, and adb2
 never hands the command to stock afterwards (the double-run rule). Commands that `--json` refuses
-(`logcat` following, `wait-for-*`, interactive `shell`) are still refused with `--timeout`; in plain
-mode `--timeout` is how to bound them. The wedged-device latch is [#47](https://github.com/uselflabs/adb2/issues/47); lifting the refusal under `--timeout` is [#48](https://github.com/uselflabs/adb2/issues/48).
+(`logcat` following, interactive `shell`, `track-devices`) are still refused with `--timeout`; they are `--json` refusals only: in plain mode `--timeout` is how to bound them (exit 124). A bare `wait-for-*` is not refused: it ends on its own once the device arrives, so with a limit (`--timeout`, or `ADB2_TIMEOUT_MS`) it runs as a captured stock command, and a limit that runs out is `error.kind` `timeout`, status 30, `via` `stock-adb`, stock stopped (SIGTERM, a kill 500 ms later; partial `stdout` and `stderr` kept, usually empty but stock's own lines such as `* daemon started successfully` when it started the server; `truncated` true). Without a limit `--json` refuses it (status 2; the message names `--timeout`). A command chained after it (`wait-for-device logcat`, `wait-for-device shell`: stock runs the rest of the line once the device is there, `client/commandline.cpp:1730-1746`, android-17.0.0_r2) is judged as that command: refused wherever it is refused alone, allowed (and bounded by the limit) where it is. A second `wait-for-*` word is stock's `unknown command` once the device is there, so with a limit it is allowed too and stock answers it. The wedged-device latch is [#47](https://github.com/uselflabs/adb2/issues/47); the `wait-for-*` half of [#48](https://github.com/uselflabs/adb2/issues/48) shipped with `ready` (#35 PR 2); `logcat` under `--json --timeout` is still #48.
 
 ## `--idle-timeout <s>` (#124)
 
@@ -301,7 +300,7 @@ refused instead of hanging. Parsing follows stock's (`adb_shell` getopt `"+e:ntT
   of `logcat.cpp:655-683`). `-m <n>` alone does not end on a quiet buffer and is refused. Values are
   consumed, so `-e -d` and `--regex -d` are refused (the regex is `-d`);
 - `track-devices`, `track-app`, `track-jdwp`, `jdwp`, `mdns track-services`;
-- `wait-for-*`;
+- `wait-for-*` without a time limit (with `--timeout` or `ADB2_TIMEOUT_MS` it is bounded and allowed, see "Time bound");
 - `pair HOST` without a code (it prompts on stdin, `commandline.cpp:1789-1797`);
 - `backup`, `restore` (wait for a confirmation on the device);
 - `raw`;
@@ -349,6 +348,27 @@ Envelope: `op` `wait boot` / `wait log` (a usage error found before the wait sta
 Statuses: 0 met; 2 usage (nothing runs); 10-13 device selection; 14 server, protocol or a cut stream; 30 timeout (plain 124); 20 when logcat exits non-zero or the native device loop exits non-zero before the budget (`exit_code`, `message`; no `error` object). A timeout has `ok:false`, `error.kind` `timeout`, `waited_ms`, `polls` and `last` (the fields of the last complete round). Defaults without `--timeout` or `ADB2_TIMEOUT_MS`: boot 180 s, log 60 s [E]; a default says so in the message. A wait never applies the idle timeout (the 60 s JSON idle default does not cut a silent wait); an explicit `--idle-timeout` above 0 is refused (status 2). Plain mode prints the matching log line (nothing for boot) and exits 0, 1, 2 or 124 (a signal that ended the stock child ends adb2 by dying of that signal, so a shell shows 128+n and `subprocess` shows a negative return code; a core-dump signal such as SIGSEGV or SIGABRT exits 128+n instead; JSON mode gives status 20 with `exit_code`: `helpers/wait.rs:581` calling `passthrough/unix.rs:240` `die_of`. A signal that adb2 itself receives is covered by the general signal text ("A SIGINT, SIGTERM or SIGHUP to adb2 is forwarded to stock..."), not restated here).
 
 No repeat: after the service request a native timeout or a cut stream is final (never stock, never reopened). `serve --stdio` has `wait.boot` and `wait.log` (always shell-v2, same frame, `interval_ms?`, `timeout_ms?`); a long wait holds the session because replies are ordered.
+
+## `ready`, `wait gone`, `wait activity`, `wait cool` (issue #35 PR 2, adb2-only, read-only)
+
+`adb2 [globals] ready [--boot] [--min-free-mb N] [--unlocked]`, `wait gone <package[:process]>`, `wait activity <pkg[/Activity]>`, `wait cool [--max-temp C]`, each with `[--interval-ms N]`. They share the frame of `wait boot` / `wait log` above: same envelope head, `waited_ms`, `polls`, `interval_ms`, `via`, `fallback_reason`, the same two routes (default: the stock poll recipe, one `adb shell -n` per probe per round; `--via native`: one shell-v2 stream with the same probes in a device-side loop), the same statuses, no repeat after the service request, no idle timeout, and global options go before the word (`ready --timeout 5` is a usage error that names `ready`). Stock prints `adb: unknown command ready` / `wait` (exit 1).
+
+| | ends when | fields | interval, default timeout [E] |
+|---|---|---|---|
+| `ready` | `sys.boot_completed` is `1` and the package manager answers (`pm path android` exits 0 and prints `package:...`), and with `--min-free-mb N` the `Available` column of `df -k /data` is at least N MiB, and with `--unlocked` the keyguard is not showing | `boot_completed`, `package_manager` (`true`/`false`), `data_free_mb` (KiB / 1024, rounded down; `null` if `df` failed), `min_free_mb` (`null` if not given), `keyguard_locked` (`isKeyguardShowing` of `dumpsys window`; `null` when the line is missing) | 500 ms, 180 s |
+| `wait gone <pkg>` | `pidof <pkg>` exits 1 and prints nothing; a package that is not running when the wait starts ends it on the first round (`polls` 1) | `pids` (the pids of the last round, `[]` when gone) | 100 ms, 30 s |
+| `wait activity <A>` | the resumed activity (first `ResumedActivity` line of `dumpsys activity activities`) is `A`; `pkg/.X` and `pkg/pkg.X` are the same component, and a bare `pkg` matches any activity of that package | `activity` (resumed component in the `pkg/pkg.X` form, `null` when none), `wanted` (also normalised) | 250 ms, 30 s |
+| `wait cool` | battery temperature (`cmd battery get temp`, tenths of a degree C; `dumpsys battery` `temperature:` where the command is missing) is at most `--max-temp C` (0..100, default 35.0 [E]) | `battery_c`, `skin_c` (hottest finite `mType=3` value of the live `Current temperatures from HAL:` block of `dumpsys thermalservice`, by type, never by name; `null` if the block is absent (the cached block is never read: it can be older) or holds no finite value, NaN included), `thermal_status` (`Thermal Status: N` of the same dump; `null` if absent), `max_temp` | 5000 ms, 900 s |
+
+Parameters: `pkg` is `[A-Za-z0-9_.]+` with an optional `:[A-Za-z0-9_]+`; an activity is `pkg` or `pkg/Class` over `[A-Za-z0-9_.$]`; anything else is a usage error before anything runs. `skin_c` and `thermal_status` are reported, never a gate.
+
+`ready --boot` is the default spelled out (boot and the package manager are always part of `ready`; only `ready` accepts it). `ready` never changes the keyguard and never presses a key: `keyguard_locked` is information, and `--unlocked` only waits for the user or another tool to unlock. A `null` keyguard does not satisfy `--unlocked`.
+
+Statuses are those of `wait boot`, plus: `ready --min-free-mb N` that ends (budget spent) with less than N MiB free as the only unmet condition is status 20: `ok:false`, `reason` `data_free_below_min`, `message`, `waited_ms`, `polls`, `interval_ms`, `last`, and no `error` object (plain mode: stderr message, exit 1). Status 20 needs free space to be the only unmet condition: booted, package manager answering and (with `--unlocked`) unlocked. A `ready` that ends booted but with the package manager silent or the keyguard still showing under `--unlocked`, whatever the free space, or that never boots, is the usual timeout (30, plain 124), so the cause an agent should act on is in `last`. Like `wait boot`, `ready` can win on the old boot right after a reboot (until adbd drops, the old boot reads `boot_completed` `1` and the package manager answers): wait for the device to go away first. `wait gone`: `pidof` exiting with any status other than 0 and 1, or printing something that is not a pid list, is status 20 with `exit_code` (pidof's) and `message`. `wait cool`: a temperature the probes cannot read (`battery_c` `null`) is a round that did not pass; the wait runs on to its timeout, whose `last` shows the nulls. A cut stream: the native route ends every kind with status 14 (`protocol`). On the stock route `adb shell` exits 255 when the stream ends without an exit packet (`client/commandline.cpp:299`, android-17.0.0_r2): `wait gone` maps that to 14 as well, while the other kinds read a 255 probe as an unanswered probe and keep polling to the timeout (30), except `wait log`: status 14 (`protocol`, "the device clock read ''") when the cut hits its first call, the clock probe, and status 20 (`exit_code` 255) when it hits a `logcat -d` poll. Device absence: `ready` keeps waiting like `wait boot` (and counts the retries as polls); `wait gone`, `wait activity` and `wait cool` end at once with 10-13 (nothing to observe on a missing device).
+
+Plain mode: `ready` prints `key: value` for each field of the table, `wait activity` the resumed component, `wait cool` the battery temperature (`36.3`), `wait gone` nothing; exits as `wait boot`. Temperatures are JSON numbers with a decimal point (`38.0`).
+
+`serve --stdio` methods: `ready {min_free_mb?, unlocked?}`, `wait.gone {package}`, `wait.activity {activity}`, `wait.cool {max_temp?}`, each with `interval_ms?` and `timeout_ms?`, always shell-v2. A `ready` whose deadline ends with free space as the only unmet condition is error `-32000` with `data.kind` `data_free_below_min` and `data.exit_code` 20; every other timeout is `-32001` as for `wait.boot`.
 
 ## Registry
 
