@@ -96,6 +96,33 @@ pub trait Ops {
         max_output: usize,
         dl: Deadline,
     ) -> Result<ExecResult, OpErr>;
+    /// `ui.dump` (#73). Default: this session has no UI helper route.
+    fn ui_dump(
+        &mut self,
+        _serial: Option<&str>,
+        _req: &crate::ui::DumpReq,
+        _dl: Deadline,
+    ) -> Result<crate::ui::DumpReply, crate::ui::OpFail> {
+        Err(crate::ui::OpFail::Dev(OpErr {
+            msg: "ui.dump is not available in this session".into(),
+            may_have_run: false,
+            timeout: false,
+            stale: false,
+        }))
+    }
+    /// `ui.release` (#73): `true` when a helper was running and is gone.
+    fn ui_release(
+        &mut self,
+        _serial: Option<&str>,
+        _dl: Deadline,
+    ) -> Result<bool, crate::ui::OpFail> {
+        Err(crate::ui::OpFail::Dev(OpErr {
+            msg: "ui.release is not available in this session".into(),
+            may_have_run: false,
+            timeout: false,
+            stale: false,
+        }))
+    }
     /// A shell-v2 call whose stdout goes to `sink` as it arrives. A sink write error ends the
     /// session (the wait has its verdict). Returns the exit status when an exit packet arrived.
     fn shell_v2_watch(
@@ -383,6 +410,24 @@ fn getprop_via_shell(
     Ok(strip_nl(&r.stdout))
 }
 
+/// A UI helper failure: a typed device-side error keeps its kind in `data`, anything else is a
+/// device error like any other op's.
+fn ui_err(e: crate::ui::OpFail) -> RpcErr {
+    match e {
+        crate::ui::OpFail::Dev(o) => dev_err(o),
+        crate::ui::OpFail::Typed(f) if f.kind == "timeout" => RpcErr {
+            code: ERR_TIMEOUT,
+            msg: "timeout".into(),
+            data: Some(serde_json::json!({"exit_code": EXIT_TIMEOUT, "kind": "timeout"})),
+        },
+        crate::ui::OpFail::Typed(f) => RpcErr {
+            code: ERR_DEVICE,
+            msg: f.message,
+            data: Some(serde_json::json!({"kind": f.kind})),
+        },
+    }
+}
+
 fn dispatch(
     method: &str,
     params: &Value,
@@ -606,6 +651,27 @@ fn dispatch_inner(
                 return Err(rerr(ERR_DEVICE, lossy(&r.stderr).trim().to_string()));
             }
             Ok(read_json(&r.stdout, "shell-v2"))
+        }
+        "ui.dump" => {
+            let req =
+                crate::ui::DumpReq::from_params(params).map_err(|m| rerr(ERR_INVALID_PARAMS, m))?;
+            let r = ops.ui_dump(serial, &req, dl).map_err(ui_err)?;
+            let mut o = serde_json::Map::new();
+            put_bytes(&mut o, "xml", &r.xml);
+            o.insert("bytes".into(), Value::from(r.xml.len()));
+            o.insert("idle_ms".into(), Value::from(req.idle_ms));
+            o.insert("via".into(), Value::from(r.via));
+            if let Some(h) = r.helper {
+                o.insert("helper".into(), Value::from(h));
+            }
+            if let Some(why) = r.fallback_reason {
+                o.insert("fallback_reason".into(), Value::from(why));
+            }
+            Ok(Value::Object(o))
+        }
+        "ui.release" => {
+            let released = ops.ui_release(serial, dl).map_err(ui_err)?;
+            Ok(serde_json::json!({"released": released, "via": "agent"}))
         }
         m => Err(rerr(ERR_METHOD_NOT_FOUND, format!("unknown method {m}"))),
     }
@@ -1429,6 +1495,198 @@ mod tests {
         assert_eq!(simple_argv("echo $HOME"), None);
         assert_eq!(simple_argv("a;b"), None);
         assert_eq!(simple_argv("  "), None);
+    }
+    // ---- ui.dump / ui.release (#73) ----
+
+    /// An `Ops` that serves only the UI methods; everything else is not reachable from them.
+    #[derive(Default)]
+    struct UiOps {
+        seen: Vec<String>,
+        fail: Option<crate::ui::Fail>,
+    }
+
+    impl Ops for UiOps {
+        fn devices_json(&mut self, _: Deadline) -> Result<Arc<str>, OpErr> {
+            unreachable!()
+        }
+        fn agent_getprop(
+            &mut self,
+            _: Option<&str>,
+            _: &str,
+            _: Deadline,
+        ) -> Result<Vec<u8>, OpErr> {
+            unreachable!()
+        }
+        fn agent_getprop_many(
+            &mut self,
+            _: Option<&str>,
+            _: &[String],
+            _: Deadline,
+        ) -> Result<Vec<Vec<u8>>, OpErr> {
+            unreachable!()
+        }
+        fn agent_exec(
+            &mut self,
+            _: Option<&str>,
+            _: &[String],
+            _: usize,
+            _: Deadline,
+        ) -> Result<ExecResult, OpErr> {
+            unreachable!()
+        }
+        fn agent_stat(
+            &mut self,
+            _: Option<&str>,
+            _: &str,
+            _: Deadline,
+        ) -> Result<(u32, u64, i64), OpErr> {
+            unreachable!()
+        }
+        fn agent_read_file(
+            &mut self,
+            _: Option<&str>,
+            _: &str,
+            _: Deadline,
+        ) -> Result<Vec<u8>, OpErr> {
+            unreachable!()
+        }
+        fn shell_v2(
+            &mut self,
+            _: Option<&str>,
+            _: &str,
+            _: usize,
+            _: Deadline,
+        ) -> Result<ExecResult, OpErr> {
+            unreachable!()
+        }
+        fn shell_v2_watch(
+            &mut self,
+            _: Option<&str>,
+            _: &str,
+            _: Deadline,
+            _: &mut dyn std::io::Write,
+        ) -> Result<Option<i32>, OpErr> {
+            unreachable!()
+        }
+        fn ui_dump(
+            &mut self,
+            serial: Option<&str>,
+            req: &crate::ui::DumpReq,
+            _: Deadline,
+        ) -> Result<crate::ui::DumpReply, crate::ui::OpFail> {
+            self.seen.push(format!(
+                "dump {serial:?} idle={} via={:?} ttl={:?}",
+                req.idle_ms, req.via, req.ttl
+            ));
+            if let Some(f) = self.fail.clone() {
+                return Err(crate::ui::OpFail::Typed(f));
+            }
+            Ok(crate::ui::DumpReply {
+                xml: b"<?xml version='1.0'?><hierarchy/>".to_vec(),
+                via: "agent",
+                helper: Some("warm"),
+                fallback_reason: None,
+            })
+        }
+        fn ui_release(
+            &mut self,
+            serial: Option<&str>,
+            _: Deadline,
+        ) -> Result<bool, crate::ui::OpFail> {
+            self.seen.push(format!("release {serial:?}"));
+            Ok(true)
+        }
+    }
+
+    fn ui_call(o: &mut UiOps, line: &str) -> Value {
+        serde_json::from_str(&handle_line(line, o).expect("a response")).unwrap()
+    }
+
+    #[test]
+    fn ui_dump_returns_the_xml_with_its_route_and_defaults_to_stocks_idle() {
+        let mut o = UiOps::default();
+        let r = ui_call(
+            &mut o,
+            r#"{"jsonrpc":"2.0","id":1,"method":"ui.dump","params":{"serial":"emu-1"}}"#,
+        );
+        assert_eq!(
+            r["result"],
+            serde_json::json!({"xml": "<?xml version='1.0'?><hierarchy/>", "bytes": 33,
+                "idle_ms": 1000, "via": "agent", "helper": "warm"})
+        );
+        assert_eq!(o.seen, ["dump Some(\"emu-1\") idle=1000 via=Auto ttl=None"]);
+        let r = ui_call(
+            &mut o,
+            r#"{"jsonrpc":"2.0","id":2,"method":"ui.dump","params":{"idle_ms":0,"via":"agent","ttl_secs":30}}"#,
+        );
+        assert_eq!(r["result"]["idle_ms"], 0);
+        assert_eq!(o.seen[1], "dump None idle=0 via=Agent ttl=Some(30)");
+    }
+
+    #[test]
+    fn ui_dump_rejects_bad_params_before_touching_the_device() {
+        let mut o = UiOps::default();
+        for p in [
+            r#"{"idle_ms":-1}"#,
+            r#"{"idle_ms":"5"}"#,
+            r#"{"via":"native"}"#,
+            r#"{"via":"stock","idle_ms":0}"#,
+            r#"{"ttl_secs":0}"#,
+        ] {
+            let r = ui_call(
+                &mut o,
+                &format!(r#"{{"jsonrpc":"2.0","id":1,"method":"ui.dump","params":{p}}}"#),
+            );
+            assert_eq!(r["error"]["code"], ERR_INVALID_PARAMS, "{p}");
+        }
+        assert!(o.seen.is_empty());
+    }
+
+    #[test]
+    fn a_typed_ui_error_keeps_its_kind() {
+        let mut o = UiOps {
+            fail: Some(crate::ui::Fail::new(
+                "ui_not_idle",
+                "no idle state within 1000 ms",
+            )),
+            ..Default::default()
+        };
+        let r = ui_call(
+            &mut o,
+            r#"{"jsonrpc":"2.0","id":1,"method":"ui.dump","params":{}}"#,
+        );
+        assert_eq!(r["error"]["code"], ERR_DEVICE);
+        assert_eq!(r["error"]["data"]["kind"], "ui_not_idle");
+        assert_eq!(r["error"]["message"], "no idle state within 1000 ms");
+    }
+
+    #[test]
+    fn ui_release_reports_whether_a_helper_was_running() {
+        let mut o = UiOps::default();
+        let r = ui_call(
+            &mut o,
+            r#"{"jsonrpc":"2.0","id":1,"method":"ui.release","params":{"serial":"emu-1"}}"#,
+        );
+        assert_eq!(
+            r["result"],
+            serde_json::json!({"released": true, "via": "agent"})
+        );
+    }
+
+    #[test]
+    fn a_session_without_the_ui_route_says_so() {
+        // the default trait methods: a fake that never heard of ui.dump
+        let mut f = fake(true);
+        let r = call(
+            &mut f,
+            r#"{"jsonrpc":"2.0","id":1,"method":"ui.dump","params":{}}"#,
+        );
+        assert!(
+            r["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("not available")
+        );
     }
 
     fn boot_rounds(values: &'static [&'static str]) -> WatchAnswer {

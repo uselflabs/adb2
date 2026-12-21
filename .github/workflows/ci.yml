@@ -65,3 +65,19 @@ jobs:
           rc=0
           ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" tools/check-agent-align.sh target/align4k/aarch64-linux-android/debug/adb2-agent || rc=$?
           [ "$rc" = 1 ] || { echo "expected exit 1 from the check, got $rc"; exit 1; }
+  # The committed UI helper jar (crates/adb2-cli/assets/adb2-ui.jar, embedded in adb2) must be what
+  # its sources build to, with a pinned toolchain (#73). The self-test pins the Java session code to
+  # the same vectors the Rust codec asserts.
+  ui-helper-jar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - name: Android SDK pieces the build pins
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;37.0.0" "platforms;android-37.0"
+      - run: android/ui-helper/build.sh test
+      - run: android/ui-helper/build.sh check

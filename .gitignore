@@ -8,3 +8,6 @@
 /.cargo/config.toml
 __pycache__/
 .claude/worktrees/
+# a probe's ADB2_STATE_DIR holds the host secret: never commit one
+bench/results/**/state/
+bench/results/**/secret

@@ -172,3 +172,19 @@ the secret (only MACs cross the wire), cannot be accepted by the client, and see
 names of an early GETPROP. The random 64 bits of the name and SELinux (`untrusted_app` cannot
 `connectto` shell) are defence in depth; the MAC does not depend on either. Code that already runs as the shell uid can read the secret file and ptrace the
 daemon: out of scope, as for the exec agent.
+
+## UI helper (`android/ui-helper`, #73)
+
+A Java `app_process` (`dev.adb2.ui.UiHelper`) serves the same authenticated session as the resident agent
+(handshake and per-frame MAC above, implemented with `javax.crypto` in `Session.java`; both sides are pinned to the
+vectors of `bench/probes/resident-agent/vectors.py`, Rust in `adb2-proto`, Java by `android/ui-helper/build.sh test`).
+Differences: the abstract name is `adb2-ui-<16 hex of HMAC(secret, "adb2-ui-name")>` (no host record; a helper of an older jar
+is found at the same name, and a client that proved the secret may release and replace it); the hello's hash is the jar's
+SHA-256 (`/proc/self/exe` is `app_process`); its protocol version is 1. Ops (`adb2_proto::ui`): `0x20` dump (u32le idle_ms →
+the XML), `0x21` release (disconnect UiAutomation, answer, exit). ERR payload: `<code>\n<message>`, codes `already_registered`,
+`no_root`, `not_idle`. Peers other than uid 0, 2000 and its own are dropped silently; it refuses to run as root. The jar is built by
+`android/ui-helper/build.sh` (stored zip, fixed timestamps; CI rebuilds and `cmp`s the committed `crates/adb2-cli/assets/adb2-ui.jar`).
+
+The helper listens first and connects UiAutomation on the first `0x20`; an owner already holding the slot is answered `already_registered` (nothing is killed, the next request tries again). `0x21` disconnects UiAutomation, closes the listener, answers, and ends the process; the ui idle TTL (`--ttl`) only disconnects, and `--proc-ttl` ends the process. Errors outside the three codes above are `other` with the exception text. A client that sees EOF before the greeting or during the handshake from this name treats the helper as gone (exiting) and, when it is not the one that just started it, as no helper; the client that has just started the helper retries up to 40 times, and only then, on repeated EOFs, calls the name squatted (a failed proof also closes silently, so one EOF proves nothing). A close in place of the answer to `0x21` is not an answer: a helper already releasing for another client drops the connections it had accepted, and a dead transport looks the same. The client connects afresh: after such a close, no socket, a close before the greeting or a close during the handshake means the helper is gone (released); on first contact the same answers mean none was running (`released:false`); a greeting means one is alive and gets its own `0x21` (up to 3 tries, then an error). A cached `serve` session that was closed is not evidence of a concurrent release (the close can be old), so `ui.release` treats it as first contact and checks afresh: finding no helper then gives `released:false`; only a close seen on the release's own fresh connection counts as `released:true`. A failure that ends a `0x20` as `other` (after UiAutomation had connected) disconnects UiAutomation first, so the slot is free for a client that falls back to stock `uiautomator dump`.
+
+Dump payload: `u32le idle_ms`, optionally followed by `u32le ttl_secs` (1..=86400), which sets the ui idle TTL from that request on. The ui clock moves only for ops `0x20..0x2f`; every op moves the process clock. A helper at its 16-connection limit writes the four bytes `A2BY` instead of the greeting and closes (the client holds back the first bytes until it can tell, so a marker split across reads is still read); the client reads that as "busy", never as a bad proof.

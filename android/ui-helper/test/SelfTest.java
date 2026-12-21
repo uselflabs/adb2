@@ -1,0 +1,161 @@
+// Host-JVM test (no android.* classes): pins Session against the vectors that the Rust side
+// (crates/adb2-proto/src/auth.rs, ui.rs) asserts on, both taken from python hmac/struct
+// (bench/probes/resident-agent/vectors.py). Run: android/ui-helper/build.sh test
+import dev.adb2.ui.Idle;
+import dev.adb2.ui.Session;
+
+import java.io.ByteArrayInputStream;
+
+public class SelfTest {
+    static int failed = 0;
+
+    static byte[] unhex(String s) {
+        byte[] b = new byte[s.length() / 2];
+        for (int i = 0; i < b.length; i++) b[i] = (byte) Integer.parseInt(s.substring(2 * i, 2 * i + 2), 16);
+        return b;
+    }
+
+    static String hex(byte[] b) {
+        return Session.hex(b);
+    }
+
+    static void eq(String what, String want, String got) {
+        if (!want.equals(got)) {
+            failed++;
+            System.out.println("FAIL " + what + "\n  want " + want + "\n  got  " + got);
+        } else {
+            System.out.println("ok   " + what);
+        }
+    }
+
+    static final String SECRET = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+    static final String NS = "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf";
+    static final String GREETING = "4132414c0100a0a1a2a3a4a5a6a7a8a9aaabacadaeaf";
+    static final String CLIENT = "b0b1b2b3b4b5b6b7b8b9babbbcbdbebf3b64222a1d382dea14b067d1a33adfc1149b79ca3ddff15da432f09e0b9d008e";
+    static final String SERVER = "5c000200cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc24303132333435363738396162636465663031323334353637383961626364656630313233147838365f36342d6c696e75782d616e64726f69643e922f67520b4d74fd9ca0a3a1ef67bbb22a3fa7d398e92a221a4f2985376d64";
+    static final String HELLO = "0200cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc24303132333435363738396162636465663031323334353637383961626364656630313233147838365f36342d6c696e75782d616e64726f6964";
+    static final String REQ_DUMP = "090000002001000000e8030000dbf28a0d429e61486848a5bbdfc752ba63b6892022f8ade6baa80e0857f388b7";
+    static final String REQ_RELEASE = "050000002102000000f17c591668c6f026b44b1ad67d12e3ce0652957e1b313e8783ea6733e58b2564";
+    static final String RESP_OK = "3300000000010000003c3f786d6c2076657273696f6e3d27312e30273f3e3c68696572617263687920726f746174696f6e3d2230222f3e835d7ce3363b718f5449003854bab1c730d1a84d5952642e1dc8ff363139f306";
+    static final String RESP_ERR = "2f00000001020000006e6f5f726f6f740a746865206163746976652077696e646f7720686173206e6f20726f6f74206e6f646521fb0e67956504a0b867dc31766f7c3f4349a73fb38025249492de9ab23a4557";
+
+    public static void main(String[] a) throws Exception {
+        // Locale-sensitive formatting (%d, %f, ...) follows the device locale (an A04 printed
+        // "1067,22"), so every format call in the helper must name Locale.ROOT. Reads the sources.
+        String srcDir = System.getProperty("ui.src");
+        if (srcDir == null) throw new AssertionError("run through build.sh test (needs -Dui.src)");
+        java.util.regex.Pattern fmt = java.util.regex.Pattern.compile("(\\.format|\\.printf|\\.formatted)\\(\\s*([^,)]*)");
+        java.util.regex.Pattern caseMap = java.util.regex.Pattern.compile("\\.(toLowerCase|toUpperCase)\\(\\)|NumberFormat|DecimalFormat|MessageFormat");
+        int calls = 0;
+        for (java.io.File f : new java.io.File(srcDir).listFiles()) {
+            String text = new String(java.nio.file.Files.readAllBytes(f.toPath()), "UTF-8");
+            if (caseMap.matcher(text).find()) throw new AssertionError(f.getName() + ": locale-dependent text API");
+            java.util.regex.Matcher m = fmt.matcher(text);
+            while (m.find()) {
+                calls++;
+                if (!m.group(2).contains("Locale.ROOT") || m.group(1).equals(".formatted")) {
+                    throw new AssertionError(f.getName() + ": '" + m.group() + "' is not Locale.ROOT");
+                }
+            }
+        }
+        eq("format calls checked", "true", "" + (calls >= 1));
+        // dump requests: idle_ms, optionally the ui TTL
+        eq("dump 4 bytes", "[1000, -1]", java.util.Arrays.toString(Session.parseDump(unhex("e8030000"))));
+        eq("dump 8 bytes", "[1000, 600]", java.util.Arrays.toString(Session.parseDump(unhex("e803000058020000"))));
+        eq("dump 5 bytes refused", "null", "" + Session.parseDump(new byte[5]));
+        eq("dump 0xffffffff idle is unsigned", "[4294967295, -1]", java.util.Arrays.toString(Session.parseDump(unhex("ffffffff"))));
+        eq("busy marker", "41324259", hex(Session.BUSY));
+        // the two idle clocks: only ui ops keep the UiAutomation slot, every op keeps the process
+        Idle idle = new Idle(0);
+        idle.begin(true);
+        idle.end(true, 0);
+        for (long t = 1_000; t <= 3_000; t += 1_000) {
+            idle.begin(false); // a non-ui op (the planned capture service) every second
+            eq("ui idle while a non-ui op runs", "" + (t * 1_000_000L / 1_000_000L), "" + idle.uiIdleMs(t * 1_000_000L));
+            idle.end(false, t * 1_000_000L);
+        }
+        long now = 3_000L * 1_000_000L;
+        eq("ui clock ignores non-ui ops", "3000", "" + idle.uiIdleMs(now));
+        eq("process clock sees them", "0", "" + idle.procIdleMs(now));
+        idle.begin(true);
+        eq("a running ui op is never idle", "-1", "" + idle.uiIdleMs(now));
+        eq("and keeps the process busy", "-1", "" + idle.procIdleMs(now));
+        idle.end(true, now);
+        eq("ui clock restarts at its own end", "0", "" + idle.uiIdleMs(now));
+        eq("recycle: slot given back, no way back in", "true", "" + Idle.recycleDue(false, false, 0, 32, false));
+        eq("recycle: slot given back, queues leaked", "true", "" + Idle.recycleDue(false, true, 32, 32, false));
+        eq("recycle: not while the slot is held", "false", "" + Idle.recycleDue(true, false, 99, 32, false));
+        eq("recycle: not while a request runs", "false", "" + Idle.recycleDue(false, false, 99, 32, true));
+        eq("recycle: healthy helper stays", "false", "" + Idle.recycleDue(false, true, 31, 32, false));
+        java.util.Locale.setDefault(java.util.Locale.forLanguageTag("ar-EG"));
+        eq("hex is plain under ar-EG", "00ff10a5", hex(new byte[] {0, (byte) 0xff, 0x10, (byte) 0xa5}));
+        java.util.Locale.setDefault(java.util.Locale.ROOT);
+        // RFC 4231 cases 1 and 2
+        byte[] k1 = new byte[20];
+        java.util.Arrays.fill(k1, (byte) 0x0b);
+        eq("hmac rfc4231 #1", "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7",
+                hex(Session.hmac(k1, "Hi There".getBytes())));
+        eq("hmac rfc4231 #2", "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843",
+                hex(Session.hmac("Jefe".getBytes(), "what do ya ".getBytes(), "want for nothing?".getBytes())));
+
+        Session s = new Session(unhex(SECRET), unhex(NS), unhex(HELLO));
+        eq("greeting", GREETING, hex(s.greeting()));
+        byte[] reply = s.acceptClient(unhex(CLIENT));
+        eq("server reply (hello + proof)", SERVER, hex(reply));
+
+        eq("open dump request", "20/1/e8030000", describe(s.open(new ByteArrayInputStream(unhex(REQ_DUMP)))));
+        eq("open release request", "21/2/", describe(s.open(new ByteArrayInputStream(unhex(REQ_RELEASE)))));
+        eq("seal ok", RESP_OK, hex(s.seal(0, 1, "<?xml version='1.0'?><hierarchy rotation=\"0\"/>".getBytes())));
+        eq("seal err", RESP_ERR, hex(s.seal(1, 2, "no_root\nthe active window has no root node".getBytes())));
+
+        // a bad proof is refused and nothing is answered
+        byte[] bad = unhex(CLIENT);
+        bad[20] ^= 1;
+        Session s2 = new Session(unhex(SECRET), unhex(NS), unhex(HELLO));
+        try {
+            s2.acceptClient(bad);
+            eq("bad proof refused", "refused", "accepted");
+        } catch (Session.AuthException e) {
+            eq("bad proof refused", "refused", "refused");
+        }
+
+        // replay (same frame twice) and a flipped bit fail the MAC
+        Session s3 = new Session(unhex(SECRET), unhex(NS), unhex(HELLO));
+        s3.acceptClient(unhex(CLIENT));
+        s3.open(new ByteArrayInputStream(unhex(REQ_DUMP)));
+        try {
+            s3.open(new ByteArrayInputStream(unhex(REQ_DUMP)));
+            eq("replay refused", "refused", "accepted");
+        } catch (Session.AuthException e) {
+            eq("replay refused", "refused", "refused");
+        }
+        Session s4 = new Session(unhex(SECRET), unhex(NS), unhex(HELLO));
+        s4.acceptClient(unhex(CLIENT));
+        byte[] flipped = unhex(REQ_DUMP);
+        flipped[10] ^= 1;
+        try {
+            s4.open(new ByteArrayInputStream(flipped));
+            eq("flipped bit refused", "refused", "accepted");
+        } catch (Session.AuthException e) {
+            eq("flipped bit refused", "refused", "refused");
+        }
+        // a frame length below the header size or above the cap is refused before any allocation
+        Session s5 = new Session(unhex(SECRET), unhex(NS), unhex(HELLO));
+        s5.acceptClient(unhex(CLIENT));
+        try {
+            s5.open(new ByteArrayInputStream(unhex("ffffffff00000000000000")));
+            eq("oversized frame refused", "refused", "accepted");
+        } catch (Session.AuthException e) {
+            eq("oversized frame refused", "refused", "refused");
+        }
+        if (failed > 0) {
+            System.out.println(failed + " failed");
+            System.exit(1);
+        }
+        System.out.println("all ok");
+    }
+
+    static String describe(Session.Frame f) {
+        return Integer.toHexString(f.kind) + "/" + f.id + "/" + hex(f.payload);
+    }
+}

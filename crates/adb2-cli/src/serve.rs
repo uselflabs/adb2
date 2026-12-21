@@ -114,6 +114,8 @@ struct Live {
     default_selector: Selector,
     default_timeout_ms: Option<u64>,
     sessions: HashMap<String, AgentSession>,
+    /// One authenticated UI-helper connection per device key (`ui.dump`, #73).
+    ui_sessions: HashMap<String, adb2_core::agent::ui_helper::UiSession>,
     book: AgentBook,
     devices: Arc<Mutex<DevState>>,
     resident: crate::resident::Resident,
@@ -248,6 +250,7 @@ impl Live {
             default_selector: s.selector.clone(),
             default_timeout_ms: s.timeout_ms,
             sessions: HashMap::new(),
+            ui_sessions: HashMap::new(),
             book: AgentBook::default(),
             devices,
             resident: s.resident,
@@ -479,6 +482,114 @@ impl Ops for Live {
         dl: Deadline,
     ) -> Result<Vec<u8>, OpErr> {
         self.with_agent(serial, dl, true, |s| s.read_file(path))
+    }
+
+    fn ui_dump(
+        &mut self,
+        serial: Option<&str>,
+        req: &crate::ui::DumpReq,
+        dl: Deadline,
+    ) -> Result<crate::ui::DumpReply, crate::ui::OpFail> {
+        use crate::route::Via;
+        use crate::ui::{DEFAULT_IDLE_MS, DumpReply, Fail, HelperFail, OpFail};
+        let (key, sel) = self.selector(serial);
+        let why = if req.via == Via::Stock {
+            "--via stock".to_owned()
+        } else {
+            let mut cache = self.ui_sessions.remove(&key);
+            let r = crate::ui::helper_dump(
+                &self.server,
+                &sel,
+                &mut cache,
+                req.idle_ms,
+                true,
+                req.ttl,
+                dl,
+            );
+            if let Some(s) = cache {
+                self.ui_sessions.insert(key, s);
+            }
+            let r = match r {
+                Err(HelperFail::Busy(w)) if req.via == Via::Agent => {
+                    return Err(OpFail::Typed(Fail::new(
+                        "ui_busy",
+                        format!("via agent: {w}"),
+                    )));
+                }
+                Err(HelperFail::Busy(w)) => Err(HelperFail::Unavailable(w)),
+                r => r,
+            };
+            match r {
+                Ok((xml, origin)) => {
+                    return Ok(DumpReply {
+                        xml,
+                        via: "agent",
+                        helper: Some(origin),
+                        fallback_reason: None,
+                    });
+                }
+                Err(HelperFail::Ui(e)) => return Err(OpFail::Typed(Fail::from_ui(&e))),
+                Err(HelperFail::Timeout) => return Err(OpFail::Typed(Fail::timeout())),
+                Err(HelperFail::Device(f)) => return Err(OpFail::Typed(f)),
+                Err(HelperFail::Busy(_)) => unreachable!("mapped above"),
+                Err(HelperFail::Unavailable(why)) if req.via == Via::Agent => {
+                    return Err(OpFail::Typed(Fail::new(
+                        "ui_unavailable",
+                        format!("via agent: {why}"),
+                    )));
+                }
+                Err(HelperFail::Unavailable(why)) if req.idle_ms != DEFAULT_IDLE_MS => {
+                    return Err(OpFail::Typed(Fail::new(
+                        "ui_unavailable",
+                        format!(
+                            "the helper cannot be used ({why}) and the stock recipe cannot honour idle_ms {}",
+                            req.idle_ms
+                        ),
+                    )));
+                }
+                Err(HelperFail::Unavailable(why)) => format!("{why}; ran the stock recipe"),
+            }
+        };
+        let sentinel = crate::helpers::sentinel();
+        let r = self
+            .shell_v2(
+                serial,
+                &adb2_core::uidump::recipe_script(&sentinel),
+                crate::rpc::DEFAULT_MAX_OUTPUT,
+                dl,
+            )
+            .map_err(OpFail::Dev)?;
+        if r.stopped || r.truncated {
+            return Err(OpFail::Typed(Fail::new(
+                "output_limit",
+                "the dump is larger than the output cap",
+            )));
+        }
+        let sections = adb2_core::helper::parse_sections(
+            &sentinel,
+            &r.stdout,
+            &adb2_core::uidump::SECTION_NAMES,
+        )
+        .map_err(|m| OpFail::Typed(Fail::new("ui_unavailable", m)))?;
+        let xml = adb2_core::uidump::parse_recipe(&sections)
+            .map_err(|e| OpFail::Typed(Fail::from_recipe(&e)))?;
+        Ok(DumpReply {
+            xml,
+            via: "shell-v2",
+            helper: None,
+            fallback_reason: Some(why),
+        })
+    }
+
+    fn ui_release(
+        &mut self,
+        serial: Option<&str>,
+        dl: Deadline,
+    ) -> Result<bool, crate::ui::OpFail> {
+        let (key, sel) = self.selector(serial);
+        let mut cache = self.ui_sessions.remove(&key);
+        crate::ui::helper_release(&self.server, &sel, &mut cache, dl)
+            .map_err(crate::ui::OpFail::Typed)
     }
 
     fn shell_v2(
@@ -1264,6 +1375,23 @@ fn ctl_run(s: &Settings, sub: &str, serial: &str, background: bool) -> CtlResult
             }
         }
     }
+}
+
+/// For the adb2-only one-shots that take a device and a few words (`ui`): the server address, the
+/// device the global options chose, and the arguments after the word.
+pub(crate) fn parse_for(
+    sp: &crate::opts::Split,
+    word: &str,
+) -> Result<(SocketAddr, Selector, Vec<String>), Usage> {
+    let owned = utf8_args(sp, word)?;
+    let strs: Vec<&str> = owned.iter().map(String::as_str).collect();
+    let p = parse(&strs, word)?;
+    let server = p.g.server.map_err(|why| {
+        Usage(format!(
+            "{word}: this server option has no native route ({why})"
+        ))
+    })?;
+    Ok((server, p.selector, p.positional))
 }
 
 #[cfg(test)]
