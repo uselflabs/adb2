@@ -635,12 +635,15 @@ mod tests {
         }
     }
 
+    // An agent reads `help --json` once per session, so its size is a token cost (~bytes/4).
+    // 12 KiB (~3k tokens) leaves room for the helpers in flight (#166, #167, #171, ~+1.8 KiB on
+    // 7.2 KiB). Growth is linear in commands; the lasting fix is a tiered help (#173), not more
+    // raises.
     #[test]
     fn help_is_within_budget() {
-        // 8 KiB: the two `ui` rows of #73 (+688 B of commands JSON) outgrew the 7 KiB the table had
         let v = serde_json::to_string(&help_value()).unwrap();
         assert!(
-            v.len() <= 8 * 1024,
+            v.len() <= 12 * 1024,
             "{} bytes leaves no room for the envelope",
             v.len()
         );
