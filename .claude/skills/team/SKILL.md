@@ -1,8 +1,7 @@
 ---
 name: team
-description: Run a project like a small team - a founder, one lead session, and worker agents - with a board, quiet async status, and escalation only when the founder is needed.
+description: Team workflow - founder, one lead session, worker sessions - on a derived board. Use when the lead assigns you a ticket ("worker #N"), when asked to lead, for a progress digest ("status"), or to set the workflow up in a project.
 argument-hint: "lead | worker <#issue> | status | setup"
-disable-model-invocation: true
 ---
 
 A small team: the **founder** (the human) sets goals and decides escalations; one **lead** session runs the board and keeps the founder's channel quiet; **worker sessions** (one terminal tab each, named `worker-1`, `worker-2`, ...) each own one ticket and run its pipeline as their own subagents. Every session runs in the same permission mode, or messages between them wait for the founder's approval. Everyone writes to the board, nobody narrates. The project's **binding** (`docs/agents/team.md`) fills in what this skill leaves generic: tracker, pipeline, WIP limit, definition of done, merge policy, what counts as a founder decision. Read it first; if it is missing, follow [setup.md](setup.md).
