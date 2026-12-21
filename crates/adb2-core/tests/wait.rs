@@ -720,3 +720,40 @@ fn ready_waits_for_the_package_manager_not_only_the_boot_flag() {
         ("pm".to_owned(), "pm path android".to_owned())
     );
 }
+
+#[test]
+fn the_emulator_captures_parse_like_the_a04_ones() {
+    let e = |n: &str| fixture(&format!("emulator/{n}"));
+    let o = ready_kind(Some(3000), true)
+        .evaluate(&[
+            sec("boot", &e("boot_1.txt"), 0),
+            sec("pm", &e("pm_path_android.txt"), 0),
+            sec("data_df", &e("data_df.txt"), 0),
+            sec("keyguard", &e("keyguard.txt"), 0),
+        ])
+        .unwrap();
+    assert!(o.done);
+    assert_eq!(field(&o, "data_free_mb"), &Val::Int(3040)); // 3113784 KiB / 1024
+    assert_eq!(field(&o, "keyguard_locked"), &Val::Bool(false));
+    let o = Kind::Cool { max_temp: 26.0 }
+        .evaluate(&[
+            sec("battery", &e("battery_get_temp.txt"), 0),
+            sec("thermal", &e("thermalservice.txt"), 0),
+        ])
+        .unwrap();
+    assert!(o.done);
+    assert_eq!(
+        (
+            field(&o, "battery_c"),
+            field(&o, "skin_c"),
+            field(&o, "thermal_status")
+        ),
+        (&f(25.0), &f(30.1), &Val::Int(0))
+    );
+    let o = Kind::Activity {
+        wanted: "com.google.android.apps.nexuslauncher/.NexusLauncherActivity".into(),
+    }
+    .evaluate(&[sec("foreground", &e("foreground.txt"), 0)])
+    .unwrap();
+    assert!(o.done);
+}

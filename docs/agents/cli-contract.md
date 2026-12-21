@@ -198,7 +198,7 @@ kill it). Run `adb start-server` without a timeout, or give it a few seconds.
 
 A timeout after the service request is final: the device command may still be running, and adb2
 never hands the command to stock afterwards (the double-run rule). Commands that `--json` refuses
-(`logcat` following, `wait-for-*`, interactive `shell`) are still refused with `--timeout`; in plain
+(`logcat` following, interactive `shell`) are still refused with `--timeout`; `wait-for-*` is not: with a limit (`--timeout`, or `ADB2_TIMEOUT_MS`) it runs as a captured stock command, and a limit that runs out is `error.kind` `timeout`, status 30, `via` `stock-adb`, stock stopped (SIGTERM, a kill 500 ms later; `stdout` and `stderr` empty, `truncated` true), while without a limit `--json` still refuses it (status 2). Plain mode: 124. in plain
 mode `--timeout` is how to bound them. The wedged-device latch is [#47](https://github.com/uselflabs/adb2/issues/47); lifting the refusal under `--timeout` is [#48](https://github.com/uselflabs/adb2/issues/48).
 
 ## `--idle-timeout <s>` (#124)
@@ -301,7 +301,7 @@ refused instead of hanging. Parsing follows stock's (`adb_shell` getopt `"+e:ntT
   of `logcat.cpp:655-683`). `-m <n>` alone does not end on a quiet buffer and is refused. Values are
   consumed, so `-e -d` and `--regex -d` are refused (the regex is `-d`);
 - `track-devices`, `track-app`, `track-jdwp`, `jdwp`, `mdns track-services`;
-- `wait-for-*`;
+- `wait-for-*` without a time limit (with `--timeout` or `ADB2_TIMEOUT_MS` it is bounded and allowed, see "Time bound");
 - `pair HOST` without a code (it prompts on stdin, `commandline.cpp:1789-1797`);
 - `backup`, `restore` (wait for a confirmation on the device);
 - `raw`;

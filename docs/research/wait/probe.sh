@@ -33,3 +33,4 @@ echo "## activity: first ResumedActivity lines"; S shell 'dumpsys activity activ
 echo "## cool: cmd battery get temp (tenths of a degree C), then the dumpsys fallback line"
 S shell 'cmd battery get temp; echo rc=$?; dumpsys battery | grep temperature'
 echo "## cool: thermalservice status and the mType=3 lines"; S shell 'dumpsys thermalservice' | grep -E "Thermal Status|Current temperatures from HAL|mType=3"
+echo "## ready: package manager answers (exit 0, prints package:)"; S shell 'pm path android; echo rc=$?'

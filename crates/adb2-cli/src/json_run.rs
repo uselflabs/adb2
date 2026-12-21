@@ -207,7 +207,11 @@ pub fn run(sp: &Split, budget: Option<Budget>, mode: Mode) -> ExitCode {
     let refused = if sp.server_mode {
         Some("a server process")
     } else {
-        word.as_deref().and_then(|w| refusal(w, &rest))
+        // `wait-for-*` ends on its own once the device arrives; with a time limit it is bounded,
+        // so it runs as a captured stock command and an expired limit is the typed timeout
+        word.as_deref()
+            .filter(|w| !(w.starts_with("wait-for-") && budget.is_some()))
+            .and_then(|w| refusal(w, &rest))
     };
     if let Some(what) = refused {
         let out = Out {

@@ -41,7 +41,7 @@ Setup of the LeziBook machine: adb (platform-tools 37) runs **inside** WSL2 Linu
 | Many calls on one device, or polling | `adb2 serve --stdio` | One warm process: no spawn per call; `devices` is a cache lookup (5 microseconds [M]); property reads go through an on-device agent. |
 | A command adb2 does not implement | the same `adb2 --json <cmd>` | It runs stock adb for you (`via: "stock-adb"`). You never need to choose. |
 | Large or binary output (screenshot, pull) | `adb2 exec-out ... > file`, no `--json` | JSON mode holds output in memory (32 MiB cap by default). |
-| A stream (`logcat`, `track-devices`, `wait-for-*`) | plain mode with `--timeout <ms>` (exit 124 when it runs out), or a bounded form | `--json` refuses them (exit 2), also with `--timeout`. |
+| A stream (`logcat`, `track-devices`, `wait-for-*`) | plain mode with `--timeout <ms>` (exit 124 when it runs out), or a bounded form | `--json` refuses them (exit 2), also with `--timeout`; the exception is `wait-for-*`, which `--json --timeout <ms>` runs and ends as a typed timeout (status 30). |
 | Any command that might hang (`install`, `shell` on a wedged device) | `adb2 --timeout <ms> [--json] <cmd>` | Bounds the whole run; JSON: kind `timeout`, status 30, partial output kept. See below. |
 
 A cold one-shot `serve` read is slower than stock (0.67x emulator, 0.36x USB [M], [audit](../../bench/results/perf-audit-pr24/AUDIT.md)). Use `serve` only when you will make more than two or three calls.
@@ -225,7 +225,7 @@ The full per-workflow matrix (status, route, ticket, app types) is [../COVERAGE.
 | One property | `adb2 --json shell getprop ro.build.version.sdk`; in a session `agent.getprop` | `adb2 --json info` exists (many facts in one call, see above; `--json` is global, so it goes before the word) |
 | Many properties | one `getprop` with `names` in `serve` | same |
 | Is a device there | `adb2 --json devices`; in a session `devices` | `adb2 ready --timeout` |
-| Wait for a device or boot | `adb2 --json wait boot` / `ready` (above); a device to appear: poll `devices` yourself with a deadline, `wait-for-*` is refused under `--json` | |
+| Wait for a device or boot | `adb2 --json wait boot` / `ready` (above); a device to appear: `adb2 --json --timeout <ms> -s SERIAL wait-for-device` (also `wait-for-usb-device`, `wait-for-any-recovery`, ...): status 30 `timeout` when it does not arrive, refused (2) without `--timeout`; in a polling loop prefer one such call over polling `devices` | |
 | Wait for a log line | `adb2 --json wait log '<regex>' --tag T` (above) | |
 | Run a command and read its exit code | `adb2 --json shell <cmd>`: `exit_code`, `stdout`, `stderr` | |
 | Install an APK, start it | `adb2 --json install app.apk`, then `adb2 --json shell am start -n pkg/.Main` (install is a stock passthrough, not time-limited) | `adb2 app run` |

@@ -1427,6 +1427,10 @@ fn ready_below_the_minimum_at_the_deadline_is_status_20_with_a_reason() {
         "{v}"
     );
     assert_eq!(v["last"]["data_free_mb"], 11307);
+    cycle_stub(
+        &t,
+        &[("1\n", "", 0), (PM, "", 0), (&df, "", 0), (&kg, "", 0)],
+    );
     // plain mode: stderr says so, exit 1 (124 stays the timeout's)
     let o = adb2(
         &[
@@ -2091,5 +2095,81 @@ fn ready_boot_is_the_default_spelled_out_and_only_ready_takes_it() {
     assert_eq!(v["last"]["boot_completed"], true);
     for args in [["wait", "boot", "--boot"], ["wait", "cool", "--boot"]] {
         assert_eq!(adb2(&args, &t).status.code(), Some(2), "{args:?}");
+    }
+}
+
+// ---- `wait-for-*` with a time limit under --json (#35 PR 2, LeziBook) ----
+
+/// A stock `adb` that records its pid and then blocks, like `wait-for-device` on an empty server.
+fn blocking_stub(dir: &Path) {
+    install(
+        dir,
+        &format!(
+            "#!/bin/sh\nPATH=/usr/bin:/bin\necho $$ > '{0}/pid'\nIFS='|'; printf '%s\\n' \"$*\" >> '{0}/calls.log'\nexec sleep 30\n",
+            dir.display()
+        ),
+    );
+}
+
+fn alive(dir: &Path) -> bool {
+    let pid = std::fs::read_to_string(dir.join("pid")).unwrap();
+    Command::new("/bin/kill")
+        .hermetic()
+        .args(["-0", pid.trim()])
+        .stderr(Stdio::null())
+        .status()
+        .unwrap()
+        .success()
+}
+
+#[test]
+fn a_json_wait_for_with_a_limit_is_a_typed_timeout_and_stops_stock() {
+    for word in [
+        "wait-for-device",
+        "wait-for-usb-device",
+        "wait-for-any-recovery",
+    ] {
+        let t = tempdir("wf");
+        blocking_stub(&t);
+        let o = adb2(&["--json", "--timeout", "400", "-s", "emu-1", word], &t);
+        assert_eq!(o.status.code(), Some(30), "{word}: {}", stdout(&o));
+        let v = env_json(&o);
+        assert_eq!(
+            (
+                v["op"].clone(),
+                v["ok"].clone(),
+                v["error"]["kind"].clone(),
+                v["status"].clone(),
+                v["via"].clone()
+            ),
+            (
+                json!(word),
+                json!(false),
+                json!("timeout"),
+                json!(30),
+                json!("stock-adb")
+            ),
+            "{word}"
+        );
+        assert!(
+            v["error"]["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("timed out after 400 ms")
+        );
+        assert_eq!(calls(&t), vec![format!("-s|emu-1|{word}")], "{word}");
+        assert!(!alive(&t), "{word}: stock was left running");
+        // plain mode: 124
+        let o = adb2(&["--timeout", "400", "-s", "emu-1", word], &t);
+        assert_eq!(o.status.code(), Some(124), "{word}");
+        // without a limit the JSON refusal stays
+        let o = adb2(&["--json", "-s", "emu-1", word], &t);
+        assert_eq!(o.status.code(), Some(2), "{word}");
+        assert!(
+            env_json(&o)["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("does not end on its own")
+        );
     }
 }
