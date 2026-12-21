@@ -54,11 +54,11 @@ class Devices(unittest.TestCase):
 
     def test_native_bimodal_range_ratio_renders_as_a_range_not_a_crash(self):
         r = row("w", "usb-a04", stock(100), a2(100, "native"), None, "native")
-        r["ratio_range"] = [0.996, 1.005]
+        r["ratio_range"], r["ratio_range_text"] = [0.996, 1.005], "1.00"
         d = data([r])
         d["transports"] = [{"id": "usb-a04", "label": "A04"}]
         self.assertIn("1.00\u00d7 about the same", build.render(d, TPL))
-        r["ratio_range"] = [3.0, 4.2]
+        r["ratio_range"], r["ratio_range_text"] = [3.0, 4.2], "3.00\u20134.20"
         self.assertIn('class="win num">3.00\u20134.20\u00d7 faster', build.render(d, TPL))
 
     def test_two_device_data_without_transports_key_is_unchanged(self):
@@ -139,13 +139,15 @@ class Ranges(unittest.TestCase):
                 "ratio": None, "ratio_range": None, "stock_range": None, "session_stock": None, "stock_drift_pct": None}
         return base | kw
 
-    def test_equal_ends_collapse_and_close_ends_keep_two_decimals(self):
-        cell = build.ratio_cell(self.row(ratio=2.2556, ratio_range=[2.2556, 2.2556]))
-        self.assertIn("2.26", cell)
-        self.assertNotRegex(cell, r">(\d+\.\d+)\u2013\1")
-        cell = build.ratio_cell(self.row(ratio=2.0, ratio_range=[2.0, 2.04]))
-        self.assertIn("2.00\u20132.04\u00d7", cell)
-        self.assertNotIn("2.0\u20132.0\u00d7", cell)
+    def test_the_cell_prints_the_stored_range_text_verbatim(self):
+        for txt in ("2.26", "2.00\u20132.04"):
+            cell = build.ratio_cell(self.row(ratio=2.0, ratio_range=[2.0, 2.04], ratio_range_text=txt))
+            self.assertIn(f">{txt}\u00d7 faster", cell)
+
+    def test_a_range_row_without_ratio_range_text_is_an_error_not_re_rounded(self):
+        r = self.row(ratio=0.995, ratio_range=[0.995, 1.005])  # no ratio_range_text
+        with self.assertRaises(ValueError):
+            build.ratio_cell(r)
 
     def test_gated_row_says_no_ratio_with_the_drift(self):
         self.assertIn("no ratio", build.ratio_cell(self.row(stock_drift_pct=39.6)))
@@ -159,8 +161,7 @@ class Ranges(unittest.TestCase):
         r = next(r for r in (x for c in SHOWCASE["classes"] for x in c["rows"]) if (r["workload"], r["transport"]) == ("d_shell_true", "usb"))
         self.assertEqual(len(r["ratio_range"]), 2)
         svg = build.chart_hero(SHOWCASE)
-        lo, hi = build.range_fmt(*r["ratio_range"]).split("\u2013")
-        self.assertIn(f"{lo}\u2013{hi}\u00d7 faster", svg)
+        self.assertIn(f"{r['ratio_range_text']}\u00d7 faster", svg)
 
 
 class SiteMatchesReadme(unittest.TestCase):
@@ -177,7 +178,8 @@ class SiteMatchesReadme(unittest.TestCase):
         for r in rows:
             want = re.match(self.NUM, r["ratio_text"]).group(0)
             cell = re.sub(r"<[^>]+>", "", build.ratio_cell(r))
-            self.assertIn(want, cell, (r["workload"], r["transport"], r["ratio_text"], cell))
+            got = re.match(self.NUM, cell).group(0)  # the ratio token only, so "0.99–1.00×" can never pass for "1.00×"
+            self.assertEqual(got, want, (r["workload"], r["transport"], r["ratio_text"], cell))
 
     def test_every_hero_label_prints_the_readme_ratio(self):
         import re
@@ -189,7 +191,8 @@ class SiteMatchesReadme(unittest.TestCase):
             if wl not in build.HERO or t not in ("emulator", "usb"):
                 continue
             want = re.match(self.NUM, r["ratio_text"]).group(0)
-            self.assertTrue(any(want in l for l in labels), (wl, t, want, labels))
+            tokens = [m.group(0) for l in labels for m in [re.search(self.NUM, l)] if m]
+            self.assertIn(want, tokens, (wl, t, want, labels))
             seen += 1
         self.assertGreater(seen, 5)
 

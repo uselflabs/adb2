@@ -44,14 +44,12 @@ def ratio_fmt(r):
 
 
 def row_range(r):
-    """showcase.json's pre-formatted range (the README prints the same text); numbers only for rows without it."""
-    return r.get("ratio_range_text") or range_fmt(*r["ratio_range"])
-
-
-def range_fmt(lo, hi):
-    """'1.07–1.16' with two decimals, or one number when both ends print the same."""
-    a, b = f"{lo:.2f}", f"{hi:.2f}"
-    return a if a == b else f"{a}\u2013{b}"
+    """showcase.json's `ratio_range_text`, printed verbatim: showcase.py formats it once for the README and the site.
+    A row with a ratio_range but no text is an error: re-rounding the stored 3-decimal range here would disagree with the README."""
+    t = r.get("ratio_range_text")
+    if not t:
+        raise ValueError(f"row {r.get('workload')}/{r.get('transport')} has ratio_range but no ratio_range_text")
+    return t
 
 
 def link(d, text):
@@ -196,9 +194,9 @@ def verdict(ratio, passthrough):
     return "t-same", f"{r}\u00d7 about the same"
 
 
-def verdict_range(rng, passthrough, text=None):
+def verdict_range(rng, passthrough, text):
     """Like verdict, for a ratio range: a win only if the whole range is, a miss only if the whole range is."""
-    t = text or range_fmt(*rng)
+    t = text
     if passthrough:
         return "t-pass", f"via stock, {t}\u00d7"
     if rng[0] >= WIN_AT:
@@ -250,7 +248,7 @@ def chart_hero(data):
                 vc = ""
                 if side == "adb2" and r.get("ratio") is not None:
                     # the stock bar is the nearest run; the label is the range over every valid stock run of the session
-                    vc, words = verdict_range(r["ratio_range"], pt, r.get("ratio_range_text")) if r.get("ratio_range") else verdict(r["ratio"], pt)
+                    vc, words = verdict_range(r["ratio_range"], pt, row_range(r)) if r.get("ratio_range") else verdict(r["ratio"], pt)
                     label += f" \u00b7 {words}"
                 elif side == "adb2" and r.get("stock_drift_pct") is not None and r.get("ratio") is None and not r.get("ratio_range"):
                     label += f" \u00b7 no ratio (stock drift {r['stock_drift_pct']:.1f}%)"
