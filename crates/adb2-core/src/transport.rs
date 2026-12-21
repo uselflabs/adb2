@@ -468,6 +468,10 @@ impl Server {
         })
     }
 
+    pub fn addr(&self) -> SocketAddr {
+        self.addr
+    }
+
     pub fn new(addr: SocketAddr) -> Self {
         Self {
             addr,

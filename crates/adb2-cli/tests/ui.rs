@@ -423,6 +423,12 @@ enum Helper {
     Other,
     /// ours and current: every dump answers OK, and its request payload is recorded
     Ok,
+    /// ours and current: every request answers OK, and its op byte is recorded
+    RecordOps,
+    /// ours and current: a dump answers OK with its TTL and no document (the dumper wrote nothing)
+    EmptyDump,
+    /// an older adb2's helper (another jar): every request answers OK, op byte recorded
+    OtherJar,
 }
 
 type Payloads = std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>;
@@ -494,7 +500,11 @@ fn helper_server_logged(mode: Helper, state: PathBuf) -> (u16, Payloads) {
                     .unwrap();
                 let hello = ServerHello {
                     version: 1,
-                    sha256: sha2::Sha256::digest(&jar).into(),
+                    sha256: if matches!(mode, Helper::OtherJar) {
+                        [0xdd; 32]
+                    } else {
+                        sha2::Sha256::digest(&jar).into()
+                    },
                     boot_id: "boot-A".into(),
                     abi: "ui-helper/1".into(),
                 };
@@ -536,6 +546,8 @@ fn helper_server_logged(mode: Helper, state: PathBuf) -> (u16, Payloads) {
                             Helper::DropAfterDump
                                 | Helper::DropFirstRelease
                                 | Helper::DropEveryRelease
+                                | Helper::RecordOps
+                                | Helper::OtherJar
                         ) {
                             log.lock().unwrap().push(vec![f.kind]);
                             if matches!(mode, Helper::DropEveryRelease) && f.kind == 0x21 {
@@ -547,8 +559,7 @@ fn helper_server_logged(mode: Helper, state: PathBuf) -> (u16, Payloads) {
                             {
                                 return;
                             }
-                            chan.seal(STATUS_OK, f.id, b"<hierarchy/>", &mut out)
-                                .unwrap();
+                            chan.seal(STATUS_OK, f.id, &ok_dump(), &mut out).unwrap();
                             s.write_all(&out).unwrap();
                             if matches!(mode, Helper::DropAfterDump) && f.kind == 0x20 {
                                 return;
@@ -564,7 +575,9 @@ fn helper_server_logged(mode: Helper, state: PathBuf) -> (u16, Payloads) {
                         }
                         if matches!(mode, Helper::Ok) {
                             log.lock().unwrap().push(f.payload.clone());
-                            chan.seal(STATUS_OK, f.id, b"<hierarchy/>", &mut out)
+                            chan.seal(STATUS_OK, f.id, &ok_dump(), &mut out).unwrap();
+                        } else if matches!(mode, Helper::EmptyDump) {
+                            chan.seal(STATUS_OK, f.id, &120_000u32.to_le_bytes(), &mut out)
                                 .unwrap();
                         } else {
                             chan.seal(
@@ -582,6 +595,13 @@ fn helper_server_logged(mode: Helper, state: PathBuf) -> (u16, Payloads) {
         }
     });
     (port, payloads)
+}
+
+/// A dump reply: u32le slot_ttl_ms (120 s), then the XML.
+fn ok_dump() -> Vec<u8> {
+    let mut v = 120_000u32.to_le_bytes().to_vec();
+    v.extend_from_slice(b"<hierarchy/>");
+    v
 }
 
 #[test]
@@ -907,4 +927,236 @@ fn a_stock_device_error_before_any_section_is_stocks_own_message() {
         .unwrap()
         .to_owned();
     assert_eq!(m, "device 'nosuch' not found");
+}
+
+#[test]
+fn the_marker_takes_its_ttl_from_the_helpers_reply_not_from_the_request() {
+    let t = tempdir("markerttl");
+    stock_stub(&t, b"unused");
+    let port = helper_server(Helper::Ok, t.join("state"));
+    // the request asks for 600 s, the helper's reply says 120 s (`ok_dump`): the reply wins
+    let o = adb2_on(
+        port,
+        &[
+            "-s", "emu-1", "--via", "agent", "ui", "dump", "--ttl", "600",
+        ],
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let entries: Vec<String> = std::fs::read_dir(t.join("state"))
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("ui-live."))
+        .map(|e| std::fs::read_to_string(e.path()).unwrap())
+        .collect();
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    let f: Vec<&str> = entries[0].trim_end().split(' ').collect();
+    assert_eq!(f[1], "s:emu-1");
+    assert_eq!(f[3], "120", "{entries:?}");
+}
+
+/// An adb server whose device answers the transport switch, stalls the open of the helper's
+/// socket for `stall`, and records every other service it is asked for (answering it FAIL).
+fn stalled_helper_server(
+    stall: std::time::Duration,
+) -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use std::io::{Read, Write};
+    fn req(s: &mut std::net::TcpStream) -> Option<String> {
+        let mut len = [0u8; 4];
+        s.read_exact(&mut len).ok()?;
+        let n = usize::from_str_radix(std::str::from_utf8(&len).ok()?, 16).ok()?;
+        let mut b = vec![0u8; n];
+        s.read_exact(&mut b).ok()?;
+        String::from_utf8(b).ok()
+    }
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let Ok(mut s) = s else { return };
+            let log = log.clone();
+            std::thread::spawn(move || {
+                let Some(first) = req(&mut s) else { return };
+                if first.starts_with("host:tport:") {
+                    s.write_all(b"OKAY\x01\0\0\0\0\0\0\0").unwrap();
+                } else if !first.starts_with("host:transport:") {
+                    log.lock().unwrap().push(first);
+                    let _ = s.write_all(b"FAIL0004stop");
+                    return;
+                } else {
+                    s.write_all(b"OKAY").unwrap();
+                }
+                let Some(next) = req(&mut s) else { return };
+                if next.starts_with("localabstract:") {
+                    log.lock().unwrap().push(next);
+                    std::thread::sleep(stall);
+                    return;
+                }
+                log.lock().unwrap().push(next);
+                let _ = s.write_all(b"FAIL0004stop");
+            });
+        }
+    });
+    (port, seen)
+}
+
+#[test]
+fn a_stalled_probe_never_turns_a_call_stock_completes_into_a_timeout() {
+    // `--timeout 280`: the probe may take 25% of what is left (70 ms), not all of it; then the
+    // command runs on, un-released, and has its own time (it was rc 124 when the probe shared the
+    // caller's deadline)
+    let t = tempdir("stall");
+    let state = t.join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(state.join("secret"), [9u8; 32]).unwrap();
+    std::fs::set_permissions(state.join("secret"), std::fs::Permissions::from_mode(0o600)).unwrap();
+    let (port, seen) = stalled_helper_server(std::time::Duration::from_secs(3));
+    let started = std::time::Instant::now();
+    let o = adb2_on(
+        port,
+        &[
+            "--timeout",
+            "280",
+            "-s",
+            "emu-1",
+            "shell",
+            "uiautomator",
+            "dump",
+        ],
+        &t,
+    );
+    let took = started.elapsed();
+    let log = seen.lock().unwrap().clone();
+    assert!(log[0].starts_with("localabstract:adb2-ui-"), "{log:?}");
+    assert!(
+        log.len() > 1,
+        "the command never ran after the probe: rc {:?} {log:?} stderr {}",
+        o.status.code(),
+        stderr(&o)
+    );
+    assert!(!log.iter().any(|r| r.contains("release")), "{log:?}");
+    assert_ne!(o.status.code(), Some(124), "{}", stderr(&o));
+    assert!(took < std::time::Duration::from_secs(2), "{took:?}");
+}
+
+/// Run `adb2 <args>` (a `shell` command) through `helper` with a secret in place, stdin `/dev/null` (so a served
+/// dump is allowed), and return the ops the helper saw.
+fn passthrough_ops(mode: Helper, name: &str, args: &[std::ffi::OsString]) -> Vec<u8> {
+    let t = tempdir(name);
+    let state = t.join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(state.join("secret"), [9u8; 32]).unwrap();
+    std::fs::set_permissions(state.join("secret"), std::fs::Permissions::from_mode(0o600)).unwrap();
+    let (port, log) = helper_server_logged(mode, state);
+    stock_stub(&t, b"");
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_adb2"));
+    cmd.hermetic()
+        .args(["-P", &port.to_string()])
+        .args(args)
+        .path_stock()
+        .env("PATH", &*t)
+        .env("ADB2_TEST_SENTINEL", SENTINEL)
+        .env("ADB2_STATE_DIR", t.join("state"))
+        .env_remove("ADB2_RESIDENT")
+        .stdin(Stdio::null());
+    let _ = cmd.output().unwrap();
+    ops_of(&log)
+}
+
+fn osargs(a: &[&str]) -> Vec<std::ffi::OsString> {
+    a.iter().map(std::ffi::OsString::from).collect()
+}
+
+#[test]
+fn a_dump_form_is_served_by_a_helper_of_our_jar_through_the_file_op() {
+    // the baseline the two mutation tests below depend on: 0x22 is a dump_file
+    let ops = passthrough_ops(
+        Helper::RecordOps,
+        "serve",
+        &osargs(&[
+            "-s",
+            "emu-1",
+            "shell",
+            "uiautomator",
+            "dump",
+            "/sdcard/x.xml",
+        ]),
+    );
+    assert_eq!(ops, [0x22]);
+}
+
+#[test]
+fn a_helper_of_another_jar_is_only_released_never_asked_for_a_dump() {
+    // an older adb2's helper may not know the op, or reply in the old format: it is released and
+    // stock runs
+    let ops = passthrough_ops(
+        Helper::OtherJar,
+        "oldjar",
+        &osargs(&[
+            "-s",
+            "emu-1",
+            "shell",
+            "uiautomator",
+            "dump",
+            "/sdcard/x.xml",
+        ]),
+    );
+    assert_eq!(ops, [0x21]);
+}
+
+#[test]
+fn a_non_utf8_argument_anywhere_is_never_served_through_its_lossy_spelling() {
+    // the serial is not part of the command, but the lossy `-s` would pick another device than
+    // the one named: the exact form is not served, the helper is released and stock runs
+    use std::os::unix::ffi::OsStringExt;
+    let bad = std::ffi::OsString::from_vec(b"emu-\xff".to_vec());
+    let args = vec![
+        "-s".into(),
+        bad,
+        "shell".into(),
+        "uiautomator".into(),
+        "dump".into(),
+    ];
+    let ops = passthrough_ops(Helper::RecordOps, "nonutf8", &args);
+    assert_eq!(ops, [0x21]);
+}
+
+#[test]
+fn an_empty_dump_body_is_named_and_not_called_a_connection_failure() {
+    let t = tempdir("emptybody");
+    stock_stub(&t, b"");
+    let port = helper_server(Helper::EmptyDump, t.join("state"));
+    let o = adb2_on(
+        port,
+        &["-s", "emu-1", "--json", "--via", "agent", "ui", "dump"],
+        &t,
+    );
+    let v = envelope_of(&o);
+    let msg = v["error"]["message"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(!msg.contains("failed twice"), "{v}");
+    assert!(msg.contains("not XML"), "{v}");
+}
+
+#[test]
+fn a_one_raw_byte_escape_still_classifies_the_command_behind_it() {
+    // stock takes the lone 0xff as `-e`'s value; read lossily it is three bytes and "rejected",
+    // and the command would never be looked at (no probe, no release)
+    use std::os::unix::ffi::OsStringExt;
+    let args = vec![
+        "-s".into(),
+        "emu-1".into(),
+        "shell".into(),
+        "-e".into(),
+        std::ffi::OsString::from_vec(vec![0xff]),
+        "uiautomator".into(),
+        "dump".into(),
+        "/sdcard/x.xml".into(),
+    ];
+    let ops = passthrough_ops(Helper::RecordOps, "rawe", &args);
+    assert_eq!(ops, [0x21]);
 }

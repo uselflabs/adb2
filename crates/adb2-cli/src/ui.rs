@@ -223,16 +223,37 @@ pub fn helper_dump(
                 (s, if o == Origin::Warm { "warm" } else { "started" })
             }
         };
+        let note_live = |reported_ms: Option<u32>| {
+            // the helper now holds the slot until its ui idle TTL (its own reply says how long, an
+            // error answer does not: then the TTL this call asked for): passthrough `uiautomator` must know
+            if let Some(m) = crate::resident::state_dir() {
+                crate::uipass::marker_note(
+                    &crate::uipass::marker_dir(&m.secret_path()),
+                    &server.addr().to_string(),
+                    &crate::uipass::selector_key(sel),
+                    reported_ms.map(|ms| u64::from(ms).div_ceil(1000)).or(ttl),
+                    crate::uipass::unix_now(),
+                );
+            }
+        };
         match s.dump(idle_ms, ttl.and_then(|t| u32::try_from(t).ok()), dl) {
             Ok(xml) => {
+                note_live(s.slot_ttl_ms());
                 *cache = Some(s);
                 return Ok((xml, origin));
             }
             Err(CallError::Ui(e)) => {
+                // a helper that could not dump has released UiAutomation (`other`) or never had it
+                if e.code == ERR_NOT_IDLE || e.code == ERR_NO_ROOT {
+                    note_live(s.slot_ttl_ms());
+                }
                 *cache = Some(s);
                 return Err(call_failure(e));
             }
             Err(CallError::Agent(AgentError::Timeout)) => return Err(HelperFail::Timeout),
+            // the helper answered, but not with a document (the dumper swallowed an IOException):
+            // asking again gets the same answer
+            Err(CallError::Agent(AgentError::Protocol(m))) => return Err(unavailable(m)),
             // the helper went away mid-request (TTL, release): reopen once
             Err(CallError::Agent(_)) => continue,
         }
@@ -242,7 +263,7 @@ pub fn helper_dump(
 
 /// `ui release`: release this host's helper. `true`: it was running and is gone; `false`: none was
 /// found running at first contact (the slot may still be held by another owner).
-pub fn helper_release(
+fn helper_release_inner(
     server: &Server,
     sel: &Selector,
     cache: &mut Option<UiSession>,
@@ -266,6 +287,28 @@ pub fn helper_release(
         return Ok(false);
     };
     ui_helper::release(server, sel, &secret, dl).map_err(release_failure)
+}
+
+pub fn helper_release(
+    server: &Server,
+    sel: &Selector,
+    cache: &mut Option<UiSession>,
+    dl: Deadline,
+) -> Result<bool, Fail> {
+    let r = helper_release_inner(server, sel, cache, dl);
+    // gone (or never there): this selector spelling's marker entry is removed, and only that one;
+    // an entry another spelling of the same device wrote stays until it expires. A failed release
+    // leaves the marker: the helper may still hold the slot.
+    if r.is_ok()
+        && let Some(m) = crate::resident::state_dir()
+    {
+        crate::uipass::marker_forget(
+            &crate::uipass::marker_dir(&m.secret_path()),
+            &server.addr().to_string(),
+            &crate::uipass::selector_key(sel),
+        );
+    }
+    r
 }
 
 /// A `ui.dump` request of a `serve` session.

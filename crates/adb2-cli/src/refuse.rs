@@ -39,6 +39,46 @@ fn shell_is_interactive(rest: &[String]) -> bool {
     matches!(shell_scan(rest), Some(ShellOpts { empty: true, .. }))
 }
 
+/// An argument as text whose BYTE length is the raw one: each byte of invalid UTF-8 becomes one
+/// `\x01`, where `to_string_lossy` would make a 3-byte U+FFFD. Stock measures the `-e` value with
+/// `strlen`, so a lone `0xff` is a valid one-byte escape. Only for parsing and classifying: the one
+/// parsed value that goes on is the `-s` selector (the uipass probe sends it to the adb server and
+/// keys the marker with it), so a non-UTF-8 serial is not the device it names; the passthrough never
+/// serves an exact form then (`non_utf8`) and the native routes read the raw arguments themselves.
+pub fn byte_exact(a: &std::ffi::OsStr) -> String {
+    let mut out = String::new();
+    for chunk in a.as_encoded_bytes().utf8_chunks() {
+        out.push_str(chunk.valid());
+        out.extend(std::iter::repeat_n('\x01', chunk.invalid().len()));
+    }
+    out
+}
+
+/// What stock's `adb shell <rest>` does with its own arguments.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Session {
+    /// getopt, the `-e` check or `-x` followed by `-T` fails: stock exits locally and nothing
+    /// reaches the device.
+    Rejected,
+    /// No command and stdin left open: a login shell, or whatever arrives on stdin.
+    Stdin,
+    /// A command, or `-n` (stdin closed, so nothing is read).
+    Command,
+}
+
+pub fn shell_session(rest: &[&str]) -> Session {
+    let owned: Vec<String> = rest.iter().map(|a| (*a).to_owned()).collect();
+    match shell_scan(&owned) {
+        None => Session::Rejected,
+        Some(ShellOpts {
+            empty: true,
+            stdin_closed: false,
+            ..
+        }) => Session::Stdin,
+        Some(_) => Session::Command,
+    }
+}
+
 /// How stock's `-t` / `-T` / `-x` options leave the pty choice (`adb_shell`, `PtyAllocationMode`,
 /// `client/commandline.cpp:704-760` at android-17.0.0_r2).
 #[derive(Clone, Copy, PartialEq, PartialOrd)]
@@ -57,12 +97,13 @@ struct ShellOpts {
     empty: bool,
 }
 
-/// Parse a `shell` argument list the way stock does, `None` when getopt rejects an option.
+/// Parse a `shell` argument list the way stock does, `None` when stock exits locally: getopt
+/// rejects an option, the `-e` value is bad, or `-x` is followed by `-T`.
 /// `-t` is cumulative (`Yes`, then `Definitely`), `-T` sets `No`, `-x` sets `Definitely`; the last
 /// one wins; the device is assumed to speak the shell protocol (a modern adbd).
 fn shell_scan(rest: &[String]) -> Option<ShellOpts> {
     let mut i = 0;
-    let (mut pty, mut stdin_closed) = (Pty::Auto, false);
+    let (mut pty, mut stdin_closed, mut x_seen) = (Pty::Auto, false, false);
     while let Some(a) = rest.get(i) {
         if a == "--" {
             i += 1;
@@ -81,12 +122,25 @@ fn shell_scan(rest: &[String]) -> Option<ShellOpts> {
                     }
                 }
                 'T' => pty = Pty::No,
-                'x' => pty = Pty::Definitely,
+                'x' => {
+                    pty = Pty::Definitely;
+                    x_seen = true;
+                }
                 'n' => stdin_closed = true,
                 'e' => {
-                    // the value is the rest of this token, or the next token
-                    if k + ch.len_utf8() == cluster.len() {
+                    // the value is the rest of this token, or the next token; stock accepts one
+                    // byte or `none` (`strlen(optarg) == 1`, `client/commandline.cpp:723-725`,
+                    // android-17.0.0_r2: RAW bytes, see [`byte_exact`]) and a missing value is
+                    // getopt's error
+                    let rest_of_token = &cluster[k + ch.len_utf8()..];
+                    let value = if rest_of_token.is_empty() {
                         i += 1;
+                        rest.get(i)?
+                    } else {
+                        rest_of_token
+                    };
+                    if value.len() != 1 && value != "none" {
+                        return None;
                     }
                     break;
                 }
@@ -94,6 +148,12 @@ fn shell_scan(rest: &[String]) -> Option<ShellOpts> {
             }
         }
         i += 1;
+    }
+    // `-x` turns off the shell protocol, and without it there is no raw mode (`client/commandline.cpp:782`,
+    // android-17.0.0_r2): a later `-T` ends in "error: -x only supports allocating a pty", rc 1
+    // (`:783-788`, same tag). `-Tx` is fine, because `-x` undoes the `-T`.
+    if x_seen && pty == Pty::No {
+        return None;
     }
     Some(ShellOpts {
         pty,
@@ -209,6 +269,35 @@ fn logcat_is_bounded(rest: &[String]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    #[test]
+    fn a_one_byte_non_utf8_escape_is_valid_like_in_stock() {
+        use std::os::unix::ffi::OsStringExt;
+        let v = std::ffi::OsString::from_vec(vec![0xff]);
+        let rest = vec!["-e".to_owned(), byte_exact(&v)];
+        let r: Vec<&str> = rest.iter().map(String::as_str).collect();
+        assert_eq!(shell_session(&r), Session::Stdin);
+        assert!(
+            refusal("shell", &rest).is_some(),
+            "--json refuses it as interactive"
+        );
+        assert!(shell_puts_tty_raw(&rest, true));
+        assert!(env_timeout_exempt("shell", &rest, true));
+        // two invalid bytes are two bytes: rejected
+        let two = std::ffi::OsString::from_vec(vec![0xff, 0xfe]);
+        assert_eq!(shell_session(&["-e", &byte_exact(&two)]), Session::Rejected);
+    }
+
+    #[test]
+    fn x_then_big_t_is_rejected_locally_and_the_other_order_is_not() {
+        // `-x` turns off the shell protocol, and without it there is no raw mode
+        // (`client/commandline.cpp:782-788`, android-17.0.0_r2)
+        assert_eq!(shell_session(&["-xT"]), Session::Rejected);
+        assert_eq!(shell_session(&["-x", "-T"]), Session::Rejected);
+        assert_eq!(shell_session(&["-Tx"]), Session::Stdin);
+        assert_eq!(shell_session(&["-xTx"]), Session::Stdin);
+    }
+
     use super::*;
 
     fn r(a: &[&str]) -> Vec<String> {

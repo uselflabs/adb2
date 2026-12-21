@@ -161,7 +161,14 @@ fn helper(mode: Mode, s: &mut TcpStream, ops: &Mutex<Vec<(u8, Vec<u8>)>>) {
                 (OP_UI_DUMP, Some(2)) => chan
                     .seal(STATUS_ERR, f.id, b"not_idle\nno idle state", &mut out)
                     .unwrap(),
-                (OP_UI_DUMP, Some(_)) => chan.seal(STATUS_OK, f.id, XML, &mut out).unwrap(),
+                // a helper of an older jar: the bare XML, no TTL in front
+                (OP_UI_DUMP, Some(3)) => chan.seal(STATUS_OK, f.id, XML, &mut out).unwrap(),
+                (OP_UI_DUMP, Some(_)) => {
+                    // slot_ttl_ms = 90 000 (90 s), then the XML
+                    let mut ok = vec![0x90, 0x5f, 0x01, 0x00];
+                    ok.extend_from_slice(XML);
+                    chan.seal(STATUS_OK, f.id, &ok, &mut out).unwrap()
+                }
                 (OP_UI_RELEASE, _) => chan.seal(STATUS_OK, f.id, &[], &mut out).unwrap(),
                 _ => unreachable!("unexpected op"),
             }
@@ -233,7 +240,9 @@ fn a_helper_error_is_typed() {
         Err(CallError::Ui(e)) => assert_eq!(e.code, ERR_NOT_IDLE),
         other => panic!("{other:?}"),
     }
+    assert_eq!(s.slot_ttl_ms(), None, "an error reply carries no TTL");
     assert_eq!(s.dump(1000, None, dl()).unwrap(), XML);
+    assert_eq!(s.slot_ttl_ms(), Some(90_000), "the helper's own TTL");
 }
 
 #[test]
@@ -391,4 +400,110 @@ fn the_ttl_travels_in_the_dump_request() {
     let ops = f.ops.lock().unwrap();
     assert_eq!(ops[0].1, dump_payload_ttl(1000, 600).to_vec());
     assert_eq!(ops[1].1, dump_payload(1000).to_vec());
+}
+
+#[test]
+fn an_error_after_an_ok_carries_no_ttl() {
+    let f = fake(Mode::Normal);
+    let mut s = connect(&f).unwrap();
+    assert_eq!(s.dump(1000, None, dl()).unwrap(), XML);
+    assert_eq!(s.slot_ttl_ms(), Some(90_000));
+    match s.dump(2, Some(600), dl()) {
+        Err(CallError::Ui(e)) => assert_eq!(e.code, ERR_NOT_IDLE),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(s.slot_ttl_ms(), None, "an error reply carries no TTL");
+}
+
+#[test]
+fn a_reply_in_the_old_format_is_an_error_never_xml_minus_four_bytes() {
+    let f = fake(Mode::Normal);
+    let mut s = connect(&f).unwrap();
+    match s.dump(3, None, dl()) {
+        Err(CallError::Agent(_)) => {}
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(s.slot_ttl_ms(), None);
+}
+
+#[test]
+fn a_helper_of_a_jar_we_did_not_hash_is_not_ours_to_read() {
+    let f = fake(Mode::Normal);
+    let s = connect(&f).unwrap();
+    assert!(!s.runs_jar(b"some other jar"));
+}
+
+/// A device with no helper at first. `exec:` (the start script, whose stdin is the 32-byte
+/// secret) answers "listening", and the helper socket then exists and serves `after`. Features
+/// are empty, so the start runs over `exec:`.
+fn fake_that_starts_a_helper(after: Mode) -> Fake {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let ops = Arc::new(Mutex::new(Vec::new()));
+    let started = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (log2, ops2) = (log.clone(), ops.clone());
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let Ok(mut s) = s else { return };
+            let (log, ops, started) = (log2.clone(), ops2.clone(), started.clone());
+            std::thread::spawn(move || {
+                let Some(first) = read_req(&mut s) else {
+                    return;
+                };
+                log.lock().unwrap().push(first.clone());
+                if first.ends_with(":features") {
+                    s.write_all(b"OKAY0000").unwrap();
+                    return;
+                }
+                if first == "host:version" {
+                    s.write_all(b"OKAY00040029").unwrap();
+                    return;
+                }
+                if !first.starts_with("host:tport:") {
+                    return;
+                }
+                s.write_all(b"OKAY\x01\0\0\0\0\0\0\0").unwrap();
+                let Some(svc) = read_req(&mut s) else { return };
+                log.lock().unwrap().push(svc.clone());
+                if svc.starts_with("exec:") {
+                    let mut secret = [0u8; 32];
+                    s.write_all(b"OKAY").unwrap();
+                    s.read_exact(&mut secret).unwrap();
+                    started.store(true, std::sync::atomic::Ordering::SeqCst);
+                    s.write_all(b"adb2-ui listening adb2-x 00\n").unwrap();
+                    return;
+                }
+                if !started.load(std::sync::atomic::Ordering::SeqCst) {
+                    s.write_all(b"FAIL0006closed").unwrap();
+                    return;
+                }
+                s.write_all(b"OKAY").unwrap();
+                helper(after, &mut s, &ops);
+            });
+        }
+    });
+    Fake { addr, log, ops }
+}
+
+#[test]
+fn a_helper_that_answers_after_our_start_must_run_our_jar() {
+    // a concurrent starter of another adb2 version under the same secret won the socket name:
+    // what answers after our start is the OtherJar helper, and open() must not hand it out
+    let f = fake_that_starts_a_helper(Mode::OtherJar);
+    let r = ui_helper::open(
+        &Server::new(f.addr),
+        &Selector::Serial("emulator-5576".into()),
+        &SECRET,
+        b"jar",
+        true,
+        None,
+        dl(),
+    );
+    assert!(
+        matches!(&r, Err(ui_helper::OpenError::Miss(Miss::Version(_)))),
+        "{:?} {:?}",
+        r.err(),
+        f.log.lock().unwrap()
+    );
 }

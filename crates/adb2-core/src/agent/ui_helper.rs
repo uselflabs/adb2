@@ -15,7 +15,8 @@
 use super::*;
 use adb2_proto::auth::{AuthError, Channel, Client, hmac_sha256};
 use adb2_proto::ui::{
-    BUSY, OP_UI_DUMP, OP_UI_RELEASE, UiError, dump_payload, dump_payload_ttl, parse_error,
+    BUSY, OP_UI_DUMP, OP_UI_DUMP_FILE, OP_UI_RELEASE, UiError, dump_file_payload, dump_payload,
+    dump_payload_ttl, parse_error, split_ok,
 };
 
 /// How long the handshake may take on a helper that is up and idle.
@@ -121,6 +122,7 @@ pub struct UiSession {
     ready: std::collections::VecDeque<Frame>,
     next_id: u32,
     jar_sha: [u8; 32],
+    slot_ttl_ms: Option<u32>,
 }
 
 fn is_gone(e: &std::io::Error) -> bool {
@@ -268,7 +270,13 @@ impl UiSession {
             ready: Default::default(),
             next_id: 1,
             jar_sha: hello.sha256,
+            slot_ttl_ms: None,
         })
+    }
+
+    /// Whether the helper runs exactly `jar` (an older adb2's helper may reply in an older format).
+    pub fn runs_jar(&self, jar: &[u8]) -> bool {
+        self.jar_sha == sha256(jar)
     }
 
     /// SHA-256 of the jar the helper runs from (authenticated by its proof).
@@ -319,6 +327,34 @@ impl UiSession {
         }
     }
 
+    /// How long, in ms, the helper said it keeps the UiAutomation slot after its last dump reply
+    /// (its ui idle TTL), from the latest reply of this session; `None` before the first.
+    pub fn slot_ttl_ms(&self) -> Option<u32> {
+        self.slot_ttl_ms
+    }
+
+    fn dump_call(&mut self, op: u8, payload: &[u8], dl: Deadline) -> Result<Vec<u8>, CallError> {
+        // "latest reply" means a reply that carried one: an error answer leaves none
+        self.slot_ttl_ms = None;
+        let p = self.call(op, payload, dl)?;
+        let (ttl, body) = split_ok(&p).ok_or_else(|| {
+            AgentError::Protocol(
+                "UI helper: a dump reply without its TTL (an older helper?)".into(),
+            )
+        })?;
+        // An older helper's reply is the bare XML: its first four bytes read as a TTL and the
+        // rest would be served minus them. A dump body is an XML document, so it starts with `<`.
+        if op == OP_UI_DUMP && body.first() != Some(&b'<') {
+            return Err(AgentError::Protocol(
+                "UI helper: a dump reply that is not XML after its TTL (a helper of another jar?)"
+                    .into(),
+            )
+            .into());
+        }
+        self.slot_ttl_ms = Some(ttl);
+        Ok(body.to_vec())
+    }
+
     /// The dump's XML bytes, exactly as `uiautomator dump` writes its file. `ttl_secs` sets the
     /// helper's ui idle TTL from this request on (`None`: leave it as it is).
     pub fn dump(
@@ -328,9 +364,25 @@ impl UiSession {
         deadline: Deadline,
     ) -> Result<Vec<u8>, CallError> {
         match ttl_secs {
-            Some(t) => self.call(OP_UI_DUMP, &dump_payload_ttl(idle_ms, t), deadline),
-            None => self.call(OP_UI_DUMP, &dump_payload(idle_ms), deadline),
+            Some(t) => self.dump_call(OP_UI_DUMP, &dump_payload_ttl(idle_ms, t), deadline),
+            None => self.dump_call(OP_UI_DUMP, &dump_payload(idle_ms), deadline),
         }
+    }
+
+    /// The helper writes the dump to `path` (absolute) with the platform's own dumper, as
+    /// `uiautomator dump <path>` does, and answers empty. `None` when `path` is not a valid
+    /// request path (nothing was sent).
+    pub fn dump_file(
+        &mut self,
+        idle_ms: u32,
+        path: &str,
+        deadline: Deadline,
+    ) -> Option<Result<(), CallError>> {
+        let payload = dump_file_payload(idle_ms, path)?;
+        Some(
+            self.dump_call(OP_UI_DUMP_FILE, &payload, deadline)
+                .map(|_| ()),
+        )
     }
 
     /// The helper disconnects UiAutomation, answers, and exits: the slot is free when this returns
@@ -417,7 +469,9 @@ impl From<AgentError> for StartError {
 
 /// The device script: checks (root, API 30+, uiautomator.jar), leaves the secret in our 0700
 /// directory, and if the jar is there starts the helper in its own session and waits for its first
-/// output line. Reads the 32-byte secret from stdin, so it never rides in an argv.
+/// output line. The 077 umask covers only the secret and the state directory: the helper itself
+/// runs with the umask the shell had, because it creates the files of `uiautomator dump <path>` and
+/// stock creates those with that umask (mode 666 under /data/local/tmp). Reads the 32-byte secret from stdin, so it never rides in an argv.
 ///
 /// `setsid` makes the helper leave adbd's session before this shell exits, and the shell does not
 /// exit before the helper has printed (after the JVM is up, long after `setsid` ran), so adbd's
@@ -432,7 +486,7 @@ pub fn start_script(secret: &[u8; 32], jar: &[u8], ttl_secs: Option<u64>) -> Str
     let ttl = ttl_secs.map_or(String::new(), |t| format!(" --ttl {t}"));
     let spins = START_WAIT.as_millis() / 50;
     format!(
-        "umask 077; \
+        "u=$(umask); umask 077; \
          if [ \"$(id -u 2>/dev/null || echo 0)\" = 0 ]; then echo ROOT; exit 0; fi; \
          s=$(getprop ro.build.version.sdk); \
          [ \"${{s:-0}}\" -ge 30 ] 2>/dev/null || {{ echo \"UNSUPPORTED sdk=$s\"; exit 0; }}; \
@@ -442,6 +496,7 @@ pub fn start_script(secret: &[u8; 32], jar: &[u8], ttl_secs: Option<u64>) -> Str
          {{ head -c 32 > $t && chmod 600 $t && mv $t {d}/secret; }} || {{ rm -f $t; echo 'adb2-ui error setup secret'; exit 0; }}; \
          [ \"$(sha256sum < {jp} 2>/dev/null | cut -d' ' -f1)\" = {hash} ] || {{ echo JARMISSING; exit 0; }}; \
          rm -f {d}/start.out; \
+         umask $u; \
          CLASSPATH={jp}:/system/framework/uiautomator.jar setsid app_process /system/bin dev.adb2.ui.UiHelper \
          --listen {d}/secret --name {name}{ttl} > {d}/start.out 2>&1 < /dev/null & \
          for i in $(seq 1 {spins}); do grep -q '^adb2-ui ' {d}/start.out 2>/dev/null && break; sleep 0.05; done; \
@@ -633,9 +688,16 @@ pub fn open(
     })?;
     // the helper printed its line, so it accepts; a concurrent starter's helper (`in_use`) may
     // still be finishing, hence the longer handshake and a few tries
-    connect_started(Duration::from_millis(50), || {
+    let (s, origin) = connect_started(Duration::from_millis(50), || {
         UiSession::connect_within(server, sel, secret, deadline, FRESH_HANDSHAKE)
-    })
+    })?;
+    // a concurrent starter of another adb2 version under the same secret may have won the name
+    if *s.jar_sha() != want {
+        return Err(OpenError::Miss(Miss::Version(
+            "the helper that answered runs another adb2 version".into(),
+        )));
+    }
+    Ok((s, origin))
 }
 
 /// The retries after a start. Only repetition is evidence of a squatter here: a silent close of a
@@ -667,6 +729,18 @@ fn connect_started(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_secret_umask_does_not_reach_the_helper_process() {
+        // the helper creates `uiautomator dump <path>` files: they must get the shell's own umask
+        // (stock: mode 666 under /data/local/tmp), not the 077 of the secret and the state dir
+        let sc = start_script(&[7u8; 32], b"jar", None);
+        let at = |n: &str| sc.find(n).unwrap_or_else(|| panic!("{n} missing in {sc}"));
+        assert!(at("u=$(umask)") < at("umask 077"));
+        assert!(at("umask 077") < at("mv $t"));
+        assert!(at("mv $t") < at("umask $u"));
+        assert!(at("umask $u") < at("app_process"));
+    }
 
     fn gone() -> Result<UiSession, ConnectError> {
         Err(ConnectError::Miss(Miss::Gone("closed".into())))

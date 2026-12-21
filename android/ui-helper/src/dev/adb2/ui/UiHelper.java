@@ -43,12 +43,15 @@ import java.util.concurrent.atomic.AtomicInteger;
  * the stock recipe can take the slot. `release` disconnects UiAutomation and, as nothing but the ui
  * service lives in this process yet ({@link #otherServicesActive}), ends it. A foreign owner of the
  * slot is answered as `already_registered` and left alone; the next request tries again.
+ * `dump_file` (0x22, ticket #73 slice 2) writes the dump to a client-named absolute path through the
+ * same dumper, so `uiautomator dump <path>` can be served byte- and file-identically.
  * The dump uses the platform's own AccessibilityNodeInfoDumper, as `uiautomator dump` does
  * (frameworks/base/cmds/uiautomator/cmds/uiautomator/src/.../DumpCommand.java, android-17.0.0_r2).
  */
 public final class UiHelper {
     static final int OP_DUMP = 0x20;
     static final int OP_RELEASE = 0x21;
+    static final int OP_DUMP_FILE = 0x22;
     static final int STATUS_OK = 0;
     static final int STATUS_ERR = 1;
     static final int STATUS_BAD_REQUEST = 2;
@@ -486,10 +489,23 @@ public final class UiHelper {
 
     /** The ui service. True when the process is to end (release with nothing else in use). */
     static boolean handleUi(Session sess, Session.Frame f, OutputStream out) throws Exception {
-        if (f.kind == OP_DUMP) {
-            long[] req = Session.parseDump(f.payload);
+        if (f.kind == OP_DUMP || f.kind == OP_DUMP_FILE) {
+            final boolean toFile = f.kind == OP_DUMP_FILE;
+            long[] req = null;
+            File target = null;
+            if (toFile) {
+                Object[] r = Session.parseDumpFile(f.payload);
+                if (r != null) {
+                    req = new long[] {(Long) r[0], -1};
+                    target = new File((String) r[1]);
+                }
+            } else {
+                req = Session.parseDump(f.payload);
+            }
             if (req == null) {
-                send(sess, out, STATUS_BAD_REQUEST, f.id, err("bad_request", "dump takes u32 idle_ms [, u32 ttl_secs]"));
+                send(sess, out, STATUS_BAD_REQUEST, f.id, err("bad_request", toFile
+                        ? "dump_file takes u32 idle_ms and an absolute path"
+                        : "dump takes u32 idle_ms [, u32 ttl_secs]"));
                 return false;
             }
             long idleMs = req[0];
@@ -504,14 +520,21 @@ public final class UiHelper {
                     if (procTtlMs < ttlMs) procTtlMs = ttlMs;
                 }
             }
+            if (target != null && !Session.servable(target)) {
+                send(sess, out, STATUS_ERR, f.id, err("not_servable", "the target is not a plain file path"));
+                return false;
+            }
             byte[] xml;
             try {
-                xml = dump(idleMs);
+                xml = dump(idleMs, target);
             } catch (TimeoutException e) {
                 send(sess, out, STATUS_ERR, f.id, err("not_idle", "no idle state within " + idleMs + " ms (10 s limit)"));
                 return false;
             } catch (NoRootException e) {
                 send(sess, out, STATUS_ERR, f.id, err("no_root", e.getMessage()));
+                return false;
+            } catch (NotServableException e) {
+                send(sess, out, STATUS_ERR, f.id, err("not_servable", e.getMessage()));
                 return false;
             } catch (AlreadyRegisteredException e) {
                 send(sess, out, STATUS_ERR, f.id, err("already_registered", e.getMessage()));
@@ -525,7 +548,16 @@ public final class UiHelper {
                 send(sess, out, STATUS_ERR, f.id, err("other", root(t).toString()));
                 return false;
             }
-            send(sess, out, STATUS_OK, f.id, xml);
+            // every dump reply (0x20, 0x22) says how long the slot stays held after it (release and error
+            // replies carry nothing): the host's `uiautomator` passthrough lives off this, not off
+            // a guess of the TTL
+            long ttl;
+            synchronized (lock) {
+                ttl = Math.min(ttlMs, 0xffffffffL);
+            }
+            ByteBuffer ok = ByteBuffer.allocate(4 + xml.length).order(ByteOrder.LITTLE_ENDIAN);
+            ok.putInt((int) ttl).put(xml);
+            send(sess, out, STATUS_OK, f.id, ok.array());
             return false;
         }
         if (f.kind == OP_RELEASE) {
@@ -552,13 +584,24 @@ public final class UiHelper {
         return false;
     }
 
+    static final class NotServableException extends Exception {
+        NotServableException(String m) {
+            super(m);
+        }
+    }
+
     static final class NoRootException extends Exception {
         NoRootException(String m) {
             super(m);
         }
     }
 
-    static byte[] dump(long idleMs) throws Exception {
+    /**
+     * The dump as bytes (`target` null: through the helper's own scratch file), or, with a target,
+     * written to that path by the platform's dumper exactly as `uiautomator dump <path>` writes it
+     * (nothing deleted first; the dumper swallows an unwritable path as stock does) and an empty array.
+     */
+    static byte[] dump(long idleMs, File target) throws Exception {
         synchronized (lock) {
             ensureConnected();
             if (idleMs > 0) ua.waitForIdle(idleMs, 10_000); // throws TimeoutException, as DumpCommand's idle wait
@@ -579,6 +622,13 @@ public final class UiHelper {
             android.view.Display disp = (android.view.Display) dmg.getMethod("getRealDisplay", int.class).invoke(g, 0);
             android.graphics.Point p = new android.graphics.Point();
             disp.getRealSize(p);
+            if (target != null) {
+                // checked again after the idle wait (up to 10 s): a link planted meanwhile by the
+                // shell user is refused. What is left is the dumper's own open of the path.
+                if (!Session.servable(target)) throw new NotServableException("the target changed during the idle wait");
+                dumpToFile.invoke(null, root, target, disp.getRotation(), p.x, p.y);
+                return new byte[0];
+            }
             dumpFile.delete(); // a stale file can never be mistaken for this dump
             dumpToFile.invoke(null, root, dumpFile, disp.getRotation(), p.x, p.y);
             if (!dumpFile.exists()) throw new IllegalStateException("the dumper wrote no file");

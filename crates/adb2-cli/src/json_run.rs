@@ -190,7 +190,7 @@ pub fn run(sp: &Split, budget: Option<Budget>, mode: Mode) -> ExitCode {
     let rest: Vec<String> = sp.command.map_or(Vec::new(), |i| {
         sp.args[i + 1..]
             .iter()
-            .map(|a| a.to_string_lossy().into_owned())
+            .map(|a| crate::refuse::byte_exact(a))
             .collect()
     });
     if let Some(e) = &sp.timeout_error {

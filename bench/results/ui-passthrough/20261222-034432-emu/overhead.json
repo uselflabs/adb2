@@ -1,0 +1,128 @@
+{
+  "shell true": {
+    "base": {
+      "median_ms": 7.26,
+      "mean_ms": 7.32,
+      "min_ms": 6.47,
+      "max_ms": 9.01,
+      "p25_ms": 6.94,
+      "p75_ms": 7.55
+    },
+    "head": {
+      "median_ms": 7.25,
+      "mean_ms": 7.35,
+      "min_ms": 6.73,
+      "max_ms": 9.1,
+      "p25_ms": 7.0,
+      "p75_ms": 7.65
+    },
+    "identical_output": true,
+    "median_delta_ms": -0.01,
+    "min_delta_ms": 0.26
+  },
+  "shell echo uiautomator": {
+    "base": {
+      "median_ms": 7.25,
+      "mean_ms": 7.28,
+      "min_ms": 6.55,
+      "max_ms": 8.2,
+      "p25_ms": 7.04,
+      "p75_ms": 7.54
+    },
+    "head": {
+      "median_ms": 7.94,
+      "mean_ms": 7.99,
+      "min_ms": 7.18,
+      "max_ms": 9.41,
+      "p25_ms": 7.69,
+      "p75_ms": 8.09
+    },
+    "identical_output": true,
+    "median_delta_ms": 0.69,
+    "min_delta_ms": 0.63
+  },
+  "shell uiautomator (usage)": {
+    "base": {
+      "median_ms": 926.5,
+      "mean_ms": 935.01,
+      "min_ms": 906.69,
+      "max_ms": 1196.92,
+      "p25_ms": 918.64,
+      "p75_ms": 934.15
+    },
+    "head": {
+      "median_ms": 929.31,
+      "mean_ms": 930.58,
+      "min_ms": 900.09,
+      "max_ms": 985.03,
+      "p25_ms": 918.08,
+      "p75_ms": 940.0
+    },
+    "identical_output": true,
+    "median_delta_ms": 2.81,
+    "min_delta_ms": -6.6
+  },
+  "shell, no command (stdin /dev/null)": {
+    "base": {
+      "median_ms": 19.92,
+      "mean_ms": 19.9,
+      "min_ms": 18.61,
+      "max_ms": 22.06,
+      "p25_ms": 19.51,
+      "p75_ms": 20.37
+    },
+    "head": {
+      "median_ms": 19.89,
+      "mean_ms": 19.76,
+      "min_ms": 18.56,
+      "max_ms": 21.1,
+      "p25_ms": 19.2,
+      "p75_ms": 20.33
+    },
+    "identical_output": true,
+    "median_delta_ms": -0.03,
+    "min_delta_ms": -0.05
+  },
+  "served dump (blocks: base stock without a helper, then head with the helper live)": {
+    "base": {
+      "median_ms": 2076.68,
+      "mean_ms": 2120.49,
+      "min_ms": 2036.68,
+      "max_ms": 2983.59,
+      "p25_ms": 2065.66,
+      "p75_ms": 2095.53
+    },
+    "head": {
+      "median_ms": 17.65,
+      "mean_ms": 15.76,
+      "min_ms": 8.7,
+      "max_ms": 20.85,
+      "p25_ms": 10.5,
+      "p75_ms": 18.8
+    }
+  },
+  "binaries": {
+    "base": {
+      "path": "/Users/tronglb/Task/adb2-wt/ui-pass-base/target/release/adb2",
+      "rev": "f1feae5",
+      "sha256": "ebb0b6bf3afd8a33011a942efc3e9ab35d90ed8052d889697137d8e143ba97d5"
+    },
+    "head": {
+      "path": "/Users/tronglb/Task/adb2-wt/ui-passthrough/target/release/adb2",
+      "rev": "cc346d2",
+      "sha256": "07f163b47fb0a5299d7952f2d4c307b87e2aee5e912d87bbd9b2ca70347856d5"
+    }
+  },
+  "probe_seen": {
+    "shell echo uiautomator / base": false,
+    "shell echo uiautomator / head": true,
+    "shell uiautomator (usage) / base": false,
+    "shell uiautomator (usage) / head": true,
+    "shell true / base": false,
+    "shell true / head": false
+  },
+  "secret_seeded": true,
+  "compared": "stdout, stderr and exit status",
+  "load1": 5.28564453125,
+  "n": 40
+}

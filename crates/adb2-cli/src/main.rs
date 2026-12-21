@@ -14,6 +14,7 @@ mod screenshot;
 mod selfversion;
 mod serve;
 mod ui;
+mod uipass;
 mod via;
 
 use std::ffi::OsString;
@@ -114,6 +115,10 @@ fn main() -> ExitCode {
             Err(serve::Usage(msg)) => usage_exit(&split, &msg),
         };
     }
+    // while our UI helper holds the UiAutomation slot stock `uiautomator` would be killed
+    if let Some(code) = uipass::try_run(&split, !split.json, started) {
+        return code;
+    }
     let budget = split.timeout_ms.map(|ms| budget::Budget::new(ms, started));
     if split.json {
         return json_run::run(&split, budget, mode);
@@ -132,7 +137,11 @@ fn main() -> ExitCode {
     match budget {
         // stock gets what is left of the budget; without --timeout the process is replaced
         #[cfg(any(unix, windows))]
-        Some(b) => passthrough::run_bounded(&split.args, b, plan_raws_tty(&split)),
+        Some(b) => passthrough::run_bounded(
+            &split.args,
+            b,
+            plan_raws_tty(&split, std::io::stdin().is_terminal()),
+        ),
         _ => fallback(&split.args),
     }
 }
@@ -187,16 +196,16 @@ fn apply_env_exemption(split: &mut opts::Split, stdin_tty: bool) {
 
 /// Stock puts the local terminal in raw mode for this plan (an interactive `shell`).
 #[cfg(any(unix, windows))]
-fn plan_raws_tty(split: &opts::Split) -> bool {
+fn plan_raws_tty(split: &opts::Split, stdin_tty: bool) -> bool {
     let Some(i) = split.command else { return false };
     if split.args[i] != "shell" {
         return false;
     }
     let rest: Vec<String> = split.args[i + 1..]
         .iter()
-        .map(|a| a.to_string_lossy().into_owned())
+        .map(|a| refuse::byte_exact(a))
         .collect();
-    refuse::shell_puts_tty_raw(&rest, std::io::stdin().is_terminal())
+    refuse::shell_puts_tty_raw(&rest, stdin_tty)
 }
 
 /// Whether `ADB2_TIMEOUT_MS` must leave this plan alone (see `refuse::env_timeout_exempt`).
@@ -208,7 +217,7 @@ fn env_timeout_exempt(split: &opts::Split, stdin_tty: bool) -> bool {
     let word = split.args[i].to_string_lossy();
     let rest: Vec<String> = split.args[i + 1..]
         .iter()
-        .map(|a| a.to_string_lossy().into_owned())
+        .map(|a| refuse::byte_exact(a))
         .collect();
     refuse::env_timeout_exempt(&word, &rest, stdin_tty)
 }
@@ -225,6 +234,19 @@ mod tests {
             &move |k| (k == "ADB2_TIMEOUT_MS").then(|| OsString::from(&env)),
             None,
         )
+    }
+
+    /// stock measures the `-e` value with `strlen`: a lone `0xff` is one byte, a valid escape, so
+    /// `shell -e <0xff>` is the interactive form (raw tty, no env timeout)
+    #[cfg(unix)]
+    #[test]
+    fn a_one_raw_byte_escape_keeps_the_shell_interactive() {
+        use std::os::unix::ffi::OsStringExt;
+        let ff = OsString::from_vec(vec![0xff]);
+        let a = vec![OsString::from("shell"), OsString::from("-e"), ff];
+        let s = opts::split_json(&a, &|_| None, None);
+        assert!(plan_raws_tty(&s, true));
+        assert!(env_timeout_exempt(&s, true));
     }
 
     #[test]

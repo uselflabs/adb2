@@ -1739,3 +1739,60 @@ fn a_stalled_probe_without_a_budget_leaves_the_command_failure() {
     assert!(envelope(&o).get("error").is_none());
     drop(hold);
 }
+
+/// Stock measures the `-e` value with `strlen`, so one raw byte (not UTF-8) is a valid escape and
+/// `shell -e <0xff>` is the interactive form, which `--json` refuses (ADR-0003). Two bytes are
+/// stock's own "-e requires a single-character argument", not an interactive shell.
+#[cfg(unix)]
+#[test]
+fn one_raw_byte_escape_is_refused_as_interactive_and_two_are_not() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+    let t = tempdir("raw-e");
+    fake_stock(&t, 0);
+    let port = closed_port();
+    let run = |c: &[OsString]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_adb2"));
+        cmd.hermetic();
+        cmd.args(["--json", "-P", &port])
+            .args(c)
+            .env_remove("ADB_SERVER_SOCKET")
+            .env_remove("ANDROID_ADB_SERVER_ADDRESS")
+            .env_remove("ANDROID_SERIAL")
+            .env_remove("ADB2_JSON")
+            .path_stock()
+            .env("HOME", "/nonexistent-home")
+            .env_remove("ANDROID_HOME")
+            .env_remove("ANDROID_SDK_ROOT")
+            .env_remove("ADB2_VIA_LOG")
+            .env("PATH", &*t)
+            .stdin(Stdio::null());
+        cmd.output().unwrap()
+    };
+    let ff = OsString::from_vec(vec![0xff]);
+    let joined = OsString::from_vec(vec![b'-', b'e', 0xff]);
+    for c in [
+        vec!["shell".into(), "-e".into(), ff.clone()],
+        vec!["shell".into(), joined],
+        vec!["shell".into(), "-T".into(), "-e".into(), ff],
+    ] {
+        let o = run(&c);
+        let v = envelope(&o);
+        assert_eq!(o.status.code(), Some(2), "{c:?}: {v}");
+        assert_eq!(v["error"]["kind"], json!("usage"), "{c:?}: {v}");
+        assert!(
+            v["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("interactive"),
+            "{c:?}: {v}"
+        );
+    }
+    let two = OsString::from_vec(vec![0xff, 0xfe]);
+    let o = run(&["shell".into(), "-e".into(), two]);
+    let s = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        !s.contains("interactive"),
+        "two bytes must not be refused: {s}"
+    );
+}

@@ -1,6 +1,7 @@
 // Host-JVM test (no android.* classes): pins Session against the vectors that the Rust side
 // (crates/adb2-proto/src/auth.rs, ui.rs) asserts on, both taken from python hmac/struct
 // (bench/probes/resident-agent/vectors.py). Run: android/ui-helper/build.sh test
+import java.io.File;
 import dev.adb2.ui.Idle;
 import dev.adb2.ui.Session;
 
@@ -64,6 +65,35 @@ public class SelfTest {
         eq("dump 8 bytes", "[1000, 600]", java.util.Arrays.toString(Session.parseDump(unhex("e803000058020000"))));
         eq("dump 5 bytes refused", "null", "" + Session.parseDump(new byte[5]));
         eq("dump 0xffffffff idle is unsigned", "[4294967295, -1]", java.util.Arrays.toString(Session.parseDump(unhex("ffffffff"))));
+        // dump_file: idle_ms, then the path
+        Object[] df = Session.parseDumpFile(unhex("e8030000" + hex("/sdcard/x.xml".getBytes())));
+        eq("dump_file", "[1000, /sdcard/x.xml]", java.util.Arrays.toString(df));
+        eq("dump_file relative path refused", "null", "" + Session.parseDumpFile(unhex("e8030000" + hex("x.xml".getBytes()))));
+        eq("dump_file empty path refused", "null", "" + Session.parseDumpFile(unhex("e8030000")));
+        eq("dump_file newline refused", "null", "" + Session.parseDumpFile(unhex("e8030000" + hex("/a\nb".getBytes()))));
+        // servable(): the helper writes only where `uiautomator dump <path>` in the shell would
+        java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("adb2-servable").toRealPath();
+        try {
+            java.nio.file.Path reg = java.nio.file.Files.createFile(dir.resolve("reg.xml"));
+            java.nio.file.Path ln = java.nio.file.Files.createSymbolicLink(dir.resolve("ln.xml"), java.nio.file.Paths.get("/dev/null"));
+            java.nio.file.Path dangling = java.nio.file.Files.createSymbolicLink(dir.resolve("dangling.xml"), dir.resolve("nowhere"));
+            java.nio.file.Path sub = java.nio.file.Files.createDirectory(dir.resolve("sub"));
+            java.nio.file.Path viaDev = java.nio.file.Files.createSymbolicLink(dir.resolve("devlink"), java.nio.file.Paths.get("/dev"));
+            eq("servable: missing file", "true", "" + Session.servable(dir.resolve("new.xml").toFile()));
+            eq("servable: regular file", "true", "" + Session.servable(reg.toFile()));
+            eq("servable: final symlink", "false", "" + Session.servable(ln.toFile()));
+            eq("servable: dangling symlink", "false", "" + Session.servable(dangling.toFile()));
+            eq("servable: directory", "false", "" + Session.servable(sub.toFile()));
+            eq("servable: device node", "false", "" + Session.servable(new File("/dev/null")));
+            eq("servable: parent resolving into /dev", "false", "" + Session.servable(viaDev.resolve("zero2").toFile()));
+            eq("servable: parent that is a link elsewhere is fine", "true",
+                    "" + Session.servable(java.nio.file.Files.createSymbolicLink(dir.resolve("dirlink"), sub).resolve("x.xml").toFile()));
+        } finally {
+            for (String n : new String[] {"reg.xml", "ln.xml", "dangling.xml", "sub", "devlink", "dirlink"}) {
+                new File(dir.toFile(), n).delete();
+            }
+            dir.toFile().delete();
+        }
         eq("busy marker", "41324259", hex(Session.BUSY));
         // the two idle clocks: only ui ops keep the UiAutomation slot, every op keeps the process
         Idle idle = new Idle(0);
