@@ -1,7 +1,7 @@
 perf-auditor, PR #137 (#34), A32 re-measure at 7eb0e19 (code identical to 0ed2525). All numbers [M].
 
 Setup: cargo build --release -p adb2-cli (Mach-O arm64, target/release); SM-A325F (A32, Android 13) on USB 2
-(devices -l: usb:2-1; host system_profiler SPUSBHostDataType for serial RF8R50RWC5H: Link Speed 480 Mb/s) via the existing adb server on port 5146, -P 5146 on every adb/adb2 call (adb2 forwards
+(devices -l: usb:2-1; host system_profiler SPUSBHostDataType for serial A32SERIAL: Link Speed 480 Mb/s) via the existing adb server on port 5146, -P 5146 on every adb/adb2 call (adb2 forwards
 -P to stock adb on --via stock, see equality/recipe-raw-args.txt). Stock adb 1.0.41 / 37.0.0. Read-only:
 info and settings get only. No emulator. Every hyperfine started at load1 < 8 with no rustc running
 (start/end load per set in env.txt; max load1 at any start 6.40, all ends < 8).

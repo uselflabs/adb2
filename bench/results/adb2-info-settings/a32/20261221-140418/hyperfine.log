@@ -3,17 +3,17 @@ Benchmark 1: bench/results/adb2-info-settings/a32/20261221-140418/stock-recipe.s
   Wall Time    756.6 ms  ±    28.6 ms     702.4 ms  …   836.0 ms
   Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
  
-Benchmark 1: adb -s RF8R50RWC5H shell -n settings get global adb_enabled (60 runs)
+Benchmark 1: adb -s A32SERIAL shell -n settings get global adb_enabled (60 runs)
                 mean     ±       σ          min     …     max
   Wall Time     73.5 ms  ±     5.1 ms      59.7 ms  …    83.2 ms
   Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
  
-Benchmark 1: target/release/adb2 -s RF8R50RWC5H --via native info (20 runs)
+Benchmark 1: target/release/adb2 -s A32SERIAL --via native info (20 runs)
                 mean     ±       σ          min     …     max
   Wall Time    328.4 ms  ±    13.8 ms     311.1 ms  …   365.2 ms
   Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
  
-Benchmark 1: target/release/adb2 -s RF8R50RWC5H --via native settings get global adb_enabled (60 runs)
+Benchmark 1: target/release/adb2 -s A32SERIAL --via native settings get global adb_enabled (60 runs)
                 mean     ±       σ          min     …     max
   Wall Time     64.5 ms  ±     4.6 ms      55.7 ms  …    75.1 ms
   Memory         2.1 MiB ±     0.0 MiB      2.1 MiB …     2.1 MiB
@@ -23,7 +23,7 @@ Benchmark 1: bench/results/adb2-info-settings/a32/20261221-140418/stock-recipe.s
   Wall Time    747.0 ms  ±    40.3 ms     697.0 ms  …   826.9 ms
   Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
  
-Benchmark 1: adb -s RF8R50RWC5H shell -n settings get global adb_enabled (60 runs)
+Benchmark 1: adb -s A32SERIAL shell -n settings get global adb_enabled (60 runs)
                 mean     ±       σ          min     …     max
   Wall Time     70.9 ms  ±     6.9 ms      58.6 ms  …   100.3 ms
   Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB

@@ -2,7 +2,7 @@
 # A32 audit of PR #137 (adb2 info / settings get). Every adb/adb2 call passes -P $PORT explicitly.
 # Order: stock-a, native-a, stock-b, native-b, default, stock-c (drift gate across all stock runs).
 set -uo pipefail
-PORT=5146; S=RF8R50RWC5H
+PORT=5146; S=A32SERIAL
 unset ADB_SERVER_SOCKET ANDROID_SERIAL ANDROID_ADB_SERVER_ADDRESS ADB2_VIA_LOG ADB2_STOCK_ADB
 export ADB_USB=0 ANDROID_ADB_SERVER_PORT=$PORT
 cd "$(git rev-parse --show-toplevel)"

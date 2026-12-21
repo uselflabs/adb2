@@ -1,13 +1,13 @@
--P 5146 -s RF8R50RWC5H shell -n getprop ro.product.model
--P 5146 -s RF8R50RWC5H shell -n getprop ro.build.version.sdk
--P 5146 -s RF8R50RWC5H shell -n getprop ro.build.version.release
--P 5146 -s RF8R50RWC5H shell -n getprop ro.product.cpu.abi
--P 5146 -s RF8R50RWC5H shell -n getprop persist.sys.locale
--P 5146 -s RF8R50RWC5H shell -n getprop ro.product.locale
--P 5146 -s RF8R50RWC5H shell -n wm size
--P 5146 -s RF8R50RWC5H shell -n wm density
--P 5146 -s RF8R50RWC5H shell -n dumpsys battery
--P 5146 -s RF8R50RWC5H shell -n settings get secure default_input_method
--P 5146 -s RF8R50RWC5H shell -n cat /proc/uptime
--P 5146 -s RF8R50RWC5H shell -n df -k /data
--P 5146 -s RF8R50RWC5H shell -n dumpsys activity activities | grep ResumedActivity | head -2
+-P 5146 -s A32SERIAL shell -n getprop ro.product.model
+-P 5146 -s A32SERIAL shell -n getprop ro.build.version.sdk
+-P 5146 -s A32SERIAL shell -n getprop ro.build.version.release
+-P 5146 -s A32SERIAL shell -n getprop ro.product.cpu.abi
+-P 5146 -s A32SERIAL shell -n getprop persist.sys.locale
+-P 5146 -s A32SERIAL shell -n getprop ro.product.locale
+-P 5146 -s A32SERIAL shell -n wm size
+-P 5146 -s A32SERIAL shell -n wm density
+-P 5146 -s A32SERIAL shell -n dumpsys battery
+-P 5146 -s A32SERIAL shell -n settings get secure default_input_method
+-P 5146 -s A32SERIAL shell -n cat /proc/uptime
+-P 5146 -s A32SERIAL shell -n df -k /data
+-P 5146 -s A32SERIAL shell -n dumpsys activity activities | grep ResumedActivity | head -2
