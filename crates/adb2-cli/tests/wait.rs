@@ -1,7 +1,11 @@
-//! `adb2 wait boot` and `adb2 wait log` (issue #35, PR 1), through the binary. Two stand-ins: a
+//! `adb2 wait boot`, `wait log` (issue #35, PR 1), `ready`, `wait gone|activity|cool` (PR 2), and
+//! `--json wait-for-*` with a limit, through the binary. Two stand-ins: a
 //! stock `adb` shell stub that answers its Nth call from a script of answers and logs its argv, and
-//! the scripted fake adb server for the native one-stream route. Device output literals are
-//! captures (`adb2-core/tests/fixtures/wait/`, Android 17 emulator).
+//! the scripted fake adb server for the native one-stream route. Device output read from a
+//! fixture file is a capture (`adb2-core/tests/fixtures/wait/`: Android 17 emulator and the A04
+//! probe), except `a04/keyguard_locked.txt`: the A04 keyguard line with `false` changed to `true`
+//! (the A04 was unlocked and some tests need a showing keyguard). Short literals written inline in
+//! a test (pids, a temperature, `1`) are hand-written stand-ins unless a comment says otherwise.
 #![cfg(unix)]
 
 #[path = "support/envelope.rs"]
@@ -444,7 +448,7 @@ fn boot_stops_at_once_on_errors_that_waiting_cannot_fix() {
     assert_eq!(calls(&t).len(), 1);
 }
 
-/// `absent()` decides which typed selection errors `wait boot` waits out: the device may still
+/// `absent()` decides which typed selection errors `wait boot` and `ready` wait out: the device may still
 /// appear (no device, not found, offline), but nothing waits fixes an unauthorized or ambiguous one.
 #[test]
 fn boot_waits_out_absent_kinds_and_stops_at_once_on_the_others() {
@@ -1173,4 +1177,1162 @@ fn log_native_timeout_and_a_failing_logcat_end_the_wait_without_stock() {
     assert!(v["message"].as_str().unwrap().contains("logcat exited 1"));
     assert!(calls(&t).is_empty());
     f.finish();
+}
+
+// ---- ready, wait gone, wait activity, wait cool (PR 2) ----
+
+const PM: &str = "package:/system/framework/framework-res.apk\n";
+
+/// A stock `adb` whose Nth call gets answer `(N-1) % len`: one answer per section of a round, so
+/// every round repeats the same scene.
+fn cycle_stub(dir: &Path, answers: &[Answer]) {
+    // the answer index comes from the call count: a new scene starts at call 1
+    let _ = std::fs::remove_file(dir.join("calls.log"));
+    let mut body = format!(
+        "#!/bin/sh\nPATH=/usr/bin:/bin\nIFS='|'; printf '%s\\n' \"$*\" >> '{0}/calls.log'\nunset IFS\nn=$(wc -l < '{0}/calls.log' | tr -d ' ')\ncase $(( (n - 1) % {1} )) in\n",
+        dir.display(),
+        answers.len()
+    );
+    for (i, (out, err, rc)) in answers.iter().enumerate() {
+        std::fs::write(dir.join(format!("a{i}.out")), out).unwrap();
+        std::fs::write(dir.join(format!("a{i}.err")), err).unwrap();
+        body.push_str(&format!(
+            "{i}) cat '{0}/a{i}.out'; cat '{0}/a{i}.err' >&2; exit {rc};;\n",
+            dir.display()
+        ));
+    }
+    body.push_str("esac\n");
+    install(dir, &body);
+}
+
+fn text(p: &str) -> String {
+    String::from_utf8(fixture(p)).unwrap()
+}
+
+/// One native round: a section per `(name, stdout, status)`.
+fn multi_round(parts: &[(&str, &str, i32)]) -> Vec<u8> {
+    let mut s = String::new();
+    for (n, out, c) in parts {
+        s.push_str(&format!("{SENTINEL} B {n}\n{out}\n{SENTINEL} E {n} {c}\n"));
+    }
+    packet(1, s.as_bytes())
+}
+
+fn native_cmd(kind: &Kind, timeout_ms: u64, interval_ms: u64) -> String {
+    native_script(
+        SENTINEL,
+        kind,
+        rounds_for(timeout_ms, interval_ms),
+        interval_ms,
+    )
+}
+
+fn stdout(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+fn stderr_of(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
+
+#[test]
+fn the_new_waits_refuse_bad_arguments_before_running_anything() {
+    let t = tempdir("u2");
+    stock_stub(&t, &[("1\n", "", 0)]);
+    let cases: &[&[&str]] = &[
+        &["wait", "gone"],
+        &["wait", "gone", "a", "b"],
+        &["wait", "gone", "a b"],
+        &["wait", "gone", "a;reboot"],
+        &["wait", "gone", "$(reboot)"],
+        &["wait", "gone", "a:b:c"],
+        &["wait", "gone", "a:"],
+        &["wait", "gone", ""],
+        &["wait", "activity"],
+        &["wait", "activity", "a/b/c"],
+        &["wait", "activity", "a/.X;reboot"],
+        &["wait", "activity", "a b"],
+        &["wait", "cool", "x"],
+        &["wait", "cool", "--max-temp"],
+        &["wait", "cool", "--max-temp", "hot"],
+        &["wait", "cool", "--max-temp", "-5"],
+        &["wait", "cool", "--max-temp", "101"],
+        &["wait", "cool", "--max-temp", "nan"],
+        &["wait", "cool", "--timeout", "5"],
+        &["wait", "boot", "--max-temp", "30"],
+        &["wait", "gone", "a", "--max-temp", "30"],
+        &["ready", "x"],
+        &["ready", "--min-free-mb"],
+        &["ready", "--min-free-mb", "-1"],
+        &["ready", "--min-free-mb", "lots"],
+        &["ready", "--max-temp", "30"],
+        &["ready", "--timeout", "5"],
+        &["wait", "boot", "--unlocked"],
+        &["--via", "agent", "ready"],
+        &["--via", "agent", "wait", "cool"],
+    ];
+    for args in cases {
+        let o = adb2(args, &t);
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {}", stderr_of(&o));
+        let mut j = vec!["--json"];
+        j.extend(*args);
+        let v = env_json(&adb2(&j, &t));
+        assert_eq!(
+            (
+                v["ok"].clone(),
+                v["error"]["kind"].clone(),
+                v["status"].clone()
+            ),
+            (json!(false), json!("usage"), json!(2)),
+            "{j:?}"
+        );
+        let op = v["op"].as_str().unwrap();
+        assert_eq!(
+            op,
+            if args[0] == "ready" || args[..2] == ["--via", "agent"] && args[2] == "ready" {
+                "ready"
+            } else {
+                "wait"
+            },
+            "{j:?}"
+        );
+    }
+    let o = adb2(&["--json", "ready", "--timeout", "5"], &t);
+    assert!(
+        env_json(&o)["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("global options such as --timeout go before `ready`")
+    );
+    assert!(
+        calls(&t).is_empty(),
+        "usage errors ran stock: {:?}",
+        calls(&t)
+    );
+}
+
+#[test]
+fn ready_polls_boot_df_and_keyguard_each_round_and_reports_them() {
+    let t = tempdir("r1");
+    let df = text("a04/data_df.txt");
+    let kg = text("a04/keyguard_locked.txt");
+    cycle_stub(
+        &t,
+        &[
+            ("0\n", "", 0),
+            ("", "", 20),
+            (&df, "", 0),
+            (&kg, "", 0),
+            ("1\n", "", 0),
+            (PM, "", 0),
+            (&df, "", 0),
+            (&kg, "", 0),
+        ],
+    );
+    let o = adb2(
+        &[
+            "--json",
+            "-s",
+            "emu-1",
+            "--timeout",
+            "10000",
+            "ready",
+            "--min-free-mb",
+            "1000",
+            "--interval-ms",
+            "50",
+        ],
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(0), "{}", stdout(&o));
+    let v = env_json(&o);
+    assert_eq!(v["op"], "ready");
+    assert_eq!(
+        (
+            v["boot_completed"].clone(),
+            v["data_free_mb"].clone(),
+            v["min_free_mb"].clone(),
+            v["keyguard_locked"].clone(),
+            v["polls"].clone(),
+            v["interval_ms"].clone(),
+        ),
+        (
+            json!(true),
+            json!(11307),
+            json!(1000),
+            json!(true),
+            json!(2),
+            json!(50)
+        )
+    );
+    // the stock recipe, pinned: one `adb shell -n` per probe per round
+    let want = [
+        "-s|emu-1|shell|-n|getprop sys.boot_completed",
+        "-s|emu-1|shell|-n|pm path android",
+        "-s|emu-1|shell|-n|df -k /data",
+        "-s|emu-1|shell|-n|dumpsys window | grep isKeyguardShowing | head -1",
+    ];
+    assert_eq!(calls(&t), [want, want].concat());
+    // plain: `key: value`, the keyguard reported without being a gate
+    let o = adb2(
+        &[
+            "-s",
+            "emu-1",
+            "--timeout",
+            "10000",
+            "ready",
+            "--interval-ms",
+            "50",
+        ],
+        &t,
+    );
+    assert_eq!(
+        stdout(&o),
+        "boot_completed: true\npackage_manager: true\ndata_free_mb: 11307\nmin_free_mb: null\nkeyguard_locked: true\n"
+    );
+}
+
+#[test]
+fn ready_below_the_minimum_at_the_deadline_is_status_20_with_a_reason() {
+    let t = tempdir("r2");
+    let df = text("a04/data_df.txt");
+    let kg = text("a04/keyguard_locked.txt");
+    cycle_stub(
+        &t,
+        &[("1\n", "", 0), (PM, "", 0), (&df, "", 0), (&kg, "", 0)],
+    );
+    let o = adb2(
+        &[
+            "--json",
+            "-s",
+            "emu-1",
+            "--timeout",
+            "500",
+            "ready",
+            "--min-free-mb",
+            "50000",
+            "--interval-ms",
+            "100",
+        ],
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(20), "{}", stdout(&o));
+    let v = env_json(&o);
+    assert_eq!(
+        (v["ok"].clone(), v["reason"].clone(), v["status"].clone()),
+        (json!(false), json!("data_free_below_min"), json!(20))
+    );
+    assert!(v.get("error").is_none(), "{v}");
+    assert!(
+        v["message"]
+            .as_str()
+            .unwrap()
+            .contains("11307 MB free, below --min-free-mb 50000"),
+        "{v}"
+    );
+    assert_eq!(v["last"]["data_free_mb"], 11307);
+    cycle_stub(
+        &t,
+        &[("1\n", "", 0), (PM, "", 0), (&df, "", 0), (&kg, "", 0)],
+    );
+    // plain mode: stderr says so, exit 1 (124 stays the timeout's)
+    let o = adb2(
+        &[
+            "-s",
+            "emu-1",
+            "--timeout",
+            "500",
+            "ready",
+            "--min-free-mb",
+            "50000",
+            "--interval-ms",
+            "100",
+        ],
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(1));
+    assert!(
+        stderr_of(&o).contains("below --min-free-mb 50000"),
+        "{}",
+        stderr_of(&o)
+    );
+}
+
+#[test]
+fn ready_that_never_boots_or_stays_locked_is_a_plain_timeout() {
+    let t = tempdir("r3");
+    let df = text("a04/data_df.txt");
+    let kg = text("a04/keyguard_locked.txt");
+    // never booted, however little space there is
+    cycle_stub(
+        &t,
+        &[("0\n", "", 0), (PM, "", 0), (&df, "", 0), (&kg, "", 0)],
+    );
+    let o = adb2(
+        &[
+            "--json",
+            "-s",
+            "emu-1",
+            "--timeout",
+            "400",
+            "ready",
+            "--min-free-mb",
+            "50000",
+            "--interval-ms",
+            "100",
+        ],
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(30));
+    let v = env_json(&o);
+    assert_eq!(v["error"]["kind"], "timeout");
+    assert!(v.get("reason").is_none());
+    // booted and roomy, but the opt-in gate waits for a keyguard that never goes away
+    cycle_stub(
+        &t,
+        &[("1\n", "", 0), (PM, "", 0), (&df, "", 0), (&kg, "", 0)],
+    );
+    let o = adb2(
+        &[
+            "--json",
+            "-s",
+            "emu-1",
+            "--timeout",
+            "400",
+            "ready",
+            "--unlocked",
+            "--interval-ms",
+            "100",
+        ],
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(30));
+    assert_eq!(env_json(&o)["last"]["keyguard_locked"], true);
+}
+
+#[test]
+fn gone_is_immediate_for_a_package_that_is_not_running_and_polls_otherwise() {
+    let t = tempdir("g1");
+    stock_stub(&t, &[("", "", 1)]);
+    let o = adb2(&["--json", "-s", "emu-1", "wait", "gone", "com.x"], &t);
+    assert_eq!(o.status.code(), Some(0), "{}", stdout(&o));
+    let v = env_json(&o);
+    assert_eq!(
+        (
+            v["op"].clone(),
+            v["pids"].clone(),
+            v["polls"].clone(),
+            v["interval_ms"].clone()
+        ),
+        (json!("wait gone"), json!([]), json!(1), json!(100))
+    );
+    assert_eq!(calls(&t), vec!["-s|emu-1|shell|-n|pidof 'com.x'"]);
+    let t = tempdir("g2");
+    stock_stub(
+        &t,
+        &[("4242 4243\n", "", 0), ("4242\n", "", 0), ("", "", 1)],
+    );
+    let o = adb2(
+        &[
+            "--json",
+            "-s",
+            "emu-1",
+            "wait",
+            "gone",
+            "com.x:svc",
+            "--interval-ms",
+            "50",
+        ],
+        &t,
+    );
+    let v = env_json(&o);
+    assert_eq!(
+        (v["polls"].clone(), v["pids"].clone()),
+        (json!(3), json!([]))
+    );
+    assert_eq!(calls(&t)[0], "-s|emu-1|shell|-n|pidof 'com.x:svc'");
+    // plain mode prints nothing: the status is the answer
+    let o = adb2(
+        &[
+            "-s",
+            "emu-1",
+            "wait",
+            "gone",
+            "com.x",
+            "--interval-ms",
+            "50",
+        ],
+        &t,
+    );
+    assert_eq!((o.status.code(), stdout(&o)), (Some(0), String::new()));
+}
+
+#[test]
+fn gone_that_is_still_running_at_the_deadline_times_out_and_pidof_failing_is_20() {
+    let t = tempdir("g3");
+    stock_stub(&t, &[("4242\n", "", 0)]);
+    let o = adb2(
+        &[
+            "--json",
+            "-s",
+            "emu-1",
+            "--timeout",
+            "300",
+            "wait",
+            "gone",
+            "com.x",
+            "--interval-ms",
+            "100",
+        ],
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(30));
+    let v = env_json(&o);
+    assert_eq!(
+        (v["error"]["kind"].clone(), v["last"].clone()),
+        (json!("timeout"), json!({"pids": [4242]}))
+    );
+    // no `pidof` on the device: the answer is not "gone"
+    stock_stub(&t, &[("", "", 127)]);
+    let o = adb2(&["--json", "-s", "emu-1", "wait", "gone", "com.x"], &t);
+    assert_eq!(o.status.code(), Some(20), "{}", stdout(&o));
+    let v = env_json(&o);
+    assert_eq!(v["exit_code"], 127);
+    assert!(
+        v["message"].as_str().unwrap().contains("pidof exited 127"),
+        "{v}"
+    );
+}
+
+#[test]
+fn activity_waits_for_the_resumed_component_and_prints_it() {
+    let t = tempdir("a1");
+    let fg = text("a04/foreground.txt");
+    stock_stub(&t, &[("", "", 0), (&fg, "", 0)]);
+    let l = "com.sec.android.emergencylauncher";
+    let o = adb2(
+        &[
+            "-s",
+            "emu-1",
+            "--timeout",
+            "10000",
+            "wait",
+            "activity",
+            &format!("{l}/.LauncherActivity"),
+            "--interval-ms",
+            "50",
+        ],
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(0), "{}", stderr_of(&o));
+    assert_eq!(stdout(&o), format!("{l}/{l}.LauncherActivity\n"));
+    assert_eq!(
+        calls(&t)[0],
+        "-s|emu-1|shell|-n|dumpsys activity activities | grep ResumedActivity | head -2"
+    );
+    // a bare package matches, JSON carries both spellings
+    stock_stub(&t, &[(&fg, "", 0)]);
+    let o = adb2(&["--json", "-s", "emu-1", "wait", "activity", l], &t);
+    let v = env_json(&o);
+    assert_eq!(
+        (
+            v["op"].clone(),
+            v["activity"].clone(),
+            v["wanted"].clone(),
+            v["polls"].clone()
+        ),
+        (
+            json!("wait activity"),
+            json!(format!("{l}/{l}.LauncherActivity")),
+            json!(l),
+            json!(1)
+        )
+    );
+    // another activity: timeout with the one that is resumed
+    let o = adb2(
+        &[
+            "--json",
+            "-s",
+            "emu-1",
+            "--timeout",
+            "300",
+            "wait",
+            "activity",
+            "com.other",
+            "--interval-ms",
+            "100",
+        ],
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(30));
+    assert_eq!(
+        env_json(&o)["last"]["activity"],
+        format!("{l}/{l}.LauncherActivity")
+    );
+}
+
+#[test]
+fn cool_passes_below_the_limit_and_times_out_above_it_with_the_reading() {
+    let t = tempdir("c1");
+    let th = text("a04/thermalservice.txt");
+    // the issue's kill test, on a stub: `cmd battery set temp 412` reads 41.2
+    cycle_stub(&t, &[("412\n", "", 0), (&th, "", 0)]);
+    let o = adb2(
+        &[
+            "--json",
+            "-s",
+            "emu-1",
+            "--timeout",
+            "400",
+            "wait",
+            "cool",
+            "--max-temp",
+            "40",
+            "--interval-ms",
+            "100",
+        ],
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(30), "{}", stdout(&o));
+    let v = env_json(&o);
+    assert_eq!(v["error"]["kind"], "timeout");
+    assert_eq!(
+        v["last"],
+        json!({"battery_c": 41.2, "skin_c": 38.0, "thermal_status": 0, "max_temp": 40.0})
+    );
+    assert_eq!(
+        &calls(&t)[..2],
+        [
+            "-s|emu-1|shell|-n|cmd battery get temp 2>/dev/null || dumpsys battery",
+            "-s|emu-1|shell|-n|dumpsys thermalservice"
+        ]
+    );
+    // `set temp 300`
+    cycle_stub(&t, &[("300\n", "", 0), (&th, "", 0)]);
+    let o = adb2(
+        &[
+            "--json",
+            "-s",
+            "emu-1",
+            "--timeout",
+            "5000",
+            "wait",
+            "cool",
+            "--max-temp",
+            "40",
+        ],
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(0), "{}", stdout(&o));
+    let v = env_json(&o);
+    assert_eq!(
+        (
+            v["op"].clone(),
+            v["battery_c"].clone(),
+            v["skin_c"].clone(),
+            v["thermal_status"].clone(),
+            v["max_temp"].clone(),
+            v["interval_ms"].clone()
+        ),
+        (
+            json!("wait cool"),
+            json!(30.0),
+            json!(38.0),
+            json!(0),
+            json!(40.0),
+            json!(5000)
+        )
+    );
+    // plain prints the reading; the default limit is 35.0
+    let o = adb2(&["-s", "emu-1", "--timeout", "5000", "wait", "cool"], &t);
+    assert_eq!(
+        (o.status.code(), stdout(&o)),
+        (Some(0), "30.0\n".to_owned())
+    );
+    cycle_stub(&t, &[("356\n", "", 0), (&th, "", 0)]);
+    let o = adb2(
+        &[
+            "--json",
+            "-s",
+            "emu-1",
+            "--timeout",
+            "300",
+            "wait",
+            "cool",
+            "--interval-ms",
+            "100",
+        ],
+        &t,
+    );
+    let v = env_json(&o);
+    assert_eq!(
+        (o.status.code(), v["last"]["max_temp"].clone()),
+        (Some(30), json!(35.0))
+    );
+}
+
+#[test]
+fn cool_native_gives_the_envelope_of_stock_and_the_device_runs_one_loop() {
+    let t = tempdir("c2");
+    let th = text("a04/thermalservice.txt");
+    let kind = Kind::Cool { max_temp: 40.0 };
+    let body = vec![
+        send(&multi_round(&[("battery", "412", 0), ("thermal", &th, 0)])),
+        Step::Sleep(60),
+        send(&multi_round(&[("battery", "300", 0), ("thermal", &th, 0)])),
+        Step::ReadToEof,
+    ];
+    let f = Fake::start_v(native_conns(&native_cmd(&kind, 10_000, 1000), body));
+    let port = f.addr.port().to_string();
+    let args = [
+        "--timeout",
+        "10000",
+        "wait",
+        "cool",
+        "--max-temp",
+        "40",
+        "--interval-ms",
+        "1000",
+    ];
+    let n = adb2(&native_args(&port, &args), &t);
+    assert_eq!(n.status.code(), Some(0), "{}", stdout(&n));
+    f.finish();
+    let nv = env_json(&n);
+    assert_eq!(
+        (nv["via"].clone(), nv["polls"].clone()),
+        (json!("native"), json!(2))
+    );
+    assert!(calls(&t).is_empty() || !t.join("calls.log").exists());
+    cycle_stub_seq(&t, &[("412\n", &th), ("300\n", &th)]);
+    let s = adb2(
+        &[
+            "--json",
+            "-s",
+            "emu-1",
+            "--via",
+            "stock",
+            "--timeout",
+            "10000",
+            "wait",
+            "cool",
+            "--max-temp",
+            "40",
+            "--interval-ms",
+            "1000",
+        ],
+        &t,
+    );
+    let sv = env_json(&s);
+    assert_eq!(sv["polls"], 2);
+    let strip = |mut v: Value| {
+        for k in [
+            "via",
+            "fallback_reason",
+            "duration_ms",
+            "waited_ms",
+            "transport_id",
+            "serial",
+        ] {
+            v.as_object_mut().unwrap().remove(k);
+        }
+        v
+    };
+    assert_eq!(strip(nv), strip(sv));
+}
+
+/// Stock answers for `wait cool` rounds: round i gets `(battery_i, thermal_i)`, the last forever.
+fn cycle_stub_seq(dir: &Path, rounds: &[(&str, &str)]) {
+    let answers: Vec<Answer> = rounds
+        .iter()
+        .flat_map(|(b, th)| [(*b, "", 0), (*th, "", 0)])
+        .collect();
+    let _ = std::fs::remove_file(dir.join("calls.log"));
+    stock_stub(dir, &answers);
+}
+
+#[test]
+fn ready_gone_and_activity_native_give_the_envelope_of_stock() {
+    let t = tempdir("c3");
+    let df = text("a04/data_df.txt");
+    let kg = text("a04/keyguard_locked.txt");
+    let fg = text("a04/foreground.txt");
+    let strip = |mut v: Value| {
+        for k in [
+            "via",
+            "fallback_reason",
+            "duration_ms",
+            "waited_ms",
+            "transport_id",
+            "serial",
+        ] {
+            v.as_object_mut().unwrap().remove(k);
+        }
+        v
+    };
+    let l = "com.sec.android.emergencylauncher";
+    let comp = format!("{l}/.LauncherActivity");
+
+    // (kind, cli words, native rounds, stock answers)
+    type Case<'a> = (Kind, Vec<&'a str>, Vec<Vec<u8>>, Vec<Answer<'a>>);
+    let cases: Vec<Case> = vec![
+        (
+            Kind::Ready {
+                min_free_mb: Some(1000),
+                unlocked: false,
+            },
+            vec!["ready", "--min-free-mb", "1000"],
+            vec![
+                multi_round(&[
+                    ("boot", "0", 0),
+                    ("pm", "", 20),
+                    ("data_df", &df, 0),
+                    ("keyguard", &kg, 0),
+                ]),
+                multi_round(&[
+                    ("boot", "1", 0),
+                    ("pm", PM, 0),
+                    ("data_df", &df, 0),
+                    ("keyguard", &kg, 0),
+                ]),
+            ],
+            vec![
+                ("0\n", "", 0),
+                ("", "", 20),
+                (&df, "", 0),
+                (&kg, "", 0),
+                ("1\n", "", 0),
+                (PM, "", 0),
+                (&df, "", 0),
+                (&kg, "", 0),
+            ],
+        ),
+        (
+            Kind::Gone {
+                pkg: "com.x".into(),
+            },
+            vec!["wait", "gone", "com.x"],
+            vec![
+                multi_round(&[("pids", "77", 0)]),
+                multi_round(&[("pids", "", 1)]),
+            ],
+            vec![("77\n", "", 0), ("", "", 1)],
+        ),
+        (
+            Kind::Activity {
+                wanted: comp.clone(),
+            },
+            vec!["wait", "activity", &comp],
+            vec![
+                multi_round(&[("foreground", "", 0)]),
+                multi_round(&[("foreground", &fg, 0)]),
+            ],
+            vec![("", "", 0), (&fg, "", 0)],
+        ),
+    ];
+    for (kind, words, rounds, stock) in cases {
+        let mut body: Vec<Step> = rounds
+            .iter()
+            .flat_map(|r| [send(r), Step::Sleep(40)])
+            .collect();
+        body.push(Step::ReadToEof);
+        let f = Fake::start_v(native_conns(&native_cmd(&kind, 10_000, 1000), body));
+        let port = f.addr.port().to_string();
+        let mut args = vec!["--timeout", "10000"];
+        args.extend(&words);
+        args.extend(["--interval-ms", "1000"]);
+        let n = adb2(&native_args(&port, &args), &t);
+        assert_eq!(n.status.code(), Some(0), "{words:?}: {}", stdout(&n));
+        f.finish();
+        let nv = env_json(&n);
+        assert_eq!(
+            (nv["via"].clone(), nv["polls"].clone()),
+            (json!("native"), json!(2)),
+            "{words:?}"
+        );
+
+        let _ = std::fs::remove_file(t.join("calls.log"));
+        stock_stub(&t, &stock);
+        let mut sa = vec![
+            "--json",
+            "-s",
+            "emu-1",
+            "--via",
+            "stock",
+            "--timeout",
+            "10000",
+        ];
+        sa.extend(&words);
+        sa.extend(["--interval-ms", "1000"]);
+        let sv = env_json(&adb2(&sa, &t));
+        assert_eq!(sv["polls"], 2, "{words:?}");
+        assert_eq!(strip(nv), strip(sv), "{words:?}");
+    }
+}
+
+#[test]
+fn a_native_wait_for_ready_keeps_asking_while_the_device_is_absent() {
+    let t = tempdir("c4");
+    stock_stub(&t, &[("1\n", "", 0)]);
+    // a closed port is a server error, not an absent device: no retry, no hand-over
+    let o = adb2(
+        &[
+            "-P",
+            "1",
+            "-s",
+            "emulator-5572",
+            "--via",
+            "native",
+            "--json",
+            "--timeout",
+            "2000",
+            "ready",
+        ],
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(14), "{}", stdout(&o));
+    assert!(calls(&t).is_empty());
+}
+
+#[test]
+fn ready_waits_out_a_device_that_is_not_there_yet_but_gone_does_not() {
+    let t = tempdir("r4");
+    let df = text("a04/data_df.txt");
+    let kg = text("a04/keyguard_locked.txt");
+    stock_stub(
+        &t,
+        &[
+            ("", "adb: device 'emu-1' not found\n", 1),
+            ("1\n", "", 0),
+            (PM, "", 0),
+            (&df, "", 0),
+            (&kg, "", 0),
+        ],
+    );
+    let o = adb2(
+        &[
+            "--json",
+            "-s",
+            "emu-1",
+            "--timeout",
+            "10000",
+            "ready",
+            "--interval-ms",
+            "50",
+        ],
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(0), "{}", stdout(&o));
+    // the round that found no device counts as a poll
+    assert_eq!(env_json(&o)["polls"], 2);
+    // the other waits end at once on a missing device (nothing to observe on it)
+    let t = tempdir("r5");
+    stock_stub(&t, &[("", "adb: device 'emu-1' not found\n", 1)]);
+    for words in [
+        ["wait", "gone", "a"],
+        ["wait", "cool", ""],
+        ["wait", "activity", "a"],
+    ] {
+        let w: Vec<&str> = words.into_iter().filter(|x| !x.is_empty()).collect();
+        let mut a = vec!["--json", "-s", "emu-1", "--timeout", "5000"];
+        a.extend(w);
+        let o = adb2(&a, &t);
+        assert_eq!(o.status.code(), Some(10), "{a:?}: {}", stdout(&o));
+    }
+}
+
+#[test]
+fn ready_boot_is_the_default_spelled_out_and_only_ready_takes_it() {
+    let t = tempdir("r6");
+    let df = text("a04/data_df.txt");
+    let kg = text("a04/keyguard_locked.txt");
+    cycle_stub(
+        &t,
+        &[("1\n", "", 0), (PM, "", 0), (&df, "", 0), (&kg, "", 0)],
+    );
+    let o = adb2(
+        &[
+            "--json",
+            "-s",
+            "emu-1",
+            "--timeout",
+            "5000",
+            "ready",
+            "--boot",
+            "--min-free-mb",
+            "100",
+        ],
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(0), "{}", stdout(&o));
+    let v = env_json(&o);
+    assert_eq!(
+        (v["package_manager"].clone(), v["min_free_mb"].clone()),
+        (json!(true), json!(100))
+    );
+    // the package manager is part of ready, not of the flag: a `pm` that fails keeps it waiting
+    cycle_stub(
+        &t,
+        &[
+            ("1\n", "", 0),
+            ("cmd: Can't find service: package\n", "", 20),
+            (&df, "", 0),
+            (&kg, "", 0),
+        ],
+    );
+    let o = adb2(
+        &[
+            "--json",
+            "-s",
+            "emu-1",
+            "--timeout",
+            "400",
+            "ready",
+            "--boot",
+            "--interval-ms",
+            "100",
+        ],
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(30), "{}", stdout(&o));
+    let v = env_json(&o);
+    assert_eq!(v["last"]["package_manager"], false);
+    assert_eq!(v["last"]["boot_completed"], true);
+    for args in [["wait", "boot", "--boot"], ["wait", "cool", "--boot"]] {
+        assert_eq!(adb2(&args, &t).status.code(), Some(2), "{args:?}");
+    }
+}
+
+// ---- `wait-for-*` with a time limit under --json (#35 PR 2, LeziBook) ----
+
+/// A stock `adb` that records its pid and then blocks, like `wait-for-device` on an empty server.
+fn blocking_stub(dir: &Path) {
+    install(
+        dir,
+        &format!(
+            "#!/bin/sh\nPATH=/usr/bin:/bin\necho $$ > '{0}/pid'\nIFS='|'; printf '%s\\n' \"$*\" >> '{0}/calls.log'\nexec sleep 30\n",
+            dir.display()
+        ),
+    );
+}
+
+fn alive(dir: &Path) -> bool {
+    let pid = std::fs::read_to_string(dir.join("pid")).unwrap();
+    Command::new("/bin/kill")
+        .hermetic()
+        .args(["-0", pid.trim()])
+        .stderr(Stdio::null())
+        .status()
+        .unwrap()
+        .success()
+}
+
+#[test]
+fn a_json_wait_for_with_a_limit_is_a_typed_timeout_and_stops_stock() {
+    for word in [
+        "wait-for-device",
+        "wait-for-usb-device",
+        "wait-for-any-recovery",
+    ] {
+        let t = tempdir("wf");
+        blocking_stub(&t);
+        let o = adb2(&["--json", "--timeout", "400", "-s", "emu-1", word], &t);
+        assert_eq!(o.status.code(), Some(30), "{word}: {}", stdout(&o));
+        let v = env_json(&o);
+        assert_eq!(
+            (
+                v["op"].clone(),
+                v["ok"].clone(),
+                v["error"]["kind"].clone(),
+                v["status"].clone(),
+                v["via"].clone()
+            ),
+            (
+                json!(word),
+                json!(false),
+                json!("timeout"),
+                json!(30),
+                json!("stock-adb")
+            ),
+            "{word}"
+        );
+        assert!(
+            v["error"]["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("timed out after 400 ms")
+        );
+        assert_eq!(calls(&t), vec![format!("-s|emu-1|{word}")], "{word}");
+        assert!(!alive(&t), "{word}: stock was left running");
+        // plain mode: 124
+        let o = adb2(&["--timeout", "400", "-s", "emu-1", word], &t);
+        assert_eq!(o.status.code(), Some(124), "{word}");
+        // without a limit the JSON refusal stays
+        let o = adb2(&["--json", "-s", "emu-1", word], &t);
+        assert_eq!(o.status.code(), Some(2), "{word}");
+        assert!(
+            env_json(&o)["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("add --timeout MS")
+        );
+    }
+}
+
+#[test]
+fn a_json_wait_for_that_chains_a_refused_command_is_judged_by_that_command() {
+    // stock runs the rest of the line once the device is there (`client/commandline.cpp:1730-1746`,
+    // android-17.0.0_r2), so `wait-for-device logcat` is a logcat that follows, limit or not
+    for chain in [
+        &["wait-for-device", "logcat"][..],
+        &["wait-for-device", "shell"],
+        &["wait-for-usb-device", "track-devices"],
+        &["wait-for-any-device", "shell", ""],
+    ] {
+        let t = tempdir("wfchain");
+        blocking_stub(&t);
+        let mut args = vec!["--json", "--timeout", "400", "-s", "emu-1"];
+        args.extend(chain);
+        let o = adb2(&args, &t);
+        assert_eq!(o.status.code(), Some(2), "{chain:?}: {}", stdout(&o));
+        let v = env_json(&o);
+        assert_eq!(v["error"]["kind"], "usage", "{chain:?}");
+        assert!(
+            v["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("'{}'", chain[1])),
+            "{chain:?}: {v}"
+        );
+        assert!(calls(&t).is_empty(), "{chain:?}: stock ran {:?}", calls(&t));
+    }
+    // a bounded chained command keeps the limit's meaning: it is stock's, run and stopped on time
+    let t = tempdir("wfchain-ok");
+    blocking_stub(&t);
+    let o = adb2(
+        &[
+            "--json",
+            "--timeout",
+            "400",
+            "-s",
+            "emu-1",
+            "wait-for-device",
+            "shell",
+            "echo",
+            "hi",
+        ],
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(30), "{}", stdout(&o));
+    assert_eq!(calls(&t), vec!["-s|emu-1|wait-for-device|shell|echo|hi"]);
+    assert!(!alive(&t));
+}
+
+#[test]
+fn the_refusal_of_a_json_wait_for_without_a_limit_names_the_timeout_flag() {
+    let t = tempdir("wf-nolimit");
+    blocking_stub(&t);
+    let o = adb2(&["--json", "-s", "emu-1", "wait-for-device"], &t);
+    assert_eq!(o.status.code(), Some(2));
+    let m = env_json(&o)["error"]["message"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(m.contains("--timeout"), "{m}");
+    assert!(calls(&t).is_empty());
+}
+
+#[test]
+fn a_min_free_mb_beyond_what_the_envelope_can_hold_is_a_usage_error() {
+    let t = tempdir("minfree-big");
+    for big in ["9223372036854775808", "18446744073709551615"] {
+        let o = adb2(
+            &["--json", "-s", "emu-1", "ready", "--min-free-mb", big],
+            &t,
+        );
+        assert_eq!(o.status.code(), Some(2), "{big}: {}", stdout(&o));
+        assert_eq!(env_json(&o)["error"]["kind"], "usage");
+    }
+    assert!(calls(&t).is_empty());
+}
+
+#[test]
+fn gone_on_a_cut_stream_is_protocol_14_on_the_stock_route_like_the_native_one() {
+    // stock `adb shell` exits 255 when the stream ends without an exit packet
+    // (`client/commandline.cpp:299`, android-17.0.0_r2); the contract's cut stream is status 14
+    let t = tempdir("g-cut");
+    stock_stub(&t, &[("", "", 255)]);
+    let o = adb2(&["--json", "-s", "emu-1", "wait", "gone", "com.x"], &t);
+    assert_eq!(o.status.code(), Some(14), "{}", stdout(&o));
+    assert_eq!(env_json(&o)["error"]["kind"], "protocol");
+}
+
+#[test]
+fn a_doubled_wait_for_with_a_limit_is_stocks_to_judge_not_a_missing_limit() {
+    // stock takes one `wait-for-*` word and then fails on the second as an unknown command
+    // (`client/commandline.cpp:1731-1746`, `:2258`, android-17.0.0_r2), so the line is bounded
+    let t = tempdir("wf-twice");
+    blocking_stub(&t);
+    let o = adb2(
+        &[
+            "--json",
+            "--timeout",
+            "400",
+            "-s",
+            "emu-1",
+            "wait-for-device",
+            "wait-for-usb-device",
+        ],
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(30), "{}", stdout(&o));
+    assert_eq!(
+        calls(&t),
+        vec!["-s|emu-1|wait-for-device|wait-for-usb-device"]
+    );
+}
+
+#[test]
+fn each_json_refusal_states_its_own_true_reason_with_and_without_a_limit() {
+    // `logcat` and an interactive `shell` are refused whatever the limit (a limit does not lift
+    // them), so the text never suggests one; a bare `wait-for-*` is the one a limit lifts
+    let t = tempdir("wording");
+    blocking_stub(&t);
+    let msg = |args: &[&str], env: Option<&str>| {
+        let mut a = vec!["--json", "-s", "emu-1"];
+        a.extend(args);
+        let o = match env {
+            None => adb2(&a, &t),
+            Some(ms) => Command::new(env!("CARGO_BIN_EXE_adb2"))
+                .hermetic()
+                .args(&a)
+                .path_stock()
+                .env("PATH", &*t)
+                .env("ADB2_TIMEOUT_MS", ms)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap(),
+        };
+        assert_eq!(o.status.code(), Some(2));
+        env_json(&o)["error"]["message"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let logcat = "'logcat' is a logcat that follows the log; --json refuses it, with or without --timeout: run it without --json, or use a bounded form (docs/agents/cli-contract.md)";
+    let shell = "'shell' is an interactive shell; --json refuses it, with or without --timeout: run it without --json, or use a bounded form (docs/agents/cli-contract.md)";
+    let wait_for = "'wait-for-device' has no time limit; --json refuses it without one: add --timeout MS (an expired limit is a typed timeout, status 30), or run it without --json (docs/agents/cli-contract.md)";
+    assert_eq!(msg(&["logcat"], None), logcat);
+    assert_eq!(msg(&["shell"], None), shell);
+    assert_eq!(msg(&["wait-for-device"], None), wait_for);
+    // with a limit the same text for the two a limit does not lift
+    assert_eq!(msg(&["--timeout", "1500", "logcat"], None), logcat);
+    assert_eq!(msg(&["logcat"], Some("1500")), logcat);
+    assert_eq!(msg(&["--timeout", "1500", "shell"], None), shell);
+    assert_eq!(msg(&["shell"], Some("1500")), shell);
+    // a chained command is named, not the wait-for word
+    assert_eq!(
+        msg(&["--timeout", "1500", "wait-for-device", "logcat"], None),
+        logcat
+    );
+    assert!(calls(&t).is_empty());
 }

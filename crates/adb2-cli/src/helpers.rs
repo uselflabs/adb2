@@ -17,7 +17,7 @@
 
 mod wait;
 
-pub(crate) use wait::{rpc_absent, rpc_default_timeout_ms, rpc_wait};
+pub(crate) use wait::{RpcWait, rpc_absent, rpc_default_timeout_ms, rpc_wait};
 
 use crate::budget::{Budget, EXIT_TIMEOUT};
 use crate::json::{self, Kind};
@@ -83,7 +83,7 @@ pub fn try_run(
         return None;
     }
     let word = split.word()?;
-    if word != "info" && word != "settings" && word != "wait" {
+    if word != "info" && word != "settings" && word != "wait" && word != "ready" {
         return None;
     }
     let at = split.command?;
@@ -103,6 +103,12 @@ pub fn try_run(
     }
     if word == "wait" {
         return Some(wait::try_run(split, &rest, started));
+    }
+    if word == "ready" {
+        let words: Vec<&str> = std::iter::once("ready")
+            .chain(rest.iter().copied())
+            .collect();
+        return Some(wait::try_run(split, &words, started));
     }
     let req = match parse(word, &rest) {
         Ok(r) => r,
