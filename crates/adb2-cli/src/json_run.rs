@@ -149,7 +149,7 @@ impl Write for Capped {
     }
 }
 
-fn output_limit(out: &Out, cap: usize) -> ExitCode {
+fn output_limit(out: &Out, cap: usize, extra: Fields) -> ExitCode {
     out.error_with(
         Kind::OutputLimit,
         &format!(
@@ -157,7 +157,10 @@ fn output_limit(out: &Out, cap: usize) -> ExitCode {
              (stdout to a file) for large output"
         ),
         Kind::OutputLimit.exit(),
-        vec![("truncated", "true".into())],
+        [("truncated", "true".into())]
+            .into_iter()
+            .chain(extra)
+            .collect(),
     )
 }
 
@@ -377,7 +380,7 @@ fn shell(
         None => Server::new(n.server),
     };
     match Shell::run(&server, &req, io) {
-        Ok(_) if hit.get() => Some(output_limit(&out, cap)),
+        Ok(_) if hit.get() => Some(output_limit(&out, cap, Vec::new())),
         Ok(r) => {
             let mut f: Fields = Vec::new();
             out.transport_id = r.transport_id.or(out.transport_id);
@@ -441,7 +444,7 @@ fn exec_out(
         None => Server::new(n.server),
     };
     match ExecOut::run(&server, &req, io) {
-        Ok(_) if hit.get() => Some(output_limit(&out, cap)),
+        Ok(_) if hit.get() => Some(output_limit(&out, cap, Vec::new())),
         Ok(r) => match r.read_error {
             None => Some(out.emit(true, vec![text("stdout", &stdout.buf)], 0)),
             Some(e) => Some(out.error_with(
@@ -554,8 +557,19 @@ fn passthrough(
         started,
     };
     let cap = max_output();
-    match crate::passthrough::run_captured(args, cap, budget.map(|b| b.end())) {
-        Ok(c) if c.over_cap => output_limit(&out, cap),
+    let res = crate::passthrough::run_captured(args, cap, budget.map(|b| b.end()));
+    // `version` (and `--version`) always say which adb2 answered and which stock adb ran
+    let adb2: Fields = if matches!(out.op.as_str(), "version" | "--version") {
+        let stock = match &res {
+            Ok(c) => Ok((c.stock.as_path(), c.via)),
+            Err(msg) => Err(msg.as_str()),
+        };
+        vec![("adb2", crate::selfversion::envelope_object(stock))]
+    } else {
+        Vec::new()
+    };
+    match res {
+        Ok(c) if c.over_cap => output_limit(&out, cap, adb2),
         Ok(c) if c.timed_out => {
             let msg = budget.map_or_else(String::new, |b| b.message());
             out.error_with(
@@ -566,11 +580,15 @@ fn passthrough(
                     text("stdout", &c.stdout),
                     text("stderr", &c.stderr),
                     ("truncated", "true".into()),
-                ],
+                ]
+                .into_iter()
+                .chain(adb2)
+                .collect(),
             )
         }
         Ok(c) => {
-            let fields = vec![text("stdout", &c.stdout), text("stderr", &c.stderr)];
+            let mut fields = vec![text("stdout", &c.stdout), text("stderr", &c.stderr)];
+            fields.extend(adb2.clone());
             if let Some(n) = c.signal {
                 let status = (128 + n) as u8;
                 let mut f = fields;
@@ -611,19 +629,9 @@ fn passthrough(
                     ),
                 };
             }
-            let mut fields = fields;
-            if out.op == "version" {
-                fields.push(("adb2", crate::selfversion::envelope_object()));
-            }
             out.ran(c.code, fields)
         }
-        Err(msg) if out.op == "version" => out.error_with(
-            Kind::StockAdb,
-            &msg,
-            Kind::StockAdb.exit(),
-            vec![("adb2", crate::selfversion::envelope_object())],
-        ),
-        Err(msg) => out.error(Kind::StockAdb, &msg),
+        Err(msg) => out.error_with(Kind::StockAdb, &msg, Kind::StockAdb.exit(), adb2),
     }
 }
 

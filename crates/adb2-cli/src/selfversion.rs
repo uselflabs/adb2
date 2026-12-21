@@ -52,19 +52,23 @@ pub fn try_run(
     Some(ExitCode::SUCCESS)
 }
 
-/// The `adb2` object of a `--json version` envelope: `{version, git, agents, stock}`. `agents` are the
-/// target triples of the `adb2-agent-<triple>` files in the agent folder (sorted), so a caller sees
-/// which devices the resident agent could serve. `stock` is `{path, via}` of the stock adb that would run, or `{path: null, via: null, error}`.
-pub fn envelope_object() -> String {
-    let mut agents: Vec<String> = crate::serve::agent_dir()
-        .and_then(|d| std::fs::read_dir(d).ok())
-        .into_iter()
-        .flatten()
-        .filter_map(|e| e.ok()?.file_name().into_string().ok())
-        .filter_map(|n| n.strip_prefix("adb2-agent-").map(str::to_string))
+/// The `adb2` object of a `version` / `--version` envelope: `{version, git, agents, stock}` (the
+/// `--adb2-version` op has its own, `{version, git, target}`). `agents` are the target triples
+/// `serve` can deploy (`aarch64-linux-android`, `x86_64-linux-android`) whose `adb2-agent-<triple>`
+/// regular file is in the agent folder, sorted. `stock` is `{path, via}` of the adb that actually
+/// ran, taken from the run itself, or `{path: null, via: null, error}` when none was started.
+pub fn envelope_object(stock: Result<(&std::path::Path, &str), &str>) -> String {
+    let dir = crate::serve::agent_dir();
+    let mut agents: Vec<&str> = ["arm64-v8a", "x86_64"]
+        .iter()
+        .filter_map(|abi| adb2_core::agent::rust_triple_for_abi(abi))
+        .filter(|t| {
+            dir.as_ref()
+                .is_some_and(|d| d.join(format!("adb2-agent-{t}")).is_file())
+        })
         .collect();
     agents.sort();
-    let stock = match crate::passthrough::locate_stock() {
+    let stock = match stock {
         Ok((path, via)) => serde_json::json!({"path": path.to_string_lossy(), "via": via}),
         Err(why) => serde_json::json!({"path": null, "via": null, "error": why}),
     };

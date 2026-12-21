@@ -143,3 +143,208 @@ fn json_version_without_stock_reports_it_inside_a_typed_error() {
     );
     assert_eq!(v["adb2"]["version"], env!("CARGO_PKG_VERSION"));
 }
+
+// ---- review fixes: `stock` describes the adb that ran; `via`; every version envelope ----
+
+use std::path::{Path, PathBuf};
+
+fn scratch(tag: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("adb2-vj-{}-{tag}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn script(path: &Path, body: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// adb2 with a cleared environment: only what the test names.
+fn bare(args: &[&str], env: &[(&str, &str)]) -> serde_json::Value {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_adb2"));
+    c.args(args)
+        .env_clear()
+        .env("ADB2_AGENT_DIR", "/nonexistent-agent-dir");
+    for (k, v) in env {
+        c.env(k, v);
+    }
+    let o = c.output().unwrap();
+    serde_json::from_slice(&o.stdout).unwrap_or_else(|e| panic!("{e}: {o:?}"))
+}
+
+#[test]
+fn stock_is_the_adb_that_ran_even_if_it_removes_itself() {
+    let d = scratch("selfrm");
+    script(&d.join("t/adb"), "/bin/rm -f \"$0\"\necho ran-t");
+    script(&d.join("p2/adb"), "echo ran-p2");
+    let path = format!("{}:{}", d.join("t").display(), d.join("p2").display());
+    let v = bare(&["--json", "version"], &[("PATH", &path)]);
+    assert_eq!(v["stdout"], "ran-t\n");
+    assert_eq!(
+        v["adb2"]["stock"]["path"],
+        d.join("t/adb").to_str().unwrap(),
+        "{v}"
+    );
+    assert_eq!(v["adb2"]["stock"]["via"], "path");
+    assert!(v["adb2"]["stock"].get("error").is_none());
+}
+
+#[test]
+fn stock_is_null_when_nothing_ran_because_of_the_depth_guard() {
+    let d = scratch("depth");
+    script(&d.join("p/adb"), "echo hi");
+    let v = bare(
+        &["--json", "version"],
+        &[
+            ("PATH", d.join("p").to_str().unwrap()),
+            ("ADB2_PASSTHROUGH_DEPTH", "5"),
+        ],
+    );
+    assert_eq!(v["error"]["kind"], "stock_adb");
+    assert_eq!(v["adb2"]["stock"]["path"], serde_json::Value::Null, "{v}");
+    assert_eq!(v["adb2"]["stock"]["via"], serde_json::Value::Null);
+    assert!(v["adb2"]["stock"]["error"].is_string());
+}
+
+#[test]
+fn a_symlink_to_adb2_on_path_is_skipped_not_reported() {
+    let d = scratch("selfskip");
+    std::fs::create_dir_all(d.join("a")).unwrap();
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_adb2"), d.join("a/adb")).unwrap();
+    // alone: nothing to run, and ok is false
+    let v = bare(
+        &["--json", "version"],
+        &[("PATH", d.join("a").to_str().unwrap())],
+    );
+    assert_eq!(v["ok"], false, "{v}");
+    assert_eq!(v["adb2"]["stock"]["path"], serde_json::Value::Null);
+    // before a real adb: the real one is named
+    script(&d.join("b/adb"), "echo real");
+    let path = format!("{}:{}", d.join("a").display(), d.join("b").display());
+    let v = bare(&["--json", "version"], &[("PATH", &path)]);
+    assert_eq!(v["stdout"], "real\n");
+    assert_eq!(
+        v["adb2"]["stock"]["path"],
+        d.join("b/adb").to_str().unwrap()
+    );
+}
+
+#[test]
+fn via_names_each_candidate() {
+    let d = scratch("via");
+    script(&d.join("p/adb"), "echo p");
+    let v = bare(
+        &["--json", "version"],
+        &[("PATH", d.join("p").to_str().unwrap())],
+    );
+    assert_eq!(v["adb2"]["stock"]["via"], "path");
+
+    script(&d.join("root/platform-tools/adb"), "echo r");
+    let v = bare(
+        &["--json", "version"],
+        &[
+            ("PATH", "/nonexistent"),
+            ("ANDROID_SDK_ROOT", d.join("root").to_str().unwrap()),
+        ],
+    );
+    assert_eq!(v["adb2"]["stock"]["via"], "android_sdk_root", "{v}");
+
+    let sdk = if cfg!(target_os = "macos") {
+        "Library/Android/sdk"
+    } else {
+        "Android/Sdk"
+    };
+    script(
+        &d.join("home").join(sdk).join("platform-tools/adb"),
+        "echo h",
+    );
+    let v = bare(
+        &["--json", "version"],
+        &[
+            ("PATH", "/nonexistent"),
+            ("HOME", d.join("home").to_str().unwrap()),
+        ],
+    );
+    assert_eq!(v["adb2"]["stock"]["via"], "default_sdk", "{v}");
+    assert_eq!(v["stdout"], "h\n");
+}
+
+#[test]
+fn every_version_envelope_carries_adb2() {
+    let d = scratch("every");
+    // --version form
+    script(&d.join("ok/adb"), "echo v");
+    let ok = d.join("ok").to_str().unwrap().to_string();
+    let v = bare(&["--json", "--version"], &[("PATH", &ok)]);
+    assert_eq!(v["op"], "--version");
+    assert_eq!(v["adb2"]["version"], env!("CARGO_PKG_VERSION"));
+    // timeout
+    script(&d.join("slow/adb"), "/bin/sleep 5");
+    let v = bare(
+        &["--json", "--timeout", "300", "version"],
+        &[("PATH", d.join("slow").to_str().unwrap())],
+    );
+    assert_eq!(v["error"]["kind"], "timeout", "{v}");
+    assert_eq!(
+        v["adb2"]["stock"]["path"],
+        d.join("slow/adb").to_str().unwrap()
+    );
+    // over the output cap
+    script(
+        &d.join("big/adb"),
+        "echo 0123456789012345678901234567890123456789",
+    );
+    let v = bare(
+        &["--json", "version"],
+        &[
+            ("PATH", d.join("big").to_str().unwrap()),
+            ("ADB2_MAX_OUTPUT_BYTES", "5"),
+        ],
+    );
+    assert_eq!(v["error"]["kind"], "output_limit", "{v}");
+    assert!(v["adb2"]["version"].is_string());
+    // stock's device-selection error text, classified
+    script(
+        &d.join("nodev/adb"),
+        "echo 'adb: no devices/emulators found' >&2\nexit 1",
+    );
+    let v = bare(
+        &["--json", "version"],
+        &[("PATH", d.join("nodev").to_str().unwrap())],
+    );
+    assert_eq!(v["ok"], false);
+    assert!(v["adb2"]["version"].is_string(), "{v}");
+    assert_eq!(v["adb2"]["stock"]["via"], "path");
+    // exit non-zero without a classified error
+    script(&d.join("bad/adb"), "echo boom >&2\nexit 3");
+    let v = bare(
+        &["--json", "version"],
+        &[("PATH", d.join("bad").to_str().unwrap())],
+    );
+    assert_eq!(v["exit_code"], 3);
+    assert!(v["adb2"]["version"].is_string(), "{v}");
+}
+
+#[test]
+fn agents_lists_only_regular_usable_triples() {
+    let d = scratch("agents");
+    let a = d.join("agents");
+    std::fs::create_dir_all(&a).unwrap();
+    std::fs::write(a.join("adb2-agent-aarch64-linux-android"), b"x").unwrap();
+    std::fs::create_dir(a.join("adb2-agent-x86_64-linux-android")).unwrap(); // a directory
+    std::fs::write(a.join("adb2-agent-"), b"x").unwrap();
+    std::fs::write(a.join("adb2-agent-aarch64-linux-android.bak"), b"x").unwrap();
+    std::fs::write(a.join("adb2-agent-riscv64-linux-android"), b"x").unwrap(); // serve cannot use it
+    script(&d.join("p/adb"), "echo v");
+    let mut c = Command::new(env!("CARGO_BIN_EXE_adb2"));
+    c.args(["--json", "version"])
+        .env("ADB2_STOCK_ADB", d.join("p/adb"))
+        .env("ADB2_AGENT_DIR", &a);
+    let v: serde_json::Value = serde_json::from_slice(&c.output().unwrap().stdout).unwrap();
+    assert_eq!(
+        v["adb2"]["agents"],
+        serde_json::json!(["aarch64-linux-android"])
+    );
+}
