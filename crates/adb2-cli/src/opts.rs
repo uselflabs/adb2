@@ -112,9 +112,31 @@ pub struct Split {
     pub via_error: Option<String>,
     /// The timeout value was missing, not a number, zero or too large: a usage error.
     pub timeout_error: Option<String>,
+    /// `--idle-timeout <s>` among the global options: whole seconds, `0` = off (adb2-only, never
+    /// reaches stock). `None`: not given, so JSON mode gets [`DEFAULT_JSON_IDLE_S`], plain mode none.
+    pub idle_timeout_s: Option<u64>,
+    /// The `--idle-timeout` value was missing, not a whole number of seconds, or given twice.
+    pub idle_error: Option<String>,
 }
 
+/// The no-progress limit JSON mode puts on open streams when `--idle-timeout` is not given (#124,
+/// the founder's option A). Plain mode has no default: it waits like stock.
+pub const DEFAULT_JSON_IDLE_S: u64 = 60;
+
 impl Split {
+    /// The idle limit in force for this run: the flag if given (`0` = off), else the JSON default.
+    pub fn idle(&self) -> crate::budget::Idle {
+        let limit_s = match self.idle_timeout_s {
+            Some(s) => s,
+            None if self.json => DEFAULT_JSON_IDLE_S,
+            None => 0,
+        };
+        crate::budget::Idle {
+            limit: (limit_s > 0).then(|| std::time::Duration::from_secs(limit_s)),
+            explicit: self.idle_timeout_s.is_some_and(|s| s > 0),
+        }
+    }
+
     /// The subcommand word, when it is valid UTF-8.
     pub fn word(&self) -> Option<&str> {
         self.args.get(self.command?)?.to_str()
@@ -161,6 +183,17 @@ fn parse_timeout(v: &str, what: &str) -> Result<u64, String> {
     }
 }
 
+/// An `--idle-timeout` value: whole seconds, 0 to [`MAX_TIMEOUT_MS`]` / 1000`; 0 turns it off.
+fn parse_idle(v: &str) -> Result<u64, String> {
+    let max = MAX_TIMEOUT_MS / 1000;
+    match v.parse::<u64>() {
+        Ok(n) if !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()) && n <= max => Ok(n),
+        _ => Err(format!(
+            "--idle-timeout takes a whole number of seconds from 0 (off) to {max}, got '{v}'"
+        )),
+    }
+}
+
 /// Find JSON mode and the subcommand without disturbing stock's option parsing.
 ///
 /// Walks the global options exactly as stock's loop does (`adb_commandline`, `client/commandline.cpp`
@@ -192,6 +225,7 @@ pub fn split_json(
     let mut usb_local = false;
     let mut transport_id: Option<u64> = None;
     let mut timeout: Option<Result<u64, String>> = None;
+    let mut idle: Option<Result<u64, String>> = None;
     let mut via: Result<crate::route::Via, String> = Ok(crate::route::Via::Auto);
     let mut via_seen = false;
     let mut out: Vec<OsString> = Vec::with_capacity(args.len());
@@ -224,6 +258,25 @@ pub fn split_json(
             _ if b.starts_with(b"--timeout=") => {
                 let v = String::from_utf8_lossy(&b[b"--timeout=".len()..]).into_owned();
                 timeout = Some(parse_timeout(&v, "--timeout"));
+                i += 1;
+                continue;
+            }
+            _ if (b == b"--idle-timeout" || b.starts_with(b"--idle-timeout="))
+                && idle.is_some() =>
+            {
+                idle = Some(Err("--idle-timeout given twice".into()));
+                i = (i + if b == b"--idle-timeout" { 2 } else { 1 }).min(args.len());
+                continue;
+            }
+            b"--idle-timeout" => {
+                let v = args.get(i + 1).map(|v| v.to_string_lossy().into_owned());
+                idle = Some(parse_idle(v.as_deref().unwrap_or("")));
+                i = (i + 2).min(args.len());
+                continue;
+            }
+            _ if b.starts_with(b"--idle-timeout=") => {
+                let v = String::from_utf8_lossy(&b[b"--idle-timeout=".len()..]).into_owned();
+                idle = Some(parse_idle(&v));
                 i += 1;
                 continue;
             }
@@ -311,6 +364,11 @@ pub fn split_json(
         Some(Err(e)) => (None, Some(e)),
         None => (None, None),
     };
+    let (idle_timeout_s, idle_error) = match idle {
+        Some(Ok(s)) => (Some(s), None),
+        Some(Err(e)) => (None, Some(e)),
+        None => (None, None),
+    };
     let (via, via_error) = match via {
         Ok(v) => (v, None),
         Err(e) => (crate::route::Via::Auto, Some(e)),
@@ -327,6 +385,8 @@ pub fn split_json(
         timeout_ms,
         timeout_error,
         timeout_from_env,
+        idle_timeout_s,
+        idle_error,
         via,
         via_error,
     }
@@ -1253,6 +1313,52 @@ mod tests {
         let s = split(&["-s", "--timeout", "shell", "true"], &[]);
         assert_eq!(s.timeout_ms, None);
         assert_eq!(s.serial.as_deref(), Some("--timeout"));
+    }
+
+    #[test]
+    fn idle_timeout_is_found_stripped_and_defaults_to_60_s_in_json_only() {
+        let s = split(&["--idle-timeout", "5", "exec-out", "x"], &[]);
+        assert_eq!(s.idle_timeout_s, Some(5));
+        assert_eq!(strs(&s), ["exec-out", "x"]);
+        let s = split(&["--idle-timeout=7", "--json", "shell", "x"], &[]);
+        assert_eq!(s.idle_timeout_s, Some(7));
+        assert_eq!(strs(&s), ["shell", "x"]);
+        // after the subcommand it is the command's own argument
+        let s = split(&["shell", "--idle-timeout", "5"], &[]);
+        assert_eq!(s.idle_timeout_s, None);
+        assert_eq!(strs(&s), ["shell", "--idle-timeout", "5"]);
+        let limit = |a: &[&str]| split(a, &[]).idle();
+        let secs = |n| Some(std::time::Duration::from_secs(n));
+        // plain: stock, no default; explicit flag; 0 = off
+        assert_eq!(limit(&["exec-out", "x"]).limit, None);
+        assert_eq!(limit(&["--idle-timeout", "9", "exec-out"]).limit, secs(9));
+        assert!(limit(&["--idle-timeout", "9", "exec-out"]).explicit);
+        // JSON: 60 s unless overridden; 0 turns it off
+        let j = limit(&["--json", "exec-out", "x"]);
+        assert_eq!((j.limit, j.explicit), (secs(60), false));
+        assert_eq!(
+            limit(&["--json", "--idle-timeout", "9", "x"]).limit,
+            secs(9)
+        );
+        let off = limit(&["--json", "--idle-timeout", "0", "x"]);
+        assert_eq!((off.limit, off.explicit), (None, false));
+        assert_eq!(limit(&["--idle-timeout", "0", "x"]).limit, None);
+    }
+
+    #[test]
+    fn a_bad_idle_timeout_value_is_a_usage_error() {
+        for a in [
+            vec!["--idle-timeout", "abc", "x"],
+            vec!["--idle-timeout", "-1", "x"],
+            vec!["--idle-timeout", "1.5", "x"],
+            vec!["--idle-timeout=", "x"],
+            vec!["--idle-timeout"],
+            vec!["--idle-timeout", "99999999999", "x"],
+            vec!["--idle-timeout", "1", "--idle-timeout=2", "x"],
+        ] {
+            let s = split(&a, &[]);
+            assert!(s.idle_error.is_some(), "{a:?}");
+        }
     }
 
     #[test]

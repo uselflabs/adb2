@@ -25,8 +25,11 @@ pub fn try_run(
         return None;
     }
     let split = opts::split_json(args, env, argv0);
-    if split.timeout_error.is_some() || split.via_error.is_some() {
+    if split.timeout_error.is_some() || split.via_error.is_some() || split.idle_error.is_some() {
         return None; // the usual usage error (exit 2) reports it
+    }
+    if split.idle().explicit {
+        return None; // `main` refuses an `--idle-timeout` this route cannot enforce
     }
     let at = split.command?;
     let rest: Vec<&str> = split.args[at..]

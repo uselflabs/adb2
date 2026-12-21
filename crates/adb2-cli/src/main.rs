@@ -34,8 +34,22 @@ fn main() -> ExitCode {
         split.timeout_ms = None;
         split.timeout_error = None;
     }
-    if let Some(e) = split.via_error.as_ref().or(split.timeout_error.as_ref()) {
+    if let Some(e) = split
+        .via_error
+        .as_ref()
+        .or(split.timeout_error.as_ref())
+        .or(split.idle_error.as_ref())
+    {
         return usage_exit(&split, e);
+    }
+    // Static half of the rule that an explicit limit is never dropped: a route that has no idle timer
+    // is refused. It is the first thing after argv parsing, ahead of every early-return route
+    // below (helpers, serve, resident, agent); `selfversion::try_run`, which runs earlier still,
+    // defers to it for the same reason it defers on a bad `--timeout`. A new route cannot bypass it; the guard test
+    // `an_explicit_limit_is_refused_before_every_early_route` lists them. The runtime half (native
+    // declines before the stream opens) is in native.rs and json_run.rs.
+    if split.idle().explicit && !idle_enforceable(&split) {
+        return usage_exit(&split, budget::Idle::REFUSED);
     }
     if let Some(code) = helpers::try_run(&split, argv0.as_deref(), started) {
         return code;
@@ -102,7 +116,7 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     if !mode.force_stock
-        && let Some(code) = native::try_run(&split.args, budget, mode.strict_native)
+        && let Some(code) = native::try_run(&split.args, budget, split.idle(), mode.strict_native)
     {
         return code;
     }
@@ -113,6 +127,17 @@ fn main() -> ExitCode {
         Some(b) => passthrough::run_bounded(&split.args, b, plan_raws_tty(&split)),
         _ => fallback(&split.args),
     }
+}
+
+/// Whether `--idle-timeout` can be enforced: only the native `shell` and `exec-out` streams have an
+/// idle timer. Every other route (stock passthrough, `devices`, `agent *`, `serve`, `--via stock`)
+/// cannot, so an explicit limit there is a usage error.
+fn idle_enforceable(split: &opts::Split) -> bool {
+    split.via != route::Via::Stock
+        && matches!(
+            opts::plan(&split.args, &|k| std::env::var_os(k)),
+            opts::Plan::Shell(_) | opts::Plan::ExecOut(_)
+        )
 }
 
 /// A usage error of adb2's own (an adb2-only subcommand or option): exit 2 in both modes, an

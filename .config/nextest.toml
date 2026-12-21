@@ -4,5 +4,5 @@
 timing = { max-threads = 1 }
 
 [[profile.default.overrides]]
-filter = 'test(every_route_honours_timeout_ms) | test(every_setup_wait_stops_at_the_deadline) | test(a_stall_after_the_version_check) | test(a_silent_file_is_replaced_even) | test(a_planted_file_that_never_writes)'
+filter = 'test(every_route_honours_timeout_ms) | test(every_setup_wait_stops_at_the_deadline) | test(a_stall_after_the_version_check) | test(a_silent_file_is_replaced_even) | test(a_planted_file_that_never_writes) | test(a_device_that_reads_stdin_slowly_is_not_idle)'
 test-group = 'timing'
