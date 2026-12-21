@@ -10,12 +10,18 @@ OUTDIR gets only run.log and the XML dumps (.gitignore also refuses any `state/`
 Differentials bracket the helper dump with a stock dump before and after (a clock tick between two
 dumps once made a comparison differ in 7 bytes): a pair counts only when stock-before == stock-after.
 Timings run only with the 4th argument `timed`, and each block waits for load1 < 8.
-Needs stock `adb` on PATH. Leaves no helper running. Blocks: bracketed differentials (the verdict also
-counts DISTINCT screens by hash and wants at least 4), transitions with a live helper, release then
-stock, release then dump x20, a foreign UiAutomation owner left alone, the ui TTL, 40 TTL
-reconnects with the helper's fd count, idle CPU, and (with `timed`) timings.
+Needs stock `adb` on PATH and a run from the repo (it logs the HEAD sha). Leaves no helper running.
+Blocks: bracketed differentials (the verdict also counts DISTINCT screens by hash and wants at least
+4), transitions with a live helper, release then stock, release then dump x20, the ui TTL, a --ttl
+reaching a warm helper (both directions), a non-ui op that must not hold the slot, a full helper
+(16 authenticated connections: busy, never squatted), a foreign UiAutomation owner left alone, 40
+TTL reconnects with the helper's fd count, idle CPU, and (with `timed`) timings. Every verdict feeds
+the last line, `VERDICT`. The secret and the socket name derived from it are never logged.
 """
-import json, os, statistics, subprocess, sys, time
+import hashlib, hmac, json, os, statistics, struct, subprocess, sys, threading, time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from client import Conn  # noqa: E402  (the independent Python client of the wire format)
 
 serial, adb2, out = sys.argv[1], sys.argv[2], sys.argv[3]
 timed = len(sys.argv) > 4 and sys.argv[4] == "timed"
@@ -56,7 +62,8 @@ def goto(action):
 
 
 def helpers_running():
-    return sh("pidof app_process").split()
+    """UiHelper pids only: `pidof app_process` also lists stock uiautomator and `uiautomator events`."""
+    return sh("for p in $(pidof app_process); do grep -q UiHelper /proc/$p/cmdline 2>/dev/null && echo $p; done").split()
 
 
 def release():
@@ -92,7 +99,17 @@ def bracket(name, helper_args=("ui", "dump")):
     return None, 0, 0, 4
 
 
-say("load1", os.getloadavg()[0], "serial", serial)
+verdicts = {}
+
+
+def verdict(name, good):
+    verdicts[name] = bool(good)
+    say(f"  -> {name}: {'PASS' if good else 'FAIL'}")
+
+
+head = subprocess.run(["git", "-C", os.path.dirname(os.path.abspath(__file__)), "rev-parse", "HEAD"], capture_output=True).stdout.decode().strip()
+dirty = subprocess.run(["git", "-C", os.path.dirname(os.path.abspath(__file__)), "status", "--porcelain"], capture_output=True).stdout.decode().strip()
+say("head", head, "tree", "dirty" if dirty else "clean", "| load1", os.getloadavg()[0], "serial", serial)
 release()
 screens = [
     ("settings", "am start -a android.settings.SETTINGS >/dev/null"),
@@ -112,7 +129,8 @@ for name, act in screens:
     ok &= bool(same)
     seen[hashlib.sha256(open(os.path.join(out, f"{name}.stock-before.xml"), "rb").read()).hexdigest()] = name
 say(f"  distinct screens by content hash: {len(seen)} of {len(screens)} ({', '.join(seen.values())})")
-ok &= len(seen) >= 4
+verdict("differential: every screen identical, >= 4 distinct", ok and len(seen) >= 4)
+ok = True
 
 say("== across transitions: the helper stays up while the screen changes; its warm dump is bracketed by stock dumps")
 release()
@@ -136,7 +154,7 @@ for i, (name, act) in enumerate(screens[1:] + [("home", "input keyevent KEYCODE_
     say(f"  -> {name}: warm helper dump {ms:.0f} ms ({'warm' if pid_alive else 'cold'}), {len(h.stdout)} B; stock {len(s1.stdout)} B, stock twice stable={stable}: {'IDENTICAL' if same else 'DIFFERENT'}")
     ok &= same
     a2("ui", "dump")  # helper for the next transition
-say("  differential verdict:", "ALL IDENTICAL" if ok else "MISMATCH")
+verdict("transitions: every warm dump identical to stock", ok)
 release()
 
 say("== release frees the slot")
@@ -162,6 +180,7 @@ for i in range(20):
     if rc != 0 or p.returncode != 0 or not v.get("ok") or v.get("helper") != "started":
         fails.append((i, rc, p.returncode, p.stdout[:200]))
 say(f"  failures: {len(fails)}/20", fails[:3])
+verdict("release then dump x20", not fails)
 release()
 
 say("== the ui TTL frees the slot while the helper process stays up")
@@ -173,14 +192,110 @@ a2("ui", "dump", "--ttl", "8")
 say("  after dump, helper pids:", helpers_running(), "| stock dump rc while it holds the slot:", stock_rc())
 time.sleep(5)
 say("  at 5 s, helper pids:", helpers_running(), "| stock rc:", stock_rc())
+held5 = stock_rc()
+say("  at 5 s, helper pids:", helpers_running(), "| stock rc:", held5)
 time.sleep(5)
 t = time.perf_counter()
 rc = stock_rc()
-say(f"  at ~10 s (past the 8 s ui TTL): stock dump rc {rc} in {(time.perf_counter()-t)*1000:.0f} ms; helper process still up (own, longer TTL): {helpers_running()}")
+up = helpers_running()
+say(f"  at ~10 s (past the 8 s ui TTL): stock dump rc {rc} in {(time.perf_counter()-t)*1000:.0f} ms; helper process still up (own, longer TTL): {up}")
 p, ms = a2("ui", "dump")
 say(f"  the helper serves again afterwards: rc={p.returncode}, {len(p.stdout)} B, {ms:.0f} ms")
+verdict("ui TTL frees the slot, process stays", held5 == "137" and rc == "0" and bool(up) and p.returncode == 0)
 release()
 say("  after `ui release`: helper pids", helpers_running(), "| stock rc:", stock_rc())
+
+say("== --ttl reaches a warm helper (it rides in the dump request)")
+release()
+a2("ui", "dump")  # started with the default ui TTL (120 s)
+pid0 = helpers_running()
+p, _ = a2("--json", "ui", "dump", "--ttl", "2")
+warm = json.loads(p.stdout).get("helper")
+time.sleep(4.5)
+rc_a, pid_a = stock_rc(), helpers_running()
+say(f"  default-started helper {pid0}, then a {warm} `ui dump --ttl 2`; 4.5 s later stock rc {rc_a} (0: slot given back), helper {pid_a}")
+release()
+a2("ui", "dump", "--ttl", "2")
+p, _ = a2("--json", "ui", "dump", "--ttl", "600")
+warm2 = json.loads(p.stdout).get("helper")
+time.sleep(4.5)
+rc_b = stock_rc()
+say(f"  `--ttl 2`-started helper, then a {warm2} `ui dump --ttl 600`; 4.5 s later stock rc {rc_b} (137: slot still held)")
+verdict("--ttl applies to a warm helper, both ways", warm == "warm" and warm2 == "warm" and rc_a == "0" and pid_a == pid0 and rc_b == "137")
+release()
+
+secret = open(os.path.join(state_dir, "secret"), "rb").read() if os.path.exists(os.path.join(state_dir, "secret")) else None
+sock = "adb2-ui-" + hmac.new(secret, b"adb2-ui-name", hashlib.sha256).hexdigest()[:16] if secret else None
+
+
+def forward():
+    return int(run(A + ["forward", "tcp:0", f"localabstract:{sock}"])[0].stdout.decode().strip())
+
+
+say("== a non-ui op does not hold the slot (ui clock vs process clock)")
+release()
+a2("ui", "dump", "--ttl", "2")
+pid0 = helpers_running()
+port = forward()
+c = Conn(port, secret)
+answers = []
+stop = time.time() + 6
+
+
+def pump():
+    rid = 100
+    while time.time() < stop:
+        answers.append(c.call(0x30, b"", rid=rid)[0])
+        rid += 1
+        time.sleep(0.3)
+
+
+th = threading.Thread(target=pump)
+th.start()
+time.sleep(4.5)
+rc = stock_rc()
+th.join()
+c.s.close()
+run(A + ["forward", "--remove", f"tcp:{port}"])
+say(f"  helper {pid0} (--ttl 2) got op 0x30 every 0.3 s ({len(answers)} answers, statuses {sorted(set(answers))}); 4.5 s after its last ui op stock rc {rc} (0: slot free); helper {helpers_running()}")
+verdict("non-ui ops do not hold the slot", rc == "0" and len(answers) >= 10 and helpers_running() == pid0)
+release()
+
+say("== a full helper (16 authenticated connections) answers busy, never squatted")
+release()
+a2("ui", "dump")
+pid0 = helpers_running()
+port = forward()
+held = [Conn(port, secret) for _ in range(16)]
+
+
+def env_of(args):
+    p, ms = a2("--json", *args)
+    v = json.loads(p.stdout)
+    v.pop("xml", None)
+    return {k: v.get(k) for k in ("ok", "via", "status", "error", "fallback_reason", "released")}, ms
+
+
+ag, ms_ag = env_of(["--via", "agent", "ui", "dump"])
+au, ms_au = env_of(["ui", "dump"])
+rl, _ = env_of(["ui", "release"])
+rc_full = stock_rc()
+say(f"  --via agent ({ms_ag:.0f} ms): {ag}")
+say(f"  auto ({ms_au:.0f} ms): {au}")
+say(f"  ui release: {rl}")
+say(f"  stock rc while full: {rc_full}; helper {helpers_running()}")
+for h in held:
+    h.s.close()
+run(A + ["forward", "--remove", f"tcp:{port}"])
+time.sleep(0.5)
+rl2, _ = env_of(["ui", "release"])
+say(f"  after closing the 16: ui release {rl2}; helpers {helpers_running()}")
+ekind = lambda v: (v.get("error") or {}).get("kind")
+verdict("full helper: busy on agent and release, auto falls back, never squatted",
+        ekind(ag) == "ui_busy" and ag["status"] == 20 and au["via"] == "stock-adb"
+        and "too many open connections" in (au["fallback_reason"] or "")
+        and ekind(rl) == "ui_busy" and rl.get("released") is None and rl2.get("released") is True
+        and not any("squat" in json.dumps(v) for v in (ag, au, rl)))
 
 say("== a foreign UiAutomation owner (stock `uiautomator events`, started here) is left alone")
 release()
@@ -195,11 +310,13 @@ def kind(args):
     except Exception:
         return ("unparsable", p.returncode)
     return (v.get("error", {}).get("kind"), v.get("status"), v.get("via"))
-say("  --via agent:", kind(["--via", "agent", "ui", "dump"]), "| auto:", kind(["ui", "dump"]), "| owner alive:", alive())
+ka, ku, al = kind(["--via", "agent", "ui", "dump"]), kind(["ui", "dump"]), alive()
+say("  --via agent:", ka, "| auto:", ku, "| owner alive:", al)
 sh(f"kill {ev}; rm -f /data/local/tmp/slice1-ev.pid")
 time.sleep(1.5)
 p, _ = a2("--json", "ui", "dump")
 say("  after the owner is gone: dump rc", p.returncode, "helper", json.loads(p.stdout).get("helper"))
+verdict("foreign owner: ui_slot_busy on agent and auto, owner alive", ka[0] == "ui_slot_busy" and ku[0] == "ui_slot_busy" and al == "yes" and p.returncode == 0)
 release()
 
 say("== 40 ui-TTL reconnects of one helper: its fd count stays flat (--ttl 1, one dump per cycle)")
@@ -208,15 +325,21 @@ hp = helpers_running()[0]
 def fds():
     return int(sh(f"ls /proc/{hp}/fd | wc -l")), int(sh(f"ls -l /proc/{hp}/fd | grep -c eventfd"))
 time.sleep(2.2)
-say(f"  helper {hp}: cycle 0 (slot given back): fds, eventfds =", fds())
+f0 = fds()
+say(f"  helper {hp}: cycle 0 (slot given back): fds, eventfds =", f0)
+samples, done = [f0], 0
 for i in range(1, 41):
     p, _ = a2("--json", "ui", "dump", "--ttl", "1")
-    if p.returncode != 0 or hp not in helpers_running():
-        say(f"  cycle {i}: rc={p.returncode} helper alive={hp in helpers_running()} {p.stdout[:120]!r}")
+    if p.returncode != 0 or json.loads(p.stdout).get("helper") != "warm" or helpers_running() != [hp]:
+        say(f"  cycle {i}: rc={p.returncode} helpers={helpers_running()} {p.stdout[:120]!r}")
         break
     time.sleep(2.2)
+    samples.append(fds())
+    done = i
     if i in (1, 5, 10, 20, 30, 40):
-        say(f"  cycle {i}: fds, eventfds =", fds())
+        say(f"  cycle {i}: fds, eventfds =", samples[-1])
+say(f"  {done} reconnects on pid {hp}: fds min {min(x[0] for x in samples)} max {max(x[0] for x in samples)}, eventfds max {max(x[1] for x in samples)}")
+verdict("40 reconnects, one pid, fds flat", done == 40 and max(x[0] for x in samples) - f0[0] <= 2 and max(x[1] for x in samples) <= f0[1])
 release()
 
 say("== idle CPU of a resident helper")
@@ -231,6 +354,7 @@ def ticks():
 
 t0 = ticks(); time.sleep(5); t1 = ticks(); time.sleep(5); t2 = ticks()
 say(f"  pid {pid}: {t1-t0} and {t2-t1} clock ticks (10 ms each) in two idle 5 s windows")
+verdict("idle CPU under 1 tick/s", (t2 - t0) <= 10)
 release()
 
 if timed:
@@ -272,3 +396,4 @@ if timed:
 release()
 say("== cleanup: helpers left on device:", helpers_running())
 sh("rm -f /sdcard/slice1.xml /sdcard/window_dump.xml")
+say("VERDICT", "ALL PASS" if all(verdicts.values()) else "FAIL: " + ", ".join(k for k, v in verdicts.items() if not v), f"({sum(verdicts.values())}/{len(verdicts)})")
