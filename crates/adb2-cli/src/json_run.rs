@@ -248,8 +248,11 @@ pub fn run(sp: &Split, budget: Option<Budget>, mode: Mode) -> ExitCode {
         via::note("stock-adb");
         passthrough(
             &sp.args,
-            word.unwrap_or_default(),
-            sp.serial.clone(),
+            word.clone().unwrap_or_default(),
+            // a host-only op selects no device, so a requested serial is not echoed (#144)
+            sp.serial
+                .clone()
+                .filter(|_| !word.as_deref().is_some_and(is_host_only)),
             sp.transport_id,
             started,
             budget,
@@ -279,6 +282,30 @@ fn refusal_text(word: &str, what: &str) -> String {
     format!(
         "'{word}' is {what} and does not end on its own, so --json mode refuses it; run it \
          without --json, or use a bounded form (docs/agents/cli-contract.md)"
+    )
+}
+
+/// Stock commands that never select a transport (`client/commandline.cpp` at android-17.0.0_r2:
+/// `devices` :1750, `connect` :1776, `disconnect` :1781, `pair` :1789, `kill-server` :1836, `mdns`
+/// :1960, `start-server` :2123, `keygen` :2134, `help` :2188, `version` :2191, `host-features`
+/// :2204). Their envelope has no `serial` even when `-s` / `ANDROID_SERIAL` is set (#144).
+fn is_host_only(word: &str) -> bool {
+    matches!(
+        word,
+        "version"
+            | "--version"
+            | "help"
+            | "--help"
+            | "/?"
+            | "devices"
+            | "start-server"
+            | "kill-server"
+            | "connect"
+            | "disconnect"
+            | "pair"
+            | "mdns"
+            | "keygen"
+            | "host-features"
     )
 }
 
