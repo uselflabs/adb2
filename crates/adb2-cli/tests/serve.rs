@@ -33,6 +33,7 @@ impl Serve {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_adb2"));
         cmd.env_remove("ANDROID_SERIAL");
         cmd.env_remove("ADB_SERVER_SOCKET");
+        cmd.env_remove("ANDROID_ADB_SERVER_ADDRESS");
         for (k, v) in env {
             cmd.env(k, v);
         }
@@ -519,6 +520,11 @@ fn adb2(args: &[&str]) -> std::process::Output {
         .args(args)
         .env("ADB2_STOCK_ADB", "/nonexistent-stock-adb")
         .env_remove("ADB2_JSON")
+        // the ambient server variables (the project sets a placeholder port) are not this test's;
+        // port 1 never reaches the shared 5037 if a usage check regresses
+        .env("ANDROID_ADB_SERVER_PORT", "1")
+        .env_remove("ADB_SERVER_SOCKET")
+        .env_remove("ANDROID_ADB_SERVER_ADDRESS")
         .stdin(Stdio::null())
         .output()
         .unwrap()
@@ -619,6 +625,7 @@ fn adb2_env(args: &[&str], port: u16, env: &[(&str, &str)]) -> (std::process::Ou
         .env_remove("ADB2_JSON")
         .env_remove("ADB2_TIMEOUT_MS")
         .env_remove("ADB_SERVER_SOCKET")
+        .env_remove("ANDROID_ADB_SERVER_ADDRESS")
         .env_remove("ANDROID_SERIAL")
         .stdin(Stdio::null());
     for (k, v) in env {

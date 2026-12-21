@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix: `--json` envelopes of host-only ops (`version`, `--version`, `help`, `--help`, `/?`, `devices`, `start-server`, `kill-server`, `connect`, `disconnect`, `pair`, `mdns`, `keygen`, `pubkey`, `host-features`, `server-status`, `inc-server`, `reconnect offline`, `forward --list`, and a run with no command) no longer carry `serial` when `-s` or `ANDROID_SERIAL` is set, since they select no device. Ops that select a device keep it. `schema` stays 1 (#144).
+
 ## v0.1.0-alpha.2 (2026-12-21)
 
 - `--json version` and `help --json` report adb2's own version and the stock adb they use: `adb2:{version,git,agents,stock:{path,via}}` (#100).
