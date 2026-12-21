@@ -1,8 +1,18 @@
 name: ci
 on:
-  push: { branches: [main] }
+  # Docs-only changes (prose under docs/, *.md, agent/skill prompts) run nothing. README.md and
+  # bench/results/** stay in: showcase.py and site/build.py --check read them.
+  push:
+    branches: [main]
+    paths: ["**", "!docs/**", "!**/*.md", "README.md", "bench/results/**", "!llms.txt", "!.claude/agents/**", "!.claude/skills/**"]
   pull_request:
+    paths: ["**", "!docs/**", "!**/*.md", "README.md", "bench/results/**", "!llms.txt", "!.claude/agents/**", "!.claude/skills/**"]
 permissions: { contents: read }
+# Free plan: 20 concurrent jobs, 5 macOS (docs.github.com/en/actions/reference/limits). A new push to a PR
+# cancels that PR's older run instead of queueing behind it; pushes to main always finish.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   host:
     strategy:
@@ -10,11 +20,14 @@ jobs:
       fail-fast: false
       matrix: { os: [ubuntu-latest, macos-latest, windows-latest] }
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@1.95.0
         with: { components: "rustfmt, clippy" }
+      # Only main saves caches (PRs restore main's): keeps the 10 GB per-repo cache from filling with PR copies.
       - uses: Swatinem/rust-cache@v2
+        with: { save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - uses: taiki-e/install-action@v2
         with: { tool: "nextest@0.9.154" }
       - run: cargo fmt --check
@@ -30,6 +43,7 @@ jobs:
         if: runner.os != 'Windows'
   android-agent:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@1.95.0
