@@ -1,1 +1,3 @@
 bench/probes/captures/** -text
+# device captures are exact bytes: no CRLF conversion on checkout
+crates/adb2-core/tests/fixtures/wait/** -text
