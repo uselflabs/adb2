@@ -352,3 +352,34 @@ fn rv_background_up_inherits_adb2_timeout_ms() {
         String::from_utf8_lossy(&o.stdout)
     );
 }
+
+#[test]
+fn up_on_an_unknown_device_is_device_not_found_not_a_protocol_error() {
+    let (st, ag) = (tmp("nf-s"), tmp("nf-a"));
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let Ok(mut s) = s else { break };
+            std::thread::spawn(move || {
+                let mut b = [0u8; 4096];
+                while let Ok(n) = s.read(&mut b) {
+                    if n == 0 {
+                        break;
+                    }
+                    if b[..n].ends_with(b"host:version") {
+                        let _ = s.write_all(b"OKAY00040029");
+                        continue;
+                    }
+                    let m = b"device 'nope' not found";
+                    let _ = s.write_all(format!("FAIL{:04x}", m.len()).as_bytes());
+                    let _ = s.write_all(m);
+                }
+            });
+        }
+    });
+    let o = adb2(&["--json", "-s", "nope", "agent", "up"], port, &st, &ag);
+    let j = json(&o);
+    assert_eq!(o.status.code(), Some(10), "{j}");
+    assert_eq!(j["error"]["kind"], "device_not_found", "{j}");
+}

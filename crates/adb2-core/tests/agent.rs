@@ -1202,6 +1202,12 @@ fn start_pushes_the_secret_by_stdin_into_a_private_dir_then_the_next_call_hits()
     let log = device_log(&f).join("\n");
     assert!(log.contains("umask 077"), "{log}");
     assert!(log.contains("chmod 700"), "{log}");
+    // concurrent starters must not share a temp name (one's failure cleanup deleted the other's file)
+    assert!(log.contains("secret.part.$$"), "{log}");
+    assert!(
+        !log.contains("secret.part ") && !log.contains("secret.part;"),
+        "{log}"
+    );
     // the secret never appears in a command line
     let secret = std::fs::read(st.secret_path()).unwrap();
     assert!(
@@ -1247,6 +1253,10 @@ fn stop_sends_an_authenticated_shutdown_and_forgets_the_record() {
         .unwrap();
     adb2_core::agent::resident::stop(&srv, &sel(), "fake", &st, dl()).unwrap();
     assert!(st.load("fake").is_none());
+    // down removes the secret directory it owns, and only that (the binary is shared)
+    let log = device_log(&f).join("\n");
+    assert!(log.contains("rm -rf /data/local/tmp/adb2-s-"), "{log}");
+    assert!(!log.contains("rm -rf /data/local/tmp/adb2-agent"), "{log}");
 }
 
 #[cfg(unix)]

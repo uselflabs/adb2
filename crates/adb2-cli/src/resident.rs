@@ -71,21 +71,151 @@ pub fn bin_stat(triple: &str) -> Option<(u64, u128)> {
 /// A one-shot's lock window: no second background start for the same device inside it.
 pub const LOCK_WINDOW: Duration = Duration::from_secs(30);
 
-/// Start `adb2 <prefix> <selector> agent up --background` as a detached process with no stdio and
-/// its own process group (a terminal's Ctrl-C does not reach it, and `$(adb2 ...)` does not wait
-/// for it). The caller does not wait.
+/// The argv of the background start: the caller's server options (`-H`, `-P`, `--via`, ...) kept,
+/// everything that would shape *this* process's output or budget dropped (`--json`, `--timeout`,
+/// and the device selector, which is added once from `selector`).
+pub fn background_args(
+    prefix: &[std::ffi::OsString],
+    selector: &[String],
+) -> Vec<std::ffi::OsString> {
+    let mut out = Vec::new();
+    let mut it = prefix.iter();
+    while let Some(a) = it.next() {
+        match a.to_str() {
+            Some("--json" | "-d" | "-e") => {}
+            Some("--timeout" | "-s" | "-t") => {
+                it.next();
+            }
+            Some(x) if x.starts_with("--timeout=") => {}
+            _ => out.push(a.clone()),
+        }
+    }
+    out.extend(selector.iter().map(std::ffi::OsString::from));
+    out.extend(["agent", "up", "--background"].map(std::ffi::OsString::from));
+    out
+}
+
+/// Make `c` a detached background process: no stdio, its own process group (a terminal's Ctrl-C
+/// does not reach it), no inherited descriptors above 2 (`( adb2 ... 3>&1 ) | cat` must not wait
+/// for it), and none of the caller's per-call environment.
+pub fn detach(c: &mut std::process::Command) {
+    c.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .env_remove("ADB2_TIMEOUT_MS")
+        .env_remove("ADB2_JSON")
+        .env_remove("ADB2_RESIDENT");
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        c.process_group(0);
+        // SAFETY: only close/close_range/getdtablesize between fork and exec.
+        unsafe {
+            c.pre_exec(|| {
+                #[cfg(any(target_os = "linux", target_os = "android"))]
+                {
+                    if libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, 0u32) == 0 {
+                        return Ok(());
+                    }
+                }
+                let max = libc::getdtablesize().clamp(0, 4096);
+                for fd in 3..max {
+                    libc::close(fd);
+                }
+                Ok(())
+            });
+        }
+    }
+}
+
+/// Start `adb2 <prefix> <selector> agent up --background` detached. The caller does not wait.
 pub fn spawn_background_start(prefix: &[std::ffi::OsString], selector: &[String]) {
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
     let mut c = std::process::Command::new(exe);
-    c.args(prefix)
-        .args(selector)
-        .args(["agent", "up", "--background"])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut c, 0);
+    c.args(background_args(prefix, selector));
+    detach(&mut c);
     let _ = c.spawn();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsString;
+
+    fn os(v: &[&str]) -> Vec<OsString> {
+        v.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn a_background_start_gets_its_own_budget_and_a_single_selector() {
+        let got = background_args(
+            &os(&[
+                "--json",
+                "--timeout",
+                "300",
+                "-s",
+                "X",
+                "-H",
+                "h",
+                "--via=auto",
+                "-P",
+                "5",
+            ]),
+            &["-s".into(), "X".into()],
+        );
+        assert_eq!(
+            got,
+            os(&[
+                "-H",
+                "h",
+                "--via=auto",
+                "-P",
+                "5",
+                "-s",
+                "X",
+                "agent",
+                "up",
+                "--background"
+            ])
+        );
+        let got = background_args(&os(&["--timeout=9", "-t", "4"]), &["-t".into(), "4".into()]);
+        assert_eq!(got, os(&["-t", "4", "agent", "up", "--background"]));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_detached_child_does_not_hold_the_callers_extra_descriptors() {
+        use std::io::Read;
+        use std::os::fd::FromRawFd;
+        let mut fds = [0i32; 2];
+        // SAFETY: plain pipe(2) into a 2-element array.
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        // `3>&1`-style: an inheritable write end the shell handed us
+        // SAFETY: fds are valid; clearing FD_CLOEXEC only.
+        unsafe { libc::fcntl(fds[1], libc::F_SETFD, 0) };
+        let mut c = std::process::Command::new("sleep");
+        c.arg("2");
+        detach(&mut c);
+        let mut child = c.spawn().unwrap();
+        // SAFETY: we own both ends.
+        let (mut r, w) = unsafe {
+            (
+                std::fs::File::from_raw_fd(fds[0]),
+                std::fs::File::from_raw_fd(fds[1]),
+            )
+        };
+        drop(w);
+        let t = std::time::Instant::now();
+        let mut b = Vec::new();
+        r.read_to_end(&mut b).unwrap();
+        let waited = t.elapsed();
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(
+            waited < Duration::from_millis(500),
+            "held the pipe for {waited:?}"
+        );
+    }
 }

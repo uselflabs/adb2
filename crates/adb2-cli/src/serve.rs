@@ -1051,6 +1051,18 @@ fn ctl_run(s: &Settings, sub: &str, serial: &str, background: bool) -> CtlResult
             Kind::Timeout,
             s.budget.map_or_else(|| "timeout".into(), |b| b.message()),
         ),
+        // a transport failure carries the server's reason: map it like `shell` does
+        AgentError::Transport(ref t) => {
+            let text = t.to_string();
+            let bare = text
+                .strip_prefix("adb: ")
+                .or_else(|| text.strip_prefix("error: "))
+                .unwrap_or(&text);
+            match json::classify_fail(bare.as_bytes()) {
+                Kind::Server => (Kind::Protocol, text),
+                k => (k, text),
+            }
+        }
         e => (Kind::Protocol, e.to_string()),
     };
     let connect = || {

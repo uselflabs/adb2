@@ -25,6 +25,7 @@ for i in $(seq 1 "$N"); do
   "$A2" -s "$S" agent down >/dev/null 2>&1
 done
 echo "N=$N started_and_authenticated=$alive vanished_immediately=$vanished vanished_within_1s=$late start_failed=$failed mean_up_ms=$((ms_sum/N))" | tee -a "$R/starts.txt"
+sleep 1  # SHUTDOWN is acknowledged before the process exits
 leftover=$(adb -s "$S" shell "pgrep -f '[a]db2-agent.*--listen' | wc -l" | tr -d '\r')
 echo "daemons left on the device after the loop: $leftover" | tee -a "$R/starts.txt"
 [ "$vanished" = 0 ] && [ "$late" = 0 ] && [ "$failed" = 0 ]

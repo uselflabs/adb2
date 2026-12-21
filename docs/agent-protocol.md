@@ -161,7 +161,7 @@ cannot be sealed before the server's proof verified (the type has no channel unt
   (`-s`); other selectors take the existing routes.
 - Every failure before the first request is a typed miss with a `fallback_reason`: no record, no secret,
   no socket (`FAIL closed`), proof failed ("squatted or not ours"), version, mismatch, binary changed.
-  Nothing is retried after a request was sent; the hit path only sends reads.
+  A request that was sent is never replayed, except the early `GETPROP_MANY` of a one-shot hit: it is read-only, so when the daemon fails after it was sent the call falls back to the native path (ADR-0004 section 2). EXEC never rides the daemon: `serve` opens the exec agent for commands until a differential run against stock covers signals, environment, stdin and disconnect. A command the daemon runs does start with default signal dispositions, and a client that disconnects gets SIGHUP sent to the command's process group, as adbd does.
 - Root adbd: the start command prints `ROOT` and nothing runs (same rule as the exec agent); the
   daemon itself refuses euid 0.
 
