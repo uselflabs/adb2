@@ -435,8 +435,11 @@ pub fn try_run(split: &Split, serve_ok: bool, started: Instant) -> Option<ExitCo
     if !matches!(word, "shell" | "exec-out") {
         return None;
     }
-    let lossy: Vec<std::borrow::Cow<str>> =
-        split.args.iter().map(|a| a.to_string_lossy()).collect();
+    let lossy: Vec<std::borrow::Cow<str>> = split
+        .args
+        .iter()
+        .map(|a| crate::refuse::byte_exact(a).into())
+        .collect();
     let non_utf8 = any_non_utf8(&split.args);
     let args: Vec<&str> = lossy.iter().map(|a| &**a).collect();
     let g = opts::parse_globals(&args, &|k| std::env::var_os(k)).ok()?;

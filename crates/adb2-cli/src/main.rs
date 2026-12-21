@@ -195,7 +195,7 @@ fn plan_raws_tty(split: &opts::Split) -> bool {
     }
     let rest: Vec<String> = split.args[i + 1..]
         .iter()
-        .map(|a| a.to_string_lossy().into_owned())
+        .map(|a| refuse::byte_exact(a))
         .collect();
     refuse::shell_puts_tty_raw(&rest, std::io::stdin().is_terminal())
 }
@@ -209,7 +209,7 @@ fn env_timeout_exempt(split: &opts::Split, stdin_tty: bool) -> bool {
     let word = split.args[i].to_string_lossy();
     let rest: Vec<String> = split.args[i + 1..]
         .iter()
-        .map(|a| a.to_string_lossy().into_owned())
+        .map(|a| refuse::byte_exact(a))
         .collect();
     refuse::env_timeout_exempt(&word, &rest, stdin_tty)
 }

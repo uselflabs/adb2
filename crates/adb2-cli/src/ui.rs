@@ -251,8 +251,8 @@ pub fn helper_dump(
                 return Err(call_failure(e));
             }
             Err(CallError::Agent(AgentError::Timeout)) => return Err(HelperFail::Timeout),
-            // the helper answered, but not with a document (the dumper swallowed an IOException,
-            // or another jar): asking again gets the same answer
+            // the helper answered, but not with a document (the dumper swallowed an IOException):
+            // asking again gets the same answer
             Err(CallError::Agent(AgentError::Protocol(m))) => return Err(unavailable(m)),
             // the helper went away mid-request (TTL, release): reopen once
             Err(CallError::Agent(_)) => continue,
