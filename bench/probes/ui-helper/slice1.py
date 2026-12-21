@@ -11,8 +11,8 @@ Differentials bracket the helper dump with a stock dump before and after (a cloc
 dumps once made a comparison differ in 7 bytes): a pair counts only when stock-before == stock-after.
 Timings run only with the 4th argument `timed`, and each block waits for load1 < 8.
 Needs stock `adb` on PATH and a run from the repo (it logs the HEAD sha). Leaves no helper running.
-Blocks: bracketed differentials (the verdict also counts DISTINCT screens by hash and wants at least
-4), transitions with a live helper, release then stock, release then dump x20, the ui TTL, a --ttl
+Blocks: bracketed differentials (the verdict also counts DISTINCT screens by their on-screen texts, digits dropped, and wants
+at least 4), transitions with a live helper, release then stock, release then dump x20, the ui TTL, a --ttl
 reaching a warm helper (both directions), a non-ui op that must not hold the slot, a full helper
 (16 authenticated connections: busy, never squatted), a foreign UiAutomation owner left alone, 40
 TTL reconnects with the helper's fd count, idle CPU, and (with `timed`) timings. Every verdict feeds
@@ -120,20 +120,31 @@ screens = [
     ("sound", "am start -a android.settings.SOUND_SETTINGS >/dev/null"),
     ("date", "am start -a android.settings.DATE_SETTINGS >/dev/null"),
 ]
-import hashlib
+import re
 seen = {}
+
+
+def screen_id(xml):
+    """The page, not the moment: the set of on-screen texts with digits dropped. A byte hash once
+    counted two copies of the Date page as distinct because the clock ticked between them."""
+    return frozenset(re.sub(rb"[0-9]", b"", t) for t in re.findall(rb'text="([^"]+)"', xml))
+
+
 say("== differential: stock-before / helper / stock-after on each screen (cmp)")
 ok = True
 for name, act in screens:
+    # a fresh Settings task per screen: an intent into a live task once showed the previous page
+    sh("am force-stop com.android.settings")
     goto(act)
     same, n, _, tries = bracket(name)
     say(f"  {name}: helper {n} B, {'IDENTICAL to stock before and after' if same else ('stable screen never reached' if same is None else 'DIFFERENT')} (attempt {tries})")
     ok &= bool(same)
-    seen[hashlib.sha256(open(os.path.join(out, f"{name}.stock-before.xml"), "rb").read()).hexdigest()] = name
-say(f"  distinct screens by content hash: {len(seen)} of {len(screens)} ({', '.join(seen.values())})")
+    seen.setdefault(screen_id(open(os.path.join(out, f"{name}.stock-before.xml"), "rb").read()), []).append(name)
+say(f"  distinct screens (on-screen texts, digits dropped): {len(seen)} of {len(screens)} ({'; '.join('+'.join(v) for v in seen.values())})")
 verdict("differential: every screen identical, >= 4 distinct", ok and len(seen) >= 4)
 ok = True
 
+tseen = {}
 say("== across transitions: the helper stays up while the screen changes; its warm dump is bracketed by stock dumps")
 release()
 goto(screens[0][1])
@@ -155,7 +166,9 @@ for i, (name, act) in enumerate(screens[1:] + [("home", "input keyevent KEYCODE_
         say(f"  !! {name}: helper dump rc={h.returncode} stderr={h.stderr.decode(errors='replace').strip()!r}")
     say(f"  -> {name}: warm helper dump {ms:.0f} ms ({'warm' if pid_alive else 'cold'}), {len(h.stdout)} B; stock {len(s1.stdout)} B, stock twice stable={stable}: {'IDENTICAL' if same else 'DIFFERENT'}")
     ok &= same
+    tseen.setdefault(screen_id(s1.stdout), []).append(name)
     a2("ui", "dump")  # helper for the next transition
+say(f"  distinct screens across the transitions: {len(tseen)} ({'; '.join('+'.join(v) for v in tseen.values())})")
 verdict("transitions: every warm dump identical to stock", ok)
 release()
 
@@ -193,7 +206,6 @@ release()
 a2("ui", "dump", "--ttl", "8")
 say("  after dump, helper pids:", helpers_running(), "| stock dump rc while it holds the slot:", stock_rc())
 time.sleep(5)
-say("  at 5 s, helper pids:", helpers_running(), "| stock rc:", stock_rc())
 held5 = stock_rc()
 say("  at 5 s, helper pids:", helpers_running(), "| stock rc:", held5)
 time.sleep(5)
