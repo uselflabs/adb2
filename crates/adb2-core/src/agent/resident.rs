@@ -369,6 +369,10 @@ impl StateDir {
         }
     }
 
+    pub fn unflag(&self, key: &str) {
+        let _ = std::fs::remove_file(self.flag_path(key));
+    }
+
     /// Whether [`flag`](Self::flag) was called for `key` less than `window` ago.
     pub fn flagged_within(&self, key: &str, window: Duration) -> bool {
         std::fs::metadata(self.flag_path(key))

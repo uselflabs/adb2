@@ -368,12 +368,12 @@ Default route and `via`: native; the stock recipe, with `fallback_reason`, when 
   on the device (the file name is the content hash and was verified when it was pushed). When the agent is missing or not that file,
   the default route takes this shot with stock `exec-out screencap -p` while a second connection installs the agent, so the next call is
   warm. Once stock has delivered, the install gets 200 ms more; a push still running is abandoned (its connection closes with the
-  process) and this process's temporary files are removed, so a cold call costs at most stock + 200 ms, never up to `--timeout`.
+  process) and this process's temporary files are removed, so a cold call costs at most stock + 200 ms + a 1 s cap for that cleanup (which runs only after an abandoned push), never up to `--timeout`. The one exception: an abandoned push is remembered per server, device serial and agent build, and the next cold call lets the install finish after stock's shot, bounded by `--timeout` (`fallback_reason` starts `agent-installing-slow-link`), so a slow link costs one slow call, not a loop. A `--via native` install cut off by `--timeout` gets the same bounded cleanup.
   `--json`: `via: "stock-adb"`, `fallback_reason` starting `agent-installing` (naming an abandoned or failed install), and
   `agent_installed` (true only after the pushed agent was run once and started). If stock cannot be started at all, the call waits for
   the install inside `--timeout` and captures natively (`via: "native"`). An agent that is on the device but cannot be executed
   (exit 126/127) is not "missing": `fallback_reason` starts `agent-exec-failed`, `agent_installed` is false, and later calls skip the
-  warm probe for that server, device and agent file for 10 minutes and go straight to stock. `--via native` never uses stock: with no agent it installs first, then
+  warm probe for that server, device serial and agent file for 10 minutes and go straight to stock. `--via native` never uses stock: with no agent it installs first, then
   captures natively, which can be slower than stock once. Success envelope: the usual fields plus
   `path`, `bytes`, `width`, `height`, `format: "png"`, and on the native route `encoder: "png-fast"`, `agent_pushed`.
 - **Failures** (JSON): `usage` 2; device selection errors typed as for `shell` (10-13); `timeout` 30 (`--timeout`, else a 30 s default for the

@@ -70,14 +70,15 @@ pub enum ShotError {
     NoShellV2,
     /// No agent for this ABI, cannot deploy, root adbd, or a transport failure on the way.
     Agent(AgentError),
-    /// The agent is not on the device, is not the file that was deployed (size, owner), or cannot
-    /// be executed: nothing was captured. `install_agent`, then try again, or use stock.
+    /// The agent is not on the device or is not the file that was deployed (size, owner): nothing
+    /// was captured. `install_agent`, then try again, or use stock. Not for 126/127, which is
+    /// [`ShotError::AgentExec`].
     AgentMissing { exit: u8, stderr: String },
     /// The agent file is on the device with the right size and owner, but the shell could not run
     /// it (126/127: `noexec` mount, wrong loader). Installing it again cannot help.
     AgentExec { exit: u8, stderr: String },
-    /// The shell ran, but the pipeline did not end 0: `screencap` failed or was cut short, the
-    /// frame is of a format the encoder is not verified for, or the agent cannot execute.
+    /// The shell ran, but the pipeline did not end 0: `screencap` failed or was cut short, or the
+    /// frame is of a format the encoder is not verified for.
     Encoder { exit: Option<u8>, stderr: String },
     /// Exit 0 but the bytes are not a complete PNG (never expected; checked anyway).
     BadOutput(String),
@@ -240,7 +241,10 @@ pub fn capture_warm(
 
 /// A shot that installs the agent first when it is missing (the `--via native` route, which may
 /// not use stock): [`capture_warm`], on a miss [`install_agent`], then once more. A second miss is
-/// an encoder error: the agent was verified on the device and still cannot run.
+/// an encoder error (the agent was verified by hash and still reports "missing"). An agent that is
+/// there but cannot be executed (126/127) is [`ShotError::AgentExec`] at either step, with no
+/// install in between. A cut-off install leaves a temporary file; the caller removes it with
+/// [`remove_own_parts`].
 pub fn capture_png(
     server: &Server,
     sel: &Selector,

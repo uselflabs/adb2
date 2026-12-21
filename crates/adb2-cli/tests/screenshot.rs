@@ -75,6 +75,17 @@ fn adb2(t: &Path, port: Option<u16>, args: &[&str]) -> Output {
 
 /// `stock: false` leaves the hermetic "no stock adb anywhere" in place: spawning stock fails.
 fn adb2_with(t: &Path, port: Option<u16>, stock: bool, args: &[&str]) -> Output {
+    adb2_sel(t, port, stock, Some("fake"), args)
+}
+
+/// `serial: None` names no device (`-s` absent): the server picks the only one.
+fn adb2_sel(
+    t: &Path,
+    port: Option<u16>,
+    stock: bool,
+    serial: Option<&str>,
+    args: &[&str],
+) -> Output {
     let mut c = Command::new(env!("CARGO_BIN_EXE_adb2"));
     c.hermetic().env("PATH", t);
     if stock {
@@ -85,11 +96,10 @@ fn adb2_with(t: &Path, port: Option<u16>, stock: bool, args: &[&str]) -> Output 
     if let Some(p) = port {
         c.args(["-P", &p.to_string()]);
     }
-    c.args(["-s", "fake"])
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .unwrap()
+    if let Some(sn) = serial {
+        c.args(["-s", sn]);
+    }
+    c.args(args).stdin(Stdio::null()).output().unwrap()
 }
 
 fn json(o: &Output) -> Value {
@@ -794,4 +804,140 @@ fn an_install_whose_agent_does_not_run_is_not_reported_as_installed() {
             .contains("agent-exec-failed"),
         "{v}"
     );
+}
+
+/// A push slower than stock + grace: call 1 abandons it, call 2 (told by a host-side flag) lets it
+/// finish, call 3 is warm. The one place a cold call may outlast stock.
+#[test]
+fn a_slow_link_is_abandoned_once_then_installed_to_completion_then_warm() {
+    let t = tempdir("slow-link");
+    let f = cold_fake();
+    *f.dev.push_delay_ms.lock().unwrap() = 700;
+    stock_stub(&t.0, &stock_png());
+    let out = t.0.join("shot.png");
+    let run = || {
+        let started = std::time::Instant::now();
+        let o = adb2(
+            &t.0,
+            Some(f.addr.port()),
+            &[
+                "--timeout",
+                "20000",
+                "--json",
+                "screenshot",
+                "-o",
+                out.to_str().unwrap(),
+            ],
+        );
+        (json(&o), started.elapsed())
+    };
+    let (v, _) = run();
+    assert!(
+        v["fallback_reason"].as_str().unwrap().contains("abandoned"),
+        "{v}"
+    );
+    assert!(!agent_present(&f));
+    let (v, took) = run();
+    assert_eq!(v["via"], "stock-adb", "{v}");
+    assert!(
+        v["fallback_reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("agent-installing-slow-link"),
+        "{v}"
+    );
+    assert_eq!(v["agent_installed"], true, "{v}");
+    assert!(took >= std::time::Duration::from_millis(600), "{took:?}");
+    assert!(agent_present(&f));
+    assert_eq!(part_files(&f), Vec::<String>::new());
+    let (v, _) = run();
+    assert_eq!(v["via"], "native", "{v}");
+}
+
+/// Without `-s` the selector is `Any`; the flags belong to the device the server resolved.
+#[test]
+fn skip_flags_follow_the_resolved_serial_not_the_selector() {
+    let t = tempdir("flag-serial");
+    let f = fake_with_frame();
+    stock_stub(&t.0, &stock_png());
+    let out = t.0.join("shot.png");
+    let run = || {
+        json(&adb2_sel(
+            &t.0,
+            Some(f.addr.port()),
+            true,
+            None,
+            &["--json", "screenshot", "-o", out.to_str().unwrap()],
+        ))
+    };
+    *f.dev.serial.lock().unwrap() = "AAA".into();
+    *f.dev.noexec.lock().unwrap() = true;
+    let v = run();
+    assert!(
+        v["fallback_reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("agent-exec-failed"),
+        "{v}"
+    );
+    *f.dev.serial.lock().unwrap() = "BBB".into();
+    *f.dev.noexec.lock().unwrap() = false;
+    let v = run();
+    assert_eq!(v["via"], "native", "{v}");
+}
+
+/// The flag is written on the cold path too: the next call must not probe the device again.
+#[test]
+fn an_exec_failure_found_by_the_cold_install_is_remembered() {
+    let t = tempdir("noexec-cold-flag");
+    let f = cold_fake();
+    *f.dev.noexec.lock().unwrap() = true;
+    stock_stub(&t.0, &stock_png());
+    let out = t.0.join("shot.png");
+    let run = || {
+        json(&adb2(
+            &t.0,
+            Some(f.addr.port()),
+            &["--json", "screenshot", "-o", out.to_str().unwrap()],
+        ))
+    };
+    run();
+    let services = shot_device::device_services(&f.dev);
+    let v = run();
+    assert_eq!(shot_device::device_services(&f.dev), services, "{v}");
+    assert!(
+        v["fallback_reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("agent-exec-failed"),
+        "{v}"
+    );
+}
+
+/// `--via native` has no stock to fall back on; a push the timeout cut off still gets its
+/// temporary file removed.
+#[test]
+fn a_via_native_push_cut_by_the_timeout_removes_its_part_file() {
+    let t = tempdir("native-cut");
+    let f = cold_fake();
+    *f.dev.push_delay_ms.lock().unwrap() = 20_000;
+    let out = t.0.join("shot.png");
+    let started = std::time::Instant::now();
+    let o = adb2(
+        &t.0,
+        Some(f.addr.port()),
+        &[
+            "--timeout",
+            "1500",
+            "--via",
+            "native",
+            "--json",
+            "screenshot",
+            "-o",
+            out.to_str().unwrap(),
+        ],
+    );
+    assert_ne!(o.status.code(), Some(0));
+    assert!(started.elapsed() < std::time::Duration::from_millis(4000));
+    assert_eq!(part_files(&f), Vec::<String>::new());
 }

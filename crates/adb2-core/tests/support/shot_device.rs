@@ -32,6 +32,8 @@ pub struct Device {
     pub push_delay_ms: Mutex<u64>,
     /// The agent file is there but the kernel refuses to run it (126), as on a `noexec` mount.
     pub noexec: Mutex<bool>,
+    /// What `host:get-serialno` answers (empty: "fake").
+    pub serial: Mutex<String>,
 }
 
 fn sha_hex(b: &[u8]) -> String {
@@ -217,6 +219,12 @@ pub fn start() -> Fake {
                         return;
                     } else if req.starts_with("host:tport:") {
                         s.write_all(b"OKAY\x01\0\0\0\0\0\0\0").unwrap();
+                    } else if req.ends_with(":get-serialno") {
+                        let n = dev.serial.lock().unwrap().clone();
+                        let n = if n.is_empty() { "fake".to_owned() } else { n };
+                        s.write_all(format!("OKAY{:04x}{n}", n.len()).as_bytes())
+                            .unwrap();
+                        return;
                     } else if req.ends_with(":features") {
                         let f: &[u8] = if *dev.no_v2.lock().unwrap() {
                             b"OKAY0003cmd"

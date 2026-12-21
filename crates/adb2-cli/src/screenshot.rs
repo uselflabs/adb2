@@ -32,12 +32,21 @@ use std::time::{Duration, Instant};
 /// The whole run when `--timeout` is not given: connect, a cold agent push, capture, encode.
 const DEFAULT_BUDGET_MS: u64 = 30_000;
 
-/// Stock's PNG, captured: a screenshot is a few MB (`screencap -p` of a 1080x2424 photo is 1.3 MB).
 /// How long a cold call waits for the agent install after stock has delivered the shot. A push
 /// that is already in its last moments (the agent is ~1 MB; the emulator and fast USB finish it
 /// while stock is still encoding) completes inside this; anything slower would cost the caller
-/// more than the next call saves, so it is abandoned. The cold call costs at most stock + this.
+/// more than the next call saves, so it is abandoned (then remembered: see `SLOW_LINK_MEMORY`).
+/// A cold call costs at most stock + this + `CLEANUP_CAP`; the one exception is the call after
+/// an abandoned push.
 const INSTALL_GRACE: Duration = Duration::from_millis(200);
+
+/// How long the cleanup of an abandoned or cut-off push may take. Part of the cold call's cost
+/// bound: stock + [`INSTALL_GRACE`] + this, and the cleanup runs only after an abandoned push.
+const CLEANUP_CAP: Duration = Duration::from_secs(1);
+
+/// How long an abandoned push is remembered: the next cold call for that device (and agent
+/// build) then lets the install finish, so a slow link costs one slow call, not a loop.
+const SLOW_LINK_MEMORY: Duration = Duration::from_secs(3600);
 
 /// How long an agent that failed to execute (126/127) is skipped before the warm probe is tried
 /// again. Not keyed by boot id: reading it is a device round trip, the very cost the skip saves,
@@ -45,6 +54,7 @@ const INSTALL_GRACE: Duration = Duration::from_millis(200);
 /// `UNSUPPORTED_BACKOFF`, the resident agent's backoff for devices it cannot use.
 const NOEXEC_BACKOFF: Duration = Duration::from_secs(600);
 
+/// Stock's PNG, captured: a screenshot is a few MB (`screencap -p` of a 1080x2424 photo is 1.3 MB).
 const STOCK_CAP: usize = 64 * 1024 * 1024;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -165,6 +175,7 @@ pub fn try_run(
         args: &args,
         budget: Budget::new(split.timeout_ms.unwrap_or(DEFAULT_BUDGET_MS), started),
         started,
+        key: std::cell::OnceCell::new(),
     };
     Some(run.go())
 }
@@ -249,6 +260,7 @@ struct Run<'a> {
     args: &'a Args,
     budget: Budget,
     started: Instant,
+    key: std::cell::OnceCell<Option<String>>,
 }
 
 /// A finished PNG and how it was made.
@@ -303,19 +315,33 @@ enum Install {
     Failed(String),
 }
 
-/// The device the warm probe is skipped for after an exec failure: server, selector and the agent
-/// file names (content-addressed, so a new agent build is probed again).
-fn noexec_key(n: &opts::NativeShell) -> String {
+/// What a host-side flag is about: the server, the device the server resolved the selector to
+/// (never `Selector::Any` itself: two devices behind one server must not share a flag) and the
+/// agent file names (content-addressed, so a new agent build starts clean). `None` when the
+/// server cannot name one device; then nothing is flagged or skipped.
+fn device_key(srv: &Server, n: &opts::NativeShell) -> Option<String> {
+    let serial = match &n.selector {
+        adb2_proto::smart::Selector::Serial(s) => s.clone(),
+        sel => srv
+            .serialno(sel)
+            .ok()
+            .filter(|s| !s.is_empty() && s != "unknown")?,
+    };
     let files: Vec<String> = screenshot::load_bins(&agent_file)
         .iter()
         .map(|b| adb2_core::agent::remote_path(b))
         .collect();
-    format!(
-        "screenshot-noexec|{:?}|{:?}|{}",
-        n.server,
-        n.selector,
-        files.join(",")
-    )
+    Some(format!("{:?}|{serial}|{}", n.server, files.join(",")))
+}
+
+fn flag(key: &Option<String>, what: &str) {
+    if let (Some(k), Some(d)) = (key, StateDir::from_env()) {
+        d.flag(&format!("{what}|{k}"));
+    }
+}
+
+fn flagged(key: &Option<String>, what: &str, window: Duration) -> bool {
+    matches!((key, StateDir::from_env()), (Some(k), Some(d)) if d.flagged_within(&format!("{what}|{k}"), window))
 }
 
 /// What the native attempt left to decide.
@@ -406,10 +432,8 @@ impl Run<'_> {
             Err(why) => return Native::Decline(why),
         };
         let server = Server::new(n.server).with_deadline(self.budget.deadline());
-        let key = noexec_key(&n);
-        if self.split.via != Via::Native
-            && StateDir::from_env().is_some_and(|d| d.flagged_within(&key, NOEXEC_BACKOFF))
-        {
+        let key = self.key.get_or_init(|| device_key(&server, &n)).clone();
+        if self.split.via != Via::Native && flagged(&key, "noexec", NOEXEC_BACKOFF) {
             return Native::ExecFailed(
                 "the agent could not be executed on an earlier call; not probed again for 10 minutes"
                     .into(),
@@ -450,12 +474,15 @@ impl Run<'_> {
                 }
             )),
             Err(e @ ShotError::AgentExec { .. }) => {
-                if let Some(d) = StateDir::from_env() {
-                    d.flag(&key);
-                }
+                flag(&key, "noexec");
                 Native::ExecFailed(e.to_string())
             }
-            Err(e) => self.classify(e),
+            Err(e) => {
+                if self.split.via == Via::Native {
+                    self.cleanup_parts(&n);
+                }
+                self.classify(e)
+            }
         }
     }
 
@@ -479,7 +506,13 @@ impl Run<'_> {
         let install_by = adb2_core::transport::Deadline::at(self.budget.end() - reserve);
         let (addr, sel, end) = (n.server, n.selector.clone(), self.budget.deadline());
         let (tx, rx) = std::sync::mpsc::channel();
-        let key = noexec_key(&n);
+        let key = self
+            .key
+            .get_or_init(|| {
+                device_key(&Server::new(addr).with_deadline(self.budget.deadline()), &n)
+            })
+            .clone();
+        let slow = flagged(&key, "slowpush", SLOW_LINK_MEMORY);
         std::thread::spawn(move || {
             let srv = Server::new(addr);
             let r = screenshot::install_agent(&srv, &sel, &agent_file, install_by);
@@ -500,39 +533,41 @@ impl Run<'_> {
         });
         let shot = self.stock();
         let stock_down = shot.as_ref().is_err_and(|f| f.stock_unavailable);
-        let waited = if stock_down {
+        let waited = if stock_down || slow {
             rx.recv().ok()
         } else {
             rx.recv_timeout(INSTALL_GRACE).ok()
         };
-        let mut reason =
-            format!("agent-installing: {why}; this shot by stock `exec-out screencap -p`");
+        let mut reason = format!(
+            "{}: {why}; this shot by stock `exec-out screencap -p`",
+            if slow {
+                "agent-installing-slow-link"
+            } else {
+                "agent-installing"
+            }
+        );
         let mut installed = false;
         let mut pushed = false;
         match waited {
             Some(Install::Done(p)) => (installed, pushed) = (true, p),
             Some(Install::ExecFailed(e)) => {
-                if let Some(d) = StateDir::from_env() {
-                    d.flag(&key);
-                }
+                flag(&key, "noexec");
                 reason =
                     format!("agent-exec-failed: {e}; this shot by stock `exec-out screencap -p`");
             }
             Some(Install::Failed(e)) => reason.push_str(&format!("; agent install failed: {e}")),
             None if stock_down => reason.push_str("; the install thread ended without an answer"),
             None => {
-                let by = Instant::now() + Duration::from_secs(1);
-                let by = by.min(self.budget.end());
-                screenshot::remove_own_parts(
-                    &Server::new(addr),
-                    &n.selector,
-                    adb2_core::transport::Deadline::at(by),
-                );
+                self.cleanup_parts(&n);
+                flag(&key, "slowpush");
                 reason.push_str(&format!(
-                    "; agent install abandoned: not finished {} ms after the stock shot",
+                    "; agent install abandoned: not finished {} ms after the stock shot (the next cold call lets it finish)",
                     INSTALL_GRACE.as_millis()
                 ));
             }
+        }
+        if slow && let Some(d) = StateDir::from_env().filter(|_| key.is_some()) {
+            d.unflag(&format!("slowpush|{}", key.as_deref().unwrap_or_default()));
         }
         if stock_down
             && installed
@@ -551,6 +586,17 @@ impl Run<'_> {
             d
         });
         (shot, Some(reason))
+    }
+
+    /// Remove this process's temporary push files after an install was cut off or abandoned: one
+    /// device command, capped at [`CLEANUP_CAP`] and never run when nothing was abandoned. It may
+    /// run past `--timeout` by up to the cap, which is what keeps the device clean.
+    fn cleanup_parts(&self, n: &opts::NativeShell) {
+        screenshot::remove_own_parts(
+            &Server::new(n.server),
+            &n.selector,
+            adb2_core::transport::Deadline::after(CLEANUP_CAP),
+        );
     }
 
     fn classify(&self, e: ShotError) -> Native {
