@@ -29,8 +29,9 @@ const ALLOWLIST: &[(&str, &str, &str)] = &[
 
 /// A `//` comment `guard: no-adb (<reason>)`, trailing on the spawn's own line or alone on the
 /// line above it: this spawn runs neither adb2 nor adb, and says why. The marker is void when
-/// "adb" appears anywhere on the spawn line after `Command::new(`, since that text may name the
-/// program; a program held in a variable or on the next line is not seen, so the reason must be true.
+/// "adb" appears on the spawn line after `Command::new(` and before the first `//` on that line
+/// (a `//` inside a string also cuts the text short). That text may name the program; a program
+/// held in a variable, on the next line, or after such a `//` is not seen, so the reason must be true.
 const NO_ADB_MARK: &str = "guard: no-adb (";
 
 /// The text of the real `//` comment on `line`, ignoring `//` inside a string literal.
