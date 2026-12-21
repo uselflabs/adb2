@@ -73,9 +73,9 @@ $ adb2 --json -s nosuch exec-out true
 {"schema":1,"op":"exec-out","ok":false,"via":"native","serial":"nosuch","error":{"kind":"device_not_found","message":"device 'nosuch' not found"},"status":10,"duration_ms":0}
 ```
 
-Native `devices` (real; the list comes from the adb server):
+Native `devices` (real; the list comes from the adb server). In JSON mode it always asks for the long form (`host:devices-l`), so `info` has `product`, `model`, `device` and `transport_id` (plus `usb` for USB devices) with or without `-l`, and `raw` is the long-form text. Plain `devices` / `devices -l` are unchanged and byte-identical to stock:
 ```
-{"schema":1,"op":"devices","ok":true,"via":"native","devices":[{"serial":"emulator-5576","state":"device","info":{}}],"raw":"emulator-5576\tdevice\n","status":0,"duration_ms":0}
+{"schema":1,"op":"devices","ok":true,"via":"native","devices":[{"serial":"emulator-5578","state":"device","info":{"product":"sdk_gphone64_arm64","model":"sdk_gphone64_arm64","device":"emu64a","transport_id":1}}],"raw":"emulator-5578          device product:sdk_gphone64_arm64 model:sdk_gphone64_arm64 device:emu64a transport_id:1\n","status":0,"duration_ms":1}
 ```
 
 Passthrough (real): the stock output is captured in `stdout` / `stderr`, stock's code is `exit_code`.

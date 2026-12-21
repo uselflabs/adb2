@@ -486,7 +486,10 @@ fn devices(
         Some(b) => Server::new(n.server).with_deadline(b.deadline()),
         None => Server::new(n.server),
     };
-    match Devices::run(&server, &DevicesRequest { long: n.long }, io) {
+    // JSON mode always asks for the long form (`host:devices-l`, `adb.cpp:1402-1412`): same single
+    // round trip, and `info` then carries model/product/device/transport_id (#99). `raw` is the
+    // long-form reply whether or not the user passed `-l`.
+    match Devices::run(&server, &DevicesRequest { long: true }, io) {
         Ok(r) => {
             let raw = match text("stdout", &r.raw) {
                 ("stdout", v) => ("raw", v),
@@ -498,8 +501,9 @@ fn devices(
     }
 }
 
-/// `host:devices[-l]` text to a JSON array, parsed by `adb2_proto::smart::parse_devices` (from the
-/// right, so a state with spaces such as kCsNoPerm survives). `info` holds only what the line
+/// `host:devices[-l]` text to a JSON array, parsed by `adb2_proto::smart::parse_devices` (the state
+/// is found as a closed-set word after the 22-byte serial padding, so serials, values and a
+/// state with spaces such as kCsNoPerm survive). `info` holds only what the line
 /// carries: `usb` (the device path), `product`, `model`, `device` as strings, `transport_id` as a
 /// number.
 fn device_list(raw: &[u8]) -> String {

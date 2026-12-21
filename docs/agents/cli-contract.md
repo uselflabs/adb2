@@ -74,8 +74,8 @@ Covered by `crates/adb2-cli/tests/version_json.rs` and `tests/version.rs`.
 | `duration_ms` | Wall time of the operation. |
 | `adb2` | `version` / `--version` only, also on their `stock_adb` error: `{version, git, agents, stock}` (see Detecting adb2). |
 | `stdout`, `stderr` | Command output. See the `_b64` rule. `exec-out` has `stdout` only (the service has no stderr and no exit code). |
-| `devices` | `devices` only: list of `{"serial","state","info"}`, parsed by `adb2_proto::smart::parse_devices` (from the right, so a state with spaces such as `no permissions (...); see [url]` is kept whole). `info` holds only what the line has: `usb` (device path), `product`, `model`, `device` (strings), `transport_id` (number). |
-| `raw`, `raw_b64` | `devices` only: the server's reply text, or its base64 under `raw_b64` when it is not valid UTF-8 (same rule as `stdout`). |
+| `devices` | `devices` only: list of `{"serial","state","info"}`, parsed by `adb2_proto::smart::parse_devices` (the state is found from the closed set of `to_string(ConnectionState)`, `adb.cpp:144-173`, so a serial with spaces, `product:` / `model:` / `device:` values with spaces, and a state with spaces such as `no permissions (...); see [url]` is kept whole). In JSON mode `devices` always sends `host:devices-l` (one round trip, same as `devices -l`; `adb.cpp:1402-1412` at android-17.0.0_r2), with or without `-l`, so `info` carries what the server reports. `info` holds only what the line has: `usb` (the devpath word of the long form, usually `usb:...`; on macOS `usb:<locationId>X`, `usb_osx.cpp:235`, the bare serial only when there is no location id, `:296-297`; absent on Windows, `usb_windows.cpp:613`), `product`, `model`, `device` (strings), `transport_id` (number). |
+| `raw`, `raw_b64` | `devices` only: the server's `host:devices-l` reply text (always the long form in JSON mode, whether or not `-l` was passed), or its base64 under `raw_b64` when it is not valid UTF-8 (same rule as `stdout`). |
 
 **`_b64` rule.** `stdout` / `stderr` are JSON strings when the bytes are valid UTF-8. Otherwise the
 text field is absent and `stdout_b64` / `stderr_b64` carries the standard base64 (RFC 4648, padded)
@@ -86,7 +86,7 @@ Examples:
 
 ```
 $ adb2 --json devices
-{"schema":1,"op":"devices","ok":true,"via":"native","devices":[{"serial":"emulator-5568","state":"device","info":{}},{"serial":"emulator-5574","state":"device","info":{}}],"raw":"emulator-5568\tdevice\nemulator-5574\tdevice\n","status":0,"duration_ms":0}
+{"schema":1,"op":"devices","ok":true,"via":"native","devices":[{"serial":"emulator-5578","state":"device","info":{"product":"sdk_gphone64_arm64","model":"sdk_gphone64_arm64","device":"emu64a","transport_id":1}}],"raw":"emulator-5578          device product:sdk_gphone64_arm64 model:sdk_gphone64_arm64 device:emu64a transport_id:1\n","status":0,"duration_ms":1}
 
 $ adb2 --json -s emulator-5574 exec-out 'head -c 8 /dev/urandom'
 {"schema":1,"op":"exec-out","ok":true,"via":"native","serial":"emulator-5574","stdout_b64":"IBUalbf6LAE=","status":0,"duration_ms":11}
