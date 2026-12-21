@@ -14,6 +14,7 @@ on:
     paths:
       - ".github/workflows/release.yml"
       - "Cargo.lock"
+      - "tools/check-agent-align.sh"
       - "tools/release-sums.py"
       - "tools/setup-ndk.sh"
 permissions: { contents: read }

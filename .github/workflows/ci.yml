@@ -56,3 +56,10 @@ jobs:
         run: |
           ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" tools/check-agent-align.sh \
             target/aarch64-linux-android/debug/adb2-agent target/x86_64-linux-android/debug/adb2-agent
+      # the check must be able to fail: a deliberately 4 KB-aligned build has to be rejected (exit 1)
+      - name: The alignment check rejects a 4 KB-aligned agent
+        run: |
+          ADB2_AGENT_MAX_PAGE_SIZE=4096 cargo build -p adb2-agent --target aarch64-linux-android --target-dir target/align4k
+          rc=0
+          ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" tools/check-agent-align.sh target/align4k/aarch64-linux-android/debug/adb2-agent || rc=$?
+          [ "$rc" = 1 ] || { echo "expected exit 1 from the check, got $rc"; exit 1; }
