@@ -1,0 +1,84 @@
+Benchmark 1: target/release/adb2 version (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     17.0 ms  ±     0.5 ms      16.0 ms  …    18.1 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: target/release/adb2 devices (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.7 ms  ±     0.2 ms       2.5 ms  …     3.2 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 1: target/release/adb2 -s RF8R50RWC5H shell true (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     25.7 ms  ±     7.6 ms      16.4 ms  …    47.8 ms
+  Memory         2.1 MiB ±     0.0 MiB      2.1 MiB …     2.1 MiB
+ 
+Benchmark 1: target/release/adb2 -s RF8R50RWC5H shell getprop ro.product.model (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     32.9 ms  ±     6.0 ms      25.5 ms  …    51.8 ms
+  Memory         2.1 MiB ±     0.0 MiB      2.1 MiB …     2.1 MiB
+ 
+Benchmark 1: target/release/adb2 -s RF8R50RWC5H exec-out true (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     24.7 ms  ±     6.8 ms      15.5 ms  …    46.2 ms
+  Memory         2.1 MiB ±     0.0 MiB      2.0 MiB …     2.1 MiB
+ 
+Benchmark 1: bash (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.5 ms  ±     0.7 ms       1.6 ms  …     3.4 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: Command took less than 5 ms to complete. Note that the wall-clock measurements might be inaccurate because hyperfine can not calibrate the shell startup time much more precise than this limit. You can try to use the `-N`/`--shell=none` option to disable the shell completely.
+ 
+Benchmark 2: for i in $(seq 50); do target/release/adb2 -s RF8R50RWC5H shell getprop ro.product.model >/dev/null; done (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   1668.8 ms  ±    15.4 ms    1642.4 ms  …  1681.8 ms        +67458.5%  (675.6x slower)
+  Memory         2.3 MiB ±     0.0 MiB      2.3 MiB …     2.3 MiB           +6.0%
+ 
+Benchmark 1: target/release/adb2 -s RF8R50RWC5H shell 'for i in $(seq 50); do getprop ro.product.model; done' (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    736.1 ms  ±    28.3 ms     685.2 ms  …   768.2 ms
+  Memory         2.1 MiB ±     0.0 MiB      2.1 MiB …     2.1 MiB
+ 
+Benchmark 1: target/release/adb2 -s RF8R50RWC5H push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.639 s   ±   0.027 s      4.606 s   …   4.674 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: target/release/adb2 -s RF8R50RWC5H pull /data/local/tmp/adb2-bench/big.bin bench/results/adb2-usb-a32/20261221-135625/pulled.bin (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    3.897 s   ±   0.148 s      3.732 s   …   4.008 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: target/release/adb2 -s RF8R50RWC5H push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    751.6 ms  ±     8.4 ms     740.1 ms  …   760.6 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: bash (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.9 ms  ±     0.9 ms       1.7 ms  …     5.0 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: Command took less than 5 ms to complete. Note that the wall-clock measurements might be inaccurate because hyperfine can not calibrate the shell startup time much more precise than this limit. You can try to use the `-N`/`--shell=none` option to disable the shell completely.
+ 
+Benchmark 2: target/release/adb2 -s RF8R50RWC5H exec-out screencap -p > bench/results/adb2-usb-a32/20261221-135625/s.png (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    703.9 ms  ±    10.7 ms     683.5 ms  …   723.0 ms        +24564.3%  (246.6x slower)
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB           +2.8%
+ 
+Benchmark 1: target/release/adb2 -s RF8R50RWC5H shell pm list packages (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     70.8 ms  ±     4.5 ms      62.6 ms  …    76.0 ms
+  Memory         2.1 MiB ±     0.0 MiB      2.1 MiB …     2.1 MiB
+ 
+Benchmark 1: target/release/adb2 -s RF8R50RWC5H exec-out uiautomator dump /dev/tty (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    2.523 s   ±   0.023 s      2.488 s   …   2.549 s
+  Memory         2.1 MiB ±     0.0 MiB      2.1 MiB …     2.1 MiB
+ 
+Benchmark 1: target/release/adb2 -s RF8R50RWC5H shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     64.7 ms  ±     5.4 ms      55.0 ms  …    71.8 ms
+  Memory         2.1 MiB ±     0.0 MiB      2.1 MiB …     2.2 MiB
+ 

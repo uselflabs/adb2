@@ -1,0 +1,84 @@
+Benchmark 1: adb version (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     13.6 ms  ±     0.4 ms      12.7 ms  …    14.4 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb devices (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     14.4 ms  ±     0.9 ms      13.3 ms  …    16.7 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s RF8R50RWC5H shell true (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     32.1 ms  ±     0.8 ms      30.9 ms  …    34.4 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s RF8R50RWC5H shell getprop ro.product.model (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     45.4 ms  ±     3.1 ms      40.7 ms  …    53.9 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s RF8R50RWC5H exec-out true (30 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     32.3 ms  ±     1.6 ms      29.6 ms  …    37.4 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: bash (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.1 ms  ±     0.4 ms       1.7 ms  …     2.7 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: Command took less than 5 ms to complete. Note that the wall-clock measurements might be inaccurate because hyperfine can not calibrate the shell startup time much more precise than this limit. You can try to use the `-N`/`--shell=none` option to disable the shell completely.
+ 
+Benchmark 2: for i in $(seq 50); do adb -s RF8R50RWC5H shell getprop ro.product.model >/dev/null; done (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time   2300.4 ms  ±    27.9 ms    2270.9 ms  …  2344.8 ms       +107973.2%  (1080.7x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +362.8%  (4.6x more)
+ 
+Benchmark 1: adb -s RF8R50RWC5H shell 'for i in $(seq 50); do getprop ro.product.model; done' (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    749.4 ms  ±    18.2 ms     724.6 ms  …   787.7 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s RF8R50RWC5H push bench/fixtures/big-100m.bin /data/local/tmp/adb2-bench/big.bin (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.614 s   ±   0.010 s      4.603 s   …   4.630 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s RF8R50RWC5H pull /data/local/tmp/adb2-bench/big.bin bench/results/stock-adb-usb-a32/20261221-135829/pulled.bin (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    4.004 s   ±   0.005 s      4.000 s   …   4.012 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s RF8R50RWC5H push bench/fixtures/small-1000 /data/local/tmp/adb2-bench/small (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    744.8 ms  ±     6.6 ms     734.4 ms  …   752.4 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: bash (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      1.3 ms  ±     0.2 ms       1.0 ms  …     1.6 ms
+  Memory         2.2 MiB ±     0.0 MiB      2.2 MiB …     2.2 MiB
+ 
+  Warning: Command took less than 5 ms to complete. Note that the wall-clock measurements might be inaccurate because hyperfine can not calibrate the shell startup time much more precise than this limit. You can try to use the `-N`/`--shell=none` option to disable the shell completely.
+ 
+Benchmark 2: adb -s RF8R50RWC5H exec-out screencap -p > bench/results/stock-adb-usb-a32/20261221-135829/s.png (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    715.7 ms  ±     9.7 ms     700.1 ms  …   726.6 ms        +56557.1%  (566.6x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +362.8%  (4.6x more)
+ 
+Benchmark 1: adb -s RF8R50RWC5H shell pm list packages (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     88.2 ms  ±    13.0 ms      74.5 ms  …   120.5 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s RF8R50RWC5H exec-out uiautomator dump /dev/tty (5 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    2.449 s   ±   0.067 s      2.363 s   …   2.530 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 1: adb -s RF8R50RWC5H shell dumpsys window windows (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     84.2 ms  ±    24.8 ms      68.9 ms  …   152.1 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
