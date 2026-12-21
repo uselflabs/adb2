@@ -97,7 +97,9 @@ struct Args {
 const USAGE: &str = "usage: screenshot [-o FILE|-]  (other arguments go to `screencap -p` and force the stock route)";
 
 /// Global options that `screencap` has no use for, so that after `screenshot` they can only be a
-/// mistake. `-d` and `-P` are left out on purpose: they are real `screencap` arguments.
+/// mistake. `-d` is left out on purpose: it is a real `screencap` option (screencap's getopt string is
+/// `apjhd:`, `screencap.cpp:89-96,291`, android-17.0.0_r2; `-P` is not one, but nothing here
+/// needs it).
 fn is_global_option(w: &OsStr) -> bool {
     let b = w.as_encoded_bytes();
     [
@@ -723,22 +725,27 @@ impl Run<'_> {
         }
     }
 
-    /// The inline install, reached when a recorded agent is gone from the device, on the call after
-    /// a call that is neither opted out nor served by a helper, when there is no writable state directory, and when
-    /// stock cannot run. (A first cold call otherwise sends no probe and leaves the install to a
-    /// detached helper, see [`Run::helper`].)
+    /// The inline install. Entry paths: a recorded agent that the device no longer has (probe
+    /// miss, and not opted out); no writable state directory (every call probes, a miss lands
+    /// here); stock cannot run at all. (With a writable state directory and no record, a call
+    /// sends no probe and leaves the install to a detached helper, see [`Run::helper`];
+    /// `ADB2_NO_BACKGROUND=1` never gets here.)
     ///
     /// Stock takes this shot while a second connection installs the agent. Once stock has
     /// delivered, the install gets [`INSTALL_GRACE`] more (never past `--timeout`); a push still
     /// running is then abandoned (the process exit closes its connection), the temporary file it
     /// may have left is removed by a command that is itself cut at `--timeout`, and the
-    /// abandonment is remembered. Cost: stock + [`INSTALL_GRACE`] + that cleanup, which `--timeout`'s deadline bounds. Three cases wait for the
-    /// install instead, bounded by `--timeout` minus a reserve for that cleanup: stock cannot run
-    /// at all (the install is the only way to a shot), no writable state directory (nothing could
-    /// remember an abandoned push, so every probe miss completes), and the next inline call after an
-    /// abandoned push (a slow link then costs one slow call, not a loop; if that call's
-    /// `--timeout` is too short for the push, the flag is kept and `fallback_reason` says
-    /// `agent-install-timeout`).
+    /// abandonment is remembered. Cost: stock + [`INSTALL_GRACE`] + that cleanup, which
+    /// `--timeout`'s deadline bounds. Three cases wait for the install instead, bounded by
+    /// `--timeout` minus a reserve for that cleanup: stock cannot run at all (the install is the
+    /// only way to a shot), no writable state directory (nothing could remember an abandoned push,
+    /// so every probe miss completes), and the next inline call after an abandoned push (a slow
+    /// link then costs one slow call, not a loop; if that call's `--timeout` is too short for the
+    /// push, the flag is kept and `fallback_reason` says `agent-install-timeout`).
+    ///
+    /// Limit: with no writable state directory and a push slower than `--timeout`, every call
+    /// waits up to `--timeout` (there is nowhere to remember the failure). Remedies: a writable
+    /// state directory, or `ADB2_NO_BACKGROUND=1` plus `adb2 agent up`.
     fn cold(&self, why: &str) -> (Result<Done, Failed>, Option<String>) {
         let Ok(n) = self.device() else {
             return (

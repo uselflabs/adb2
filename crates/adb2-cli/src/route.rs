@@ -154,7 +154,7 @@ pub static TABLE: &[Entry] = &[
     },
     Entry {
         name: "serve",
-        summary: "warm JSON-RPC 2.0 session on stdin/stdout; methods: ping devices getprop shell info settings.get settings.put wait.boot wait.log agent.getprop agent.exec agent.stat agent.read_file rpc.discover; per-request timeout_ms",
+        summary: "warm JSON-RPC 2.0 session on stdin/stdout; methods: ping devices getprop shell info settings.get settings.put wait.boot wait.log wait.gone wait.activity wait.cool ready agent.getprop agent.exec agent.stat agent.read_file rpc.discover; per-request timeout_ms",
         args: "--stdio",
         route: Route::Agent,
         via: &[Via::Agent],
@@ -304,8 +304,8 @@ pub static TABLE: &[Entry] = &[
     },
     Entry {
         name: "wait",
-        summary: "wait boot | wait log <RE>: end on boot_completed=1 / a log line logged after the call; waited_ms. Timeout 180 s / 60 s [E]. serve: wait.boot, wait.log",
-        args: "boot | log <regex> [--tag TAG] [--interval-ms N]",
+        summary: "wait boot|log|gone|activity|cool: read-only, waited_ms. Timeouts 180/60/30/30/900 s [E]; cool: battery <= --max-temp, 35.0 C [E]. serve: wait.*",
+        args: "boot | log <RE> [--tag T] | gone <pkg> | activity <A> | cool [--max-temp C]",
         route: Route::Stock,
         via: &[Via::Native, Via::Stock],
         evidence: None,
@@ -313,7 +313,21 @@ pub static TABLE: &[Entry] = &[
         adb2_only: true,
         exit: EXIT_CMD,
         examples: &["adb2 --json -s emulator-5554 --timeout 120000 wait boot"],
-        stock: "poll adb shell -n 'getprop sys.boot_completed' / 'logcat -d -T <t0> -e RE -m 1'",
+        stock: "poll adb shell -n: getprop, logcat -d, pidof, dumpsys activity, cmd battery",
+        changes_device: false,
+    },
+    Entry {
+        name: "ready",
+        summary: "booted+pm up, /data free >= --min-free-mb, keyguard reported (--unlocked). Only space short: 20. 180 s [E]",
+        args: "[--boot] [--min-free-mb N] [--unlocked]",
+        route: Route::Stock,
+        via: &[Via::Native, Via::Stock],
+        evidence: None,
+        meta: false,
+        adb2_only: true,
+        exit: EXIT_CMD,
+        examples: &["adb2 --json -s emulator-5554 ready --min-free-mb 2000"],
+        stock: "poll adb shell -n: getprop, pm, df, dumpsys window",
         changes_device: false,
     },
     Entry {
@@ -356,8 +370,8 @@ fn entry(name: &str) -> &'static Entry {
 
 /// The row for a command line (the word after the global options, and the arguments after it).
 /// `help` has a row only for its `--json` form: plain `adb2 help` is stock's.
-/// `wait` has no arm: under the name `adb` it is a stock command like any other (`*` row), and
-/// under `adb2` `helpers::try_run` handles it before this is asked.
+/// `wait` and `ready` have no arm: under the name `adb` they are stock commands like any other (`*`
+/// row), and under `adb2` `helpers::try_run` handles them before this is asked.
 pub fn entry_for(word: Option<&str>, rest: &[String], json: bool) -> &'static Entry {
     match word {
         Some("agent") => match rest.first().map(String::as_str) {
@@ -648,6 +662,32 @@ mod tests {
         assert!(!e.via.contains(&Via::Agent));
         // the dispatch of `wait` reads this row by name (helpers/wait.rs `default_route`)
         assert_eq!(TABLE.iter().filter(|e| e.name == "wait").count(), 1);
+    }
+
+    #[test]
+    fn the_ready_row_stays_stock_and_serve_names_every_wait_method() {
+        let e = TABLE
+            .iter()
+            .find(|e| e.name == "ready")
+            .expect("a ready row");
+        assert_eq!(
+            (e.route, e.adb2_only, e.changes_device),
+            (Route::Stock, true, false)
+        );
+        assert!(e.evidence.is_none() && !e.via.contains(&Via::Agent));
+        // helpers/wait.rs reads this row by name for `ready`
+        assert_eq!(TABLE.iter().filter(|e| e.name == "ready").count(), 1);
+        let serve = TABLE.iter().find(|e| e.name == "serve").unwrap();
+        for m in [
+            "wait.boot",
+            "wait.log",
+            "wait.gone",
+            "wait.activity",
+            "wait.cool",
+            "ready",
+        ] {
+            assert!(serve.summary.contains(m), "{m}");
+        }
     }
 
     // An agent reads `help --json` once per session, so its size is a token cost (~bytes/4).

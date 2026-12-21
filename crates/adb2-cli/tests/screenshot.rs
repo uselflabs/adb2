@@ -1372,15 +1372,17 @@ fn a_running_helper_does_not_hold_the_resident_agents_start_lock() {
 fn a_warm_native_shot_keeps_the_full_timeout() {
     let t = tempdir("native-warm-budget");
     let f = fake_with_frame();
-    // the exact bound is pinned by the `deadlines` unit test; this is only a sanity check
-    *f.dev.capture_delay_ms.lock().unwrap() = 1000;
+    // 150 ms past the capture deadline a reserve would leave (timeout 2000 - 300) and 150 ms inside
+    // the run's: red if the capture uses the install reserve. The exact bounds are pinned by the
+    // `deadlines` unit test; the margin here is as wide as the 300 ms reserve allows.
+    *f.dev.capture_delay_ms.lock().unwrap() = 1850;
     let out = t.0.join("shot.png");
     let o = adb2(
         &t.0,
         Some(f.addr.port()),
         &[
             "--timeout",
-            "3000",
+            "2000",
             "--via",
             "native",
             "--json",

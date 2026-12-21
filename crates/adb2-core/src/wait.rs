@@ -9,15 +9,19 @@ use crate::helper::{self, Section, quote};
 use std::io::Write;
 
 /// A field of an [`Obs`], as the envelope prints it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Val {
     Bool(bool),
     Str(String),
+    Int(i64),
+    /// Printed with a decimal point (`38.0`), so a temperature never reads as an integer field.
+    Float(f64),
+    Ints(Vec<i64>),
     Null,
 }
 
 /// What one round of probes showed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Obs {
     /// The condition holds: the wait ends.
     pub done: bool,
@@ -31,9 +35,27 @@ pub struct LogSpec {
     pub tag: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
     Boot,
+    /// Booted, the package manager answers (`pm path android`), and (when set) `/data` has `min_free_mb` available and (with `unlocked`) the
+    /// keyguard is not showing. Reports the keyguard either way; never dismisses it.
+    Ready {
+        min_free_mb: Option<u64>,
+        unlocked: bool,
+    },
+    /// No process of `pkg` (`pkg` or `pkg:service`) is running.
+    Gone {
+        pkg: String,
+    },
+    /// The resumed activity is `wanted` (`pkg/pkg.X`, `pkg/.X`) or, for a bare `pkg`, any activity of it.
+    Activity {
+        wanted: String,
+    },
+    /// Battery temperature is at or below `max_temp` degrees C.
+    Cool {
+        max_temp: f64,
+    },
     /// `since` is the device clock (`date +%s.%N`) at the start of the wait: older lines never
     /// match.
     Log {
@@ -41,6 +63,10 @@ pub enum Kind {
         since: String,
     },
 }
+
+/// `wait cool` threshold without `--max-temp`, degrees C. [E] chosen on #35, not measured: a
+/// phone idling on USB power can read above it (A04 [M]: 36.3 C in the first probe (`dumpsys battery`), 35.6 C in the PR-2 probe, where `cmd battery get temp` and `dumpsys battery` both read 356).
+pub const DEFAULT_MAX_TEMP_C: f64 = 35.0;
 
 /// The device clock with a fraction, the form `logcat -T` reads as a time. A bare integer would be
 /// a line count to logcat (`logcat --help`: `-T N` is the last N lines), so a fraction is required.
@@ -52,7 +78,44 @@ impl Kind {
         match self {
             Kind::Boot => "wait boot",
             Kind::Log { .. } => "wait log",
+            Kind::Ready { .. } => "ready",
+            Kind::Gone { .. } => "wait gone",
+            Kind::Activity { .. } => "wait activity",
+            Kind::Cool { .. } => "wait cool",
         }
+    }
+
+    /// The wait starts before the device is up (just after a reboot), so a device that is not
+    /// there yet is "not yet", not a failure.
+    pub fn waits_for_device(&self) -> bool {
+        matches!(self, Kind::Boot | Kind::Ready { .. })
+    }
+
+    /// The reason a timeout is not just a timeout, read off the last complete round: `ready` with a
+    /// `--min-free-mb` that is the only condition the device still misses (JSON status 20).
+    pub fn timeout_reason(&self, last: &Obs) -> Option<&'static str> {
+        let Kind::Ready {
+            min_free_mb: Some(min),
+            unlocked,
+        } = self
+        else {
+            return None;
+        };
+        let is = |name: &str, want: bool| {
+            last.fields
+                .iter()
+                .any(|(k, v)| *k == name && *v == Val::Bool(want))
+        };
+        // free space is named only when it is the one thing left: an agent that frees space and
+        // retries must not meet a different blocker (pm down, still locked) next
+        let ready_but_space = is("boot_completed", true)
+            && is("package_manager", true)
+            && (!unlocked || is("keyguard_locked", false));
+        let below = last
+            .fields
+            .iter()
+            .any(|(k, v)| *k == "data_free_mb" && matches!(v, Val::Int(n) if (*n as u64) < *min));
+        (ready_but_space && below).then_some("data_free_below_min")
     }
 
     /// Pause between rounds when `--interval-ms` is not given. [E]
@@ -60,6 +123,10 @@ impl Kind {
         match self {
             Kind::Boot => 250,
             Kind::Log { .. } => 500,
+            Kind::Ready { .. } => 500,
+            Kind::Gone { .. } => 100,
+            Kind::Activity { .. } => 250,
+            Kind::Cool { .. } => 5_000,
         }
     }
 
@@ -68,6 +135,9 @@ impl Kind {
         match self {
             Kind::Boot => 180_000,
             Kind::Log { .. } => 60_000,
+            Kind::Ready { .. } => 180_000,
+            Kind::Gone { .. } | Kind::Activity { .. } => 30_000,
+            Kind::Cool { .. } => 900_000,
         }
     }
 
@@ -76,6 +146,31 @@ impl Kind {
         match self {
             Kind::Boot => vec![("boot".into(), "getprop sys.boot_completed".into())],
             Kind::Log { spec, since } => vec![("log".into(), log_poll_cmd(spec, since))],
+            Kind::Ready { .. } => vec![
+                ("boot".into(), "getprop sys.boot_completed".into()),
+                // installs fail late on a device whose package manager is not up yet, though
+                // `sys.boot_completed` is already 1
+                ("pm".into(), "pm path android".into()),
+                ("data_df".into(), "df -k /data".into()),
+                (
+                    "keyguard".into(),
+                    "dumpsys window | grep isKeyguardShowing | head -1".into(),
+                ),
+            ],
+            Kind::Gone { pkg } => vec![("pids".into(), format!("pidof {}", quote(pkg)))],
+            Kind::Activity { .. } => vec![(
+                "foreground".into(),
+                "dumpsys activity activities | grep ResumedActivity | head -2".into(),
+            )],
+            // `cmd battery get` is a few bytes; `dumpsys battery` is the fallback where the
+            // subcommand is missing. The thermal service is read for the report, never the gate.
+            Kind::Cool { .. } => vec![
+                (
+                    "battery".into(),
+                    "cmd battery get temp 2>/dev/null || dumpsys battery".into(),
+                ),
+                ("thermal".into(), "dumpsys thermalservice".into()),
+            ],
         }
     }
 
@@ -83,8 +178,8 @@ impl Kind {
     /// variable the script set before the loop, where the stock recipe writes the literal.
     pub fn native_probes(&self) -> Vec<(String, String)> {
         match self {
-            Kind::Boot => self.probes(),
             Kind::Log { spec, .. } => vec![("log".into(), poll_cmd(spec, "\"$t\""))],
+            _ => self.probes(),
         }
     }
 
@@ -102,6 +197,13 @@ impl Kind {
                     fields: vec![("boot_completed", Val::Bool(done))],
                 })
             }
+            Kind::Ready {
+                min_free_mb,
+                unlocked,
+            } => Ok(ready_obs(sections, *min_free_mb, *unlocked)),
+            Kind::Gone { .. } => gone_obs(sec),
+            Kind::Activity { wanted } => Ok(activity_obs(sec, wanted)),
+            Kind::Cool { max_temp } => Ok(cool_obs(sections, *max_temp)),
             Kind::Log { since, .. } => {
                 if sec.code != 0 {
                     let out = sec.text();
@@ -118,6 +220,166 @@ impl Kind {
                 Ok(log_obs(&sec.stdout, since))
             }
         }
+    }
+}
+
+fn section<'a>(s: &'a [Section], name: &str) -> Option<&'a Section> {
+    s.iter().find(|x| x.name == name && x.code == 0)
+}
+
+fn ready_obs(s: &[Section], min_free_mb: Option<u64>, unlocked: bool) -> Obs {
+    let booted = section(s, "boot").is_some_and(|b| b.text().trim() == "1");
+    let pm = section(s, "pm").is_some_and(|p| p.text().starts_with("package:"));
+    let free_kb = section(s, "data_df").and_then(|d| crate::info::free_kb(&d.text()));
+    // `isKeyguardShowing=true|false` is a line of `dumpsys window` ([M] A04 and the emulator)
+    let locked = section(s, "keyguard").and_then(|k| {
+        let t = k.text();
+        let v = t.split("isKeyguardShowing=").nth(1)?;
+        match v.split_whitespace().next()? {
+            "true" => Some(true),
+            "false" => Some(false),
+            _ => None,
+        }
+    });
+    let enough = min_free_mb.is_none_or(|m| free_kb.is_some_and(|k| k >= m.saturating_mul(1024)));
+    let open = !unlocked || locked == Some(false);
+    Obs {
+        done: booted && pm && enough && open,
+        fields: vec![
+            ("boot_completed", Val::Bool(booted)),
+            ("package_manager", Val::Bool(pm)),
+            (
+                "data_free_mb",
+                free_kb.map_or(Val::Null, |k| Val::Int((k / 1024) as i64)),
+            ),
+            (
+                "min_free_mb",
+                min_free_mb.map_or(Val::Null, |m| Val::Int(m as i64)),
+            ),
+            ("keyguard_locked", locked.map_or(Val::Null, Val::Bool)),
+        ],
+    }
+}
+
+/// `pidof` prints the pids and exits 0, or prints nothing and exits 1 (toybox, [M] A04 and the
+/// emulator). Any other status is not an answer.
+fn gone_obs(sec: &Section) -> Result<Obs, String> {
+    let text = sec.text();
+    let pids: Vec<i64> = text
+        .split_whitespace()
+        .map(str::parse)
+        .collect::<Result<_, _>>()
+        .map_err(|_| format!("pidof printed something that is not a pid list: {text}"))?;
+    let gone = match sec.code {
+        1 if pids.is_empty() => true,
+        0 if !pids.is_empty() => false,
+        c => return Err(format!("pidof exited {c} with {} pids", pids.len())),
+    };
+    Ok(Obs {
+        done: gone,
+        fields: vec![("pids", Val::Ints(pids))],
+    })
+}
+
+/// `pkg/.X` is `pkg/pkg.X`: the short form `dumpsys` prints when the class is in the package's own
+/// namespace and the full form some vendors print for the same component.
+pub fn normalize_component(c: &str) -> String {
+    match c.split_once('/') {
+        Some((pkg, cls)) if cls.starts_with('.') => format!("{pkg}/{pkg}{cls}"),
+        _ => c.to_owned(),
+    }
+}
+
+fn activity_obs(sec: &Section, wanted: &str) -> Obs {
+    let wanted = normalize_component(wanted);
+    let now = (sec.code == 0)
+        .then(|| crate::info::foreground(&sec.text()))
+        .flatten()
+        .map(|c| normalize_component(&c));
+    let done = now.as_deref().is_some_and(|c| {
+        if wanted.contains('/') {
+            c == wanted
+        } else {
+            c.split('/').next() == Some(wanted.as_str())
+        }
+    });
+    Obs {
+        done,
+        fields: vec![
+            ("activity", now.map_or(Val::Null, Val::Str)),
+            ("wanted", Val::Str(wanted)),
+        ],
+    }
+}
+
+/// Battery temperature in tenths of a degree: the one integer `cmd battery get temp` prints, or
+/// the `temperature:` line of `dumpsys battery`.
+fn battery_tenths(text: &str) -> Option<i64> {
+    let t = text.trim();
+    if let Ok(n) = t.parse() {
+        return Some(n);
+    }
+    t.lines()
+        .find_map(|l| l.trim().strip_prefix("temperature:"))
+        .and_then(|v| v.trim().parse().ok())
+}
+
+/// `Thermal Status: N` of `dumpsys thermalservice` (`Temperature.THROTTLING_*`).
+fn thermal_status(text: &str) -> Option<i64> {
+    text.lines()
+        .find_map(|l| l.trim().strip_prefix("Thermal Status:"))
+        .and_then(|v| v.trim().parse().ok())
+}
+
+/// The hottest skin sensor, by `mType=3` (`Temperature.TYPE_SKIN`), never by name: vendors name
+/// it differently. Only the live HAL block counts: the cached block above it can be older
+/// ([M] A04: cached 40.0, live 38.0), and AOSP prints the live one only while the HAL is ready
+/// (`ThermalManagerService.java:999-1007`, android-17.0.0_r2), so without it the answer is null.
+/// A non-finite value is no reading: `Temperature.getValue()` "could be NaN" (`Temperature.java:149`).
+fn skin_c(text: &str) -> Option<f64> {
+    let at = text.find("Current temperatures from HAL:")?;
+    let live = &text[at..];
+    let live = live.split("Current cooling devices").next().unwrap_or(live);
+    live.lines()
+        .filter(|l| l.contains("Temperature{") && l.contains("mType=3,"))
+        .filter_map(|l| {
+            l.split("mValue=")
+                .nth(1)?
+                .split(',')
+                .next()?
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite())
+        })
+        .fold(None, |m: Option<f64>, v| Some(m.map_or(v, |m| m.max(v))))
+}
+
+fn cool_obs(s: &[Section], max_temp: f64) -> Obs {
+    let battery = section(s, "battery").and_then(|b| battery_tenths(&b.text()));
+    let thermal = section(s, "thermal").map(|t| t.text());
+    // an unreadable temperature is a round that did not pass; `last` shows the null
+    let battery_c = battery.map(|t| t as f64 / 10.0);
+    Obs {
+        done: battery_c.is_some_and(|c| c <= max_temp),
+        fields: vec![
+            ("battery_c", battery_c.map_or(Val::Null, Val::Float)),
+            (
+                "skin_c",
+                thermal
+                    .as_deref()
+                    .and_then(skin_c)
+                    .map_or(Val::Null, Val::Float),
+            ),
+            (
+                "thermal_status",
+                thermal
+                    .as_deref()
+                    .and_then(thermal_status)
+                    .map_or(Val::Null, Val::Int),
+            ),
+            ("max_temp", Val::Float(max_temp)),
+        ],
     }
 }
 
@@ -405,7 +667,7 @@ fn poll_cmd(spec: &LogSpec, since_expr: &str) -> String {
 /// The native recipe for any kind: [`loop_script`] of the kind's probes. `wait log` first takes the
 /// device clock into `$t` and prints it behind a start marker (the [`Watcher`] reads it), then
 /// polls `logcat -d -T "$t"` each round. A blocking `logcat -T <time> -e RE -m 1` would need no
-/// polling but sometimes misses new lines on a quiet device (20/56 seen in one session, 22/24 and 12/12 in others [M], docs/research/wait), and
+/// polling but sometimes misses new lines on a quiet device (20/56 seen in one session, 22/24 and 12/12 in others, 5/6 on the A04 [M], docs/research/wait), and
 /// leaks a logcat when the host hangs up; a poll loop dies of SIGPIPE on its next write.
 pub fn native_script(sentinel: &str, kind: &Kind, rounds: u64, interval_ms: u64) -> String {
     let probes = kind.native_probes();
@@ -415,8 +677,8 @@ pub fn native_script(sentinel: &str, kind: &Kind, rounds: u64, interval_ms: u64)
         .collect();
     let lp = loop_script(sentinel, &cmds, rounds, interval_ms);
     match kind {
-        Kind::Boot => lp,
         Kind::Log { .. } => format!("t=$({LOG_T0_CMD}); echo \"{sentinel} T $t\"; {lp}"),
+        _ => lp,
     }
 }
 
