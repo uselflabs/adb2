@@ -42,6 +42,9 @@ check 2 'unset ANDROID_SERIAL ANDROID_ADB_SERVER_PORT; adb devices'
 check 2 'unset ANDROID_SERIAL
 unset ANDROID_ADB_SERVER_PORT
 adb devices'
+check 2 'unset -v ANDROID_ADB_SERVER_PORT; adb devices'
+check 2 'env -i adb devices; ANDROID_ADB_SERVER_PORT=5145 adb devices'
+check 2 'env -i adb devices && echo ANDROID_ADB_SERVER_PORT=5145'
 # allowed: 5037 or the variable without adb in command position
 check 0 'lsof -nP -iTCP:5037 -sTCP:LISTEN'
 check 0 'unset ANDROID_ADB_SERVER_PORT'
@@ -55,7 +58,7 @@ echo 'not json' | "$HOOK" >/dev/null 2>&1; [ $? = 0 ] && echo "ok   0: malformed
 val=$(jq -r '.env.ANDROID_ADB_SERVER_PORT // empty' "$ROOT/.claude/settings.json")
 listeners() { lsof -nP -iTCP:5037 -sTCP:LISTEN 2>/dev/null | sort; }
 if [ -z "$val" ]; then echo "FAIL settings.json has no env.ANDROID_ADB_SERVER_PORT"; fail=1
-elif [[ $val =~ ^[0-9]+$ ]]; then echo "FAIL settings.json env value $val is numeric: stock adb would start a server"; fail=1
+elif [[ $val =~ ^[[:space:]]*[0-9]+[[:space:]]*$ ]]; then echo "FAIL settings.json env value $val is numeric: stock adb would start a server"; fail=1
 elif ! command -v adb >/dev/null; then echo "skip env-default check: stock adb not installed"
 else
   before=$(listeners)

@@ -21,9 +21,9 @@ try:
         r"(^|\s)-P\s*5037\b",
         r"(-L\s*|ADB_SERVER_SOCKET=)[\"\x27]?\S*:5037\b",
         P + r"=([\s;&|)]|$|\"\"|\x27\x27)",
-        r"\bunset[ \t]+([A-Za-z_]\w*[ \t]+)*" + P + r"(?![\w=])",
+        r"\bunset[ \t]+(([A-Za-z_]\w*|-[a-z]+)[ \t]+)*" + P + r"(?![\w=])",
         r"\benv\s+(\S+\s+)*?-u\s*" + P,
-        r"\benv\s+(-\S+\s+)*(-i|--ignore-environment)(\s|$)(?!(\S+\s+)*?" + P + r"=51[3-9]\d\b)",
+        r"\benv\s+(-\S+\s+)*(-i|--ignore-environment)(\s|$)(?!([A-Za-z_]\w*=\S*\s+)*?" + P + r"=51[3-9]\d\b)",
     ]
     if runs_adb and any(re.search(r, cmd) for r in routes):
         sys.stderr.write("guard-adb-port: blocked, this adb/adb2 call routes to the shared server on 5037. "
