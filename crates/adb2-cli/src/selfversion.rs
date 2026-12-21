@@ -25,7 +25,7 @@ pub fn try_run(
         return None;
     }
     let split = opts::split_json(args, env, argv0);
-    if split.timeout_error.is_some() {
+    if split.timeout_error.is_some() || split.via_error.is_some() {
         return None; // the usual usage error (exit 2) reports it
     }
     let at = split.command?;
