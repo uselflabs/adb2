@@ -1,0 +1,183 @@
+round	pos	block	cell	ms	rc	load1_before	load1_after	via	agent_pushed	agent_installed	json_duration_ms	flags_after	helper_alive_after	fallback_reason	agent_on_device	other_agent_files	pre_rm_listing	helper_flag_ms	helper_exit_ms	gate_wait_s	check	note
+-1		-	S0	810.90	0	5.70	5.70													0.00	ok	
+-1	0	C	nobg1	878.67	0	5.70	5.70	stock-adb		False	872	1	False	agent-install-deferred: ADB2_NO_BACKGROUND=1, no background install; the next call installs it inline; this shot by stock `exec-out screencap -p`						0.00	ok	
+-1	0	C	nobg2	992.58	0	5.70	7.00	stock-adb		True	987	2	False	agent-installing: agent not usable on the device (exit 97: adb2: agent missing); this shot by stock `exec-out screencap -p`							ok	
+-1	0	C	C-end	0.00								2			True							
+-1		-	S1	877.11	0	7.00	7.00													0.00	ok	
+-1	1	A	coldA	879.08	0	7.00	7.00	stock-adb		False	872	1	True	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later						0.00	ok	
+-1	1	A	b2b	913.42	0	7.00	7.00	stock-adb		False	909	2	False	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later				none	22.3		ok	helper_*_ms measured from b2b's return
+-1	1	A	A-end	0.00								2			True							
+-1		-	S2	871.12	0	7.00	7.00													0.00	ok	
+-1	2	B	coldB	875.01	0	7.00	7.08	stock-adb		False	870	1	True	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later				459.4	483.4	0.00	ok	helper_*_ms from coldB's return; flags after helper 2
+-1	2	B	after	724.46	0	7.08	7.08	native	False		720	2								0.00	ok	
+-1	2	B	B-end	0.00								2			True							
+-1		-	S3	873.48	0	7.08	7.08													0.00	ok	
+0		-	S0	875.56	0	7.08	7.08													0.00	ok	
+0	0	A	coldA	872.25	0	7.08	7.08	stock-adb		False	867	1	True	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later						0.00	ok	
+0	0	A	b2b	932.74	0	7.08	6.92	stock-adb		False	928	2	False	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later				none	18.5		ok	helper_*_ms measured from b2b's return
+0	0	A	A-end	0.00								2			True							
+0		-	S1	871.92	0	6.92	6.92													0.00	ok	
+0	1	B	coldB	812.91	0	6.92	6.92	stock-adb		False	807	1	True	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later				467.0	467.1	0.00	ok	helper_*_ms from coldB's return; flags after helper 2
+0	1	B	after	675.97	0	6.92	6.92	native	False		672	2								0.00	ok	
+0	1	B	B-end	0.00								2			True							
+0		-	S2	867.42	0	6.92	6.92													0.00	ok	
+0	2	C	nobg1	877.63	0	6.92	7.88	stock-adb		False	873	1	False	agent-install-deferred: ADB2_NO_BACKGROUND=1, no background install; the next call installs it inline; this shot by stock `exec-out screencap -p`						0.00	ok	
+0	2	C	nobg2	996.99	0	7.88	7.88	stock-adb		True	992	2	False	agent-installing: agent not usable on the device (exit 97: adb2: agent missing); this shot by stock `exec-out screencap -p`							ok	
+0	2	C	C-end	0.00								2			True							
+0		-	S3	868.64	0	7.88	7.88													0.00	ok	
+1		-	S0	857.63	0	7.88	7.88													0.00	ok	
+1	0	B	coldB	879.56	0	7.88	7.88	stock-adb		False	874	1	True	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later				474.0	474.0	0.00	ok	helper_*_ms from coldB's return; flags after helper 2
+1	0	B	after	686.97	0	7.33	7.33	native	False		682	2								0.00	ok	
+1	0	B	B-end	0.00								2			True							
+1		-	S1	870.04	0	7.33	7.33													0.00	ok	
+1	1	C	nobg1	885.86	0	7.33	7.33	stock-adb		False	873	1	False	agent-install-deferred: ADB2_NO_BACKGROUND=1, no background install; the next call installs it inline; this shot by stock `exec-out screencap -p`						0.00	ok	
+1	1	C	nobg2	992.33	0	7.33	7.33	stock-adb		True	982	2	False	agent-installing: agent not usable on the device (exit 97: adb2: agent missing); this shot by stock `exec-out screencap -p`							ok	
+1	1	C	C-end	0.00								2			True							
+1		-	S2	870.27	0	7.33	7.33													0.00	ok	
+1	2	A	coldA	877.43	0	7.33	6.74	stock-adb		False	871	1	True	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later						0.00	ok	
+1	2	A	b2b	896.31	0	6.74	6.74	stock-adb		False	891	2	False	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later				none	16.1		ok	helper_*_ms measured from b2b's return
+1	2	A	A-end	0.00								2			True							
+1		-	S3	878.39	0	6.74	6.74													0.00	ok	
+2		-	S0	836.87	0	6.74	6.74													0.00	ok	
+2	0	C	nobg1	870.22	0	6.74	6.74	stock-adb		False	865	1	False	agent-install-deferred: ADB2_NO_BACKGROUND=1, no background install; the next call installs it inline; this shot by stock `exec-out screencap -p`						0.00	ok	
+2	0	C	nobg2	998.37	0	6.74	6.92	stock-adb		True	991	2	False	agent-installing: agent not usable on the device (exit 97: adb2: agent missing); this shot by stock `exec-out screencap -p`							ok	
+2	0	C	C-end	0.00								2			True							
+2		-	S1	873.88	0	6.92	6.92													0.00	ok	
+2	1	A	coldA	880.39	0	6.92	6.92	stock-adb		False	875	1	True	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later						0.00	ok	
+2	1	A	b2b	914.52	0	6.92	6.92	stock-adb		False	910	2	False	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later				none	20.3		ok	helper_*_ms measured from b2b's return
+2	1	A	A-end	0.00								2			True							
+2		-	S2	877.47	0	6.92	6.92													0.00	ok	
+2	2	B	coldB	897.80	0	6.92	6.45	stock-adb		False	889	1	True	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later				468.5	468.5	0.00	ok	helper_*_ms from coldB's return; flags after helper 2
+2	2	B	after	724.20	0	6.45	6.45	native	False		720	2								0.00	ok	
+2	2	B	B-end	0.00								2			True							
+2		-	S3	883.67	0	6.45	6.45													0.00	ok	
+3		-	S0	830.77	0	6.45	6.45													0.00	ok	
+3	0	A	coldA	875.72	0	6.45	6.45	stock-adb		False	871	1	True	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later						0.00	ok	
+3	0	A	b2b	898.49	0	6.45	7.78	stock-adb		False	894	2	False	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later				none	21.1		ok	helper_*_ms measured from b2b's return
+3	0	A	A-end	0.00								2			True							
+3		-	S1	882.40	0	7.78	7.78													0.00	ok	
+3	1	B	coldB	882.79	0	7.78	7.78	stock-adb		False	877	1	True	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later				469.9	469.9	0.00	ok	helper_*_ms from coldB's return; flags after helper 2
+3	1	B	after	651.54	0	7.78	7.78	native	False		647	2								0.00	ok	
+3	1	B	B-end	0.00								2			True							
+3		-	S2	868.38	0	7.78	7.78													0.00	ok	
+3	2	C	nobg1	889.94	0	7.23	7.23	stock-adb		False	885	1	False	agent-install-deferred: ADB2_NO_BACKGROUND=1, no background install; the next call installs it inline; this shot by stock `exec-out screencap -p`						0.00	ok	
+3	2	C	nobg2	935.48	0	7.23	7.23	stock-adb		True	929	2	False	agent-installing: agent not usable on the device (exit 97: adb2: agent missing); this shot by stock `exec-out screencap -p`							ok	
+3	2	C	C-end	0.00								2			True							
+3		-	S3	877.78	0	7.23	7.23													0.00	ok	
+4		-	S0	911.70	0	7.23	7.23													0.00	ok	
+4	0	B	coldB	867.57	0	7.23	6.81	stock-adb		False	859	1	True	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later				461.5	486.3	0.00	ok	helper_*_ms from coldB's return; flags after helper 2
+4	0	B	after	725.22	0	6.81	6.81	native	False		721	2								0.00	ok	
+4	0	B	B-end	0.00								2			True							
+4		-	S1	869.30	0	6.81	6.81													0.00	ok	
+4	1	C	nobg1	822.39	0	6.81	6.81	stock-adb		False	814	1	False	agent-install-deferred: ADB2_NO_BACKGROUND=1, no background install; the next call installs it inline; this shot by stock `exec-out screencap -p`						0.00	ok	
+4	1	C	nobg2	951.99	0	6.81	6.81	stock-adb		True	947	2	False	agent-installing: agent not usable on the device (exit 97: adb2: agent missing); this shot by stock `exec-out screencap -p`							ok	
+4	1	C	C-end	0.00								2			True							
+4		-	S2	873.16	0	6.81	6.27													0.00	ok	
+4	2	A	coldA	828.27	0	6.27	6.27	stock-adb		False	823	1	True	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later						0.00	ok	
+4	2	A	b2b	908.24	0	6.27	6.27	stock-adb		False	904	2	False	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later				none	18.2		ok	helper_*_ms measured from b2b's return
+4	2	A	A-end	0.00								2			True							
+4		-	S3	868.51	0	6.27	6.27													0.00	ok	
+5		-	S0	823.07	0	6.27	6.27													0.00	ok	
+5	0	C	nobg1	869.38	0	6.27	5.77	stock-adb		False	864	1	False	agent-install-deferred: ADB2_NO_BACKGROUND=1, no background install; the next call installs it inline; this shot by stock `exec-out screencap -p`						0.00	ok	
+5	0	C	nobg2	975.16	0	5.77	5.77	stock-adb		True	969	2	False	agent-installing: agent not usable on the device (exit 97: adb2: agent missing); this shot by stock `exec-out screencap -p`							ok	
+5	0	C	C-end	0.00								2			True							
+5		-	S1	880.64	0	5.77	5.77													0.00	ok	
+5	1	A	coldA	889.60	0	5.77	5.77	stock-adb		False	880	1	True	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later						0.00	ok	
+5	1	A	b2b	886.28	0	5.77	5.77	stock-adb		False	881	2	False	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later				none	20.2		ok	helper_*_ms measured from b2b's return
+5	1	A	A-end	0.00								2			True							
+5		-	S2	877.79	0	5.77	5.77													0.00	ok	
+5	2	B	coldB	815.11	0	5.86	5.86	stock-adb		False	810	1	True	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later				449.4	471.7	0.00	ok	helper_*_ms from coldB's return; flags after helper 2
+5	2	B	after	743.55	0	5.86	5.86	native	False		739	2								0.00	ok	
+5	2	B	B-end	0.00								2			True							
+5		-	S3	880.09	0	5.86	5.86													0.00	ok	
+6		-	S0	888.09	0	5.86	5.86													0.00	ok	
+6	0	A	coldA	847.73	0	5.86	5.47	stock-adb		False	840	1	True	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later						0.00	ok	
+6	0	A	b2b	904.27	0	5.47	5.47	stock-adb		False	898	2	False	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later				none	18.6		ok	helper_*_ms measured from b2b's return
+6	0	A	A-end	0.00								2			True							
+6		-	S1	788.47	0	5.47	5.47													0.00	ok	
+6	1	B	coldB	884.49	0	5.47	5.47	stock-adb		False	876	1	True	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later				466.8	466.8	0.00	ok	helper_*_ms from coldB's return; flags after helper 2
+6	1	B	after	735.31	0	5.47	5.47	native	False		731	2								0.00	ok	
+6	1	B	B-end	0.00								2			True							
+6		-	S2	879.64	0	5.47	8.80													0.00	ok	
+6	2	C	nobg1	893.28	0	7.89	7.89	stock-adb		False	885	1	False	agent-install-deferred: ADB2_NO_BACKGROUND=1, no background install; the next call installs it inline; this shot by stock `exec-out screencap -p`						15.00	ok	
+6	2	C	nobg2	926.70	0	7.89	7.89	stock-adb		True	921	2	False	agent-installing: agent not usable on the device (exit 97: adb2: agent missing); this shot by stock `exec-out screencap -p`							ok	
+6	2	C	C-end	0.00								2			True							
+6		-	S3	890.06	0	7.89	7.89													0.00	ok	
+7		-	S0	866.46	0	7.89	7.89													0.00	ok	
+7	0	B	coldB	892.84	0	7.89	7.50	stock-adb		False	883	1	True	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later				460.3	481.7	0.00	ok	helper_*_ms from coldB's return; flags after helper 2
+7	0	B	after	695.13	0	7.50	7.50	native	False		691	2								0.00	ok	
+7	0	B	B-end	0.00								2			True							
+7		-	S1	874.66	0	7.50	7.50													0.00	ok	
+7	1	C	nobg1	891.67	0	7.50	7.50	stock-adb		False	885	1	False	agent-install-deferred: ADB2_NO_BACKGROUND=1, no background install; the next call installs it inline; this shot by stock `exec-out screencap -p`						0.00	ok	
+7	1	C	nobg2	997.55	0	7.50	7.50	stock-adb		True	991	2	False	agent-installing: agent not usable on the device (exit 97: adb2: agent missing); this shot by stock `exec-out screencap -p`							ok	
+7	1	C	C-end	0.00								2			True							
+7		-	S2	875.31	0	7.50	7.14													0.00	ok	
+7	2	A	coldA	892.18	0	7.14	7.14	stock-adb		False	883	1	True	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later						0.00	ok	
+7	2	A	b2b	944.26	0	7.14	7.14	stock-adb		False	939	2	False	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later				none	20.5		ok	helper_*_ms measured from b2b's return
+7	2	A	A-end	0.00								2			True							
+7		-	S3	878.04	0	7.14	7.14													0.00	ok	
+8		-	S0	825.39	0	7.14	7.14													0.00	ok	
+8	0	C	nobg1	877.07	0	7.53	7.53	stock-adb		False	873	1	False	agent-install-deferred: ADB2_NO_BACKGROUND=1, no background install; the next call installs it inline; this shot by stock `exec-out screencap -p`						0.00	ok	
+8	0	C	nobg2	974.59	0	7.53	7.53	stock-adb		True	969	2	False	agent-installing: agent not usable on the device (exit 97: adb2: agent missing); this shot by stock `exec-out screencap -p`							ok	
+8	0	C	C-end	0.00								2			True							
+8		-	S1	876.44	0	7.53	7.53													0.00	ok	
+8	1	A	coldA	881.12	0	7.53	7.53	stock-adb		False	874	1	True	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later						0.00	ok	
+8	1	A	b2b	895.31	0	7.53	7.53	stock-adb		False	889	2	False	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later				none	22.9		ok	helper_*_ms measured from b2b's return
+8	1	A	A-end	0.00								2			True							
+8		-	S2	891.95	0	7.53	7.16													0.00	ok	
+8	2	B	coldB	877.42	0	7.16	7.16	stock-adb		False	869	1	True	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later				466.1	466.1	0.00	ok	helper_*_ms from coldB's return; flags after helper 2
+8	2	B	after	661.11	0	7.16	7.16	native	False		657	2								0.00	ok	
+8	2	B	B-end	0.00								2			True							
+8		-	S3	864.38	0	7.16	7.16													0.00	ok	
+9		-	S0	833.88	0	7.16	6.75													0.00	ok	
+9	0	A	coldA	835.76	0	6.75	6.75	stock-adb		False	828	1	True	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later						0.00	ok	
+9	0	A	b2b	892.62	0	6.75	6.75	stock-adb		False	887	2	False	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later				none	23.7		ok	helper_*_ms measured from b2b's return
+9	0	A	A-end	0.00								2			True							
+9		-	S1	840.24	0	6.75	6.75													0.00	ok	
+9	1	B	coldB	886.66	0	6.75	6.75	stock-adb		False	879	1	True	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later				468.4	491.3	0.00	ok	helper_*_ms from coldB's return; flags after helper 2
+9	1	B	after	672.83	0	6.75	6.29	native	False		668	2								0.00	ok	
+9	1	B	B-end	0.00								2			True							
+9		-	S2	829.36	0	6.29	6.29													0.00	ok	
+9	2	C	nobg1	891.13	0	6.29	6.29	stock-adb		False	883	1	False	agent-install-deferred: ADB2_NO_BACKGROUND=1, no background install; the next call installs it inline; this shot by stock `exec-out screencap -p`						0.00	ok	
+9	2	C	nobg2	960.01	0	6.29	6.29	stock-adb		True	956	2	False	agent-installing: agent not usable on the device (exit 97: adb2: agent missing); this shot by stock `exec-out screencap -p`							ok	
+9	2	C	C-end	0.00								2			True							
+9		-	S3	878.50	0	6.29	6.29													0.00	ok	
+10		-	S0	838.02	0	6.29	5.87													0.00	ok	
+10	0	B	coldB	895.89	0	5.87	5.87	stock-adb		False	889	1	True	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later				465.3	465.3	0.00	ok	helper_*_ms from coldB's return; flags after helper 2
+10	0	B	after	713.49	0	5.87	5.87	native	False		708	2								0.00	ok	
+10	0	B	B-end	0.00								2			True							
+10		-	S1	852.69	0	5.87	5.87													0.00	ok	
+10	1	C	nobg1	859.58	0	5.87	5.87	stock-adb		False	852	1	False	agent-install-deferred: ADB2_NO_BACKGROUND=1, no background install; the next call installs it inline; this shot by stock `exec-out screencap -p`						0.00	ok	
+10	1	C	nobg2	959.56	0	5.87	5.88	stock-adb		True	955	2	False	agent-installing: agent not usable on the device (exit 97: adb2: agent missing); this shot by stock `exec-out screencap -p`							ok	
+10	1	C	C-end	0.00								2			True							
+10		-	S2	881.19	0	5.88	5.88													0.00	ok	
+10	2	A	coldA	894.05	0	5.88	5.88	stock-adb		False	886	1	True	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later						0.00	ok	
+10	2	A	b2b	944.04	0	5.88	5.88	stock-adb		False	938	2	False	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later				none	20.9		ok	helper_*_ms measured from b2b's return
+10	2	A	A-end	0.00								2			True							
+10		-	S3	885.97	0	5.88	5.88													0.00	ok	
+11		-	S0	839.02	0	5.88	5.73													0.00	ok	
+11	0	C	nobg1	880.50	0	5.73	5.73	stock-adb		False	875	1	False	agent-install-deferred: ADB2_NO_BACKGROUND=1, no background install; the next call installs it inline; this shot by stock `exec-out screencap -p`						0.00	ok	
+11	0	C	nobg2	947.98	0	5.73	5.73	stock-adb		True	942	2	False	agent-installing: agent not usable on the device (exit 97: adb2: agent missing); this shot by stock `exec-out screencap -p`							ok	
+11	0	C	C-end	0.00								2			True							
+11		-	S1	885.29	0	5.73	5.73													0.00	ok	
+11	1	A	coldA	886.37	0	5.73	5.73	stock-adb		False	878	1	True	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later						0.00	ok	
+11	1	A	b2b	883.50	0	5.73	5.67	stock-adb		False	879	2	False	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later				none	18.0		ok	helper_*_ms measured from b2b's return
+11	1	A	A-end	0.00								2			True							
+11		-	S2	873.78	0	5.67	5.67													0.00	ok	
+11	2	B	coldB	819.02	0	5.67	5.67	stock-adb		False	814	1	True	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later				467.9	467.9	0.00	ok	helper_*_ms from coldB's return; flags after helper 2
+11	2	B	after	631.67	0	5.67	5.67	native	False		627	2								0.00	ok	
+11	2	B	B-end	0.00								2			True							
+11		-	S3	881.07	0	5.67	5.67													0.00	ok	
+12		-	S0	905.78	0	5.67	5.37													0.00	ok	
+12	0	A	coldA	881.09	0	5.37	5.37	stock-adb		False	876	1	True	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later						0.00	ok	
+12	0	A	b2b	914.64	0	5.37	5.37	stock-adb		False	909	2	False	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later				none	19.9		ok	helper_*_ms measured from b2b's return
+12	0	A	A-end	0.00								2			True							
+12		-	S1	857.34	0	5.37	5.37													0.00	ok	
+12	1	B	coldB	881.30	0	5.37	5.37	stock-adb		False	875	1	True	agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later				456.2	472.2	0.00	ok	helper_*_ms from coldB's return; flags after helper 2
+12	1	B	after	741.55	0	5.37	5.02	native	False		738	2								0.00	ok	
+12	1	B	B-end	0.00								2			True							
+12		-	S2	879.65	0	5.02	5.02													0.00	ok	
+12	2	C	nobg1	880.62	0	5.02	5.02	stock-adb		False	875	1	False	agent-install-deferred: ADB2_NO_BACKGROUND=1, no background install; the next call installs it inline; this shot by stock `exec-out screencap -p`						0.00	ok	
+12	2	C	nobg2	975.91	0	5.02	5.02	stock-adb		True	971	2	False	agent-installing: agent not usable on the device (exit 97: adb2: agent missing); this shot by stock `exec-out screencap -p`							ok	
+12	2	C	C-end	0.00								2			True							
+12		-	S3	879.92	0	5.02	5.02													0.00	ok	

@@ -1,0 +1,35 @@
+=== cold call 1 (fresh state dir, agent removed)
+conn 1: host:version
+conn 2: host:tport:serial:<A04>
+conn 2: exec:screencap '-p'
+{"schema":1,"op":"screenshot","ok":true,"via":"stock-adb","fallback_reason":"agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands o
+=== call 2 back to back (helper connections interleave from here)
+conn 3: host:version
+conn 4: host:tport:serial:<A04>
+conn 4: exec:getprop ro.product.cpu.abi
+conn 5: host:version
+conn 6: host:tport:serial:<A04>
+conn 6: exec:screencap '-p'
+conn 7: host:version
+conn 8: host:tport:serial:<A04>
+conn 8: exec:id -un; id -u; if command -v sha256sum >/dev/null 2>&1 && command -v stat >/dev/null 2>&1; then echo tools; sha256sum /data/local/tmp/adb2-agent-474c1c172b
+conn 9: host:version
+conn 10: host:tport:serial:<A04>
+conn 10: exec:find /data/local/tmp -maxdepth 1 -name 'adb2-agent-*.part.*' -mmin +10 -exec rm -f {} + 2>/dev/null; true
+conn 11: host-serial:<A04>:features
+conn 12: host:version
+conn 13: host:tport:serial:<A04>
+conn 13: shell,v2,raw:head -c 501592 > /data/local/tmp/adb2-agent-474c1c172b9e.part.93923.0.33e16328 && chmod 755 /data/local/tmp/adb2-agent-474c1c172b9e.part.93923.0.33
+conn 14: host:version
+conn 15: host:tport:serial:<A04>
+conn 15: exec:id -un; id -u; if command -v sha256sum >/dev/null 2>&1 && command -v stat >/dev/null 2>&1; then echo tools; sha256sum /data/local/tmp/adb2-agent-474c1c172b
+conn 16: host:version
+conn 17: host:tport:serial:<A04>
+conn 17: shell,v2,raw:/data/local/tmp/adb2-agent-474c1c172b9e encode png-fast </dev/null
+{"schema":1,"op":"screenshot","ok":true,"via":"stock-adb","fallback_reason":"agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands o
+=== helper gone; warm call
+conn 18: host-serial:<A04>:features
+conn 19: host:version
+conn 20: host:tport:serial:<A04>
+conn 20: shell,v2,raw:[ "$(id -u 2>/dev/null || echo 0)" = 0 ] && { echo 'adb2: adbd is root' >&2; exit 98; }; if [ -O /data/local/tmp/adb2-agent-474c1c172b9e ] && [ -x 
+{"schema":1,"op":"screenshot","ok":true,"via":"native","serial":"<A04>","path":"/private/tmp/claude-501/s/918104407209/scratchpad/p171r9/svc3.png","bytes":1534678,"width":720,"height":1600,"form

@@ -1,0 +1,872 @@
+{
+ "home": {
+  "rounds": 13,
+  "unexpected": [],
+  "rows_load_ge_8": [
+   [
+    "6",
+    "S1"
+   ]
+  ],
+  "load1": [
+   3.07,
+   8.95
+  ],
+  "warm_invalid_rows": 0,
+  "warm_load1": [
+   3.63,
+   6.36
+  ],
+  "cells": {
+   "stock": {
+    "n": 52,
+    "median": 1373.77,
+    "min": 1303.45,
+    "max": 1412.58,
+    "cv": 0.016603167491800103
+   },
+   "stock_first": {
+    "n": 13,
+    "median": 1343.04,
+    "min": 1303.45,
+    "max": 1412.58,
+    "cv": 0.023942937982219192
+   },
+   "stock_last": {
+    "n": 13,
+    "median": 1374.4,
+    "min": 1340.32,
+    "max": 1389.05,
+    "cv": 0.008926067888960809
+   },
+   "cold": {
+    "n": 26,
+    "median": 1376.2150000000001,
+    "min": 1305.8,
+    "max": 1398.98,
+    "cv": 0.015899608506939753
+   },
+   "coldA": {
+    "n": 13,
+    "median": 1375.74,
+    "min": 1340.1,
+    "max": 1390.46,
+    "cv": 0.01070790063109528
+   },
+   "coldB": {
+    "n": 13,
+    "median": 1376.69,
+    "min": 1305.8,
+    "max": 1398.98,
+    "cv": 0.019171819434523354
+   },
+   "b2b": {
+    "n": 13,
+    "median": 1415.84,
+    "min": 1374.5,
+    "max": 1439.68,
+    "cv": 0.015498134702507365
+   },
+   "after": {
+    "n": 13,
+    "median": 806.08,
+    "min": 726.97,
+    "max": 841.99,
+    "cv": 0.048488349405781395
+   },
+   "nobg1": {
+    "n": 13,
+    "median": 1380.82,
+    "min": 1324.6,
+    "max": 1401.05,
+    "cv": 0.013314491805307074
+   },
+   "nobg2": {
+    "n": 13,
+    "median": 1467.08,
+    "min": 1432.76,
+    "max": 1508.08,
+    "cv": 0.014373578901136275
+   },
+   "warm_stock": {
+    "n": 12,
+    "median": 1364.6550000000002,
+    "min": 1306.12,
+    "max": 1387.71,
+    "cv": 0.01896777395653646
+   },
+   "warm_adb2": {
+    "n": 12,
+    "median": 810.12,
+    "min": 749.12,
+    "max": 836.17,
+    "cv": 0.03515468944589264
+   },
+   "warm_pipe": {
+    "n": 12,
+    "median": 741.575,
+    "min": 677.31,
+    "max": 810.67,
+    "cv": 0.05639373449880593
+   },
+   "warm_stock_again": {
+    "n": 12,
+    "median": 1379.9450000000002,
+    "min": 1307.59,
+    "max": 1396.52,
+    "cv": 0.02445364374944284
+   }
+  },
+  "excess_over_adjacent_stock": {
+   "coldA": {
+    "median": 13.5,
+    "min": -25.3,
+    "max": 34.0,
+    "n_pos": 10,
+    "n": 13,
+    "all": [
+     -25.3,
+     14.7,
+     -2.3,
+     -2.8,
+     13.5,
+     5.9,
+     16.0,
+     5.2,
+     14.5,
+     28.6,
+     7.1,
+     34.0,
+     18.7
+    ]
+   },
+   "coldB": {
+    "median": -2.1,
+    "min": -69.0,
+    "max": 59.3,
+    "n_pos": 4,
+    "n": 13,
+    "all": [
+     -2.7,
+     -30.6,
+     -69.0,
+     59.3,
+     -6.7,
+     -38.4,
+     -33.8,
+     -2.1,
+     12.0,
+     -1.1,
+     43.1,
+     35.5,
+     -0.6
+    ]
+   },
+   "b2b": {
+    "median": 55.0,
+    "min": 7.9,
+    "max": 77.8,
+    "n_pos": 13,
+    "n": 13,
+    "all": [
+     12.1,
+     31.7,
+     67.7,
+     63.8,
+     7.9,
+     49.7,
+     18.2,
+     22.6,
+     63.7,
+     77.8,
+     55.0,
+     74.3,
+     60.8
+    ]
+   },
+   "after": {
+    "median": -566.8,
+    "min": -646.3,
+    "max": -511.9,
+    "n_pos": 0,
+    "n": 13,
+    "all": [
+     -556.6,
+     -629.4,
+     -568.7,
+     -511.9,
+     -600.2,
+     -646.3,
+     -528.0,
+     -556.4,
+     -612.2,
+     -554.2,
+     -566.8,
+     -532.4,
+     -633.1
+    ]
+   },
+   "nobg1": {
+    "median": 7.9,
+    "min": -39.3,
+    "max": 37.0,
+    "n_pos": 9,
+    "n": 13,
+    "all": [
+     22.5,
+     9.2,
+     37.0,
+     -39.3,
+     28.4,
+     7.9,
+     5.5,
+     25.6,
+     1.4,
+     35.5,
+     -1.9,
+     -8.9,
+     -3.8
+    ]
+   },
+   "nobg2": {
+    "median": 96.5,
+    "min": 65.3,
+    "max": 128.6,
+    "n_pos": 13,
+    "n": 13,
+    "all": [
+     92.5,
+     65.3,
+     96.5,
+     103.1,
+     92.1,
+     111.6,
+     83.8,
+     104.7,
+     128.6,
+     83.7,
+     118.3,
+     95.1,
+     99.0
+    ]
+   }
+  },
+  "excess_cold_pooled": {
+   "median": 5.5,
+   "min": -69.0,
+   "max": 59.3,
+   "n_pos": 14,
+   "n": 26
+  },
+  "b2b_minus_coldA": {
+   "median": 42.2,
+   "min": -5.7,
+   "max": 70.0,
+   "n_pos": 12,
+   "n": 13,
+   "all": [
+    37.3,
+    17.0,
+    70.0,
+    66.6,
+    -5.7,
+    43.8,
+    2.2,
+    17.4,
+    49.2,
+    49.2,
+    47.9,
+    40.3,
+    42.2
+   ]
+  },
+  "cold_minus_nobg1": {
+   "median": -17.4,
+   "min": -35.9,
+   "max": 47.6,
+   "n_pos": 4,
+   "n": 13,
+   "all": [
+    -31.3,
+    -17.4,
+    -35.9,
+    47.6,
+    -25.1,
+    -6.2,
+    -18.5,
+    -19.0,
+    5.2,
+    -18.3,
+    14.9,
+    -5.7,
+    8.0
+   ]
+  },
+  "wall_minus_json_duration": {
+   "coldA": 8.9,
+   "coldB": 8.6,
+   "b2b": 5.8,
+   "after": 5.0,
+   "nobg1": 7.0,
+   "nobg2": 6.1
+  },
+  "helper_after_coldB": {
+   "flag_ms": {
+    "n": 13,
+    "median": 457.2,
+    "min": 444.3,
+    "max": 474.7,
+    "cv": 0.01885383000203773
+   },
+   "exit_ms": {
+    "n": 13,
+    "median": 471.0,
+    "min": 459.0,
+    "max": 479.1,
+    "cv": 0.014363879957062451
+   },
+   "flag_missing": 0
+  },
+  "b2b_state": {
+   "helper_alive_when_coldA_returned": 13,
+   "record_present_when_b2b_returned": 13,
+   "helper_alive_when_b2b_returned": 0,
+   "b2b_via": {
+    "stock-adb": 13
+   },
+   "helper_after_b2b_exit_ms": {
+    "n": 13,
+    "median": 21.8,
+    "min": 20.4,
+    "max": 26.9,
+    "cv": 0.0767898766899418
+   }
+  },
+  "via": {
+   "coldA": {
+    "stock-adb": 13
+   },
+   "coldB": {
+    "stock-adb": 13
+   },
+   "b2b": {
+    "stock-adb": 13
+   },
+   "after": {
+    "native": 13
+   },
+   "nobg1": {
+    "stock-adb": 13
+   },
+   "nobg2": {
+    "stock-adb": 13
+   }
+  },
+  "reasons": {
+   "coldA": [
+    "agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent land"
+   ],
+   "coldB": [
+    "agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent land"
+   ],
+   "b2b": [
+    "agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent land"
+   ],
+   "after": [
+    ""
+   ],
+   "nobg1": [
+    "agent-install-deferred: ADB2_NO_BACKGROUND=1, no background install; the next call installs it inline; this shot by stoc"
+   ],
+   "nobg2": [
+    "agent-installing: agent not usable on the device (exit 97: adb2: agent missing); this shot by stock `exec-out screencap "
+   ]
+  },
+  "nobg2_installed": {
+   "True": 13
+  },
+  "device_after_blocks": {
+   "agent_present": {
+    "A-end": 13,
+    "B-end": 13,
+    "C-end": 13
+   },
+   "other_agent_files": [],
+   "pre_rm_leftovers": []
+  },
+  "pixels": {
+   "coldA": {
+    "identical_to_adjacent_stock": 12,
+    "controls_identical": 11,
+    "n": 13
+   },
+   "coldB": {
+    "identical_to_adjacent_stock": 13,
+    "controls_identical": 11,
+    "n": 13
+   },
+   "b2b": {
+    "identical_to_adjacent_stock": 13,
+    "controls_identical": 11,
+    "n": 13
+   },
+   "after": {
+    "identical_to_adjacent_stock": 13,
+    "controls_identical": 11,
+    "n": 13
+   },
+   "nobg1": {
+    "identical_to_adjacent_stock": 13,
+    "controls_identical": 12,
+    "n": 13
+   },
+   "nobg2": {
+    "identical_to_adjacent_stock": 13,
+    "controls_identical": 12,
+    "n": 13
+   },
+   "warm": {
+    "adb2_identical": 12,
+    "pipe_identical": 11,
+    "controls_identical": 12,
+    "n": 12
+   },
+   "negative_control_diff_pixels": 1
+  }
+ },
+ "settings": {
+  "rounds": 13,
+  "unexpected": [],
+  "rows_load_ge_8": [
+   [
+    "6",
+    "S2"
+   ]
+  ],
+  "load1": [
+   5.02,
+   8.8
+  ],
+  "warm_invalid_rows": 0,
+  "warm_load1": [
+   4.82,
+   6.27
+  ],
+  "cells": {
+   "stock": {
+    "n": 52,
+    "median": 874.27,
+    "min": 788.47,
+    "max": 911.7,
+    "cv": 0.02578868198953118
+   },
+   "stock_first": {
+    "n": 13,
+    "median": 839.02,
+    "min": 823.07,
+    "max": 911.7,
+    "cv": 0.03431998124987891
+   },
+   "stock_last": {
+    "n": 13,
+    "median": 878.5,
+    "min": 864.38,
+    "max": 890.06,
+    "cv": 0.007878412247725008
+   },
+   "cold": {
+    "n": 26,
+    "median": 880.74,
+    "min": 812.91,
+    "max": 897.8,
+    "cv": 0.029661811858695968
+   },
+   "coldA": {
+    "n": 13,
+    "median": 880.39,
+    "min": 828.27,
+    "max": 894.05,
+    "cv": 0.023578338404262874
+   },
+   "coldB": {
+    "n": 13,
+    "median": 881.3,
+    "min": 812.91,
+    "max": 897.8,
+    "cv": 0.034601068087435224
+   },
+   "b2b": {
+    "n": 13,
+    "median": 904.27,
+    "min": 883.5,
+    "max": 944.26,
+    "cv": 0.02160688131161145
+   },
+   "after": {
+    "n": 13,
+    "median": 695.13,
+    "min": 631.67,
+    "max": 743.55,
+    "cv": 0.05062968224314729
+   },
+   "nobg1": {
+    "n": 13,
+    "median": 880.5,
+    "min": 822.39,
+    "max": 893.28,
+    "cv": 0.020833291356023454
+   },
+   "nobg2": {
+    "n": 13,
+    "median": 974.59,
+    "min": 926.7,
+    "max": 998.37,
+    "cv": 0.023843792707640626
+   },
+   "warm_stock": {
+    "n": 12,
+    "median": 872.0150000000001,
+    "min": 783.69,
+    "max": 895.78,
+    "cv": 0.03866968694509265
+   },
+   "warm_adb2": {
+    "n": 12,
+    "median": 732.0,
+    "min": 631.83,
+    "max": 770.21,
+    "cv": 0.05357330883306601
+   },
+   "warm_pipe": {
+    "n": 12,
+    "median": 685.8199999999999,
+    "min": 600.67,
+    "max": 746.65,
+    "cv": 0.05689681379365889
+   },
+   "warm_stock_again": {
+    "n": 12,
+    "median": 871.03,
+    "min": 815.43,
+    "max": 912.96,
+    "cv": 0.03174876953623231
+   }
+  },
+  "excess_over_adjacent_stock": {
+   "coldA": {
+    "median": 4.7,
+    "min": -42.6,
+    "max": 19.1,
+    "n_pos": 8,
+    "n": 13,
+    "all": [
+     -1.5,
+     3.1,
+     4.7,
+     19.1,
+     -42.6,
+     10.4,
+     9.5,
+     15.5,
+     -3.1,
+     -1.3,
+     10.5,
+     6.8,
+     -0.5
+    ]
+   },
+   "coldB": {
+    "median": 12.8,
+    "min": -63.8,
+    "max": 51.9,
+    "n_pos": 8,
+    "n": 13,
+    "all": [
+     -56.8,
+     15.7,
+     17.2,
+     7.4,
+     -22.9,
+     -63.8,
+     50.4,
+     22.3,
+     -0.7,
+     51.9,
+     50.5,
+     -58.4,
+     12.8
+    ]
+   },
+   "b2b": {
+    "median": 38.8,
+    "min": 4.0,
+    "max": 67.6,
+    "n_pos": 13,
+    "n": 13,
+    "all": [
+     59.0,
+     22.0,
+     38.8,
+     41.9,
+     37.4,
+     7.1,
+     66.0,
+     67.6,
+     11.1,
+     55.6,
+     60.5,
+     4.0,
+     33.1
+    ]
+   },
+   "after": {
+    "median": -165.3,
+    "min": -245.8,
+    "max": -98.7,
+    "n_pos": 0,
+    "n": 13,
+    "all": [
+     -193.7,
+     -176.9,
+     -156.4,
+     -223.9,
+     -165.3,
+     -135.4,
+     -98.7,
+     -175.4,
+     -217.1,
+     -162.0,
+     -131.9,
+     -245.8,
+     -126.9
+    ]
+   },
+   "nobg1": {
+    "median": 15.7,
+    "min": -48.8,
+    "max": 37.2,
+    "n_pos": 11,
+    "n": 13,
+    "all": [
+     9.6,
+     15.7,
+     14.8,
+     16.9,
+     -48.8,
+     17.5,
+     8.4,
+     16.7,
+     26.2,
+     37.2,
+     -7.4,
+     18.3,
+     0.8
+    ]
+   },
+   "nobg2": {
+    "median": 106.1,
+    "min": 41.9,
+    "max": 143.0,
+    "n_pos": 13,
+    "n": 13,
+    "all": [
+     129.0,
+     122.2,
+     143.0,
+     62.4,
+     80.8,
+     123.3,
+     41.9,
+     122.6,
+     123.7,
+     106.1,
+     92.6,
+     85.8,
+     96.1
+    ]
+   }
+  },
+  "excess_cold_pooled": {
+   "median": 7.1,
+   "min": -63.8,
+   "max": 51.9,
+   "n_pos": 16,
+   "n": 26
+  },
+  "b2b_minus_coldA": {
+   "median": 34.1,
+   "min": -3.3,
+   "max": 80.0,
+   "n_pos": 11,
+   "n": 13,
+   "all": [
+    60.5,
+    18.9,
+    34.1,
+    22.8,
+    80.0,
+    -3.3,
+    56.5,
+    52.1,
+    14.2,
+    56.9,
+    50.0,
+    -2.9,
+    33.5
+   ]
+  },
+  "cold_minus_nobg1": {
+   "median": -7.4,
+   "min": -35.1,
+   "max": 35.4,
+   "n_pos": 6,
+   "n": 13,
+   "all": [
+    -35.1,
+    -7.4,
+    18.9,
+    -10.7,
+    25.5,
+    -17.0,
+    -27.2,
+    0.8,
+    2.2,
+    -29.9,
+    35.4,
+    -27.8,
+    0.6
+   ]
+  },
+  "wall_minus_json_duration": {
+   "coldA": 7.1,
+   "coldB": 6.9,
+   "b2b": 5.3,
+   "after": 4.3,
+   "nobg1": 5.6,
+   "nobg2": 5.7
+  },
+  "helper_after_coldB": {
+   "flag_ms": {
+    "n": 13,
+    "median": 466.8,
+    "min": 449.4,
+    "max": 474.0,
+    "cv": 0.013343327003680999
+   },
+   "exit_ms": {
+    "n": 13,
+    "median": 469.9,
+    "min": 465.3,
+    "max": 491.3,
+    "cv": 0.016861103239998284
+   },
+   "flag_missing": 0
+  },
+  "b2b_state": {
+   "helper_alive_when_coldA_returned": 13,
+   "record_present_when_b2b_returned": 13,
+   "helper_alive_when_b2b_returned": 0,
+   "b2b_via": {
+    "stock-adb": 13
+   },
+   "helper_after_b2b_exit_ms": {
+    "n": 13,
+    "median": 20.2,
+    "min": 16.1,
+    "max": 23.7,
+    "cv": 0.09952953825202876
+   }
+  },
+  "via": {
+   "coldA": {
+    "stock-adb": 13
+   },
+   "coldB": {
+    "stock-adb": 13
+   },
+   "b2b": {
+    "stock-adb": 13
+   },
+   "after": {
+    "native": 13
+   },
+   "nobg1": {
+    "stock-adb": 13
+   },
+   "nobg2": {
+    "stock-adb": 13
+   }
+  },
+  "reasons": {
+   "coldA": [
+    "agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent land"
+   ],
+   "coldB": [
+    "agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent land"
+   ],
+   "b2b": [
+    "agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent land"
+   ],
+   "after": [
+    ""
+   ],
+   "nobg1": [
+    "agent-install-deferred: ADB2_NO_BACKGROUND=1, no background install; the next call installs it inline; this shot by stoc"
+   ],
+   "nobg2": [
+    "agent-installing: agent not usable on the device (exit 97: adb2: agent missing); this shot by stock `exec-out screencap "
+   ]
+  },
+  "nobg2_installed": {
+   "True": 13
+  },
+  "device_after_blocks": {
+   "agent_present": {
+    "A-end": 13,
+    "B-end": 13,
+    "C-end": 13
+   },
+   "other_agent_files": [],
+   "pre_rm_leftovers": []
+  },
+  "pixels": {
+   "coldA": {
+    "identical_to_adjacent_stock": 13,
+    "controls_identical": 11,
+    "n": 13
+   },
+   "coldB": {
+    "identical_to_adjacent_stock": 13,
+    "controls_identical": 11,
+    "n": 13
+   },
+   "b2b": {
+    "identical_to_adjacent_stock": 13,
+    "controls_identical": 11,
+    "n": 13
+   },
+   "after": {
+    "identical_to_adjacent_stock": 13,
+    "controls_identical": 11,
+    "n": 13
+   },
+   "nobg1": {
+    "identical_to_adjacent_stock": 13,
+    "controls_identical": 13,
+    "n": 13
+   },
+   "nobg2": {
+    "identical_to_adjacent_stock": 13,
+    "controls_identical": 13,
+    "n": 13
+   },
+   "warm": {
+    "adb2_identical": 11,
+    "pipe_identical": 10,
+    "controls_identical": 11,
+    "n": 12
+   },
+   "negative_control_diff_pixels": 938
+  }
+ }
+}

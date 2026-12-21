@@ -293,7 +293,10 @@ pub static TABLE: &[Entry] = &[
         via: &[Via::Native, Via::Stock],
         evidence: Some(Evidence {
             emulator: &["bench/results/screenshot-fast/20261221-220102-emu"],
-            usb: &["bench/results/screen-ui/20261221-211822-a04-nopowersave"],
+            usb: &[
+                "bench/results/screen-ui/20261221-211822-a04-nopowersave",
+                "bench/results/screenshot-fast/20261222-002555-a04-r9",
+            ],
         }),
         meta: false,
         adb2_only: true,
