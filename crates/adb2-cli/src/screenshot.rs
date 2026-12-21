@@ -50,6 +50,17 @@ const SLOW_LINK_MEMORY: Duration = Duration::from_secs(3600);
 /// must not outlive its welcome on the user's machine. `ADB2_BG_DEADLINE_MS` overrides it (tests).
 const HELPER_DEADLINE: Duration = Duration::from_secs(30);
 
+/// The helper's deadline: [`HELPER_DEADLINE`], or a shorter one from `ADB2_BG_DEADLINE_MS`. The
+/// override exists so tests need not wait half a minute; it is read only in debug builds (the
+/// ones `cargo test` runs) and can never lengthen the deadline, so a release binary has no way to
+/// turn the hard limit off.
+fn helper_total(env: Option<&str>) -> Duration {
+    match env.and_then(|v| v.parse().ok()) {
+        Some(ms) if cfg!(debug_assertions) => Duration::from_millis(ms).min(HELPER_DEADLINE),
+        _ => HELPER_DEADLINE,
+    }
+}
+
 /// How often a cold call may start a helper for one device: one per this window, so a helper that
 /// keeps failing (no agent for the ABI, unauthorised device) is not respawned on every call. The
 /// length of the resident agent's own start window (`resident::LOCK_WINDOW`).
@@ -148,6 +159,7 @@ pub fn try_run(
             budget: Budget::new(HELPER_DEADLINE.as_millis() as u64, started),
             started,
             key: std::cell::OnceCell::new(),
+            no_state: std::cell::Cell::new(false),
         };
         return Some(run.helper());
     }
@@ -200,6 +212,7 @@ pub fn try_run(
         budget: Budget::new(split.timeout_ms.unwrap_or(DEFAULT_BUDGET_MS), started),
         started,
         key: std::cell::OnceCell::new(),
+        no_state: std::cell::Cell::new(false),
     };
     Some(run.go())
 }
@@ -285,6 +298,8 @@ struct Run<'a> {
     budget: Budget,
     started: Instant,
     key: std::cell::OnceCell<Option<(String, String)>>,
+    /// The state directory cannot be written: no record can prove an install.
+    no_state: std::cell::Cell<bool>,
 }
 
 /// A finished PNG and how it was made.
@@ -526,13 +541,10 @@ impl Run<'_> {
         else {
             return ExitCode::SUCCESS;
         };
-        let Some(_one_at_a_time) = state.try_start_guard(serial) else {
+        let Some(_one_at_a_time) = state.try_install_guard(serial) else {
             return ExitCode::SUCCESS;
         };
-        let total = std::env::var("ADB2_BG_DEADLINE_MS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .map_or(HELPER_DEADLINE, Duration::from_millis);
+        let total = helper_total(std::env::var("ADB2_BG_DEADLINE_MS").ok().as_deref());
         let end = Instant::now() + total;
         let by = adb2_core::transport::Deadline::at(end - (total / 5).min(Duration::from_secs(2)));
         let srv = Server::new(n.server).with_deadline(adb2_core::transport::Deadline::at(end));
@@ -540,20 +552,21 @@ impl Run<'_> {
         if flagged(&key, "installed", RECORD_FOREVER) {
             return ExitCode::SUCCESS;
         }
-        let cleanup = || {
-            screenshot::remove_own_parts(
-                &Server::new(n.server),
-                &n.selector,
-                adb2_core::transport::Deadline::at(end),
-            )
-        };
-        match screenshot::install_agent(&srv, &n.selector, &agent_file, by) {
+        let pushing = std::sync::atomic::AtomicBool::new(false);
+        match screenshot::install_agent_tracked(&srv, &n.selector, &agent_file, by, &pushing) {
             Ok((path, _)) => match screenshot::verify_agent_runs(&srv, &n.selector, &path, by) {
                 Ok(()) => flag(&key, "installed"),
                 Err(ShotError::AgentExec { .. }) => flag(&key, "noexec"),
-                Err(_) => cleanup(),
+                Err(_) => {}
             },
-            Err(_) => cleanup(),
+            Err(_) if pushing.load(std::sync::atomic::Ordering::SeqCst) => {
+                screenshot::remove_own_parts(
+                    &Server::new(n.server),
+                    &n.selector,
+                    adb2_core::transport::Deadline::at(end),
+                );
+            }
+            Err(_) => {}
         }
         ExitCode::SUCCESS
     }
@@ -581,7 +594,12 @@ impl Run<'_> {
             && !flagged(&key, "installed", RECORD_FOREVER)
             && !flagged(&key, "seen", RECORD_FOREVER)
         {
-            return Native::Unseen(serial.clone());
+            // the background install proves itself by a record: without a writable state
+            // directory it never could, so probe and install inline as before
+            if StateDir::from_env().is_some_and(|d| d.writable()) {
+                return Native::Unseen(serial.clone());
+            }
+            self.no_state.set(true);
         }
         if self.split.via != Via::Native && flagged(&key, "noexec", NOEXEC_BACKOFF) {
             return Native::ExecFailed(
@@ -596,6 +614,7 @@ impl Run<'_> {
                 &server,
                 &n.selector,
                 &agent_file,
+                self.budget.deadline(),
                 self.install_deadline(),
                 &installing,
             )
@@ -652,19 +671,21 @@ impl Run<'_> {
         }
     }
 
-    /// The inline install: reached when a recorded agent is gone from the device, on the call after
-    /// the `ADB2_NO_BACKGROUND=1` opt-out, and when stock cannot run (a first cold call otherwise
-    /// sends no probe and leaves the install to a detached helper, see [`Run::helper`]).
-    /// The agent is missing: stock takes this shot (never slower than stock) while a second
-    /// connection installs the agent, so the next call is warm. Once stock has delivered, the
-    /// install gets [`INSTALL_GRACE`] more (never past `--timeout`); a push still running is then
-    /// abandoned (the process exit closes its connection), this process's temporary files are
-    /// removed by a command that is itself cut at `--timeout`, and the abandonment is remembered.
-    /// Cost: at most stock + [`INSTALL_GRACE`]. Two cases wait for the install instead, always
-    /// bounded by `--timeout` minus a reserve for the cleanup: stock cannot run at all (the install
-    /// is the only way to a shot), and the call after an abandoned push (a slow link then costs
-    /// one slow call, not a loop; if that call's `--timeout` is too short for the push, the flag
-    /// is kept and `fallback_reason` says `agent-install-timeout`).
+    /// The inline install, reached when a recorded agent is gone from the device, on the call after
+    /// the `ADB2_NO_BACKGROUND=1` opt-out, when there is no writable state directory, and when
+    /// stock cannot run. (A first cold call otherwise sends no probe and leaves the install to a
+    /// detached helper, see [`Run::helper`].)
+    ///
+    /// Stock takes this shot while a second connection installs the agent. Once stock has
+    /// delivered, the install gets [`INSTALL_GRACE`] more (never past `--timeout`); a push still
+    /// running is then abandoned (the process exit closes its connection), the temporary file it
+    /// may have left is removed by a command that is itself cut at `--timeout`, and the
+    /// abandonment is remembered. Cost: at most stock + [`INSTALL_GRACE`]. Two cases wait for the
+    /// install instead, bounded by `--timeout` minus a reserve for that cleanup: stock cannot run
+    /// at all (the install is the only way to a shot), and the next inline call after an
+    /// abandoned push (a slow link then costs one slow call, not a loop; if that call's
+    /// `--timeout` is too short for the push, the flag is kept and `fallback_reason` says
+    /// `agent-install-timeout`).
     fn cold(&self, why: &str) -> (Result<Done, Failed>, Option<String>) {
         let Ok(n) = self.device() else {
             return (
@@ -675,6 +696,8 @@ impl Run<'_> {
         let install_by = self.install_deadline();
         let (addr, sel, end) = (n.server, n.selector.clone(), self.budget.deadline());
         let (tx, rx) = std::sync::mpsc::channel();
+        let pushing = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let pushing_in = pushing.clone();
         let key = self
             .key
             .get_or_init(|| {
@@ -685,7 +708,8 @@ impl Run<'_> {
         let slow = flagged(&key, "slowpush", SLOW_LINK_MEMORY);
         std::thread::spawn(move || {
             let srv = Server::new(addr);
-            let r = screenshot::install_agent(&srv, &sel, &agent_file, install_by);
+            let r =
+                screenshot::install_agent_tracked(&srv, &sel, &agent_file, install_by, &pushing_in);
             let out = match r {
                 Ok((path, pushed)) => {
                     match screenshot::verify_agent_runs(&srv, &sel, &path, install_by) {
@@ -696,7 +720,9 @@ impl Run<'_> {
                     }
                 }
                 Err(e) => {
-                    screenshot::remove_own_parts(&srv, &sel, end);
+                    if pushing_in.load(std::sync::atomic::Ordering::SeqCst) {
+                        screenshot::remove_own_parts(&srv, &sel, end);
+                    }
                     if timed_out(&e) {
                         Install::TimedOut
                     } else {
@@ -722,6 +748,9 @@ impl Run<'_> {
                 "agent-installing"
             }
         );
+        if self.no_state.get() {
+            reason.push_str("; no writable adb2 state directory, so no background install");
+        }
         let mut installed = false;
         let mut pushed = false;
         match waited {
@@ -750,10 +779,12 @@ impl Run<'_> {
             Some(Install::Failed(e)) => reason.push_str(&format!("; agent install failed: {e}")),
             None if stock_down => reason.push_str("; the install thread ended without an answer"),
             None => {
-                self.cleanup_parts(&n);
+                if pushing.load(std::sync::atomic::Ordering::SeqCst) {
+                    self.cleanup_parts(&n);
+                }
                 flag(&key, "slowpush");
                 reason.push_str(&format!(
-                    "; agent install abandoned: not finished {} ms after the stock shot (the next cold call lets it finish)",
+                    "; agent install abandoned: not finished {} ms after the stock shot (the next call that installs inline lets it finish)",
                     INSTALL_GRACE.as_millis()
                 ));
             }
@@ -1149,6 +1180,20 @@ fn resolve(path: &Path) -> std::io::Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_helper_deadline_can_only_be_shortened() {
+        use super::{HELPER_DEADLINE, helper_total};
+        use std::time::Duration;
+        assert_eq!(helper_total(None), HELPER_DEADLINE);
+        assert_eq!(helper_total(Some("junk")), HELPER_DEADLINE);
+        assert_eq!(helper_total(Some("86400000")), HELPER_DEADLINE);
+        if cfg!(debug_assertions) {
+            assert_eq!(helper_total(Some("1500")), Duration::from_millis(1500));
+        } else {
+            assert_eq!(helper_total(Some("1500")), HELPER_DEADLINE);
+        }
+    }
+
     use super::*;
     use std::ffi::OsStr;
     use std::path::PathBuf;

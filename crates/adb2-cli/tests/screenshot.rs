@@ -1120,7 +1120,7 @@ fn wait_helper(t: &Path, f: &shot_device::Fake) {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     for e in std::fs::read_dir(t.join("state")).unwrap().flatten() {
-        if e.file_name().to_string_lossy().ends_with(".start") {
+        if e.file_name().to_string_lossy().ends_with(".install") {
             let g = std::fs::File::open(e.path()).unwrap();
             g.lock().unwrap();
         }
@@ -1299,4 +1299,103 @@ fn a_record_that_the_device_no_longer_matches_is_cleared_and_the_call_installs_i
     );
     assert_eq!(v["agent_installed"], true, "{v}");
     assert_eq!(run()["via"], "native");
+}
+
+/// No state dir to write a record to: the background path could never prove an install, so the
+/// call probes and installs inline, and says so.
+#[test]
+fn without_a_writable_state_dir_the_call_probes_and_installs_inline() {
+    let t = tempdir("no-state");
+    let f = cold_fake();
+    stock_stub(&t.0, &stock_png());
+    std::fs::write(t.0.join("a-file"), b"").unwrap();
+    let state = t.0.join("a-file").join("state");
+    let out = t.0.join("shot.png");
+    let v = json(&adb2_env(
+        &t.0,
+        Some(f.addr.port()),
+        true,
+        Some("fake"),
+        &[("ADB2_STATE_DIR", state.to_str().unwrap())],
+        &["--json", "screenshot", "-o", out.to_str().unwrap()],
+    ));
+    assert_eq!(v["via"], "stock-adb", "{v}");
+    let why = v["fallback_reason"].as_str().unwrap();
+    assert!(
+        why.starts_with("agent-installing:") && why.contains("state"),
+        "{v}"
+    );
+    assert_eq!(v["agent_installed"], true, "{v}");
+    assert!(warm_probes(&f) >= 1);
+}
+
+/// The helper's lock is its own: starting the resident agent for the same device is never
+/// blocked by a screenshot install that is mid-push.
+#[test]
+fn a_running_helper_does_not_hold_the_resident_agents_start_lock() {
+    let t = tempdir("bg-lock");
+    let f = cold_fake();
+    *f.dev.push_delay_ms.lock().unwrap() = 1500;
+    stock_stub(&t.0, &stock_png());
+    let out = t.0.join("shot.png");
+    adb2(
+        &t.0,
+        Some(f.addr.port()),
+        &["--json", "screenshot", "-o", out.to_str().unwrap()],
+    );
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while pushes(&f) == 0 {
+        assert!(std::time::Instant::now() < end, "the helper never pushed");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let state = adb2_core::agent::resident::StateDir::at(t.0.join("state"));
+    assert!(state.try_start_guard("fake").is_some());
+    wait_helper(&t.0, &f);
+}
+
+/// A warm `--via native` shot owns the whole `--timeout`; the install reserve only applies once an
+/// install has started.
+#[test]
+fn a_warm_native_shot_keeps_the_full_timeout() {
+    let t = tempdir("native-warm-budget");
+    let f = fake_with_frame();
+    *f.dev.capture_delay_ms.lock().unwrap() = 850;
+    let out = t.0.join("shot.png");
+    let o = adb2(
+        &t.0,
+        Some(f.addr.port()),
+        &[
+            "--timeout",
+            "1000",
+            "--via",
+            "native",
+            "--json",
+            "screenshot",
+            "-o",
+            out.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
+    assert_eq!(json(&o)["via"], "native");
+}
+
+/// A helper that failed before any push (no agent for this ABI) has nothing to remove.
+#[test]
+fn the_helper_sends_no_cleanup_when_no_push_started() {
+    let t = tempdir("bg-nopush");
+    let f = cold_fake();
+    *f.dev.abi.lock().unwrap() = Some("armeabi-v7a".into());
+    let (o, _) = run_helper(&t.0, f.addr.port(), &[]);
+    assert!(o.stdout.is_empty() && o.stderr.is_empty());
+    assert_eq!(
+        rm_requests(&f),
+        0,
+        "{:?}",
+        shot_device::device_services(&f.dev)
+    );
 }

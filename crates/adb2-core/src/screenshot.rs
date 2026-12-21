@@ -8,8 +8,8 @@
 //! guesses. A screenshot only reads the device, so running stock after a failed attempt is safe.
 
 use crate::agent::{
-    AgentError, PushRoute, SUPPORTED_ABIS, capture, deploy, device_abi, exec_capture, remote_path,
-    rust_triple_for_abi,
+    AgentError, PushRoute, SUPPORTED_ABIS, capture, deploy_tracked, device_abi, exec_capture,
+    remote_path, rust_triple_for_abi,
 };
 use crate::transport::{Deadline, Server};
 use adb2_proto::smart::Selector;
@@ -135,11 +135,29 @@ pub fn install_agent(
     bin_for: &dyn Fn(&str) -> Option<Vec<u8>>,
     deadline: Deadline,
 ) -> Result<(String, bool), AgentError> {
+    install_agent_tracked(
+        server,
+        sel,
+        bin_for,
+        deadline,
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+}
+
+/// [`install_agent`]; `push_started` is set when the push command is about to be sent (see
+/// [`crate::agent::deploy_tracked`]).
+pub fn install_agent_tracked(
+    server: &Server,
+    sel: &Selector,
+    bin_for: &dyn Fn(&str) -> Option<Vec<u8>>,
+    deadline: Deadline,
+    push_started: &std::sync::atomic::AtomicBool,
+) -> Result<(String, bool), AgentError> {
     let abi = device_abi(server, sel, deadline)?;
     let bin = rust_triple_for_abi(&abi)
         .and_then(bin_for)
         .ok_or_else(|| AgentError::NoBinary(abi.clone()))?;
-    deploy(server, sel, &bin, deadline)
+    deploy_tracked(server, sel, &bin, deadline, None, push_started)
 }
 
 /// Run the installed agent once (`encode png-fast` on an empty stdin, which it rejects with its
@@ -256,26 +274,31 @@ pub fn capture_png(
         sel,
         bin_for,
         deadline,
+        deadline,
         &std::sync::atomic::AtomicBool::new(false),
     )
 }
 
-/// [`capture_png`], and `install_started` is set before the install begins, so a caller that gets
-/// an error knows whether a push may have left a temporary file to remove.
+/// [`capture_png`] with a shorter `install_deadline` for the install alone (the caller keeps a
+/// reserve to clean up after a push the deadline cut off; a shot with nothing to install uses the
+/// whole `deadline`). `push_started` is set when a push is about to be sent, so a caller that gets
+/// an error knows whether a temporary file may need removing.
 pub fn capture_png_tracked(
     server: &Server,
     sel: &Selector,
     bin_for: &dyn Fn(&str) -> Option<Vec<u8>>,
     deadline: Deadline,
-    install_started: &std::sync::atomic::AtomicBool,
+    install_deadline: Deadline,
+    push_started: &std::sync::atomic::AtomicBool,
 ) -> Result<Shot, ShotError> {
     let bins = load_bins(bin_for);
     match capture_warm(server, sel, &bins, deadline) {
         Err(ShotError::AgentMissing { .. }) => {}
         r => return r,
     }
-    install_started.store(true, std::sync::atomic::Ordering::SeqCst);
-    let (path, pushed) = install_agent(server, sel, bin_for, deadline).map_err(ShotError::Agent)?;
+    let (path, pushed) =
+        install_agent_tracked(server, sel, bin_for, install_deadline, push_started)
+            .map_err(ShotError::Agent)?;
     match capture_warm(server, sel, &bins, deadline) {
         Ok(mut s) => {
             s.pushed = pushed;

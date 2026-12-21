@@ -39,6 +39,8 @@ pub struct Device {
     /// The connection of a push drops after its temporary file exists, as when the device or the
     /// cable goes away mid-push.
     pub drop_push: Mutex<bool>,
+    /// The warm command (`screencap | encoder`) answers this long (ms) after it was sent.
+    pub capture_delay_ms: Mutex<u64>,
 }
 
 fn sha_hex(b: &[u8]) -> String {
@@ -128,6 +130,9 @@ fn serve_v2(dev: &Arc<Device>, cmd: &str, mut s: TcpStream) {
     }
     // The warm command (`adb2_core::screenshot::warm_command`): root guard, then per candidate
     // `[ -O P ] && [ -x P ] && [ "$(stat -c %s P 2>/dev/null)" = N ]` and the pipeline.
+    std::thread::sleep(std::time::Duration::from_millis(
+        *dev.capture_delay_ms.lock().unwrap(),
+    ));
     let mut err = Vec::new();
     let mut out = Vec::new();
     let mut raw = dev.raw.lock().unwrap().clone();

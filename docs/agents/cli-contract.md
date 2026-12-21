@@ -371,18 +371,18 @@ Default route and `via`: native; the stock recipe, with `fallback_reason`, when 
   probe and nothing on its own connection: stock `exec-out screencap -p` takes the shot, and after the shot is written the process starts
   a detached helper (`adb2 ... -s SERIAL screenshot --install-agent-background`, started like the resident agent's background start:
   its own process group, stdio closed, no inherited descriptors) and exits. `--json`: `via: "stock-adb"`, `fallback_reason` starting
-  `agent-installing-background`, `agent_installed: false`: the agent lands one call later. The helper takes the per-device start lock (one
-  helper per device; a second exits at once), pushes to a temporary name and renames, runs the agent once, and only then writes the install
+  `agent-installing-background`, `agent_installed: false`: the agent lands one call later. The helper takes a per-device lock of its own (`dev-*.install`, the resident agent's guard mechanism under another name, so `agent up` and session starts are never blocked by it; one
+  helper per device, a second exits at once), pushes to a temporary name and renames, runs the agent once, and only then writes the install
   record. Its hard deadline is 30 s (`HELPER_DEADLINE`); it prints nothing, changes no device setting, and when the server or device is
-  gone or the deadline passes it removes its own `.part` file and exits quietly. At most one helper is started per device per 30 s, so a
+  gone or the deadline passes it removes its own `.part` file (only if a push had started) and exits quietly. `ADB2_BG_DEADLINE_MS` can shorten the deadline in debug builds only. At most one helper is started per device per 30 s, so a
   helper that keeps failing is not respawned on every call. If stock cannot run at all, the call installs inline and captures natively.
-  **Opt-out:** `ADB2_NO_BACKGROUND=1` leaves no process behind: call 1 is pure stock (`fallback_reason` starting `agent-install-deferred`)
+  **No writable state directory** (`$ADB2_STATE_DIR`, `$XDG_STATE_HOME`, `$HOME` unset or read-only): no record can prove an install, so the call probes and installs inline as below, and `fallback_reason` (`agent-installing:`) says so. **Opt-out:** `ADB2_NO_BACKGROUND=1` leaves no process behind: call 1 is pure stock (`fallback_reason` starting `agent-install-deferred`)
   and records the device as seen; the next call installs inline (below). If there is a record but the probe misses (a wiped or reflashed
   device) the record is cleared and that call does the inline install: stock takes the shot while a second connection installs the agent
   (`fallback_reason` starting `agent-installing:`). Once stock has delivered, that install gets 200 ms more; a push still running is
   abandoned (its connection closes with the process) and this process's temporary files are removed, so the call costs at most stock +
   200 ms (cut at `--timeout`), and that cleanup is itself cut at `--timeout`. An abandoned push is remembered per server, device serial
-  and agent build, and the next such call lets the install finish after stock's shot, bounded by `--timeout` (`fallback_reason` starts
+  and agent build, and the next inline install lets the install finish after stock's shot, bounded by `--timeout` (`fallback_reason` starts
   `agent-installing-slow-link`; if `--timeout` is too short for the push the flag stays and `fallback_reason` starts
   `agent-install-timeout`). An install must finish by `--timeout` minus a short reserve on both routes; a `--via native` install cut off
   by it gets the same cleanup, sent only when that call started a push. `agent_installed` is true only after the pushed agent was run

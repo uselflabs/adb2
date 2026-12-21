@@ -448,9 +448,13 @@ impl StateDir {
     }
 
     fn open_guard(&self, serial: &str) -> std::io::Result<std::fs::File> {
+        self.open_guard_as(serial, "start")
+    }
+
+    fn open_guard_as(&self, serial: &str, name: &str) -> std::io::Result<std::fs::File> {
         self.create_dir()?;
         let p = self.0.join(format!(
-            "dev-{}.start",
+            "dev-{}.{name}",
             &hex(&sha256(serial.as_bytes()))[..16]
         ));
         let mut o = std::fs::OpenOptions::new();
@@ -464,6 +468,19 @@ impl StateDir {
     pub fn try_start_guard(&self, serial: &str) -> Option<std::fs::File> {
         let f = self.open_guard(serial).ok()?;
         f.try_lock().ok().map(|()| f)
+    }
+
+    /// The same kind of guard under its own name, for the screenshot agent install: it never
+    /// blocks (or is blocked by) a resident agent start for the device. `None` when held.
+    pub fn try_install_guard(&self, serial: &str) -> Option<std::fs::File> {
+        let f = self.open_guard_as(serial, "install").ok()?;
+        f.try_lock().ok().map(|()| f)
+    }
+
+    /// Whether files can be created in the state directory (it is made when missing). Callers
+    /// whose records are the only proof of something need to know before they rely on them.
+    pub fn writable(&self) -> bool {
+        self.create_dir().is_ok() && std::fs::write(self.0.join(".probe"), b"").is_ok()
     }
 
     pub fn finish_start(&self, serial: &str, outcome: StartOutcome) {
