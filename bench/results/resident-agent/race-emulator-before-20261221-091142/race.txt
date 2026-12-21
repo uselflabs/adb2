@@ -1,0 +1,23 @@
+iter 1 exit_a=0 exit_b=14 daemons=1
+iter 2 exit_a=14 exit_b=0 daemons=1
+iter 3 exit_a=0 exit_b=14 daemons=1
+iter 4 exit_a=0 exit_b=14 daemons=1
+iter 5 exit_a=0 exit_b=14 daemons=1
+iter 6 exit_a=0 exit_b=0 daemons=2
+iter 7 exit_a=0 exit_b=14 daemons=1
+iter 8 exit_a=14 exit_b=0 daemons=1
+iter 9 exit_a=14 exit_b=0 daemons=1
+iter 10 exit_a=0 exit_b=14 daemons=1
+iter 11 exit_a=14 exit_b=0 daemons=1
+iter 12 exit_a=0 exit_b=14 daemons=1
+iter 13 exit_a=14 exit_b=0 daemons=1
+iter 14 exit_a=14 exit_b=0 daemons=1
+iter 15 exit_a=14 exit_b=0 daemons=1
+iter 16 exit_a=0 exit_b=0 daemons=2
+iter 17 exit_a=0 exit_b=0 daemons=2
+iter 18 exit_a=14 exit_b=0 daemons=1
+iter 19 exit_a=14 exit_b=0 daemons=1
+iter 20 exit_a=14 exit_b=0 daemons=1
+N=20 pairs: failed starts=17 (of 40), iterations leaving >1 daemon=3
+  12 "message":"agent protocol: pushing the secret failed (exit Some(1)): chmod: /data/local/tmp/adb2-s-aa3d924b/secret.part: No such file or directory"
+   5 "message":"agent protocol: pushing the secret failed (exit Some(1)): mv: bad '/data/local/tmp/adb2-s-aa3d924b/secret.part': No such file or directory"

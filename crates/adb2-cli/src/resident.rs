@@ -118,7 +118,7 @@ pub fn detach(c: &mut std::process::Command) {
                         return Ok(());
                     }
                 }
-                let max = libc::getdtablesize().clamp(0, 4096);
+                let max = libc::getdtablesize();
                 for fd in 3..max {
                     libc::close(fd);
                 }
@@ -217,5 +217,44 @@ mod tests {
             waited < Duration::from_millis(500),
             "held the pipe for {waited:?}"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_descriptor_above_4096_is_not_inherited() {
+        use std::io::Read;
+        use std::os::fd::FromRawFd;
+        let mut rl = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: plain getrlimit/setrlimit/pipe/dup2/close on descriptors this test owns.
+        unsafe {
+            libc::getrlimit(libc::RLIMIT_NOFILE, &mut rl);
+            rl.rlim_cur = rl.rlim_max.min(10240);
+            assert_eq!(libc::setrlimit(libc::RLIMIT_NOFILE, &rl), 0);
+            let mut fds = [0i32; 2];
+            assert_eq!(libc::pipe(fds.as_mut_ptr()), 0);
+            assert_eq!(libc::dup2(fds[1], 5000), 5000);
+            libc::close(fds[1]);
+            let mut c = std::process::Command::new("sleep");
+            c.arg("2");
+            detach(&mut c);
+            let mut child = c.spawn().unwrap();
+            let (mut r, w) = (
+                std::fs::File::from_raw_fd(fds[0]),
+                std::fs::File::from_raw_fd(5000),
+            );
+            drop(w);
+            let t = std::time::Instant::now();
+            r.read_to_end(&mut Vec::new()).unwrap();
+            let waited = t.elapsed();
+            let _ = child.kill();
+            let _ = child.wait();
+            assert!(
+                waited < Duration::from_millis(500),
+                "held fd 5000 for {waited:?}"
+            );
+        }
     }
 }

@@ -218,8 +218,9 @@ impl Backend for Sys {
             }
         }
         if let Some(e) = sink_err {
-            // Client gone: like adbd, hang up the command's process group (SIGHUP), then make sure.
-            // Dropping `rx` unblocks the readers.
+            // Client gone: SIGHUP to the command's process group (adbd also sends SIGHUP,
+            // shell_service.cpp:580-595, but never SIGKILL and waits without limit); here SIGKILL
+            // follows after 500 ms so a command that ignores SIGHUP cannot pin the daemon.
             let pg = child.id() as i32;
             // SAFETY: plain kill(2) on the group we created.
             unsafe { libc::kill(-pg, libc::SIGHUP) };

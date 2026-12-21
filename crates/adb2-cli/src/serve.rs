@@ -1035,7 +1035,7 @@ type CtlResult = Result<Vec<(&'static str, String)>, (crate::json::Kind, String)
 
 fn ctl_run(s: &Settings, sub: &str, serial: &str, background: bool) -> CtlResult {
     use crate::json::{self, Kind};
-    use adb2_core::agent::resident::{ConnectError, StartOutcome, start, stop};
+    use adb2_core::agent::resident::{ConnectError, StartOutcome, start_exclusive, stop};
     let state = crate::resident::state_dir().ok_or((
         Kind::Protocol,
         "no adb2 state directory (set ADB2_STATE_DIR)".to_string(),
@@ -1099,7 +1099,7 @@ fn ctl_run(s: &Settings, sub: &str, serial: &str, background: bool) -> CtlResult
             let ttl = std::env::var("ADB2_AGENT_TTL_SECS")
                 .ok()
                 .and_then(|t| t.parse().ok());
-            match start(
+            match start_exclusive(
                 &server,
                 sel,
                 serial,
@@ -1109,11 +1109,11 @@ fn ctl_run(s: &Settings, sub: &str, serial: &str, background: bool) -> CtlResult
                 dl,
                 ttl,
             ) {
-                Ok(rec) => {
+                Ok((rec, started)) => {
                     state.finish_start(serial, StartOutcome::Started);
                     Ok(vec![
                         ("running", "true".into()),
-                        ("started", "true".into()),
+                        ("started", started.to_string()),
                         ("boot_id", json::string(&rec.boot_id)),
                     ])
                 }

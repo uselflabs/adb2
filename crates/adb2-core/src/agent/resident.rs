@@ -24,7 +24,12 @@ pub type BinStat<'a> = &'a dyn Fn(&str) -> Option<(u64, u128)>;
 pub enum Miss {
     NoRecord,
     NoSecret(String),
+    /// adbd answered the `localabstract:` open with a FAIL: nothing listens on the name, so the
+    /// daemon is gone (the only miss that proves it).
     NoSocket(String),
+    /// The adb transport itself failed (no server, device offline, unauthorized, not found): says
+    /// nothing about the daemon.
+    Transport(String),
     /// The peer on the name could not prove the secret (a squatter, or another host's daemon), or
     /// refused ours.
     BadProof,
@@ -43,6 +48,7 @@ impl std::fmt::Display for Miss {
             Miss::NoRecord => write!(f, "no resident agent recorded for this device"),
             Miss::NoSecret(m) => write!(f, "no host secret for the resident agent: {m}"),
             Miss::NoSocket(m) => write!(f, "no resident agent socket ({m})"),
+            Miss::Transport(m) => write!(f, "adb transport: {m}"),
             Miss::BadProof => write!(
                 f,
                 "resident agent socket squatted or not ours (the proof did not verify)"
@@ -207,6 +213,16 @@ impl StateDir {
         b.recursive(true);
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+        // a symlinked state dir would have its target chmod-ed: refuse it
+        if std::fs::symlink_metadata(&self.0).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!(
+                    "{} is a symlink; point ADB2_STATE_DIR at the directory itself",
+                    self.0.display()
+                ),
+            ));
+        }
         b.create(&self.0)?;
         #[cfg(unix)]
         {
@@ -323,11 +339,11 @@ impl StateDir {
         }
         let p = self.lock_path(serial);
         for _ in 0..2 {
-            match std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&p)
-            {
+            let mut o = std::fs::OpenOptions::new();
+            o.write(true).create_new(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+            match o.open(&p) {
                 Ok(_) => return true,
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                     let age = std::fs::metadata(&p)
@@ -349,6 +365,36 @@ impl StateDir {
             }
         }
         false
+    }
+
+    /// The cross-process lock that serialises connect-or-start for `serial`: an advisory file lock
+    /// (released when the guard drops or the process dies), waited for until `deadline`. Without it
+    /// two starters each launch a daemon and only one is recorded.
+    pub fn start_guard(
+        &self,
+        serial: &str,
+        deadline: Deadline,
+    ) -> Result<std::fs::File, AgentError> {
+        self.create_dir()?;
+        let p = self.0.join(format!(
+            "dev-{}.start",
+            &hex(&sha256(serial.as_bytes()))[..16]
+        ));
+        let mut o = std::fs::OpenOptions::new();
+        o.create(true).truncate(false).write(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+        let f = o.open(p)?;
+        loop {
+            match f.try_lock() {
+                Ok(()) => return Ok(f),
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    deadline.remaining().map_err(|_| AgentError::Timeout)?;
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
+            }
+        }
     }
 
     pub fn finish_start(&self, serial: &str, outcome: StartOutcome) {
@@ -450,9 +496,17 @@ fn connect(
         .open_raw_unchecked(sel, &format!("localabstract:{}", rec.name), SETUP_IO)
         .map_err(|e| {
             if e.is_timeout() {
-                ConnectError::Fatal(AgentError::Timeout)
-            } else {
-                miss(Miss::NoSocket(e.to_string()))
+                return ConnectError::Fatal(AgentError::Timeout);
+            }
+            match e {
+                // adbd was asked for the name and refused it: nothing listens there
+                Error::ServiceRequested(inner) if matches!(*inner, Error::Fail(_)) => {
+                    miss(Miss::NoSocket(inner.to_string()))
+                }
+                Error::ServiceRequested(inner) => {
+                    miss(Miss::Other(format!("opening the socket: {inner}")))
+                }
+                e => miss(Miss::Transport(e.to_string())),
             }
         })?;
     let left = deadline
@@ -566,6 +620,53 @@ pub fn start(
     deadline: Deadline,
     ttl_secs: Option<u64>,
 ) -> Result<Record, AgentError> {
+    start_exclusive(
+        server, sel, serial, state, bin_for, bin_stat, deadline, ttl_secs,
+    )
+    .map(|(rec, _)| rec)
+}
+
+/// [`start`] under the per-device start lock: a second starter waits for the first, then finds the
+/// daemon it recorded and connects instead of starting another. `true`: this call started it.
+#[allow(clippy::too_many_arguments)]
+pub fn start_exclusive(
+    server: &Server,
+    sel: &Selector,
+    serial: &str,
+    state: &StateDir,
+    bin_for: &dyn Fn(&str) -> Option<Vec<u8>>,
+    bin_stat: BinStat<'_>,
+    deadline: Deadline,
+    ttl_secs: Option<u64>,
+) -> Result<(Record, bool), AgentError> {
+    let _guard = state.start_guard(serial, deadline)?;
+    // whoever held the lock may have started it
+    match connect(server, sel, serial, state, Some(bin_stat), deadline, None) {
+        Ok(_) => {
+            if let Some(rec) = state.load(serial) {
+                return Ok((rec, false));
+            }
+        }
+        Err(ConnectError::Fatal(e)) => return Err(e),
+        Err(ConnectError::Miss(_)) => {}
+    }
+    start_unlocked(
+        server, sel, serial, state, bin_for, bin_stat, deadline, ttl_secs,
+    )
+    .map(|r| (r, true))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn start_unlocked(
+    server: &Server,
+    sel: &Selector,
+    serial: &str,
+    state: &StateDir,
+    bin_for: &dyn Fn(&str) -> Option<Vec<u8>>,
+    bin_stat: BinStat<'_>,
+    deadline: Deadline,
+    ttl_secs: Option<u64>,
+) -> Result<Record, AgentError> {
     let secret = state.secret()?;
     let abi = device_abi(server, sel, deadline)?;
     let triple = rust_triple_for_abi(&abi).ok_or_else(|| AgentError::NoBinary(abi.clone()))?;
@@ -656,6 +757,10 @@ pub fn stop(
         Err(ConnectError::Fatal(e)) => return Err(e),
         Err(ConnectError::Miss(Miss::NoRecord)) => return Ok(false),
         Err(ConnectError::Miss(Miss::NoSocket(_))) => Ok(false),
+        // the transport failed: nothing says the daemon is gone, so keep the record
+        Err(ConnectError::Miss(Miss::Transport(m))) => {
+            return Err(AgentError::Transport(Error::Status(m)));
+        }
         Err(ConnectError::Miss(m)) => return Err(AgentError::Protocol(m.to_string())),
     };
     state.remove(serial);

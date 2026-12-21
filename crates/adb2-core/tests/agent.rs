@@ -431,6 +431,7 @@ fn resident_start(dev: &Arc<Device>, cmd: &str, mut s: TcpStream) {
     };
     let hash = sha(&data);
     let name = format!("adb2-{}-0011223344556677", &hexs(&hash)[..12]);
+    dev.log.lock().unwrap().push("daemon:started".into());
     daemon(dev, &name, secret.try_into().unwrap(), hash);
     writeln!(s, "4242 1700000000 {}", data.len()).unwrap();
     writeln!(s, "adb2-agent listening {name} {DEV_BOOT} {}", hexs(&hash)).unwrap();
@@ -1521,7 +1522,7 @@ fn rv_store_follows_a_planted_symlink_in_a_shared_state_dir() {
 
 #[cfg(unix)]
 #[test]
-fn rv_control_the_same_stall_with_a_3s_budget_is_a_miss_after_the_1_5s_handshake_budget() {
+fn a_stalled_squatter_with_a_3s_budget_is_a_miss_after_the_handshake_budget() {
     let f = start();
     let path = sock_dir("stall3").join("s");
     let l = std::os::unix::net::UnixListener::bind(&path).unwrap();
@@ -1591,23 +1592,122 @@ fn rv_down_while_all_16_slots_are_busy_forgets_a_daemon_that_is_still_running() 
 
 #[cfg(unix)]
 #[test]
-fn rv_fresh_state_dir_modes() {
+fn a_fresh_state_dir_and_its_files_are_private() {
     use std::os::unix::fs::PermissionsExt;
     let d = sock_dir("fresh").join("nested").join("adb2");
     let st = StateDir::at(&d);
     st.store(&record(NAME, &hexs(&sha(BIN)))).unwrap();
     st.lock_start("fake", Duration::from_secs(30));
     let _ = st.secret().unwrap();
+    let mut seen = 0;
     for e in std::fs::read_dir(&d).unwrap() {
         let e = e.unwrap();
-        eprintln!(
-            "{:o} {}",
-            e.metadata().unwrap().permissions().mode() & 0o777,
-            e.file_name().to_string_lossy()
-        );
+        let m = e.metadata().unwrap().permissions().mode() & 0o777;
+        assert_eq!(m & 0o077, 0, "{} is {m:o}", e.file_name().to_string_lossy());
+        seen += 1;
     }
-    eprintln!(
-        "{:o} <dir>",
-        std::fs::metadata(&d).unwrap().permissions().mode() & 0o777
+    assert!(
+        seen >= 3,
+        "expected a record, a lock and a secret, saw {seen}"
     );
+    assert_eq!(
+        std::fs::metadata(&d).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn parallel_starts_leave_exactly_one_daemon_and_one_says_started() {
+    let f = start();
+    let dir = sock_dir("par");
+    let started: Vec<bool> = (0..6)
+        .map(|_| {
+            let (addr, dir) = (f.addr, dir.clone());
+            std::thread::spawn(move || {
+                adb2_core::agent::resident::start_exclusive(
+                    &Server::new(addr),
+                    &sel(),
+                    "fake",
+                    &StateDir::at(dir),
+                    &bin_for,
+                    &bin_stat,
+                    Deadline::after(Duration::from_secs(10)),
+                    None,
+                )
+                .unwrap()
+                .1
+            })
+        })
+        .collect::<Vec<_>>()
+        .into_iter()
+        .map(|h| h.join().unwrap())
+        .collect();
+    let daemons = device_log(&f)
+        .iter()
+        .filter(|l| *l == "daemon:started")
+        .count();
+    assert_eq!(
+        (daemons, started.iter().filter(|s| **s).count()),
+        (1, 1),
+        "{started:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn down_while_the_device_is_offline_keeps_the_record() {
+    let addr = failing_server("device offline");
+    let st = state_with(&record(NAME, &hexs(&sha(BIN))));
+    let r = adb2_core::agent::resident::stop(&Server::new(addr), &sel(), "fake", &st, dl());
+    assert!(st.load("fake").is_some() && r.is_err(), "stop() = {r:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn down_with_no_adb_server_keeps_the_record() {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    drop(l);
+    let st = state_with(&record(NAME, &hexs(&sha(BIN))));
+    let r = adb2_core::agent::resident::stop(&Server::new(addr), &sel(), "fake", &st, dl());
+    assert!(st.load("fake").is_some() && r.is_err(), "stop() = {r:?}");
+}
+
+#[cfg(unix)]
+fn failing_server(msg: &'static str) -> SocketAddr {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for c in l.incoming() {
+            let Ok(mut s) = c else { break };
+            std::thread::spawn(move || {
+                if let Some(req) = read_request(&mut s) {
+                    if req == "host:version" {
+                        let _ = s.write_all(b"OKAY00040029");
+                    } else {
+                        let _ = s.write_all(format!("FAIL{:04x}{msg}", msg.len()).as_bytes());
+                    }
+                }
+            });
+        }
+    });
+    addr
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_state_dir_is_refused_and_its_target_left_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let target = sock_dir("lnk-target");
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let link = sock_dir("lnk").join("adb2");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let r = StateDir::at(&link).store(&record(NAME, &hexs(&sha(BIN))));
+    assert!(r.is_err(), "{r:?}");
+    assert_eq!(
+        std::fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+        0o755
+    );
+    assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0);
 }

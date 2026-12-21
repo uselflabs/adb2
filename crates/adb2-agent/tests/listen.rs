@@ -343,3 +343,31 @@ fn commands_run_by_the_daemon_start_with_default_signal_dispositions() {
         "child of the daemon ignores SIGHUP"
     );
 }
+
+#[test]
+fn a_client_that_leaves_a_noisy_command_releases_the_connection() {
+    // `yes` fills the bounded channel; the pumps only wake once the receiver is dropped, so the
+    // receiver must go before the pumps are joined (a deadlock hung CI on Linux)
+    use adb2_agent::sys::Sys;
+    let path = tmp("sock").join("s");
+    let l = UnixListener::bind(&path).unwrap();
+    let c = cfg(SECRET, Duration::from_millis(500));
+    let h = std::thread::spawn(move || listen::run(l, c, || Box::new(Sys::new())));
+    let (mut s, mut ch, _) = connect(&path, SECRET).unwrap();
+    let mut argv = Vec::new();
+    encode_argv(&["/bin/sh", "-c", "yes"], &mut argv);
+    let mut w = Vec::new();
+    ch.seal(OP_EXEC, 1, &argv, &mut w).unwrap();
+    s.write_all(&w).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    drop(s);
+    let t = Instant::now();
+    while !h.is_finished() && t.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let el = t.elapsed();
+    assert!(
+        el < Duration::from_millis(1500),
+        "daemon (TTL 500 ms) exited only {el:?} after the client left a noisy command"
+    );
+}

@@ -326,7 +326,7 @@ fn rv_default_route_never_touches_the_resident_socket_but_via_agent_does() {
 }
 
 #[test]
-fn rv_background_up_inherits_adb2_timeout_ms() {
+fn up_honours_the_callers_timeout_budget_against_a_silent_server() {
     let (st, ag) = (tmp("rv2s"), tmp("rv2a"));
     // a fake server that never answers: whatever `agent up` does, it must give up by its budget
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
