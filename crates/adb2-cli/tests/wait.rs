@@ -3,7 +3,8 @@
 //! stock `adb` shell stub that answers its Nth call from a script of answers and logs its argv, and
 //! the scripted fake adb server for the native one-stream route. Device output literals are
 //! captures (`adb2-core/tests/fixtures/wait/`: Android 17 emulator and the A04 probe, except
-//! `a04/keyguard.txt` and `a04/battery_get_temp.txt`, which are hand-made until recaptured).
+//! `a04/keyguard_locked.txt`, the A04 keyguard line with `false` changed to `true`: the A04 was
+//! unlocked and the tests need a showing keyguard).
 #![cfg(unix)]
 
 #[path = "support/envelope.rs"]
@@ -1313,7 +1314,7 @@ fn the_new_waits_refuse_bad_arguments_before_running_anything() {
 fn ready_polls_boot_df_and_keyguard_each_round_and_reports_them() {
     let t = tempdir("r1");
     let df = text("a04/data_df.txt");
-    let kg = text("a04/keyguard.txt");
+    let kg = text("a04/keyguard_locked.txt");
     cycle_stub(
         &t,
         &[
@@ -1394,7 +1395,7 @@ fn ready_polls_boot_df_and_keyguard_each_round_and_reports_them() {
 fn ready_below_the_minimum_at_the_deadline_is_status_20_with_a_reason() {
     let t = tempdir("r2");
     let df = text("a04/data_df.txt");
-    let kg = text("a04/keyguard.txt");
+    let kg = text("a04/keyguard_locked.txt");
     cycle_stub(
         &t,
         &[("1\n", "", 0), (PM, "", 0), (&df, "", 0), (&kg, "", 0)],
@@ -1460,7 +1461,7 @@ fn ready_below_the_minimum_at_the_deadline_is_status_20_with_a_reason() {
 fn ready_that_never_boots_or_stays_locked_is_a_plain_timeout() {
     let t = tempdir("r3");
     let df = text("a04/data_df.txt");
-    let kg = text("a04/keyguard.txt");
+    let kg = text("a04/keyguard_locked.txt");
     // never booted, however little space there is
     cycle_stub(
         &t,
@@ -1852,7 +1853,7 @@ fn cycle_stub_seq(dir: &Path, rounds: &[(&str, &str)]) {
 fn ready_gone_and_activity_native_give_the_envelope_of_stock() {
     let t = tempdir("c3");
     let df = text("a04/data_df.txt");
-    let kg = text("a04/keyguard.txt");
+    let kg = text("a04/keyguard_locked.txt");
     let fg = text("a04/foreground.txt");
     let strip = |mut v: Value| {
         for k in [
@@ -1995,7 +1996,7 @@ fn a_native_wait_for_ready_keeps_asking_while_the_device_is_absent() {
 fn ready_waits_out_a_device_that_is_not_there_yet_but_gone_does_not() {
     let t = tempdir("r4");
     let df = text("a04/data_df.txt");
-    let kg = text("a04/keyguard.txt");
+    let kg = text("a04/keyguard_locked.txt");
     stock_stub(
         &t,
         &[
@@ -2042,7 +2043,7 @@ fn ready_waits_out_a_device_that_is_not_there_yet_but_gone_does_not() {
 fn ready_boot_is_the_default_spelled_out_and_only_ready_takes_it() {
     let t = tempdir("r6");
     let df = text("a04/data_df.txt");
-    let kg = text("a04/keyguard.txt");
+    let kg = text("a04/keyguard_locked.txt");
     cycle_stub(
         &t,
         &[("1\n", "", 0), (PM, "", 0), (&df, "", 0), (&kg, "", 0)],
@@ -2171,7 +2172,7 @@ fn a_json_wait_for_with_a_limit_is_a_typed_timeout_and_stops_stock() {
             env_json(&o)["error"]["message"]
                 .as_str()
                 .unwrap()
-                .contains("does not end on its own")
+                .contains("needs a bound")
         );
     }
 }
@@ -2262,4 +2263,48 @@ fn gone_on_a_cut_stream_is_protocol_14_on_the_stock_route_like_the_native_one() 
     let o = adb2(&["--json", "-s", "emu-1", "wait", "gone", "com.x"], &t);
     assert_eq!(o.status.code(), Some(14), "{}", stdout(&o));
     assert_eq!(env_json(&o)["error"]["kind"], "protocol");
+}
+
+#[test]
+fn a_doubled_wait_for_with_a_limit_is_stocks_to_judge_not_a_missing_limit() {
+    // stock takes one `wait-for-*` word and then fails on the second as an unknown command
+    // (`client/commandline.cpp:1731-1746`, `:2258`, android-17.0.0_r2), so the line is bounded
+    let t = tempdir("wf-twice");
+    blocking_stub(&t);
+    let o = adb2(
+        &[
+            "--json",
+            "--timeout",
+            "400",
+            "-s",
+            "emu-1",
+            "wait-for-device",
+            "wait-for-usb-device",
+        ],
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(30), "{}", stdout(&o));
+    assert_eq!(
+        calls(&t),
+        vec!["-s|emu-1|wait-for-device|wait-for-usb-device"]
+    );
+}
+
+#[test]
+fn the_json_refusal_says_a_bound_is_needed_not_that_the_command_never_ends() {
+    let t = tempdir("wf-wording");
+    blocking_stub(&t);
+    let o = adb2(&["--json", "-s", "emu-1", "wait-for-device"], &t);
+    let m = env_json(&o)["error"]["message"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(m.contains("needs a bound"), "{m}");
+    assert!(!m.contains("does not end on its own"), "{m}");
+    let o = adb2(&["--json", "-s", "emu-1", "logcat"], &t);
+    let m = env_json(&o)["error"]["message"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(m.contains("needs a bound"), "{m}");
 }

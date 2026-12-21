@@ -4,7 +4,7 @@
 //! ([`adb2_core::wait`]): the stock route polls with one `adb shell -n` per probe and sleeps on the
 //! host; the native route runs the same probe text in a device-side loop inside one shell-v2
 //! stream, for `wait log` too (a blocking `logcat -T <time>` saw 20/56, 22/24 and 12/12 of the new lines in three
-//! emulator sessions [M], see `docs/research/wait/emulator-probe.txt`). A wait is read-only, so nothing here
+//! emulator sessions and 5/6 on the A04 phone [M], see `docs/research/wait/emulator-probe.txt`). A wait is read-only, so nothing here
 //! is retried after the service request went out: a native timeout or a cut stream is final, never
 //! handed to stock and never reopened (`wait boot` and `ready` before the device exists are the
 //! exception: the server answered FAIL before any service request, so nothing ran).
@@ -699,7 +699,8 @@ impl<'a> Wait<'a> {
         ExitCode::SUCCESS
     }
 
-    /// `ready --min-free-mb`: the budget ended on a booted device that is still under the minimum.
+    /// `ready --min-free-mb`: the budget ended with free space under the minimum as the only unmet
+    /// condition (booted, package manager up, unlocked if asked).
     fn below_min(&self, st: &Stopped) -> Option<(&'static str, String)> {
         if st.f.kind != Kind::Timeout {
             return None;
@@ -1082,7 +1083,8 @@ impl RpcWait {
         d
     }
 
-    /// `ready` with `min_free_mb`: the deadline ended on a booted device still under the minimum.
+    /// `ready` with `min_free_mb`: the deadline ended with free space under the minimum as the only
+    /// unmet condition.
     /// `(reason, message)`; the serve error is a device error (like CLI status 20), not a timeout.
     pub(crate) fn below_min(&self) -> Option<(&'static str, String)> {
         let last = self.sink.last()?;

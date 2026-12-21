@@ -427,7 +427,7 @@ fn a04_ready_round(boot: &[u8]) -> Vec<Section> {
         sec("boot", boot, 0),
         sec("pm", &fixture("emulator/pm_path_android.txt"), 0),
         sec("data_df", &fixture("a04/data_df.txt"), 0),
-        sec("keyguard", &fixture("a04/keyguard.txt"), 0),
+        sec("keyguard", &fixture("a04/keyguard_locked.txt"), 0),
     ]
 }
 
@@ -577,21 +577,22 @@ fn cool_gates_on_the_battery_and_reports_skin_and_thermal_status() {
     let thermal = fixture("a04/thermalservice.txt");
     let kind = |max| Kind::Cool { max_temp: max };
     let round = |battery: &[u8]| vec![sec("battery", battery, 0), sec("thermal", &thermal, 0)];
-    let o = kind(36.3)
+    // A04 capture: `cmd battery get temp` printed 356
+    let o = kind(35.6)
         .evaluate(&round(&fixture("a04/battery_get_temp.txt")))
         .unwrap();
-    assert!(o.done, "36.3 is at the limit");
+    assert!(o.done, "35.6 is at the limit");
     assert_eq!(
         o.fields,
         vec![
-            ("battery_c", f(36.3)),
+            ("battery_c", f(35.6)),
             // the live HAL block says 38.0, the cached block above it 40.0
             ("skin_c", f(38.0)),
             ("thermal_status", Val::Int(0)),
-            ("max_temp", f(36.3)),
+            ("max_temp", f(35.6)),
         ]
     );
-    assert!(!kind(36.2).evaluate(&round(b"363\n")).unwrap().done);
+    assert!(!kind(35.5).evaluate(&round(b"356\n")).unwrap().done);
     // `dumpsys battery` is the fallback where `cmd battery get` is missing
     let o = kind(40.0)
         .evaluate(&round(&fixture("a04/battery.txt")))
@@ -662,7 +663,7 @@ fn the_watcher_cuts_a_multi_section_round_like_the_stock_rounds() {
     let names = ["boot", "pm", "data_df", "keyguard"];
     let pm = fixture("emulator/pm_path_android.txt");
     let df = fixture("a04/data_df.txt");
-    let kg = fixture("a04/keyguard.txt");
+    let kg = fixture("a04/keyguard_locked.txt");
     let mk = |boot: &str| -> Vec<u8> {
         let mut r = Vec::new();
         for (n, body) in [
@@ -804,4 +805,50 @@ fn data_free_below_min_needs_every_other_condition_met() {
     let k2 = ready_kind(Some(20_000), true);
     let o = k2.evaluate(&a04_ready_round(b"1\n")).unwrap();
     assert_eq!(k2.timeout_reason(&o), None, "locked as well as short");
+}
+
+// ---- A04 probe of PR 2 ([M], docs/research/wait/probe-pr2-a04.txt) ----
+
+#[test]
+fn skin_ignores_the_threshold_lines_that_follow_the_live_block() {
+    // the dump has `TemperatureThreshold{mType=3, ... NaN ...}` after the live block, and the
+    // cached block says 40.0: only the live `Temperature{...}` line counts
+    let t = fixture("a04/thermalservice-pr2.txt");
+    assert!(String::from_utf8_lossy(&t).contains("TemperatureThreshold{mType=3"));
+    assert_eq!(cool_thermal(&t), Some(39.0));
+}
+
+#[test]
+fn the_real_a04_keyguard_line_is_unlocked_and_satisfies_the_gate() {
+    let mut round = a04_ready_round(b"1\n");
+    round[3] = sec("keyguard", &fixture("a04/keyguard.txt"), 0);
+    let o = ready_kind(None, true).evaluate(&round).unwrap();
+    assert_eq!(field(&o, "keyguard_locked"), &Val::Bool(false));
+    assert!(o.done);
+}
+
+#[test]
+fn samsungs_top_resumed_line_before_resumed_activity_parses_to_the_launcher() {
+    let fg = fixture("a04/foreground-real.txt");
+    let o = Kind::Activity {
+        wanted: "com.sec.android.app.launcher".into(),
+    }
+    .evaluate(&[sec("foreground", &fg, 0)])
+    .unwrap();
+    assert!(o.done);
+    assert_eq!(
+        field(&o, "activity"),
+        &Val::Str(
+            "com.sec.android.app.launcher/com.sec.android.app.launcher.activities.LauncherActivity"
+                .into()
+        )
+    );
+}
+
+#[test]
+fn the_real_a04_pm_answer_satisfies_the_package_manager_probe() {
+    let mut round = a04_ready_round(b"1\n");
+    round[1] = sec("pm", &fixture("a04/pm_path.txt"), 0);
+    let o = ready_kind(None, false).evaluate(&round).unwrap();
+    assert_eq!(field(&o, "package_manager"), &Val::Bool(true));
 }

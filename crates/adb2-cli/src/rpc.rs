@@ -127,8 +127,8 @@ struct RpcErr {
     data: Option<Value>,
 }
 
-/// A wait whose budget ended. `ready` that ended on a booted device under `min_free_mb` is a
-/// device error (CLI status 20), the rest is the typed timeout; `data` carries the wait's fields.
+/// A wait whose budget ended. `ready` whose only unmet condition was free space under
+/// `min_free_mb` is a device error (CLI status 20), the rest is the typed timeout; `data` carries the wait's fields.
 fn wait_timeout(w: &crate::helpers::RpcWait, mut data: Value) -> RpcErr {
     if let Some((why, msg)) = w.below_min() {
         data["kind"] = Value::from(why);
@@ -1681,7 +1681,7 @@ mod tests {
                             0,
                         ),
                         ("data_df", a04("data_df.txt"), 0),
-                        ("keyguard", a04("keyguard.txt"), 0),
+                        ("keyguard", a04("keyguard_locked.txt"), 0),
                     ]],
                     None,
                 ),
@@ -1768,7 +1768,7 @@ mod tests {
                         0,
                     ),
                     ("data_df", a04("data_df.txt"), 0),
-                    ("keyguard", a04("keyguard.txt"), 0),
+                    ("keyguard", a04("keyguard_locked.txt"), 0),
                 ]],
                 Some(0),
             )
@@ -1801,7 +1801,7 @@ mod tests {
                     ("boot", "0".into(), 0),
                     ("pm", String::new(), 20),
                     ("data_df", a04("data_df.txt"), 0),
-                    ("keyguard", a04("keyguard.txt"), 0),
+                    ("keyguard", a04("keyguard_locked.txt"), 0),
                 ]],
                 Some(0),
             )),
@@ -1848,7 +1848,7 @@ mod tests {
                         0,
                     ),
                     ("data_df", a04("data_df.txt"), 0),
-                    ("keyguard", a04("keyguard.txt"), 0),
+                    ("keyguard", a04("keyguard_locked.txt"), 0),
                 ]],
                 None,
             )

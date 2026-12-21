@@ -22,7 +22,7 @@ emulator, 55.7 → 38.2 ms USB [M, PLAN §1 / ADR-0004]; passthrough 0.84–0.91
 | Workflow | Stock today (calls) | adb2 route | Ticket | Status | Gain | Tokens/step | Apps |
 |---|---|---|---|---|---|---|---|
 | List devices | `adb devices -l` (1) | native; warm cache in `serve` | — | done | 14.9 → warm 0.005 ms in `serve` [M] | 1 line per device | all |
-| Wait for a device / boot | `wait-for-device` + `getprop sys.boot_completed` poll (N) | helper `ready` / `wait boot` (and `--json --timeout wait-for-*`) | #35 | done (default route is the stock poll recipe; native via `--via native`) | no host poll loop [E] | 1 line | all |
+| Wait for a device / boot | `wait-for-device` + `getprop sys.boot_completed` poll (N) | helper `ready` / `wait boot` (and `--json --timeout wait-for-*`) | #35 | done (default route is the stock poll recipe; native via `--via native`) | no host poll loop with `--via native`; the default route polls from the host [E] | 1 line | all |
 | USB device | `adb devices`; unplug/replug folklore | native + `doctor` | #65 | planned | cause in 1 call [E] | ≤ 0.2k | all |
 | Wi‑Fi pair / connect | `adb pair host:port code`, `adb connect` (2) | stock | — | stock-only (server-side; nothing to accelerate) | 1.0× | — | all |
 | WSL2 ↔ Windows-side server, flaky list | `ADB_SERVER_SOCKET`, restarts, guesswork | native honours all inputs; `doctor` | #65, #54 | planned | [E] | ≤ 0.2k | all |

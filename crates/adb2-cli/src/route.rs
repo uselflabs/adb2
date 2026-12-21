@@ -301,7 +301,7 @@ pub static TABLE: &[Entry] = &[
     },
     Entry {
         name: "ready",
-        summary: "booted+pm up, /data free >= --min-free-mb, keyguard reported (--unlocked). Below min: 20. 180 s [E]",
+        summary: "booted+pm up, /data free >= --min-free-mb, keyguard reported (--unlocked). Only space short: 20. 180 s [E]",
         args: "[--boot] [--min-free-mb N] [--unlocked]",
         route: Route::Stock,
         via: &[Via::Native, Via::Stock],

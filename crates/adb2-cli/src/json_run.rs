@@ -220,7 +220,11 @@ pub fn run(sp: &Split, budget: Option<Budget>, mode: Mode) -> ExitCode {
             (Some(w), None) if w.starts_with("wait-for-") && budget.is_some() => (None, &[]),
             (w, _) => (w, &rest[..]),
         };
-        judged.and_then(|w| refusal(w, tail).map(|what| (w.to_owned(), what)))
+        // a second `wait-for-*` word is stock's "unknown command" once the device is there, so
+        // with a limit the line ends and is bounded
+        judged
+            .filter(|w| !(w.starts_with("wait-for-") && budget.is_some()))
+            .and_then(|w| refusal(w, tail).map(|what| (w.to_owned(), what)))
     };
     if let Some((w, what)) = refused {
         let out = Out {
@@ -304,14 +308,15 @@ pub fn usage(sp: &Split, msg: &str) -> ExitCode {
 fn refusal_text(word: &str, what: &str) -> String {
     if word.starts_with("wait-for-") {
         return format!(
-            "'{word}' is {what} and does not end on its own, so --json mode refuses it without a \
-             limit; add --timeout MS (an expired limit is a typed timeout, status 30), or run it \
-             without --json (docs/agents/cli-contract.md)"
+            "'{word}' is {what}; --json mode needs a bound on every command and this one has \
+             none, so it is refused: add --timeout MS (an expired limit is a typed timeout, \
+             status 30), or run it without --json (docs/agents/cli-contract.md)"
         );
     }
     format!(
-        "'{word}' is {what} and does not end on its own, so --json mode refuses it; run it \
-         without --json, or use a bounded form (docs/agents/cli-contract.md)"
+        "'{word}' is {what}; --json mode needs a bound on every command and this one has \
+         none, so it is refused: run it without --json, or use a bounded form \
+         (docs/agents/cli-contract.md)"
     )
 }
 
