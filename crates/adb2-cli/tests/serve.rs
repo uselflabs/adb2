@@ -1,6 +1,9 @@
 //! `adb2 serve --stdio` as a process, with no adb server behind it (a closed port): the framing,
 //! error and liveness rules that do not need a device.
 
+#[path = "support/envelope.rs"]
+mod envelope;
+
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
@@ -637,6 +640,7 @@ fn json_agent_getprop_is_a_full_envelope() {
         d.port,
         &env,
     );
+    envelope::assert_no_duplicate_keys(&o.stdout, "agent/native success envelope");
     let j: serde_json::Value =
         serde_json::from_slice(&o.stdout).unwrap_or_else(|e| panic!("{e}: {o:?}"));
     assert_eq!(j["schema"], 1, "{j}");

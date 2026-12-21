@@ -624,10 +624,8 @@ fn passthrough(
                 let sentinel = rc.sentinel.as_deref().unwrap_or_default();
                 return match parse_recipe_output(&c.stdout, rc.names.len(), sentinel) {
                     Some((vals, raw)) => {
-                        let mut f = getprop_fields(&rc.names, &vals, &raw);
-                        if let Some(why) = mode.reason {
-                            f.push(("fallback_reason", json::string(why)));
-                        }
+                        // `emit` writes `fallback_reason` from `out`: adding it here made it twice (#93)
+                        let f = getprop_fields(&rc.names, &vals, &raw);
                         out.emit(true, f, 0)
                     }
                     None => out.error_with(
