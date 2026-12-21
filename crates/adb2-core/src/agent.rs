@@ -24,6 +24,8 @@ pub enum AgentError {
     Io(std::io::Error),
     /// The request's deadline passed. The agent stream is out of step now: drop the session.
     Timeout,
+    /// The stream ended (EOF) before or between frames: the agent process is gone.
+    Closed,
     Protocol(String),
     /// The agent answered ERR or BAD_REQUEST.
     Remote(String),
@@ -41,6 +43,7 @@ impl std::fmt::Display for AgentError {
             AgentError::Transport(e) => write!(f, "{e}"),
             AgentError::Io(e) => write!(f, "agent i/o: {e}"),
             AgentError::Timeout => write!(f, "timed out"),
+            AgentError::Closed => write!(f, "agent protocol: agent closed the stream"),
             AgentError::Protocol(m) => write!(f, "agent protocol: {m}"),
             AgentError::Remote(m) => write!(f, "{m}"),
             AgentError::NoBinary(a) => write!(f, "no adb2-agent binary for ABI {a}"),
@@ -199,7 +202,41 @@ pub fn remote_path(bin: &[u8]) -> String {
 /// `id -u` failing counts as root (fail closed). (`$UID` is not set in Android's sh, so the uid is
 /// asked for; that fork costs about 3 ms on an emulator.)
 pub fn agent_cmd(path: &str) -> String {
-    format!("if [ \"$(id -u 2>/dev/null || echo 0)\" = 0 ]; then echo ROOT; else exec {path}; fi")
+    guarded(&format!("exec {path}"))
+}
+
+/// `cmd` behind the uid-0 guard: a root adbd prints `ROOT` and runs nothing.
+fn guarded(cmd: &str) -> String {
+    format!("if [ \"$(id -u 2>/dev/null || echo 0)\" = 0 ]; then echo ROOT; else {cmd}; fi")
+}
+
+/// The post-mortem asks for little: a wedged device must not eat the request's deadline.
+const POSTMORTEM_BUDGET: Duration = Duration::from_secs(1);
+
+/// Run `path` once more, stdin at EOF, and say how it ended when that was a crash or an exec
+/// failure: `exited with signal N` (shell status 128+N) or `could not be executed (status N)`.
+/// `None` when it ran fine or the question could not be asked (a timeout included: the caller then
+/// keeps its own error). Behind the uid-0 guard like the start itself, and on its own short budget.
+fn crash_status(server: &Server, sel: &Selector, path: &str, deadline: Deadline) -> Option<String> {
+    let budget = POSTMORTEM_BUDGET.min(deadline.remaining().ok()?);
+    let out = exec_capture(
+        server,
+        sel,
+        &guarded(&format!(
+            "{path} --help </dev/null >/dev/null 2>&1; echo rc=$?"
+        )),
+        None,
+        Deadline::after(budget),
+    )
+    .ok()?;
+    let rc: u32 = String::from_utf8_lossy(&out)
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("rc=")?.parse().ok())?;
+    match rc {
+        128..=255 => Some(format!("exited with signal {}", rc - 128)),
+        126 | 127 => Some(format!("could not be executed (status {rc})")),
+        _ => None,
+    }
 }
 
 /// Is `path` on the device exactly `bin`, mode 755, owned by the user adbd runs `exec:` as? One
@@ -446,13 +483,15 @@ impl AgentSession {
                 Ok(s) => match check.recv() {
                     Ok(Ok(true)) => return Ok(s),
                     // file is not what we deployed (or the check failed): do not use this process
-                    Ok(Ok(false)) | Ok(Err(AgentError::Protocol(_) | AgentError::Io(_))) => {}
+                    Ok(Ok(false))
+                    | Ok(Err(AgentError::Protocol(_) | AgentError::Closed | AgentError::Io(_))) => {
+                    }
                     Ok(Err(e)) => return Err(e),
                     Err(_) => {}
                 },
                 // not deployed, another ABI, hangs, junk, wrong content: take the checked path,
                 // unless the check already says this device must not use the agent at all
-                Err(AgentError::Protocol(_) | AgentError::Io(_)) => {
+                Err(AgentError::Protocol(_) | AgentError::Closed | AgentError::Io(_)) => {
                     if let Ok(Err(e @ AgentError::Unsupported(_))) = check.recv() {
                         return Err(e);
                     }
@@ -519,6 +558,15 @@ impl AgentSession {
             Err(AgentError::Timeout) if hello_budget.is_some() && deadline.remaining().is_ok() => {
                 return Err(AgentError::Protocol("no HELLO from the agent file".into()));
             }
+            // The stream ended before HELLO: the process died. In the final (checked) start, ask
+            // the shell how, so "agent closed the stream" becomes e.g. "exited with signal 11"
+            // (a 4 KB-aligned agent on a 16 KB page-size kernel). The fast path skips this.
+            Err(AgentError::Closed) if hello_budget.is_none() => {
+                return Err(match crash_status(server, sel, path, deadline) {
+                    Some(why) => AgentError::Protocol(format!("agent {why} at start")),
+                    None => AgentError::Closed,
+                });
+            }
             r => r?,
         };
         if hello.kind == STATUS_ERR {
@@ -579,7 +627,7 @@ impl AgentSession {
             }
             let n = self.io.read(&mut buf)?;
             if n == 0 {
-                return Err(AgentError::Protocol("agent closed the stream".into()));
+                return Err(AgentError::Closed);
             }
             let ready = &mut self.ready;
             match &mut self.chan {
