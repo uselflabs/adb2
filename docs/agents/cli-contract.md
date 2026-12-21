@@ -72,6 +72,7 @@ Covered by `crates/adb2-cli/tests/version_json.rs` and `tests/version.rs`.
 | `exit_code` | Exit status of the command that ran (device command, or stock). Present only when a command ran. |
 | `error` | `{"kind", "message"}`. Present when no command ran to completion, and when a failed passthrough run printed a device-selection error (then `exit_code` is stock's too). |
 | `truncated` | `true` when output was cut: a stream reset mid-output (`protocol`), the cap (`output_limit`), or a `--timeout` that ran out (`timeout`, partial output kept). |
+| `phase`, `idle_ms`, `bytes_received` | Only on a `timeout` caused by the idle limit (see `--idle-timeout`): `phase` is `"stream"`, `idle_ms` the limit that passed with nothing received, `bytes_received` the bytes read from the stream socket before it went silent (for `shell` the raw shell-protocol stream, packet headers included; the decoded partial output is in `stdout` / `stderr`). |
 | `status` | adb2's own process exit code (table below). Always present, so a caller that lost the process status can still read it. |
 | `duration_ms` | Wall time of the operation. |
 | `adb2` | `version` / `--version` only, also on their `stock_adb` error: `{version, git, agents, stock}` (see Detecting adb2). |
@@ -116,7 +117,7 @@ $ adb2 --json -s emulator-5574 logcat
 | 14 | `server`, `protocol`, `stock_adb`, `output_limit` | Host-side error: the server answered `FAIL` with an unrecognised message, the stream broke after the service request, or stock adb cannot be found or run (`$ADB2_STOCK_ADB`, recursion guard). `output_limit`: captured output went past the cap (below), a host-side limit; `truncated: true`, output not kept. Added 2026-12-20 (ADR-0003 §3). A `shell` stream that ends without an exit packet, and an `exec-out` stream that ends in a read error (reset), are `protocol`, 14, with the partial output kept and `truncated: true` for exec-out. A real device `exit 255` is still 20. Plain mode keeps stock's 255 / 0. |
 | 20 | none (`ok` false, `exit_code` set) | The command ran and exited non-zero. `exit_code` is the device's (native) or stock's (passthrough) status. A stock process killed by a signal reports 128 + signal. |
 | 128+n | `interrupted` | adb2 got signal n (SIGINT 2, SIGTERM 15, SIGHUP 1) during a captured passthrough run; the signal was forwarded to stock, which is waited for. Partial output and stock's `exit_code` are in the envelope. |
-| 30 | `timeout` | `--timeout <ms>` ran out (below), or connecting to the server, or the server's reply to a setup request (`host:version`, `host:features`, `host:tport:`), took more than 5 s. |
+| 30 | `timeout` | `--timeout <ms>` ran out (below), or `--idle-timeout` / the JSON 60 s idle default ran out on an open stream (`phase: "stream"`, section below), or connecting to the server, or the server's reply to a setup request (`host:version`, `host:features`, `host:tport:`), took more than 5 s. |
 
 Plain mode keeps stock's exit codes, never these. The `message` of a server `FAIL` is the server's
 text verbatim (it may span lines, like the unauthorized hint).
@@ -199,6 +200,34 @@ A timeout after the service request is final: the device command may still be ru
 never hands the command to stock afterwards (the double-run rule). Commands that `--json` refuses
 (`logcat` following, `wait-for-*`, interactive `shell`) are still refused with `--timeout`; in plain
 mode `--timeout` is how to bound them. The wedged-device latch is [#47](https://github.com/uselflabs/adb2/issues/47); lifting the refusal under `--timeout` is [#48](https://github.com/uselflabs/adb2/issues/48).
+
+## `--idle-timeout <s>` (#124)
+
+A no-progress limit on an **open stream** (the native `exec-out` and `shell`), in whole seconds, `0` = off. It
+is a global option like `--timeout` (before the command; `--idle-timeout=<s>` also works), removed from
+the argv given to stock. A bad, missing or repeated value is a usage error (status 2) in both modes.
+The timer restarts on every read, so a stream that keeps producing data is never cut, however long it
+runs; it is independent of `--timeout` (the whole-run budget), and the earlier of the two ends the
+stream. Setup waits (connect, `host:tport:`, the service OKAY) keep their own 5 s cap.
+
+| | no flag | `--idle-timeout <s>` | `--idle-timeout 0` |
+|---|---|---|---|
+| plain mode | no limit, exactly stock (waits forever) | limit `<s>` | no limit |
+| `--json` | limit **60 s** | limit `<s>` | no limit |
+
+On expiry adb2 shuts the socket down (adbd then hangs up the device-side PTY child) and never hands the
+command to stock: the command may be running, the same final rule as a `--timeout` after the service request.
+- plain: partial output already written stays written, stderr gets `adb2: timed out: no data for <s> s`
+  (`<n> ms` when not whole seconds), exit 124 (as `--timeout`).
+- JSON: the `timeout` envelope, status 30, `message` `timed out: no data for <s> s`, with `phase: "stream"`,
+  `idle_ms`, `bytes_received`, the partial `stdout` / `stderr` and `truncated: true`.
+
+An explicit `--idle-timeout <s>` with `s > 0` on a command that has no native stream (anything that
+runs through stock: `logcat`, `pull`, ..., or `--via stock`) is a usage error (status 2), not silently
+ignored, because stock cannot enforce it; use `--timeout <ms>` there. If the native attempt hands over
+before the service request (server not running, stale server), stock runs the command without the limit,
+as it does today. Why this exists: a stalled adbd to server flow-control ack leaves a stream open and silent
+forever ([docs/research/exec-out-stall/README.md](../research/exec-out-stall/README.md)), and "every wait has a timeout" is the agent contract.
 
 ## Passthrough under `--json`
 

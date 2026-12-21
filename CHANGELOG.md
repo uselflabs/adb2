@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- New: `--idle-timeout <s>` (global option, `0` = off), a no-progress limit on open native `exec-out` / `shell` streams, re-armed on every read. `--json` now has a **60 s default** idle limit (a hung stream ends as `error.kind` `timeout`, status 30, with `phase: "stream"`, `idle_ms`, `bytes_received` and the partial output); plain mode keeps stock's wait-forever unless the flag is given (then `adb2: timed out: no data for <s> s`, exit 124). Never hands over to stock mid-stream. An explicit limit on a stock-routed command is a usage error. Contract: `docs/agents/cli-contract.md` (#124).
 - Fix: `--json` envelopes of host-only ops (`version`, `--version`, `help`, `--help`, `/?`, `devices`, `start-server`, `kill-server`, `connect`, `disconnect`, `pair`, `mdns`, `keygen`, `pubkey`, `host-features`, `server-status`, `inc-server`, `reconnect offline`, `forward --list`, and a run with no command) no longer carry `serial` when `-s` or `ANDROID_SERIAL` is set, since they select no device. Ops that select a device keep it. `schema` stays 1 (#144).
 
 ## v0.1.0-alpha.2 (2026-12-21)

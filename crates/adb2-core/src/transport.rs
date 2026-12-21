@@ -63,6 +63,71 @@ impl Deadline {
     }
 }
 
+/// The no-progress timer of a stream ran out (see [`Server::with_idle_timeout`]). It is the
+/// payload of the `TimedOut` I/O error the stream returns; [`Error::idle_timeout`] finds it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IdleTimeout {
+    /// The limit that passed with nothing received.
+    pub idle_ms: u64,
+    /// Bytes read from the stream socket before it went silent (for `shell` that is the raw
+    /// packet stream, headers included).
+    pub bytes_received: u64,
+}
+
+impl std::fmt::Display for IdleTimeout {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "no data for {} ms ({} bytes received)",
+            self.idle_ms, self.bytes_received
+        )
+    }
+}
+
+impl std::error::Error for IdleTimeout {}
+
+/// Bound the next stream read by what is left of the deadline and by the idle limit, whichever is
+/// sooner. `Err(TimedOut)` once the deadline has passed. Best effort on the socket option: macOS
+/// refuses setsockopt (EINVAL) once the peer's RST has arrived, and a readable stream must not
+/// become an error.
+fn arm_read(
+    stream: &TcpStream,
+    deadline: Option<Deadline>,
+    idle: Option<Duration>,
+) -> std::io::Result<()> {
+    let left = match deadline {
+        Some(d) => Some(d.remaining()?),
+        None => None,
+    };
+    let t = match (left, idle) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    };
+    if t.is_some() {
+        let _ = stream.set_read_timeout(t.map(|t| t.max(Duration::from_millis(1))));
+    }
+    Ok(())
+}
+
+/// The error for a read that timed out: the deadline's plain `TimedOut` when it has passed, else
+/// the idle limit's [`IdleTimeout`].
+fn read_timeout_error(
+    deadline: Option<Deadline>,
+    idle: Option<Duration>,
+    received: u64,
+) -> std::io::Error {
+    match (deadline.map(|d| d.remaining()), idle) {
+        (Some(Err(_)), _) | (_, None) => std::io::ErrorKind::TimedOut.into(),
+        (_, Some(i)) => std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            IdleTimeout {
+                idle_ms: i.as_millis() as u64,
+                bytes_received: received,
+            },
+        ),
+    }
+}
+
 /// True for the errors a socket read or write returns when its timeout fires.
 pub fn is_timeout(e: &std::io::Error) -> bool {
     matches!(
@@ -121,6 +186,16 @@ impl Error {
         matches!(self, Error::ServiceRequested(_))
     }
 
+    /// Set when the stream's no-progress timer ([`Server::with_idle_timeout`]) ended it, as
+    /// opposed to the whole-run deadline or a setup cap.
+    pub fn idle_timeout(&self) -> Option<IdleTimeout> {
+        match self {
+            Error::Io(e) => e.get_ref()?.downcast_ref::<IdleTimeout>().copied(),
+            Error::ServiceRequested(e) => e.idle_timeout(),
+            _ => None,
+        }
+    }
+
     /// True when a socket wait ran out (the request's deadline, or a setup cap).
     pub fn is_timeout(&self) -> bool {
         match self {
@@ -168,6 +243,8 @@ pub struct Server {
     /// When set, every wait (connect, each reply, the service OKAY) is bounded by what is left of
     /// it, in addition to the usual setup cap. See [`Server::with_deadline`].
     deadline: Option<Deadline>,
+    /// No-progress limit on an open stream (exec / shell): see [`Server::with_idle_timeout`].
+    idle: Option<Duration>,
 }
 
 /// One connection plus bytes already read past the last decoded reply.
@@ -332,6 +409,7 @@ impl Server {
         Self {
             addr,
             deadline: None,
+            idle: None,
         }
     }
 
@@ -339,8 +417,20 @@ impl Server {
     /// Running out is a timeout error ([`Error::is_timeout`]), never a stale-server verdict.
     pub fn with_deadline(&self, d: Deadline) -> Server {
         Server {
-            addr: self.addr,
             deadline: Some(d),
+            ..self.clone()
+        }
+    }
+
+    /// The same server, with a no-progress limit on the streams it opens (`exec:`, shell): the
+    /// timer restarts on every read, and when `idle` passes with nothing received the socket is
+    /// shut down and the op fails with a timeout whose [`Error::idle_timeout`] is set. Independent
+    /// of [`Server::with_deadline`] (the earlier of the two ends the stream). Default: none, like
+    /// stock. Setup waits are not affected.
+    pub fn with_idle_timeout(&self, idle: Duration) -> Server {
+        Server {
+            idle: Some(idle),
+            ..self.clone()
         }
     }
 
@@ -428,6 +518,7 @@ impl Server {
             conn: c,
             transport_id,
             deadline: self.deadline,
+            idle: self.idle,
         })
     }
 
@@ -468,6 +559,7 @@ impl Server {
         Ok(ExecSession {
             conn,
             deadline: self.deadline,
+            idle: self.idle,
         })
     }
 
@@ -505,6 +597,7 @@ pub struct ExecSession {
     conn: Conn,
     /// Inherited from the [`Server`] that opened it: the whole copy ends by then.
     deadline: Option<Deadline>,
+    idle: Option<Duration>,
 }
 
 impl ExecSession {
@@ -521,12 +614,14 @@ impl ExecSession {
     /// With a deadline (see [`Server::with_deadline`]) a silent device ends the copy with a
     /// `TimedOut` error at that moment, so a caller can tell it from a clean end.
     pub fn copy(self, out: &mut impl Write, stop_on_write_error: bool) -> std::io::Result<CopyEnd> {
-        let deadline = self.deadline;
+        let (deadline, idle) = (self.deadline, self.idle);
         let Conn {
             mut stream,
             pending,
             ..
         } = self.conn;
+        // bytes that arrived in the same read as the service's OKAY count too
+        let mut received = pending.len() as u64;
         // best effort: macOS refuses setsockopt (EINVAL) once the peer's RST has arrived, and a
         // stream that can still be read must not become an error. The deadline is also checked
         // against the clock before every read, and a dead socket fails its read at once.
@@ -540,20 +635,14 @@ impl ExecSession {
         }
         let mut buf = vec![0u8; 64 * 1024];
         loop {
-            if let Some(d) = deadline {
-                match d.remaining() {
-                    Ok(t) => {
-                        let _ = stream.set_read_timeout(Some(t)); // best effort, see above
-                    }
-                    Err(e) => {
-                        let _ = stream.shutdown(Shutdown::Both);
-                        return Err(e);
-                    }
-                }
+            if let Err(e) = arm_read(&stream, deadline, idle) {
+                let _ = stream.shutdown(Shutdown::Both);
+                return Err(e);
             }
             match stream.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => {
+                    received += n as u64;
                     if out.write_all(&buf[..n]).and_then(|()| out.flush()).is_err() {
                         end.write_failed = true;
                         if stop_on_write_error {
@@ -562,9 +651,9 @@ impl ExecSession {
                     }
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(e) if deadline.is_some() && is_timeout(&e) => {
+                Err(e) if (deadline.is_some() || idle.is_some()) && is_timeout(&e) => {
                     let _ = stream.shutdown(Shutdown::Both);
-                    return Err(std::io::ErrorKind::TimedOut.into());
+                    return Err(read_timeout_error(deadline, idle, received));
                 }
                 Err(e) => {
                     end.read_error = Some(e);
@@ -590,6 +679,7 @@ pub struct ShellSession {
     conn: Conn,
     transport_id: Option<u64>,
     deadline: Option<Deadline>,
+    idle: Option<Duration>,
 }
 
 impl ShellSession {
@@ -631,12 +721,18 @@ impl ShellSession {
         err: &mut impl Write,
         stop_on_write_error: bool,
     ) -> std::io::Result<ShellOutcome> {
-        let ShellSession { conn, deadline, .. } = self;
+        let ShellSession {
+            conn,
+            deadline,
+            idle,
+            ..
+        } = self;
         let Conn {
             mut stream,
             pending,
             ..
         } = conn;
+        let mut received = pending.len() as u64;
         // best effort, see `ExecSession::copy`
         let _ = stream.set_read_timeout(None);
         let _ = stream.set_write_timeout(None);
@@ -705,24 +801,20 @@ impl ShellSession {
         }
         let mut buf = vec![0u8; 64 * 1024];
         loop {
-            if let Some(d) = deadline {
-                match d.remaining() {
-                    Ok(t) => {
-                        let _ = stream.set_read_timeout(Some(t)); // best effort, see above
-                    }
-                    Err(e) => {
-                        let _ = stream.shutdown(Shutdown::Both);
-                        return Err(e);
-                    }
-                }
+            if let Err(e) = arm_read(&stream, deadline, idle) {
+                let _ = stream.shutdown(Shutdown::Both);
+                return Err(e);
             }
             let n = match stream.read(&mut buf) {
                 Ok(0) => break,
-                Ok(n) => n,
+                Ok(n) => {
+                    received += n as u64;
+                    n
+                }
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(e) if deadline.is_some() && is_timeout(&e) => {
+                Err(e) if (deadline.is_some() || idle.is_some()) && is_timeout(&e) => {
                     let _ = stream.shutdown(Shutdown::Both);
-                    return Err(std::io::ErrorKind::TimedOut.into());
+                    return Err(read_timeout_error(deadline, idle, received));
                 }
                 // stock: `Read()` false on error ends the loop (shell_service_protocol.cpp:33-36)
                 Err(_) => {

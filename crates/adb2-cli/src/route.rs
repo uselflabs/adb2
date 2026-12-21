@@ -391,7 +391,7 @@ pub fn help_fields() -> Vec<(&'static str, Value)> {
         (
             "global_options",
             json!(
-                "--json --via auto|native|agent|stock --timeout MS -s SERIAL -t ID -d -e -H HOST -P PORT -L SOCKET (before the command)"
+                "--json --via auto|native|agent|stock --timeout MS --idle-timeout SECONDS -s SERIAL -t ID -d -e -H HOST -P PORT -L SOCKET (before the command)"
             ),
         ),
         ("commands", Value::Array(commands)),

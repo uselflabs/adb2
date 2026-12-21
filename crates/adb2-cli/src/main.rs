@@ -33,7 +33,12 @@ fn main() -> ExitCode {
         split.timeout_ms = None;
         split.timeout_error = None;
     }
-    if let Some(e) = split.via_error.as_ref().or(split.timeout_error.as_ref()) {
+    if let Some(e) = split
+        .via_error
+        .as_ref()
+        .or(split.timeout_error.as_ref())
+        .or(split.idle_error.as_ref())
+    {
         return usage_exit(&split, e);
     }
     let word = split.word().map(str::to_owned);
@@ -92,13 +97,16 @@ fn main() -> ExitCode {
     if split.json {
         return json_run::run(&split, budget, mode);
     }
+    if mode.force_stock && split.idle().explicit {
+        return usage_exit(&split, budget::Idle::REFUSED);
+    }
     if let Some(e) = &split.timeout_error {
         // a closed or broken stderr must not turn the usage error into a panic (`eprintln!` would)
         let _ = writeln!(std::io::stderr(), "adb2: {e}");
         return ExitCode::from(2);
     }
     if !mode.force_stock
-        && let Some(code) = native::try_run(&split.args, budget, mode.strict_native)
+        && let Some(code) = native::try_run(&split.args, budget, split.idle(), mode.strict_native)
     {
         return code;
     }

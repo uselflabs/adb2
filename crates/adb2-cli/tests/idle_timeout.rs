@@ -1,0 +1,313 @@
+#![cfg(unix)]
+//! `--idle-timeout <s>` (#124, founder's option A): a no-progress timer on open native streams
+//! (exec-out, shell). JSON mode has a 60 s default (unit-tested in opts.rs, it cannot be waited
+//! for here); plain mode has none and stays stock's wait-forever unless the flag is given. On
+//! expiry the socket is shut down and stock never takes over mid-stream (a tripwire stock proves
+//! it). Wire bytes follow `bench/probes/captures` as in timeout.rs.
+
+#[path = "../../adb2-core/tests/fake_server.rs"]
+mod fake_server;
+
+use fake_server::*;
+use serde_json::Value;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+const FEATURES_REQ: &[u8] = b"0022host-serial:emulator-5572:features";
+const FEATURES_OK: &[u8] = b"OKAY0015shell_v2,cmd,stat_v2,abb";
+const TPORT_REQ: &[u8] = b"001fhost:tport:serial:emulator-5572";
+const TPORT_OK: &[u8] = b"OKAY\x01\0\0\0\0\0\0\0";
+const CLOSE: &[u8] = b"\x04\0\0\0\0";
+const SERIAL: &str = "emulator-5572";
+/// Far above the 1 s idle limit, far below the fake's 4 s sleep.
+const BOUND: Duration = Duration::from_millis(3000);
+
+struct Tmp(PathBuf);
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+impl std::ops::Deref for Tmp {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+fn tempdir(name: &str) -> Tmp {
+    let d = std::env::temp_dir().join(format!("adb2-idle-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    Tmp(d)
+}
+
+/// A stock that must never run: it leaves a marker.
+fn tripwire(dir: &Path) -> PathBuf {
+    let marker = dir.join("stock-ran");
+    let p = dir.join("adb");
+    std::fs::write(
+        &p,
+        format!("#!/bin/sh\ntouch {}\nexit 9\n", marker.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    marker
+}
+
+fn run(args: &[&str], stock_dir: &Path) -> (Output, Duration) {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_adb2"));
+    c.args(args)
+        .env_remove("ADB_SERVER_SOCKET")
+        .env_remove("ANDROID_ADB_SERVER_ADDRESS")
+        .env_remove("ANDROID_ADB_SERVER_PORT")
+        .env_remove("ANDROID_SERIAL")
+        .env_remove("ADB2_JSON")
+        .env_remove("ADB2_TIMEOUT_MS")
+        .env_remove("ADB2_STOCK_ADB")
+        .env("HOME", "/nonexistent-home")
+        .env_remove("ANDROID_HOME")
+        .env_remove("ANDROID_SDK_ROOT")
+        .env_remove("ADB2_VIA_LOG")
+        .env("PATH", format!("{}:/bin:/usr/bin", stock_dir.display()))
+        .env("TERM", "xterm")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let t = Instant::now();
+    let o = c.output().unwrap();
+    (o, t.elapsed())
+}
+
+fn svc(s: &str) -> Vec<u8> {
+    format!("{:04x}{s}", s.len()).into_bytes()
+}
+
+fn stderr(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
+
+fn envelope(o: &Output) -> Value {
+    assert!(o.stderr.is_empty(), "stderr: {}", stderr(o));
+    serde_json::from_slice(&o.stdout[..o.stdout.len() - 1]).expect("one object")
+}
+
+/// exec: some output, then `then`.
+fn exec_fake(then: Vec<Step>) -> Fake {
+    let mut s = vec![
+        expect(TPORT_REQ),
+        send(TPORT_OK),
+        expect(&svc("exec:sleep '30'")),
+        send(b"OKAY"),
+        send(b"partial"),
+    ];
+    s.extend(then);
+    Fake::start_v(vec![s])
+}
+
+fn shell_fake(then: Vec<Step>) -> Fake {
+    let mut s = vec![
+        expect(TPORT_REQ),
+        send(TPORT_OK),
+        expect(&svc("shell,v2,TERM=xterm,raw:sleep 30")),
+        send(b"OKAY"),
+        expect(CLOSE),
+        send(b"\x01\x05\0\0\0part\n"),
+    ];
+    s.extend(then);
+    Fake::start_v(vec![vec![expect(FEATURES_REQ), send(FEATURES_OK)], s])
+}
+
+fn args<'a>(port: &'a str, pre: &[&'a str], cmd: &[&'a str]) -> Vec<&'a str> {
+    let mut v: Vec<&str> = pre.to_vec();
+    v.extend(["-P", port, "-s", SERIAL]);
+    v.extend(cmd);
+    v
+}
+
+#[test]
+fn json_exec_out_idle_timeout_is_typed_with_phase_idle_ms_and_bytes() {
+    let t = tempdir("jx");
+    let marker = tripwire(&t);
+    let f = exec_fake(vec![Step::Sleep(4000)]);
+    let port = f.addr.port().to_string();
+    let (o, took) = run(
+        &args(
+            &port,
+            &["--json", "--idle-timeout", "1"],
+            &["exec-out", "sleep", "30"],
+        ),
+        &t,
+    );
+    assert!(
+        took >= Duration::from_millis(900) && took < BOUND,
+        "{took:?}"
+    );
+    assert_eq!(o.status.code(), Some(30));
+    let v = envelope(&o);
+    assert_eq!(v["error"]["kind"], "timeout");
+    assert_eq!(v["phase"], "stream");
+    assert_eq!(v["idle_ms"], 1000);
+    assert_eq!(v["bytes_received"], 7);
+    assert_eq!(v["stdout"], "partial");
+    assert_eq!(v["truncated"], true);
+    assert!(!marker.exists(), "stock took over mid-stream");
+    assert_eq!(*f.errors.lock().unwrap(), Vec::<String>::new());
+}
+
+#[test]
+fn json_shell_idle_timeout_is_typed_and_keeps_the_partial_output() {
+    let t = tempdir("js");
+    let marker = tripwire(&t);
+    let f = shell_fake(vec![Step::Sleep(4000)]);
+    let port = f.addr.port().to_string();
+    let (o, took) = run(
+        &args(
+            &port,
+            &["--json", "--idle-timeout=1"],
+            &["shell", "sleep 30"],
+        ),
+        &t,
+    );
+    assert!(took < BOUND, "{took:?}");
+    assert_eq!(o.status.code(), Some(30));
+    let v = envelope(&o);
+    assert_eq!(v["error"]["kind"], "timeout");
+    assert_eq!(v["phase"], "stream");
+    assert_eq!(v["idle_ms"], 1000);
+    assert_eq!(v["bytes_received"], 10);
+    assert_eq!(v["stdout"], "part\n");
+    assert!(!marker.exists());
+}
+
+#[test]
+fn plain_exec_out_with_the_flag_exits_124_and_keeps_what_was_written() {
+    let t = tempdir("px");
+    let marker = tripwire(&t);
+    let f = exec_fake(vec![Step::Sleep(4000)]);
+    let port = f.addr.port().to_string();
+    let (o, took) = run(
+        &args(
+            &port,
+            &["--idle-timeout", "1"],
+            &["exec-out", "sleep", "30"],
+        ),
+        &t,
+    );
+    assert!(
+        took >= Duration::from_millis(900) && took < BOUND,
+        "{took:?}"
+    );
+    assert_eq!(o.status.code(), Some(124));
+    assert_eq!(o.stdout, b"partial");
+    assert_eq!(stderr(&o), "adb2: timed out: no data for 1 s\n");
+    assert!(!marker.exists());
+}
+
+#[test]
+fn plain_shell_with_the_flag_exits_124() {
+    let t = tempdir("ps");
+    let marker = tripwire(&t);
+    let f = shell_fake(vec![Step::Sleep(4000)]);
+    let port = f.addr.port().to_string();
+    let (o, took) = run(
+        &args(&port, &["--idle-timeout", "1"], &["shell", "sleep 30"]),
+        &t,
+    );
+    assert!(took < BOUND, "{took:?}");
+    assert_eq!(o.status.code(), Some(124));
+    assert_eq!(o.stdout, b"part\n");
+    assert_eq!(stderr(&o), "adb2: timed out: no data for 1 s\n");
+    assert!(!marker.exists());
+}
+
+#[test]
+fn plain_mode_without_the_flag_waits_as_long_as_stock_does() {
+    // silent for 2.2 s, longer than the flag's 1 s limit in the tests above: no default in plain mode
+    let t = tempdir("pnone");
+    let f = exec_fake(vec![Step::Sleep(2200), send(b"-late")]);
+    let port = f.addr.port().to_string();
+    let (o, took) = run(&args(&port, &[], &["exec-out", "sleep", "30"]), &t);
+    assert!(took >= Duration::from_millis(2100), "{took:?}");
+    assert_eq!(o.status.code(), Some(0));
+    assert_eq!(o.stdout, b"partial-late");
+    assert_eq!(stderr(&o), "");
+}
+
+#[test]
+fn a_stream_that_keeps_moving_is_not_idle_and_zero_turns_the_limit_off() {
+    let t = tempdir("move");
+    let f = exec_fake(vec![
+        Step::Sleep(700),
+        send(b"-a"),
+        Step::Sleep(700),
+        send(b"-b"),
+    ]);
+    let port = f.addr.port().to_string();
+    let (o, _) = run(
+        &args(
+            &port,
+            &["--idle-timeout", "1"],
+            &["exec-out", "sleep", "30"],
+        ),
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert_eq!(o.stdout, b"partial-a-b");
+    let t = tempdir("zero");
+    let f = exec_fake(vec![Step::Sleep(1500), send(b"-z")]);
+    let port = f.addr.port().to_string();
+    let (o, _) = run(
+        &args(
+            &port,
+            &["--idle-timeout", "0"],
+            &["exec-out", "sleep", "30"],
+        ),
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert_eq!(o.stdout, b"partial-z");
+}
+
+#[test]
+fn a_bad_idle_timeout_is_a_usage_error_in_both_modes() {
+    let t = tempdir("bad");
+    for v in ["abc", "-1", "", "1.5"] {
+        let (o, _) = run(&["--idle-timeout", v, "exec-out", "true"], &t);
+        assert_eq!(o.status.code(), Some(2), "{v}");
+        assert!(
+            stderr(&o).starts_with("adb2: --idle-timeout"),
+            "{}",
+            stderr(&o)
+        );
+        let (o, _) = run(&["--json", "--idle-timeout", v, "exec-out", "true"], &t);
+        assert_eq!(o.status.code(), Some(2), "{v}");
+        assert_eq!(envelope(&o)["error"]["kind"], "usage");
+    }
+    let (o, _) = run(
+        &[
+            "--idle-timeout",
+            "1",
+            "--idle-timeout",
+            "2",
+            "exec-out",
+            "x",
+        ],
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(2));
+}
+
+#[test]
+fn the_flag_on_a_command_with_no_native_stream_is_refused_not_silently_ignored() {
+    let t = tempdir("refuse");
+    let marker = tripwire(&t);
+    let (o, _) = run(&["--idle-timeout", "5", "logcat"], &t);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(stderr(&o).contains("--idle-timeout"), "{}", stderr(&o));
+    let (o, _) = run(&["--json", "--idle-timeout", "5", "pull", "/a", "/b"], &t);
+    assert_eq!(o.status.code(), Some(2));
+    assert_eq!(envelope(&o)["error"]["kind"], "usage");
+    assert!(!marker.exists());
+}

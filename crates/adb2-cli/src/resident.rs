@@ -83,10 +83,10 @@ pub fn background_args(
     while let Some(a) = it.next() {
         match a.to_str() {
             Some("--json" | "-d" | "-e") => {}
-            Some("--timeout" | "-s" | "-t") => {
+            Some("--timeout" | "--idle-timeout" | "-s" | "-t") => {
                 it.next();
             }
-            Some(x) if x.starts_with("--timeout=") => {}
+            Some(x) if x.starts_with("--timeout=") || x.starts_with("--idle-timeout=") => {}
             _ => out.push(a.clone()),
         }
     }

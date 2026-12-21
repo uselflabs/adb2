@@ -11,7 +11,7 @@
 //! so a FAIL from `host:tport:` is printed natively too. `devices` is a read-only query: only the
 //! server's own FAIL is reported here, everything else may still go to stock.
 
-use crate::budget::{Budget, EXIT_TIMEOUT};
+use crate::budget::{Budget, EXIT_TIMEOUT, Idle};
 use crate::opts::{self, NativeDevices, NativeExec, NativeShell, Plan};
 use crate::via;
 use adb2_core::ops::{
@@ -24,11 +24,21 @@ use std::process::ExitCode;
 
 /// `strict` is `--via native`: nothing may be handed to stock, so a decline or a failed native
 /// attempt ends here with a message instead of returning `None`.
-pub fn try_run(args: &[OsString], budget: Option<Budget>, strict: bool) -> Option<ExitCode> {
+pub fn try_run(
+    args: &[OsString],
+    budget: Option<Budget>,
+    idle: Idle,
+    strict: bool,
+) -> Option<ExitCode> {
     match opts::plan(args, &|k| std::env::var_os(k)) {
-        Plan::Shell(n) => shell(n, budget, strict),
-        Plan::ExecOut(n) => exec_out(n, budget, strict),
+        Plan::Shell(n) => shell(n, budget, idle, strict),
+        Plan::ExecOut(n) => exec_out(n, budget, idle, strict),
         Plan::Devices(n) => devices(n, budget, strict),
+        // an explicit --idle-timeout must not be dropped by handing the command to stock
+        Plan::Decline(_) if idle.explicit => {
+            let _ = writeln!(std::io::stderr(), "adb2: {}", Idle::REFUSED);
+            Some(ExitCode::from(2))
+        }
         Plan::Decline(why) if strict => {
             let _ = writeln!(
                 std::io::stderr(),
@@ -81,7 +91,15 @@ fn error_line(e: &Error) {
     let _ = std::io::stderr().write_all(&line);
 }
 
-fn shell(n: NativeShell, budget: Option<Budget>, strict: bool) -> Option<ExitCode> {
+/// The idle limit ran out on an open stream: `adb2: timed out: no data for N s`, exit 124. Like a
+/// budget timeout it is final, stock never takes over (the command may be running).
+fn idle_expired(e: &Error) -> Option<ExitCode> {
+    let i = e.idle_timeout()?;
+    let _ = writeln!(std::io::stderr(), "adb2: {}", Idle::message(i.idle_ms));
+    Some(ExitCode::from(EXIT_TIMEOUT))
+}
+
+fn shell(n: NativeShell, budget: Option<Budget>, idle: Idle, strict: bool) -> Option<ExitCode> {
     let req = ShellRequest {
         selector: n.selector,
         term: std::env::var("TERM").ok(),
@@ -95,10 +113,14 @@ fn shell(n: NativeShell, budget: Option<Budget>, strict: bool) -> Option<ExitCod
         out: &mut stdout.lock(),
         err: &mut stderr.lock(),
     };
-    match Shell::run(&server(n.server, budget), &req, io) {
+    match Shell::run(&idle.apply(server(n.server, budget)), &req, io) {
         Ok(r) => {
             via::note("native");
             Some(ExitCode::from(r.exit_code as u8))
+        }
+        Err(e) if idle_expired(&e).is_some() => {
+            via::note("native");
+            Some(ExitCode::from(EXIT_TIMEOUT))
         }
         Err(e) if timed_out(&e, budget).is_some() => {
             via::note("native");
@@ -118,7 +140,7 @@ fn shell(n: NativeShell, budget: Option<Budget>, strict: bool) -> Option<ExitCod
 /// A failure of the device selection (`FAIL` to `host:tport:`) is also stock's `error: <msg>`,
 /// exit 255 (`return -1`, commandline.cpp:1824-1828), so it is printed here rather than handed
 /// over; only failures that carry no such message (server down, odd replies) go to stock.
-fn exec_out(n: NativeExec, budget: Option<Budget>, strict: bool) -> Option<ExitCode> {
+fn exec_out(n: NativeExec, budget: Option<Budget>, idle: Idle, strict: bool) -> Option<ExitCode> {
     let req = ExecOutRequest {
         selector: n.selector,
         service: n.service,
@@ -131,10 +153,14 @@ fn exec_out(n: NativeExec, budget: Option<Budget>, strict: bool) -> Option<ExitC
         out: &mut stdout.lock(),
         err: &mut stderr.lock(),
     };
-    match ExecOut::run(&server(n.server, budget), &req, io) {
+    match ExecOut::run(&idle.apply(server(n.server, budget)), &req, io) {
         Ok(_) => {
             via::note("native");
             Some(ExitCode::SUCCESS)
+        }
+        Err(e) if idle_expired(&e).is_some() => {
+            via::note("native");
+            Some(ExitCode::from(EXIT_TIMEOUT))
         }
         Err(e) if timed_out(&e, budget).is_some() => {
             via::note("native");
