@@ -6,6 +6,7 @@ mod opts;
 #[cfg(any(unix, windows))]
 mod passthrough;
 mod refuse;
+mod resident;
 mod route;
 mod rpc;
 mod selfversion;

@@ -33,6 +33,8 @@ pub enum AuthError {
     BadHello,
     /// A frame's tag did not verify (forged, replayed, reordered, dropped, reflected).
     BadMac,
+    /// [`Client::seal_early`]: not before the greeting, and only for ops that leak nothing.
+    NotAllowedEarly,
     Frame(FrameError),
 }
 
@@ -136,11 +138,11 @@ impl std::fmt::Debug for Channel {
 }
 
 impl Channel {
-    fn new(send_key: [u8; 32], recv_key: [u8; 32], leftover: &[u8]) -> Self {
+    fn new(send_key: [u8; 32], recv_key: [u8; 32], send_ctr: u64, leftover: &[u8]) -> Self {
         Channel {
             send_key,
             recv_key,
-            send_ctr: 0,
+            send_ctr,
             recv_ctr: 0,
             buf: leftover.to_vec(),
             poisoned: false,
@@ -269,7 +271,7 @@ impl Server {
         let (k1, k2) = keys(&self.secret, &self.ns, &nc);
         let leftover = self.buf.split_off(CLIENT_HELLO_LEN);
         Ok(Some(Established {
-            channel: Channel::new(k2, k1, &leftover),
+            channel: Channel::new(k2, k1, 0, &leftover),
             leftover,
         }))
     }
@@ -287,6 +289,8 @@ pub struct Client {
     nc: [u8; 16],
     state: CState,
     buf: Vec<u8>,
+    /// Frames sealed before the server's proof (see [`Client::seal_early`]).
+    early: u64,
 }
 
 impl Client {
@@ -296,7 +300,35 @@ impl Client {
             nc: nonce_c,
             state: CState::Greeting,
             buf: Vec::new(),
+            early: 0,
         }
+    }
+
+    /// Append a request to go out in the same write as the client hello, before the server has
+    /// proved itself (one round trip less). Only ops whose content is not sensitive are allowed
+    /// (ECHO, GETPROP, GETPROP_MANY): a squatter on the name reads this frame. EXEC, file ops and
+    /// SHUTDOWN need the proof first, which only [`Established::channel`] can seal.
+    pub fn seal_early(
+        &mut self,
+        kind: u8,
+        id: u32,
+        payload: &[u8],
+        out: &mut Vec<u8>,
+    ) -> Result<(), AuthError> {
+        use crate::agent::{OP_ECHO, OP_GETPROP, OP_GETPROP_MANY};
+        let CState::Proof { ns } = self.state else {
+            return Err(AuthError::NotAllowedEarly);
+        };
+        if ![OP_ECHO, OP_GETPROP, OP_GETPROP_MANY].contains(&kind) {
+            return Err(AuthError::NotAllowedEarly);
+        }
+        let (k1, _) = keys(&self.secret, &ns, &self.nc);
+        let start = out.len();
+        encode_frame(kind, id, payload, out)?;
+        let tag = hmac_sha256(&k1, &[&self.early.to_le_bytes(), &out[start..]]);
+        self.early += 1;
+        out.extend_from_slice(&tag);
+        Ok(())
     }
 
     /// Feed what the server sent. After the greeting, the answer to send is appended to `out`.
@@ -352,7 +384,7 @@ impl Client {
         Ok(Some((
             h,
             Established {
-                channel: Channel::new(k1, k2, &leftover),
+                channel: Channel::new(k1, k2, self.early, &leftover),
                 leftover,
             },
         )))
@@ -665,5 +697,52 @@ mod tests {
         w.extend_from_slice(&unhex(RESP0));
         let (_, est) = c.feed(&w, &mut out).unwrap().unwrap();
         assert_eq!(est.leftover, unhex(RESP0));
+    }
+
+    // python3: f = len|kind 0x01|id 9|"x"; f + HMAC(k1, u64le(1) + f)  (k1 from the vectors above)
+    const ECHO_CTR1: &str =
+        "06000000010900000078cad516550c48c20099fef7c21de08d6810f89e5c26baa16f6712a7ce1d675a5f";
+
+    #[test]
+    fn a_getprop_can_ride_with_the_client_hello_and_the_counter_carries_on() {
+        let mut c = Client::new(arr(SECRET), arr(NC));
+        let mut out = Vec::new();
+        c.feed(&unhex(GREETING), &mut out).unwrap();
+        // same bytes as the first sealed request in `frames_are_macd_with_the_independent_vectors`
+        c.seal_early(OP_GETPROP, 7, b"ro.build.id", &mut out)
+            .unwrap();
+        assert_eq!(out, [unhex(CLIENT), unhex(REQ0)].concat());
+        let (_, est) = c.feed(&unhex(SERVER), &mut Vec::new()).unwrap().unwrap();
+        let mut cc = est.channel;
+        let mut next = Vec::new();
+        cc.seal(OP_ECHO, 9, b"x", &mut next).unwrap();
+        assert_eq!(
+            next,
+            unhex(ECHO_CTR1),
+            "counter 1: the early frame was counter 0"
+        );
+    }
+
+    #[test]
+    fn only_requests_that_leak_nothing_may_be_sent_before_the_server_proof() {
+        let mut c = Client::new(arr(SECRET), arr(NC));
+        let mut out = Vec::new();
+        // before the greeting there is no key
+        assert_eq!(
+            c.seal_early(OP_GETPROP, 1, b"a", &mut out).unwrap_err(),
+            AuthError::NotAllowedEarly
+        );
+        c.feed(&unhex(GREETING), &mut out).unwrap();
+        for op in [OP_EXEC, OP_READ_FILE, OP_STAT, OP_SHUTDOWN, 0x7f] {
+            assert_eq!(
+                c.seal_early(op, 1, b"a", &mut out).unwrap_err(),
+                AuthError::NotAllowedEarly,
+                "op {op:#x}"
+            );
+        }
+        assert_eq!(out.len(), CLIENT_HELLO_LEN, "nothing was appended");
+        for op in [OP_ECHO, OP_GETPROP, OP_GETPROP_MANY] {
+            c.seal_early(op, 1, b"a", &mut out).unwrap();
+        }
     }
 }

@@ -5,6 +5,9 @@ use adb2_proto::agent::*;
 use std::io::{Read, Write};
 
 #[cfg(unix)]
+pub mod listen;
+pub mod secure_io;
+#[cfg(unix)]
 pub mod sys;
 
 /// Where an EXEC backend delivers output: `(KIND_STDOUT | KIND_STDERR, chunk)`. An error means the
@@ -29,6 +32,13 @@ pub trait Backend {
     fn exec(&mut self, argv: &[Vec<u8>], sink: &mut Sink<'_>) -> Result<i32, ExecFail>;
     fn stat(&mut self, path: &str) -> Result<(u32, u64, i64), String>;
     fn read_file(&mut self, path: &str) -> Result<Vec<u8>, String>;
+    /// The connection's socket (a raw fd), so a long EXEC can notice that its client went away
+    /// even while the command is silent. Backends that do not care ignore it.
+    fn set_peer(&mut self, _fd: i32) {}
+    /// `OP_SHUTDOWN`: ask the process to stop. Only the resident listener supports it.
+    fn shutdown(&mut self) -> Result<(), String> {
+        Err("shutdown is only available on a resident agent".into())
+    }
 }
 
 /// Response writer: batched replies in `buf`, streamed chunks written straight through after
@@ -68,7 +78,7 @@ impl<W: Write> Out<'_, W> {
 
 /// Answer requests until EOF. Responses for everything read in one `read` call are written with
 /// one `write`, so a pipelined batch costs one syscall each way instead of one per request.
-pub fn serve<R: Read, W: Write>(mut r: R, mut w: W, b: &mut dyn Backend) -> std::io::Result<()> {
+pub fn serve<R: Read, W: Write>(r: R, mut w: W, b: &mut dyn Backend) -> std::io::Result<()> {
     let mut out = Out {
         w: &mut w,
         buf: Vec::new(),
@@ -90,6 +100,29 @@ pub fn serve<R: Read, W: Write>(mut r: R, mut w: W, b: &mut dyn Backend) -> std:
         }
     }
     out.flush()?;
+    request_loop(r, out, b)
+}
+
+/// Answer requests on a stream that is already authenticated (the resident listener's secure
+/// adapters): no magic and no HELLO, the handshake carried it.
+pub fn serve_session<R: Read, W: Write>(
+    r: R,
+    mut w: W,
+    b: &mut dyn Backend,
+) -> std::io::Result<()> {
+    let out = Out {
+        w: &mut w,
+        buf: Vec::new(),
+        io_err: None,
+    };
+    request_loop(r, out, b)
+}
+
+fn request_loop<R: Read, W: Write>(
+    mut r: R,
+    mut out: Out<'_, W>,
+    b: &mut dyn Backend,
+) -> std::io::Result<()> {
     let mut dec = FrameDecoder::new();
     let mut buf = vec![0u8; 64 * 1024];
     loop {
@@ -186,6 +219,7 @@ fn handle(b: &mut dyn Backend, f: &Frame) -> Result<Vec<u8>, (u8, String)> {
             Ok(p)
         }
         OP_READ_FILE => b.read_file(utf8(&f.payload)?).map_err(err),
+        OP_SHUTDOWN => b.shutdown().map(|()| Vec::new()).map_err(err),
         k => Err((STATUS_BAD_REQUEST, format!("unknown op {k:#04x}"))),
     }
 }
