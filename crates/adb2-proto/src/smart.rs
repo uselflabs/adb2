@@ -278,14 +278,15 @@ pub struct DeviceEntry {
     pub transport_id: Option<u64>,
 }
 
-const NO_SERIAL: &str = "(no serial number)";
+/// `%-22s`: the serial is padded to at least 22 bytes, so the state never starts before byte 23.
+const PAD: usize = 22;
 
 /// Parse the server's device list (`append_transport`, `transport.cpp:1478-1505` at
 /// android-17.0.0_r2). Short form: `serial\tstate`. Long form: `%-22s %s` then optional devpath,
 /// `product:`, `model:`, `device:` and always ` transport_id:<n>`. Blank lines are skipped.
 pub fn parse_devices(text: &str) -> Vec<DeviceEntry> {
     let mut out = Vec::new();
-    for line in text.lines().filter(|l| !l.trim().is_empty()) {
+    for line in text.lines().map(str::trim_end).filter(|l| !l.is_empty()) {
         let entry = |serial: &str, state: &str| DeviceEntry {
             serial: serial.to_owned(),
             state: state.to_owned(),
@@ -305,22 +306,22 @@ pub fn parse_devices(text: &str) -> Vec<DeviceEntry> {
             out.push(e);
             continue;
         }
-        // Unknown state word: keep the old best effort (serial up to the first space, tail from
-        // the right).
-        let (serial, rest) = match line.strip_prefix(NO_SERIAL) {
-            Some(r) => (NO_SERIAL, r),
-            None => match line.split_once(' ') {
-                Some((s, r)) => (s, r),
-                None => (line, ""),
-            },
+        // Unknown state word (a newer server): the first word after the padding is the state,
+        // the rest is parsed like any long-form tail.
+        let (serial, state, rest) = match line.match_indices(' ').find(|(i, _)| *i >= PAD) {
+            Some((i, _)) => {
+                let t = line[i + 1..].trim_start();
+                let (st, rest) = t.split_once(' ').map_or((t, ""), |(a, b)| (a, b));
+                (
+                    line[..i].trim_end(),
+                    st,
+                    if rest.is_empty() { "" } else { &t[st.len()..] },
+                )
+            }
+            None => (line, "", ""),
         };
-        let mut rest = rest.trim();
-        let mut e = entry(serial, "");
-        if let Some((head, id)) = rest.rsplit_once(" transport_id:") {
-            e.transport_id = id.parse().ok();
-            rest = head;
-        }
-        e.state = rest.to_owned();
+        let mut e = entry(serial, state);
+        fill_long_tail(&mut e, rest);
         out.push(e);
     }
     out
@@ -349,7 +350,7 @@ const STATES: [&str; 11] = [
 /// and ends at a space or the end of the line; what precedes it, minus the padding, is the serial.
 fn split_long(line: &str) -> Option<(&str, &str, &str)> {
     let mut best: Option<(usize, usize)> = None; // (start of state, end of state)
-    for (i, _) in line.match_indices(' ') {
+    for (i, _) in line.match_indices(' ').filter(|(i, _)| *i >= PAD) {
         let t = &line[i + 1..];
         let end = if t.starts_with("no permissions") {
             t.find("; see [")
@@ -377,29 +378,38 @@ fn split_long(line: &str) -> Option<(&str, &str, &str)> {
 /// sanitized, `transport.cpp:1402-1407`). A bare word before the first key is the devpath (`usb:`
 /// on Linux, the serial itself on macOS).
 fn fill_long_tail(e: &mut DeviceEntry, tail: &str) {
-    let mut cur = 0;
-    let mut marks: Vec<(&str, usize)> = Vec::new();
-    for key in ["product:", "model:", "device:", "transport_id:"] {
-        if let Some(k) = tail[cur..].find(&format!(" {key}")) {
-            marks.push((key, cur + k));
-            cur += k + 1 + key.len();
-        }
+    // `transport_id` is last "so that anyone parsing can always find it by scanning backwards"
+    // (`transport.cpp:1497-1498`); `model` is sanitized to `[A-Za-z0-9_]` (`:1402-1407`, `:1494`) so
+    // the last ` model:` is the real one even when `product` holds the text.
+    let mut tail = tail;
+    if let Some(k) = tail.rfind(" transport_id:") {
+        e.transport_id = tail[k + " transport_id:".len()..].trim().parse().ok();
+        tail = &tail[..k];
     }
-    let head_end = marks.first().map_or(tail.len(), |m| m.1);
+    let model_at = tail.rfind(" model:");
+    let before = model_at.map_or(tail, |k| &tail[..k]);
+    let product_at = before.find(" product:");
+    let head_end = product_at
+        .or(model_at)
+        .unwrap_or_else(|| tail.find(" device:").unwrap_or(tail.len()));
     let devpath = tail[..head_end].trim();
     if !devpath.is_empty() {
         e.devpath = Some(devpath.to_owned());
     }
-    for (n, (key, at)) in marks.iter().enumerate() {
-        let from = at + 1 + key.len();
-        let to = marks.get(n + 1).map_or(tail.len(), |m| m.1);
-        let v = tail[from..to].trim_end();
-        match *key {
-            "product:" => e.product = Some(v.to_owned()),
-            "model:" => e.model = Some(v.to_owned()),
-            "device:" => e.device = Some(v.to_owned()),
-            _ => e.transport_id = v.parse().ok(),
-        }
+    let device_from = model_at.unwrap_or(product_at.unwrap_or(head_end));
+    let device_at = tail[device_from..]
+        .find(" device:")
+        .map(|k| device_from + k);
+    if let Some(p) = product_at {
+        let end = model_at.or(device_at).unwrap_or(tail.len());
+        e.product = Some(tail[p + " product:".len()..end].trim_end().to_owned());
+    }
+    if let Some(m) = model_at {
+        let end = device_at.unwrap_or(tail.len());
+        e.model = Some(tail[m + " model:".len()..end].trim_end().to_owned());
+    }
+    if let Some(d) = device_at {
+        e.device = Some(tail[d + " device:".len()..].trim_end().to_owned());
     }
 }
 

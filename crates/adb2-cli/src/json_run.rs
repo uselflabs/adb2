@@ -498,8 +498,9 @@ fn devices(
     }
 }
 
-/// `host:devices[-l]` text to a JSON array, parsed by `adb2_proto::smart::parse_devices` (from the
-/// right, so a state with spaces such as kCsNoPerm survives). `info` holds only what the line
+/// `host:devices[-l]` text to a JSON array, parsed by `adb2_proto::smart::parse_devices` (the state
+/// is found as a closed-set word after the 22-byte serial padding, so serials, values and a
+/// state with spaces such as kCsNoPerm survive). `info` holds only what the line
 /// carries: `usb` (the device path), `product`, `model`, `device` as strings, `transport_id` as a
 /// number.
 fn device_list(raw: &[u8]) -> String {
