@@ -483,7 +483,10 @@ fn devices(
         Some(b) => Server::new(n.server).with_deadline(b.deadline()),
         None => Server::new(n.server),
     };
-    match Devices::run(&server, &DevicesRequest { long: n.long }, io) {
+    // JSON mode always asks for the long form (`host:devices-l`, `adb.cpp:1402-1412`): same single
+    // round trip, and `info` then carries model/product/device/transport_id (#99). `raw` is the
+    // long-form reply whether or not the user passed `-l`.
+    match Devices::run(&server, &DevicesRequest { long: true }, io) {
         Ok(r) => {
             let raw = match text("stdout", &r.raw) {
                 ("stdout", v) => ("raw", v),
