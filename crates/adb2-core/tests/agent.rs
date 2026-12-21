@@ -49,6 +49,7 @@ struct Device {
     /// odd endings of a `shell,v2` push: "no_exit", "mid_packet", "never_reads", "early_exit"
     v2_mode: Mutex<&'static str>,
     /// abstract socket name -> filesystem socket of a daemon that stands in for it
+    #[cfg(unix)]
     socks: Mutex<HashMap<String, std::path::PathBuf>>,
 }
 
@@ -192,6 +193,7 @@ fn serve_v2_push(dev: &Arc<Device>, cmd: &str, mut s: TcpStream) {
 
 fn serve_service(dev: &Arc<Device>, svc: &str, mut s: TcpStream) {
     dev.log.lock().unwrap().push(svc.to_string());
+    #[cfg(unix)]
     if let Some(name) = svc.strip_prefix("localabstract:") {
         return serve_abstract(dev, name, s);
     }
@@ -267,7 +269,8 @@ fn serve_service(dev: &Arc<Device>, svc: &str, mut s: TcpStream) {
                 owner: "shell",
             },
         );
-    } else if cmd.starts_with("if [ \"$(id -u") && cmd.contains("--listen") {
+    } else if cfg!(unix) && cmd.starts_with("if [ \"$(id -u") && cmd.contains("--listen") {
+        #[cfg(unix)]
         resident_start(dev, cmd, s);
     } else if cmd.starts_with("if [ \"$(id -u") {
         // the guarded start: `... else exec <path>; fi`
@@ -339,6 +342,7 @@ fn serve_service(dev: &Arc<Device>, svc: &str, mut s: TcpStream) {
     }
 }
 
+#[cfg(unix)]
 /// adbd's `localabstract:` service: connect to the daemon's socket and relay both ways. A name
 /// nobody listens on answers what a real server did on the emulator: `FAIL0006closed`.
 fn serve_abstract(dev: &Arc<Device>, name: &str, mut s: TcpStream) {
@@ -357,6 +361,7 @@ fn serve_abstract(dev: &Arc<Device>, name: &str, mut s: TcpStream) {
     let _ = std::io::copy(&mut s, &mut u);
 }
 
+#[cfg(unix)]
 fn sock_dir(tag: &str) -> std::path::PathBuf {
     let d = std::env::temp_dir().join(format!(
         "adb2-core-res-{}-{tag}-{:x}",
@@ -371,8 +376,10 @@ fn sock_dir(tag: &str) -> std::path::PathBuf {
     d
 }
 
+#[cfg(unix)]
 const DEV_BOOT: &str = "boot-A";
 
+#[cfg(unix)]
 fn daemon_cfg(secret: [u8; 32], data_sha: [u8; 32]) -> adb2_agent::listen::Config {
     adb2_agent::listen::Config {
         secret,
@@ -389,6 +396,7 @@ fn daemon_cfg(secret: [u8; 32], data_sha: [u8; 32]) -> adb2_agent::listen::Confi
     }
 }
 
+#[cfg(unix)]
 /// A resident daemon (the real listen loop) registered on the device under `name`.
 fn daemon(dev: &Arc<Device>, name: &str, secret: [u8; 32], data_sha: [u8; 32]) {
     let path = sock_dir("d").join("s");
@@ -401,6 +409,7 @@ fn daemon(dev: &Arc<Device>, name: &str, secret: [u8; 32], data_sha: [u8; 32]) {
     });
 }
 
+#[cfg(unix)]
 /// `if [ id -u ... ]; then echo ROOT; else stat -c ..; exec <path> --listen <secret> [--ttl N]; fi`
 fn resident_start(dev: &Arc<Device>, cmd: &str, mut s: TcpStream) {
     s.write_all(b"OKAY").unwrap();
@@ -994,15 +1003,20 @@ fn a_device_that_exits_early_is_reported_with_its_exit_code_and_stderr() {
 
 // ---- resident agent on `localabstract:` (docs/agent-protocol.md, "Resident agent") ----
 
+#[cfg(unix)]
 use adb2_core::agent::resident::{ConnectError, Miss, Record, StateDir};
 
+#[cfg(unix)]
 const SECRET: [u8; 32] = [0x42; 32];
+#[cfg(unix)]
 const NAME: &str = "adb2-aaaaaaaaaaaa-0011223344556677";
 
+#[cfg(unix)]
 fn bin_stat(_: &str) -> Option<(u64, u128)> {
     Some((BIN.len() as u64, 111))
 }
 
+#[cfg(unix)]
 fn record(name: &str, sha_hex: &str) -> Record {
     Record {
         serial: "fake".into(),
@@ -1017,6 +1031,7 @@ fn record(name: &str, sha_hex: &str) -> Record {
     }
 }
 
+#[cfg(unix)]
 fn state_with(rec: &Record) -> StateDir {
     let st = StateDir::at(sock_dir("state"));
     std::fs::write(st.secret_path(), SECRET).unwrap();
@@ -1029,10 +1044,12 @@ fn state_with(rec: &Record) -> StateDir {
     st
 }
 
+#[cfg(unix)]
 fn connect(f: &Fake, st: &StateDir) -> Result<AgentSession, ConnectError> {
     AgentSession::connect_resident(&Server::new(f.addr), &sel(), "fake", st, &bin_stat, dl())
 }
 
+#[cfg(unix)]
 fn miss(r: Result<AgentSession, ConnectError>) -> Miss {
     match r {
         Err(ConnectError::Miss(m)) => m,
@@ -1041,10 +1058,12 @@ fn miss(r: Result<AgentSession, ConnectError>) -> Miss {
     }
 }
 
+#[cfg(unix)]
 fn device_log(f: &Fake) -> Vec<String> {
     f.dev.log.lock().unwrap().clone()
 }
 
+#[cfg(unix)]
 #[test]
 fn a_hit_is_one_localabstract_open_and_no_other_device_service() {
     let f = start();
@@ -1057,6 +1076,7 @@ fn a_hit_is_one_localabstract_open_and_no_other_device_service() {
     assert_eq!(device_log(&f), vec![format!("localabstract:{NAME}")]);
 }
 
+#[cfg(unix)]
 #[test]
 fn no_record_is_a_miss_without_touching_the_device() {
     let f = start();
@@ -1065,6 +1085,7 @@ fn no_record_is_a_miss_without_touching_the_device() {
     assert!(device_log(&f).is_empty());
 }
 
+#[cfg(unix)]
 #[test]
 fn nothing_listening_is_a_miss_with_a_reason() {
     let f = start();
@@ -1074,6 +1095,7 @@ fn nothing_listening_is_a_miss_with_a_reason() {
     assert!(m.to_string().contains("no resident agent"), "{m}");
 }
 
+#[cfg(unix)]
 #[test]
 fn a_daemon_of_another_host_is_a_bad_proof_and_nothing_is_sent_after_it() {
     let f = start();
@@ -1083,6 +1105,7 @@ fn a_daemon_of_another_host_is_a_bad_proof_and_nothing_is_sent_after_it() {
     assert!(matches!(m, Miss::BadProof), "{m:?}");
 }
 
+#[cfg(unix)]
 #[test]
 fn a_squatter_on_the_name_is_rejected_and_sees_only_the_client_hello() {
     let f = start();
@@ -1125,6 +1148,7 @@ fn a_squatter_on_the_name_is_rejected_and_sees_only_the_client_hello() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn a_daemon_that_is_not_the_recorded_binary_or_boot_is_a_mismatch() {
     let f = start();
@@ -1137,6 +1161,7 @@ fn a_daemon_that_is_not_the_recorded_binary_or_boot_is_a_mismatch() {
     assert!(matches!(miss(connect(&f, &st)), Miss::Mismatch(_)));
 }
 
+#[cfg(unix)]
 #[test]
 fn a_changed_host_binary_means_a_new_version_so_the_old_name_is_not_used() {
     let f = start();
@@ -1151,6 +1176,7 @@ fn a_changed_host_binary_means_a_new_version_so_the_old_name_is_not_used() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn start_pushes_the_secret_by_stdin_into_a_private_dir_then_the_next_call_hits() {
     let f = start();
@@ -1190,6 +1216,7 @@ fn start_pushes_the_secret_by_stdin_into_a_private_dir_then_the_next_call_hits()
     assert_eq!(s.getprop("ro.a").unwrap(), b"val-ro.a");
 }
 
+#[cfg(unix)]
 #[test]
 fn start_on_a_root_adbd_runs_nothing_and_says_unsupported() {
     let f = start();
@@ -1210,6 +1237,7 @@ fn start_on_a_root_adbd_runs_nothing_and_says_unsupported() {
     assert!(st.load("fake").is_none());
 }
 
+#[cfg(unix)]
 #[test]
 fn stop_sends_an_authenticated_shutdown_and_forgets_the_record() {
     let f = start();
@@ -1221,6 +1249,7 @@ fn stop_sends_an_authenticated_shutdown_and_forgets_the_record() {
     assert!(st.load("fake").is_none());
 }
 
+#[cfg(unix)]
 #[test]
 fn the_host_secret_is_created_once_0600_and_concurrent_creators_agree() {
     let dir = sock_dir("secret");
@@ -1241,6 +1270,7 @@ fn the_host_secret_is_created_once_0600_and_concurrent_creators_agree() {
     assert_eq!(mode & 0o777, 0o600);
 }
 
+#[cfg(unix)]
 #[test]
 fn the_background_start_lock_admits_one_starter_and_remembers_an_unsupported_device() {
     use adb2_core::agent::resident::StartOutcome;
@@ -1260,6 +1290,7 @@ fn the_background_start_lock_admits_one_starter_and_remembers_an_unsupported_dev
     assert!(st.lock_start("e", Duration::ZERO) && st.lock_start("e", Duration::ZERO));
 }
 
+#[cfg(unix)]
 #[test]
 fn a_getprop_rides_with_the_handshake_and_the_hit_is_still_one_device_service() {
     let f = start();
@@ -1281,6 +1312,7 @@ fn a_getprop_rides_with_the_handshake_and_the_hit_is_still_one_device_service() 
     assert_eq!(device_log(&f), vec![format!("localabstract:{NAME}")]);
 }
 
+#[cfg(unix)]
 #[test]
 fn what_a_squatter_sees_of_a_pipelined_getprop_is_the_property_names_only() {
     let f = start();
