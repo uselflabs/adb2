@@ -149,9 +149,9 @@ fn shell_scan(rest: &[String]) -> Option<ShellOpts> {
         }
         i += 1;
     }
-    // `-x` gave up the shell protocol, which has no raw mode: a later `-T` ends in "error: -x only
-    // supports allocating a pty", rc 1 (`client/commandline.cpp:783-788`, android-17.0.0_r2). `-Tx`
-    // is fine, because `-x` undoes the `-T`.
+    // `-x` turns off the shell protocol, and without it there is no raw mode (`client/commandline.cpp:782`,
+    // android-17.0.0_r2): a later `-T` ends in "error: -x only supports allocating a pty", rc 1
+    // (`:783-788`, same tag). `-Tx` is fine, because `-x` undoes the `-T`.
     if x_seen && pty == Pty::No {
         return None;
     }
@@ -290,7 +290,8 @@ mod tests {
 
     #[test]
     fn x_then_big_t_is_rejected_locally_and_the_other_order_is_not() {
-        // `-x` ends the shell protocol, which has no raw mode (`client/commandline.cpp:783-788` (android-17.0.0_r2))
+        // `-x` turns off the shell protocol, and without it there is no raw mode
+        // (`client/commandline.cpp:782-788`, android-17.0.0_r2)
         assert_eq!(shell_session(&["-xT"]), Session::Rejected);
         assert_eq!(shell_session(&["-x", "-T"]), Session::Rejected);
         assert_eq!(shell_session(&["-Tx"]), Session::Stdin);
