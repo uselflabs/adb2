@@ -240,7 +240,9 @@ fn help_doc() -> (Vec<u8>, Value) {
 #[test]
 fn help_json_is_a_small_stable_schema_versioned_document() {
     let (raw, j) = help_doc();
-    assert!(raw.len() <= 8 * 1024, "{} bytes", raw.len());
+    // the envelope around the commands table: the same 12 KiB as `help_is_within_budget`
+    // (#174, which sized it for #166 and #167 in flight; a tiered help is #173)
+    assert!(raw.len() <= 12 * 1024, "{} bytes", raw.len());
     assert_eq!(j["schema"], 1);
     assert_eq!(j["op"], "help");
     assert_eq!(j["ok"], true);

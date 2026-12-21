@@ -635,6 +635,51 @@ impl Ops for Live {
             stopped,
         })
     }
+
+    fn shell_v2_watch(
+        &mut self,
+        serial: Option<&str>,
+        command: &str,
+        dl: Deadline,
+        sink: &mut dyn Write,
+    ) -> Result<Option<i32>, OpErr> {
+        self.watch(serial, command, dl, sink)
+    }
+}
+
+impl Live {
+    /// The streaming form of [`Ops::shell_v2`]: stdout goes to `sink`, which may end the session
+    /// by failing a write.
+    fn watch(
+        &mut self,
+        serial: Option<&str>,
+        command: &str,
+        dl: Deadline,
+        sink: &mut dyn Write,
+    ) -> Result<Option<i32>, OpErr> {
+        let (_, sel) = self.selector(serial);
+        let session = self
+            .server
+            .with_deadline(dl)
+            .open_shell(&sel, None, command)
+            .map_err(|e| transport_err(&e, e.command_may_have_started()))?;
+        let mut err = Capped {
+            buf: Vec::new(),
+            max: 64 * 1024,
+            over: false,
+        };
+        let mut out = sink;
+        let o = session
+            .with_deadline(dl)
+            .run_outcome(std::io::empty(), &mut out, &mut err, true)
+            .map_err(|e| OpErr {
+                msg: e.to_string(),
+                may_have_run: true,
+                timeout: adb2_core::transport::is_timeout(&e),
+                stale: false,
+            })?;
+        Ok(o.exit_seen.then_some(o.code))
+    }
 }
 
 fn serve_stdio(s: &Settings) -> ExitCode {
