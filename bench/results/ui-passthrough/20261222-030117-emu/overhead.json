@@ -1,0 +1,65 @@
+{
+  "shell true": {
+    "base": {
+      "median_ms": 12.54,
+      "mean_ms": 15.93,
+      "min_ms": 9.41,
+      "max_ms": 75.22
+    },
+    "head": {
+      "median_ms": 14.28,
+      "mean_ms": 14.55,
+      "min_ms": 9.44,
+      "max_ms": 28.12
+    },
+    "identical_output": true,
+    "median_delta_ms": 1.74
+  },
+  "shell uiautomator (usage)": {
+    "base": {
+      "median_ms": 927.81,
+      "mean_ms": 930.83,
+      "min_ms": 906.13,
+      "max_ms": 1036.05
+    },
+    "head": {
+      "median_ms": 928.73,
+      "mean_ms": 928.88,
+      "min_ms": 907.01,
+      "max_ms": 964.12
+    },
+    "identical_output": true,
+    "median_delta_ms": 0.92
+  },
+  "shell, no command (stdin /dev/null)": {
+    "base": {
+      "median_ms": 20.82,
+      "mean_ms": 20.83,
+      "min_ms": 18.72,
+      "max_ms": 25.01
+    },
+    "head": {
+      "median_ms": 20.22,
+      "mean_ms": 20.86,
+      "min_ms": 18.19,
+      "max_ms": 25.91
+    },
+    "identical_output": true,
+    "median_delta_ms": -0.6
+  },
+  "binaries": {
+    "base": {
+      "path": "/Users/tronglb/Task/adb2-wt/ui-pass-base/target/release/adb2",
+      "rev": "c13cd9ecc1b91f139e3460fdb572e17c220ae7ea",
+      "sha256": "85f1780e91a093dd40ef7af8d7b22340f7074e8b8e8ac487179c62d614333e4a"
+    },
+    "head": {
+      "path": "/Users/tronglb/Task/adb2-wt/ui-passthrough/target/release/adb2",
+      "rev": "54a2f0b384927f89b2aa08d49c638f62ea4fe446",
+      "sha256": "4a154ab03d534010dba7f8e0647b7c7f05e991ea7f46de04a3c10e2e48801109"
+    }
+  },
+  "compared": "stdout, stderr and exit status",
+  "load1": 3.53515625,
+  "n": 40
+}
