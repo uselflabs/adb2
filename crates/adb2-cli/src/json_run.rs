@@ -289,13 +289,16 @@ fn refusal_text(word: &str, what: &str) -> String {
 /// no command :1724-1727, `devices` :1750, `connect` :1776, `disconnect` :1781, `pair` :1789,
 /// `kill-server` :1836, `mdns` :1960, `start-server` :2123, `keygen` :2134, `pubkey` :2139, `help`
 /// / `--help` / `/?` :2188, `version` / `--version` :2191, `host-features` :2204, `reconnect
-/// offline` :2215 (only that form; bare `reconnect` and `reconnect device` select a device),
+/// offline` :2215, `forward --list` :1917 (only those forms; bare `reconnect` and `reconnect device` select a device),
 /// `inc-server` :2221, `server-status` :2253). Their envelope has no `serial` even when `-s` /
 /// `ANDROID_SERIAL` is set (#144).
 fn is_host_only(word: Option<&str>, rest: &[String]) -> bool {
     match word {
         None => true,
         Some("reconnect") => rest == ["offline"],
+        // `host:list-forward` (:1917-1919) is a host service without a transport switch
+        // (adb_client.cpp:171); the other forward forms and `reverse --list` select a device
+        Some("forward") => rest == ["--list"],
         Some(w) => matches!(
             w,
             "version"

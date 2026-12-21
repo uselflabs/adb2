@@ -375,13 +375,23 @@ fn agents_covers_every_abi_the_deployer_supports() {
 /// #144: ops that never select a transport carry no `serial`, even with `-s` / `ANDROID_SERIAL`
 /// set; ops that select a device keep it. Passthrough through a fake stock, no device. The server
 /// port is private and has no server, so nothing dials 5037.
+/// A port nothing listens on: bind an ephemeral one and drop it.
+fn closed_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
 fn run_env(args: &[&str], stock: &std::path::Path, serial_env: Option<&str>) -> serde_json::Value {
     let mut c = Command::new(env!("CARGO_BIN_EXE_adb2"));
     c.args(args)
         .env_remove("ADB2_JSON")
         .env_remove("ADB2_TIMEOUT_MS")
         .env_remove("ANDROID_SERIAL")
-        .env("ANDROID_ADB_SERVER_PORT", "5130")
+        .env_remove("ADB_SERVER_SOCKET")
+        .env("ANDROID_ADB_SERVER_PORT", closed_port().to_string())
         .env("ADB2_STOCK_ADB", stock)
         .env("ADB2_AGENT_DIR", "/nonexistent-agent-dir");
     if let Some(s) = serial_env {
@@ -410,6 +420,7 @@ const HOST_ONLY: &[&[&str]] = &[
     &["server-status"],
     &["inc-server", "3", "4"],
     &["reconnect", "offline"],
+    &["forward", "--list"],
     &[],
 ];
 
@@ -438,6 +449,9 @@ fn device_ops_keep_serial_in_json() {
         (&["reconnect", "device"], "reconnect"),
         (&["attach"], "attach"),
         (&["transport-id"], "transport-id"),
+        (&["forward", "--remove-all"], "forward"),
+        (&["forward", "tcp:1", "tcp:2"], "forward"),
+        (&["reverse", "--list"], "reverse"),
     ] {
         let mut a = vec!["--json", "-s", "emu-1"];
         a.extend_from_slice(ops);
