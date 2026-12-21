@@ -373,13 +373,15 @@ fn agents_covers_every_abi_the_deployer_supports() {
 }
 
 /// #144: ops that never select a transport carry no `serial`, even with `-s` / `ANDROID_SERIAL`
-/// set; ops that select a device keep it. Passthrough through a fake stock, no device.
+/// set; ops that select a device keep it. Passthrough through a fake stock, no device. The server
+/// port is private and has no server, so nothing dials 5037.
 fn run_env(args: &[&str], stock: &std::path::Path, serial_env: Option<&str>) -> serde_json::Value {
     let mut c = Command::new(env!("CARGO_BIN_EXE_adb2"));
     c.args(args)
         .env_remove("ADB2_JSON")
         .env_remove("ADB2_TIMEOUT_MS")
         .env_remove("ANDROID_SERIAL")
+        .env("ANDROID_ADB_SERVER_PORT", "5130")
         .env("ADB2_STOCK_ADB", stock)
         .env("ADB2_AGENT_DIR", "/nonexistent-agent-dir");
     if let Some(s) = serial_env {
@@ -388,23 +390,33 @@ fn run_env(args: &[&str], stock: &std::path::Path, serial_env: Option<&str>) -> 
     serde_json::from_slice(&c.output().unwrap().stdout).unwrap()
 }
 
+/// One case per `is_host_only` entry (op words as stock spells them).
+const HOST_ONLY: &[&[&str]] = &[
+    &["version"],
+    &["--version"],
+    &["help", "foo"],
+    &["--help"],
+    &["/?"],
+    &["devices"],
+    &["start-server"],
+    &["kill-server"],
+    &["connect", "127.0.0.1:1"],
+    &["disconnect"],
+    &["pair", "127.0.0.1:1", "123456"],
+    &["mdns", "check"],
+    &["keygen", "/nonexistent/k"],
+    &["pubkey", "/nonexistent/k"],
+    &["host-features"],
+    &["server-status"],
+    &["inc-server", "3", "4"],
+    &["reconnect", "offline"],
+    &[],
+];
+
 #[test]
 fn host_only_ops_carry_no_serial_in_json() {
     let stock = fake_stock("h");
-    let host_only: &[&[&str]] = &[
-        &["version"],
-        &["--version"],
-        &["devices"],
-        &["start-server"],
-        &["kill-server"],
-        &["connect", "127.0.0.1:1"],
-        &["disconnect"],
-        &["pair", "127.0.0.1:1", "123456"],
-        &["mdns", "check"],
-        &["keygen", "/nonexistent/k"],
-        &["host-features"],
-    ];
-    for ops in host_only {
+    for ops in HOST_ONLY {
         let mut a = vec!["--json", "-s", "emu-1"];
         a.extend_from_slice(ops);
         let v = run_env(&a, &stock, None);
@@ -414,17 +426,27 @@ fn host_only_ops_carry_no_serial_in_json() {
         let v = run_env(&a, &stock, Some("emu-2"));
         assert!(v.get("serial").is_none(), "ANDROID_SERIAL {ops:?}: {v}");
     }
-    let v = run_env(&["--json", "-s", "emu-1", "help"], &stock, Some("emu-2"));
-    assert_eq!(v["op"], "help");
-    assert!(v.get("serial").is_none(), "{v}");
 }
 
 #[test]
 fn device_ops_keep_serial_in_json() {
     let stock = fake_stock("d");
-    let v = run_env(&["--json", "-s", "emu-1", "get-state"], &stock, None);
-    assert_eq!(v["op"], "get-state");
-    assert_eq!(v["serial"], "emu-1", "{v}");
-    let v = run_env(&["--json", "install", "a.apk"], &stock, Some("emu-2"));
-    assert_eq!(v["serial"], "emu-2", "{v}");
+    for (ops, op) in [
+        (&["get-state"][..], "get-state"),
+        (&["install", "a.apk"], "install"),
+        (&["reconnect"], "reconnect"),
+        (&["reconnect", "device"], "reconnect"),
+        (&["attach"], "attach"),
+        (&["transport-id"], "transport-id"),
+    ] {
+        let mut a = vec!["--json", "-s", "emu-1"];
+        a.extend_from_slice(ops);
+        let v = run_env(&a, &stock, None);
+        assert_eq!(v["op"], op, "{v}");
+        assert_eq!(v["serial"], "emu-1", "-s {ops:?}: {v}");
+        let mut a = vec!["--json"];
+        a.extend_from_slice(ops);
+        let v = run_env(&a, &stock, Some("emu-2"));
+        assert_eq!(v["serial"], "emu-2", "ANDROID_SERIAL {ops:?}: {v}");
+    }
 }
