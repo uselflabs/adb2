@@ -21,9 +21,9 @@ adb2 --adb2-version                                     # prints `adb2 0.1.0-alp
 adb2 --json --adb2-version                              # same, as {"adb2":{"version","git","target"}}
 ```
 
-Run it as `adb2`, **next to** stock `adb`. Do not put it on `PATH` as `adb` and do not replace your adb: adb2 finds the real adb itself (`$ADB2_STOCK_ADB`, else the first `adb` on `PATH` that is not adb2) and hands it everything it does not implement. `adb2 --version` and `adb2 version` print stock's text, on purpose (plain mode is byte-identical to stock); `--adb2-version` is adb2's own.
+Run it as `adb2`, **next to** stock `adb`. Do not put it on `PATH` as `adb` and do not replace your adb: adb2 finds the real adb itself (`$ADB2_STOCK_ADB`, else the first `adb` on `PATH` that is not adb2, else the SDK's `platform-tools/adb`: `$ANDROID_HOME`, `$ANDROID_SDK_ROOT`, `~/Library/Android/sdk` on macOS, `~/Android/Sdk` on Linux, `%LOCALAPPDATA%\Android\Sdk` on Windows; so a non-interactive shell that lacks your `.zshrc` PATH still works) and hands it everything it does not implement. `adb2 --version` and `adb2 version` print stock's text, on purpose (plain mode is byte-identical to stock); `--adb2-version` is adb2's own.
 
-**Detect adb2 (not stock):** run `adb2 --adb2-version`: exit 0 and one line starting `adb2 `. Or read JSON: `adb2 --json version` has an `adb2` object (`version`, `git`, `agents`) next to stock's `stdout`, and `adb2 help --json` has `adb2_version`. A stock adb has none of these (`--adb2-version` is an unknown option there).
+**Detect adb2 (not stock):** run `adb2 --adb2-version`: exit 0 and one line starting `adb2 `. Or read JSON: `adb2 --json version` has an `adb2` object (`version`, `git`, `agents`, `stock: {path, via}`, which stock adb it will run) next to stock's `stdout`, and `adb2 help --json` has `adb2_version`. A stock adb has none of these (`--adb2-version` is an unknown option there).
 Roll back: delete the symlink, the folder and the downloads (`rm ~/.local/bin/adb2; rm -r ~/.local/share/adb2-*; rm -f adb2-v*.tar.gz SHA256SUMS`). Stock adb was never changed. On a device, adb2 deploys its helper to `/data/local/tmp/adb2-agent-<first 12 hex of its sha256>`: the name is content-addressed, so a new release adds a new file and the old ones stay. Clean up with `adb shell 'rm -f /data/local/tmp/adb2-agent-*'` (any running helper is replaced on the next call).
 
 macOS: a binary downloaded with a browser carries the quarantine flag and Gatekeeper may refuse it; `xattr -dr com.apple.quarantine ~/.local/share/adb2-*` clears it. (Unverified: the CI binaries are not signed or notarized and this was not tried on a Mac with a browser download; `curl` downloads are not quarantined.)
@@ -51,7 +51,7 @@ A cold one-shot `serve` read is slower than stock (0.67x emulator, 0.36x USB [M]
 2. `ADB2_JSON=1` (exactly `1`) turns JSON mode on for the whole session. It is **ignored when adb2 runs as `adb` or `adb.exe`** (argv[0]), so tools that parse stock text keep working. An explicit `--json` always works. A shell shim named `adb` that execs adb2 under another name is not covered.
 3. Without `--json`, stdout, stderr and exit status are byte-identical to stock adb. Do not parse plain mode as JSON.
 4. Pass `-s <serial>` (or set `ANDROID_SERIAL`) whenever more than one device may be attached; otherwise you get status 11.
-5. Port and server selection follow stock: `ANDROID_ADB_SERVER_PORT`, `ADB_SERVER_SOCKET`. Use a port of your own for isolated work. Stock adb is found via `ADB2_STOCK_ADB`, else the first `adb` on `PATH` that is not adb2.
+5. Port and server selection follow stock: `ANDROID_ADB_SERVER_PORT`, `ADB_SERVER_SOCKET`. Use a port of your own for isolated work. Stock adb is found via `ADB2_STOCK_ADB`, else the first `adb` on `PATH` that is not adb2, else the SDK locations above (the error `stock adb not found; tried ...` lists every path tried).
 6. Nothing is interactive. Do not rely on a prompt.
 
 ## The envelope (`schema` 1)

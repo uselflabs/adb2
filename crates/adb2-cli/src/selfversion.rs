@@ -52,9 +52,9 @@ pub fn try_run(
     Some(ExitCode::SUCCESS)
 }
 
-/// The `adb2` object of a `--json version` envelope: `{version, git, agents}`. `agents` are the
+/// The `adb2` object of a `--json version` envelope: `{version, git, agents, stock}`. `agents` are the
 /// target triples of the `adb2-agent-<triple>` files in the agent folder (sorted), so a caller sees
-/// which devices the resident agent could serve. A `stock: {path, via}` member can join it later.
+/// which devices the resident agent could serve. `stock` is `{path, via}` of the stock adb that would run, or `{path: null, via: null, error}`.
 pub fn envelope_object() -> String {
     let mut agents: Vec<String> = crate::serve::agent_dir()
         .and_then(|d| std::fs::read_dir(d).ok())
@@ -64,5 +64,10 @@ pub fn envelope_object() -> String {
         .filter_map(|n| n.strip_prefix("adb2-agent-").map(str::to_string))
         .collect();
     agents.sort();
-    serde_json::json!({"version": VERSION, "git": GIT, "agents": agents}).to_string()
+    let stock = match crate::passthrough::locate_stock() {
+        Ok((path, via)) => serde_json::json!({"path": path.to_string_lossy(), "via": via}),
+        Err(why) => serde_json::json!({"path": null, "via": null, "error": why}),
+    };
+    serde_json::json!({"version": VERSION, "git": GIT, "agents": agents, "stock": stock})
+        .to_string()
 }

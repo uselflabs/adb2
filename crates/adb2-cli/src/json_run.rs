@@ -617,6 +617,12 @@ fn passthrough(
             }
             out.ran(c.code, fields)
         }
+        Err(msg) if out.op == "version" => out.error_with(
+            Kind::StockAdb,
+            &msg,
+            Kind::StockAdb.exit(),
+            vec![("adb2", crate::selfversion::envelope_object())],
+        ),
         Err(msg) => out.error(Kind::StockAdb, &msg),
     }
 }

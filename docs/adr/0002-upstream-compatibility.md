@@ -16,7 +16,7 @@ across future Google platform-tools releases.
 1. **Feature negotiation everywhere.** Every fast path is gated on the server or device feature set (`host-serial:<s>:features`)
    and has a fallback. Unknown features are ignored, and features are never inferred from the Android version.
 2. **Passthrough superset.** Any subcommand or flag adb2 doesn't implement is exec'd to the stock `adb` found
-   via `$ADB2_STOCK_ADB` or `PATH`, with the same argv and the same port env. New Google features work on day one, and output says `via: stock-adb`.
+   via `$ADB2_STOCK_ADB`, then `PATH`, then the SDK's `platform-tools/adb` (`$ANDROID_HOME`, `$ANDROID_SDK_ROOT`, the per-OS default SDK dir), with the same argv and the same port env. New Google features work on day one, and output says `via: stock-adb`.
 3. **The installed stock binary is the behavioural oracle.** Compatibility is defined as matching what it does
    (`bench/run.sh BENCH_VERIFY_ONLY=1`, `compat-auditor`), not what the docs say. Source diffs only tell us where to look.
 4. **Pinned upstream.** `tools/upstream/PINNED` records the AOSP tag/sha and the platform-tools build adb2 is verified against.

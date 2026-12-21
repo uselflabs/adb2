@@ -87,3 +87,59 @@ fn plain_version_and_dash_dash_version_are_stocks_bytes() {
         assert!(o.stderr.is_empty());
     }
 }
+
+#[test]
+fn json_version_names_the_stock_adb_and_the_candidate_that_won() {
+    let stock = fake_stock("s");
+    let v: serde_json::Value =
+        serde_json::from_slice(&run(&["--json", "version"], &stock).stdout).unwrap();
+    assert_eq!(v["adb2"]["stock"]["via"], "env");
+    assert_eq!(v["adb2"]["stock"]["path"], stock.to_str().unwrap());
+
+    // no env var, empty PATH: the SDK root wins
+    let sdk = stock.parent().unwrap().join("sdk");
+    std::fs::create_dir_all(sdk.join("platform-tools")).unwrap();
+    std::fs::copy(&stock, sdk.join("platform-tools/adb")).unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_adb2"))
+        .args(["--json", "version"])
+        .env_remove("ADB2_STOCK_ADB")
+        .env("PATH", "/nonexistent")
+        .env("ANDROID_HOME", &sdk)
+        .env_remove("ANDROID_SDK_ROOT")
+        .output()
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["adb2"]["stock"]["via"], "android_home", "{v}");
+    assert!(
+        v["adb2"]["stock"]["path"]
+            .as_str()
+            .unwrap()
+            .ends_with("platform-tools/adb")
+    );
+}
+
+#[test]
+fn json_version_without_stock_reports_it_inside_a_typed_error() {
+    let empty = std::env::temp_dir().join(format!("adb2-vj-{}-none", std::process::id()));
+    std::fs::create_dir_all(&empty).unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_adb2"))
+        .args(["--json", "version"])
+        .env_remove("ADB2_STOCK_ADB")
+        .env("PATH", "/nonexistent")
+        .env("HOME", &empty)
+        .env_remove("ANDROID_HOME")
+        .env_remove("ANDROID_SDK_ROOT")
+        .output()
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["ok"], false);
+    assert_eq!(v["error"]["kind"], "stock_adb");
+    assert_eq!(v["adb2"]["stock"]["path"], serde_json::Value::Null);
+    assert!(
+        v["adb2"]["stock"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("not found")
+    );
+    assert_eq!(v["adb2"]["version"], env!("CARGO_PKG_VERSION"));
+}

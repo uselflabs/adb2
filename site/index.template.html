@@ -108,7 +108,7 @@
 
 <section id="start">
 <h2>Install and quick start</h2>
-<p>From source today (Rust 1.95 is pinned by <code>rust-toolchain.toml</code>). Stock <code>adb</code> must be on <code>PATH</code> for passthrough, or set <code>ADB2_STOCK_ADB</code>.</p>
+<p>From source today (Rust 1.95 is pinned by <code>rust-toolchain.toml</code>). Passthrough needs stock <code>adb</code>: adb2 finds it on <code>PATH</code>, then in <code>$ANDROID_HOME</code>, <code>$ANDROID_SDK_ROOT</code> or the default SDK directory, or you set <code>ADB2_STOCK_ADB</code>.</p>
 <pre><code>git clone https://github.com/uselflabs/adb2 &amp;&amp; cd adb2
 cargo build --release -p adb2-cli
 ln -s "$PWD/target/release/adb2" ~/bin/adb2      # or install it under the name adb</code></pre>

@@ -42,10 +42,10 @@ Stock's `--version` and `version` still go to stock, byte-identical in plain mod
 ### Detecting adb2 (#100)
 
 Under `--json`, `version` is stock's passthrough envelope plus an `adb2` object next to stock's `stdout`:
-`{"op":"version","via":"stock-adb","exit_code":0,"stdout":"Android Debug Bridge version 1.0.41\n...","adb2":{"version":"0.1.0-alpha","git":"v0.1.0-alpha","agents":["aarch64-linux-android"]},...}`.
+`{"op":"version","via":"stock-adb","exit_code":0,"stdout":"Android Debug Bridge version 1.0.41\n...","adb2":{"version":"0.1.0-alpha","git":"v0.1.0-alpha","agents":["aarch64-linux-android"],"stock":{"path":"/usr/bin/adb","via":"path"}},...}`.
 `agents` are the target triples of the `adb2-agent-<triple>` files in the agent folder (`$ADB2_AGENT_DIR`, else beside the
 binary), sorted; `[]` when there are none. `adb2 help --json` carries `adb2_version` (the semver string) beside `help_schema`.
-Both forms are covered by `crates/adb2-cli/tests/version_json.rs`. Members may be added to the `adb2` object later.
+Both forms are covered by `crates/adb2-cli/tests/version_json.rs`. `stock` is the stock adb adb2 would run: `path` and `via`, the candidate that won (`env`, `path`, `android_home`, `android_sdk_root`, `default_sdk`), from the same lookup passthrough uses; when none is found it is `{"path":null,"via":null,"error":"<why>"}` and the envelope is the usual `stock_adb` error plus the `adb2` object. `help --json` carries only `adb2_version` (resolving stock there would add filesystem work to a static document). Members may be added to the `adb2` object later.
 
 ## Envelope (`schema` 1)
 
