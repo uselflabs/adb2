@@ -25,6 +25,15 @@ The adb server on port 5037 and the AVDs are shared with other sessions and tool
 4. **Wait for boot.** Done when `adb -s emulator-5570 shell getprop sys.boot_completed` prints `1`. This takes about 60–120 s cold.
 5. **Clean up when done.** Kill only your recorded PID (`kill $(cat "$SCRATCH/emu.pid")`) and kill only your private server (`adb -P <port> kill-server`). Remove what you created under `/data/local/tmp`.
 
+## Optional target: 16 KB page-size AVD (`adb2-16k`)
+
+For anything that ships a native binary to the device (the agent, #104): a 4 KB-aligned ELF segfaults (rc 139) at start on a 16 KB kernel. Image `system-images;android-35;google_apis_ps16k;arm64-v8a`, private AVD, never modify the shared ones:
+```
+sdkmanager "system-images;android-35;google_apis_ps16k;arm64-v8a"   # a ~1-2 GB download (on 2026-12-21 this Mac had an empty image dir)
+echo no | avdmanager create avd -n adb2-16k -k "system-images;android-35;google_apis_ps16k;arm64-v8a" -d pixel_6
+```
+Boot it as in step 3 (`-avd adb2-16k`, own console port, `-read-only`) only when `sysctl -n vm.loadavg` load1 < 5 and at most one other qemu runs. Confirm `adb -s emulator-<port> shell getconf PAGE_SIZE` prints 16384. Check a binary before pushing it: `tools/check-agent-align.sh <elf>` (every PT_LOAD p_align must be >= 0x4000).
+
 ## Gotchas
 - `adb kill-server` without `-P`/env, or `adb start-server` on 5037, disrupts other sessions. Always pass your port.
 - zsh does not word-split `$A` when `A="adb -s X"`. Use bash for scripts with command variables.

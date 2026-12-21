@@ -176,7 +176,7 @@ Error codes: `-32700` parse, `-32600` bad request, `-32601` unknown method, `-32
 
 ## Guarantees
 
-- Plain mode is byte-identical to stock adb for what adb2 implements (differential suites with `cmp`, see README). One intended difference: with stdin closed, stock fails and adb2 works ([compat-exceptions.md](compat-exceptions.md)).
+- Plain mode is byte-identical to stock adb for what adb2 implements (differential suites with `cmp`, see README). The intended differences are listed in [compat-exceptions.md](compat-exceptions.md).
 - adb2 never runs a device command a second time through another path.
 - Every wait is bounded, with the gaps under "Known limits".
 - A value that is not UTF-8 is never returned as lossy text.

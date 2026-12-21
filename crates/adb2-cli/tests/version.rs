@@ -129,3 +129,40 @@ fn a_bad_timeout_is_a_usage_error_not_a_version() {
         );
     }
 }
+
+#[test]
+fn a_bad_via_is_a_usage_error_not_a_version() {
+    for args in [
+        &["--via", "bogus", "--adb2-version"][..],
+        &["--via=bogus", "--adb2-version"],
+        &["--via=", "--adb2-version"],
+        &["--via", "bogus", "--json", "--adb2-version"],
+    ] {
+        let o = run(args);
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {o:?}");
+        assert!(
+            !String::from_utf8_lossy(&o.stdout).contains("adb2 0."),
+            "{args:?}"
+        );
+    }
+    // --json: a usage envelope, not a version
+    let o = run(&["--json", "--via", "bogus", "--adb2-version"]);
+    assert_eq!(o.status.code(), Some(2), "{o:?}");
+    let v: serde_json::Value =
+        serde_json::from_str(std::str::from_utf8(&o.stdout).unwrap().trim()).unwrap();
+    assert_eq!(v["error"]["kind"], "usage", "{v}");
+}
+
+#[test]
+fn a_valid_via_still_prints_the_version() {
+    let plain = run(&["--adb2-version"]);
+    for via in ["stock", "native", "agent"] {
+        let o = run(&["--via", via, "--adb2-version"]);
+        assert_eq!(o.status.code(), Some(0), "{via}: {o:?}");
+        assert_eq!(o.stdout, plain.stdout, "{via}");
+        assert_eq!(
+            json_of(&run(&["--via", via, "--json", "--adb2-version"]))["op"],
+            "adb2-version"
+        );
+    }
+}

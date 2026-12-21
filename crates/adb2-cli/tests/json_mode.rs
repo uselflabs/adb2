@@ -1383,3 +1383,344 @@ fn with_a_transport_id_the_envelope_has_no_serial_but_the_id() {
     assert!(v.get("serial").is_none(), "{v}");
     assert_eq!(v["transport_id"], 7);
 }
+
+// --- #91: one failure, one code, whichever path served it ------------------------------------------
+//
+// Stock's `shell` / `exec-*` selection failures print one line (`adb: <msg>` for shell,
+// `error: <msg>` for exec-*) and nothing on stdout; stock started the server first when it was
+// down (banner). The device's own stderr may print the same text, so adb2 asks the server (a
+// read-only `host-serial:S:features`) and reclassifies only when the server fails the same way.
+
+#[cfg(unix)]
+const AUTOSTART: &str =
+    "* daemon not running; starting now at tcp:5037\n* daemon started successfully\n";
+
+/// Run `adb2 --json -P <fake server> -s SERIAL <op>` with the fake stock printing `stderr` and
+/// exiting `code`. `answer` is what the fake server says to the `features` query.
+#[cfg(unix)]
+fn run91(op: &[&str], stderr: &str, answer: Vec<u8>, extra: &[&str]) -> Output {
+    let t = tempdir("r91");
+    fake_stock_says(&t, stderr, stock_code(op));
+    let f = Fake::start(vec![vec![expect(FEATURES_REQ), send(&answer)]]);
+    let port = f.addr.port().to_string();
+    let mut argv = vec!["--json", "-P", port.as_str(), "-s", SERIAL];
+    argv.extend(extra.iter().copied());
+    argv.extend(op.iter().copied());
+    adb2(&argv, &[], b"", &t)
+}
+
+/// Commands that stock serves: exec-in and `shell -t/-x` have no native plan, shell and exec-out
+/// are forced to stock.
+#[cfg(unix)]
+const STOCK_OPS: [(&[&str], &str); 5] = [
+    (&["shell", "true"], "adb"),
+    (&["exec-out", "true"], "error"),
+    (&["exec-in", "cat"], "error"),
+    (&["shell", "-t", "true"], "adb"),
+    (&["shell", "-x", "true"], "adb"),
+];
+
+/// What stock exits with when its own device selection fails: `shell` 1, exec-in/exec-out 255.
+#[cfg(unix)]
+fn stock_code(op: &[&str]) -> i32 {
+    if op[0] == "shell" { 1 } else { 255 }
+}
+
+#[cfg(unix)]
+fn via_stock(op: &[&str]) -> Vec<&'static str> {
+    if matches!(op, ["shell", "true"] | ["exec-out", "true"]) {
+        vec!["--via", "stock"]
+    } else {
+        vec![]
+    }
+}
+
+#[cfg(unix)]
+const NOT_FOUND: &str = "device 'emulator-5572' not found";
+#[cfg(unix)]
+const UNAUTH: &str = "device unauthorized.\nThis adb server's $ADB_VENDOR_KEYS is not set\nTry 'adb kill-server' if that seems wrong.\nOtherwise check for a confirmation dialog on your device.";
+
+// Nothing ran on a device: stock fails before it sends the service (see cli-contract.md).
+#[cfg(unix)]
+#[test]
+fn a_selection_failure_of_a_stock_served_device_command_is_typed_cold_and_warm() {
+    for (op, prefix) in STOCK_OPS {
+        for banner in [AUTOSTART, ""] {
+            for (msg, answer, kind, status) in [
+                (NOT_FOUND, NOT_FOUND, "device_not_found", 10),
+                (
+                    "no devices/emulators found",
+                    "no devices/emulators found",
+                    "no_device",
+                    10,
+                ),
+                (
+                    "more than one device/emulator",
+                    "more than one device/emulator",
+                    "multiple_devices",
+                    11,
+                ),
+                ("device offline", "device offline", "offline", 13),
+                (UNAUTH, UNAUTH, "unauthorized", 12),
+            ] {
+                let line = if kind == "unauthorized" {
+                    let (head, tail) = msg.split_once('\n').unwrap();
+                    format!("{prefix}: {head}\n{tail}")
+                } else {
+                    format!("{prefix}: {msg}")
+                };
+                let stderr = format!("{banner}{line}");
+                let what = format!("{op:?} banner={} {kind}", !banner.is_empty());
+                let o = run91(op, &stderr, fail(answer), &via_stock(op));
+                assert_eq!(o.status.code(), Some(status), "{what}");
+                let v = envelope(&o);
+                assert_eq!(v["via"], "stock-adb", "{what}");
+                assert_eq!(v["error"]["kind"], kind, "{what}: {v}");
+                assert_eq!(v["stderr"], format!("{stderr}\n"), "{what}");
+                assert_eq!(v["exit_code"], stock_code(op), "{what}");
+            }
+        }
+    }
+}
+
+// Every guard is pinned with a server that WOULD confirm the same kind, so only the guard stops it.
+#[cfg(unix)]
+#[test]
+fn device_side_text_is_not_reclassified_unless_every_guard_holds() {
+    let line = format!("adb: {NOT_FOUND}");
+    let confirm = || fail(NOT_FOUND);
+    let plain = |o: &Output, what: &str| {
+        assert_eq!(o.status.code(), Some(20), "{what}");
+        assert!(envelope(o).get("error").is_none(), "{what}");
+    };
+    for (op, _) in STOCK_OPS {
+        let via = via_stock(op);
+        // not one whole stock line, though the server would confirm its kind
+        let block = format!("adb: {UNAUTH}");
+        for (stderr, answer) in [
+            (format!("{line}\nsomething else\n"), NOT_FOUND),
+            (format!("{AUTOSTART}{line}\nsomething else"), NOT_FOUND),
+            // the spawn line without "daemon started"
+            (
+                "* daemon not running; starting now at tcp:5037\nadb: device offline".into(),
+                "device offline",
+            ),
+            // a leading blank line
+            (format!("\n{line}"), NOT_FOUND),
+            // noise in front of the unauthorized block
+            (format!("noise\n{block}"), UNAUTH),
+            (format!("noise\n{line}"), NOT_FOUND),
+            (format!("* daemon started successfully\n{line}"), NOT_FOUND),
+            (
+                format!(
+                    "adb server version (41) doesn't match this client (42); killing...\n{line}"
+                ),
+                NOT_FOUND,
+            ),
+        ] {
+            plain(
+                &run91(op, &stderr, fail(answer), &via),
+                &format!("{op:?} {stderr:?}"),
+            );
+        }
+        // the probe answers another kind: the text came from the device
+        for (answer, what) in [
+            ("device offline", "offline"),
+            ("no devices/emulators found", "no_device"),
+            ("more than one device/emulator", "multiple"),
+            ("something new", "server"),
+        ] {
+            plain(
+                &run91(op, &line, fail(answer), &via),
+                &format!("{op:?} probe says {what}"),
+            );
+        }
+        // the device exists
+        plain(
+            &run91(op, &line, FEATURES_OK.to_vec(), &via),
+            &format!("{op:?} exists"),
+        );
+        // unauthorized block with a line too many
+        let block = String::from(
+            "adb: device unauthorized.\nx\nThis adb server's $ADB_VENDOR_KEYS is not set\nTry 'adb kill-server' if that seems wrong.\nOtherwise check for a confirmation dialog on your device.",
+        );
+        plain(
+            &run91(op, &block, fail(UNAUTH), &via),
+            &format!("{op:?} five-line block"),
+        );
+        // stdout is not empty: the device ran
+        let t = tempdir("r91-out");
+        std::fs::write(
+            t.join("adb"),
+            format!("#!/bin/sh\necho out\nprintf '%s\\n' \"{line}\" >&2\nexit 1\n"),
+        )
+        .unwrap();
+        std::fs::set_permissions(t.join("adb"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let f = Fake::start(vec![vec![expect(FEATURES_REQ), send(&confirm())]]);
+        let port = f.addr.port().to_string();
+        let mut argv = vec!["--json", "-P", port.as_str(), "-s", SERIAL];
+        argv.extend(via.iter().copied());
+        argv.extend(op.iter().copied());
+        plain(&adb2(&argv, &[], b"", &t), &format!("{op:?} stdout"));
+    }
+}
+
+// The probe obeys --timeout: a server that never answers ends the run at the budget.
+#[cfg(unix)]
+#[test]
+fn the_selection_probe_is_bounded_by_the_timeout_budget() {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port().to_string();
+    let hold = std::thread::spawn(move || {
+        let c = l.accept();
+        std::thread::sleep(std::time::Duration::from_secs(8));
+        drop(c);
+    });
+    let t = tempdir("r91-to");
+    fake_stock_says(&t, &format!("error: {NOT_FOUND}"), 255);
+    let start = std::time::Instant::now();
+    let o = adb2(
+        &[
+            "--json",
+            "--timeout",
+            "300",
+            "-P",
+            &port,
+            "-s",
+            SERIAL,
+            "exec-in",
+            "cat",
+        ],
+        &[],
+        b"",
+        &t,
+    );
+    assert!(
+        start.elapsed() < std::time::Duration::from_millis(2500),
+        "{:?}",
+        start.elapsed()
+    );
+    let v = envelope(&o);
+    assert_eq!(v["error"]["kind"], "timeout", "{v}");
+    assert_eq!(o.status.code(), Some(30));
+    drop(hold);
+}
+
+// A fake stock that prints `stderr` exactly (no newline added) and exits `code`.
+#[cfg(unix)]
+fn run91_raw(op: &[&str], printf_arg: &str, code: i32, extra: &[&str]) -> Output {
+    let t = tempdir("r91-raw");
+    std::fs::write(
+        t.join("adb"),
+        format!(
+            "#!/bin/sh\nprintf '{}' >&2\nexit {code}\n",
+            printf_arg.replace('\'', "'\\''")
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(t.join("adb"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let f = Fake::start(vec![vec![expect(FEATURES_REQ), send(&fail(NOT_FOUND))]]);
+    let port = f.addr.port().to_string();
+    let mut argv = vec!["--json", "-P", port.as_str(), "-s", SERIAL];
+    argv.extend(extra.iter().copied());
+    argv.extend(op.iter().copied());
+    adb2(&argv, &[], b"", &t)
+}
+
+#[cfg(unix)]
+#[test]
+fn only_whole_lines_with_stocks_own_exit_code_are_a_selection_failure() {
+    // no trailing newline: not a whole stock line
+    let o = run91_raw(
+        &["exec-in", "cat"],
+        "error: device 'emulator-5572' not found",
+        255,
+        &[],
+    );
+    assert_eq!(o.status.code(), Some(20));
+    assert!(envelope(&o).get("error").is_none());
+    // text before the last newline-less line: the line count alone would pass it
+    let o = run91_raw(
+        &["exec-in", "cat"],
+        "noise\\nerror: device 'emulator-5572' not found",
+        255,
+        &[],
+    );
+    assert_eq!(o.status.code(), Some(20));
+    assert!(envelope(&o).get("error").is_none());
+    // control: the same with the newline is reclassified
+    let o = run91_raw(
+        &["exec-in", "cat"],
+        "error: device 'emulator-5572' not found\\n",
+        255,
+        &[],
+    );
+    assert_eq!(o.status.code(), Some(10));
+    // the other family's exit code: the command ran
+    for (op, code) in [
+        (&["exec-in", "cat"][..], 1),
+        (&["shell", "-t", "true"][..], 255),
+    ] {
+        let o = run91_raw(op, "adb: device 'emulator-5572' not found\\n", code, &[]);
+        assert_eq!(o.status.code(), Some(20), "{op:?} exit {code}");
+        assert!(envelope(&o).get("error").is_none(), "{op:?} exit {code}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_shell_that_ran_then_lost_its_device_is_not_a_selection_failure() {
+    let t = tempdir("r91-review");
+    fake_stock_says(&t, "error: device offline", 255);
+    let f = Fake::start(vec![vec![
+        expect(FEATURES_REQ),
+        send(&fail("device offline")),
+    ]]);
+    let port = f.addr.port().to_string();
+    let o = adb2(
+        &[
+            "--json",
+            "-P",
+            &port,
+            "-s",
+            SERIAL,
+            "shell",
+            "-T",
+            "echo 'error: device offline' >&2; reboot",
+        ],
+        &[],
+        b"",
+        &t,
+    );
+    let v = envelope(&o);
+    assert_eq!(v["exit_code"], 255, "{v}");
+    assert_eq!(
+        o.status.code(),
+        Some(20),
+        "a command that ran was reclassified: {v}"
+    );
+}
+
+// Without --timeout the probe is capped at 5 s and a stall is not a timeout of the run's budget.
+#[cfg(unix)]
+#[test]
+fn a_stalled_probe_without_a_budget_leaves_the_command_failure() {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port().to_string();
+    let hold = std::thread::spawn(move || {
+        let c = l.accept();
+        std::thread::sleep(std::time::Duration::from_secs(8));
+        drop(c);
+    });
+    let t = tempdir("r91-nb");
+    fake_stock_says(&t, &format!("error: {NOT_FOUND}"), 255);
+    let o = adb2(
+        &["--json", "-P", &port, "-s", SERIAL, "exec-in", "cat"],
+        &[],
+        b"",
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(20));
+    assert!(envelope(&o).get("error").is_none());
+    drop(hold);
+}

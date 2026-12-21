@@ -32,6 +32,12 @@ struct Device {
     /// raw bytes written instead of an agent (shell error text)
     raw_start: Mutex<Option<Vec<u8>>>,
     silent_agent: Mutex<bool>,
+    /// the started agent dies at once with this shell exit status (139 = SIGSEGV)
+    crash_rc: Mutex<Option<u8>>,
+    /// REPRO: adbd restarts as root (`adb root`) as the crashed start's stream closes
+    root_after_crash: Mutex<bool>,
+    /// REPRO: the post-mortem command hangs (wedged device)
+    postmortem_hangs: Mutex<bool>,
     /// like raw_start, but only for the first start attempt
     raw_start_once: Mutex<Option<Vec<u8>>>,
     /// what `getprop ro.product.cpu.abi` says (default arm64-v8a)
@@ -235,6 +241,21 @@ fn serve_service(dev: &Arc<Device>, svc: &str, mut s: TcpStream) {
                 );
             }
         }
+    } else if cmd.contains("/data/local/tmp/adb2-agent-") && cmd.contains("echo rc=$?") {
+        // the post-mortem run of the file: the shell's exit status of the crashed agent. The
+        // uid-0 guard in the command makes a root adbd print ROOT instead of running the file.
+        if *dev.uid0.lock().unwrap() {
+            if cmd.starts_with("if [ \"$(id -u") {
+                s.write_all(b"ROOT\n").unwrap();
+                return;
+            }
+            dev.log.lock().unwrap().push(format!("RAN AS ROOT: {cmd}"));
+        }
+        if *dev.postmortem_hangs.lock().unwrap() {
+            std::thread::sleep(Duration::from_secs(30));
+        }
+        let rc = dev.crash_rc.lock().unwrap().unwrap_or(0);
+        writeln!(s, "rc={rc}").unwrap();
     } else if cmd.starts_with("find ") {
         // stale-part sweep: the fake keeps no timestamps, so it only records the request
     } else if cmd.starts_with("head -c ") {
@@ -277,6 +298,12 @@ fn serve_service(dev: &Arc<Device>, svc: &str, mut s: TcpStream) {
         if *dev.uid0.lock().unwrap() {
             s.write_all(b"ROOT\n").unwrap();
             return;
+        }
+        if dev.crash_rc.lock().unwrap().is_some() {
+            if *dev.root_after_crash.lock().unwrap() {
+                *dev.uid0.lock().unwrap() = true;
+            }
+            return; // the process died before writing anything: the stream just ends
         }
         let agent_path = cmd
             .split("exec ")
@@ -690,6 +717,27 @@ fn shell_error_text_instead_of_an_agent_is_reported_as_text() {
 }
 
 #[test]
+fn an_agent_killed_by_a_signal_at_start_is_named_in_the_error() {
+    let f = start();
+    *f.dev.crash_rc.lock().unwrap() = Some(139);
+    let e = AgentSession::open(&Server::new(f.addr), &sel(), &bin_for, dl())
+        .err()
+        .unwrap();
+    let m = e.to_string();
+    assert!(m.contains("agent exited with signal 11 at start"), "{m}");
+}
+
+#[test]
+fn an_agent_that_closes_the_stream_but_runs_fine_keeps_the_plain_error() {
+    let f = start();
+    *f.dev.raw_start.lock().unwrap() = Some(Vec::new());
+    let e = AgentSession::open(&Server::new(f.addr), &sel(), &bin_for, dl())
+        .err()
+        .unwrap();
+    assert_eq!(e.to_string(), "agent protocol: agent closed the stream");
+}
+
+#[test]
 fn an_agent_that_cannot_hash_itself_is_reported_with_its_message() {
     let f = start();
     let mut raw = Vec::new();
@@ -1000,6 +1048,64 @@ fn a_device_that_exits_early_is_reported_with_its_exit_code_and_stderr() {
     let (_f, r) = deploy_with_mode("early_exit", &big, dl());
     let e = r.unwrap_err().to_string();
     assert!(e.contains("exit 3") && e.contains("disk full"), "{e}");
+}
+
+#[test]
+fn repro_postmortem_never_runs_the_file_as_root() {
+    let f = start();
+    *f.dev.crash_rc.lock().unwrap() = Some(139);
+    *f.dev.root_after_crash.lock().unwrap() = true;
+    let r = AgentSession::open_with(&Server::new(f.addr), &sel(), &bin_for, dl(), false);
+    let log = f.dev.log.lock().unwrap().clone();
+    eprintln!("result: {:?}", r.as_ref().err().map(|e| e.to_string()));
+    for l in &log {
+        eprintln!("log: {l}");
+    }
+    assert!(
+        !log.iter().any(|l| l.starts_with("RAN AS ROOT")),
+        "agent file executed by root adbd without the uid guard"
+    );
+}
+
+#[test]
+fn a_hung_postmortem_does_not_spend_the_deadline() {
+    let f = start();
+    *f.dev.crash_rc.lock().unwrap() = Some(139);
+    *f.dev.postmortem_hangs.lock().unwrap() = true;
+    let t = std::time::Instant::now();
+    let e = AgentSession::open(
+        &Server::new(f.addr),
+        &sel(),
+        &bin_for,
+        Deadline::after(Duration::from_secs(3)),
+    )
+    .err()
+    .unwrap();
+    eprintln!(
+        "err={e} kind_timeout={} after {:?}",
+        matches!(e, AgentError::Timeout),
+        t.elapsed()
+    );
+    assert!(
+        t.elapsed() < Duration::from_secs(2),
+        "open took {:?}",
+        t.elapsed()
+    );
+}
+
+#[test]
+fn device_text_containing_closed_does_not_trigger_the_postmortem() {
+    let f = start();
+    *f.dev.raw_start.lock().unwrap() = Some(b"/system/bin/sh: pipe closed\n".to_vec());
+    *f.dev.crash_rc.lock().unwrap() = None;
+    let e = AgentSession::open_with(&Server::new(f.addr), &sel(), &bin_for, dl(), false)
+        .err()
+        .unwrap();
+    let log = f.dev.log.lock().unwrap().clone();
+    eprintln!("err={e}");
+    let pm = log.iter().filter(|l| l.contains("echo rc=$?")).count();
+    eprintln!("post-mortem runs: {pm}");
+    assert_eq!(pm, 0, "a BadMagic text containing 'closed' re-ran the file");
 }
 
 // ---- resident agent on `localabstract:` (docs/agent-protocol.md, "Resident agent") ----

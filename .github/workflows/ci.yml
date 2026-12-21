@@ -51,3 +51,15 @@ jobs:
       - run: ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" tools/setup-ndk.sh
       - run: cargo build -p adb2-agent --target aarch64-linux-android
       - run: cargo build -p adb2-agent --target x86_64-linux-android
+      # 16 KB page-size devices (Android 15+) cannot map a 4 KB-aligned agent (#104)
+      - name: Agents are 16 KB aligned (every PT_LOAD p_align >= 0x4000)
+        run: |
+          ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" tools/check-agent-align.sh \
+            target/aarch64-linux-android/debug/adb2-agent target/x86_64-linux-android/debug/adb2-agent
+      # the check must be able to fail: a deliberately 4 KB-aligned build has to be rejected (exit 1)
+      - name: The alignment check rejects a 4 KB-aligned agent
+        run: |
+          ADB2_AGENT_MAX_PAGE_SIZE=4096 cargo build -p adb2-agent --target aarch64-linux-android --target-dir target/align4k
+          rc=0
+          ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" tools/check-agent-align.sh target/align4k/aarch64-linux-android/debug/adb2-agent || rc=$?
+          [ "$rc" = 1 ] || { echo "expected exit 1 from the check, got $rc"; exit 1; }

@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Generate the machine-local .cargo/config.toml (gitignored) with NDK linkers for the device helper.
+# The 16 KB segment alignment Android 15+ needs (#104) is pinned in crates/adb2-agent/build.rs, not
+# here, so RUSTFLAGS or an old generated config cannot drop it; tools/check-agent-align.sh verifies it.
 # Uses $ANDROID_NDK_HOME, else the newest NDK under $ANDROID_HOME (default: ~/Library/Android/sdk or ~/Android/Sdk).
 set -euo pipefail
 SDK=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$([ -d "$HOME/Library/Android/sdk" ] && echo "$HOME/Library/Android/sdk" || echo "$HOME/Android/Sdk")}}
