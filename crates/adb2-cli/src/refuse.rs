@@ -5,7 +5,11 @@
 
 /// `Some(reason)` when `word rest...` must be refused.
 pub fn refusal(word: &str, rest: &[String]) -> Option<&'static str> {
-    refusal_with(word, rest, std::io::IsTerminal::is_terminal(&std::io::stdin()))
+    refusal_with(
+        word,
+        rest,
+        std::io::IsTerminal::is_terminal(&std::io::stdin()),
+    )
 }
 
 /// [`refusal`] with stdin's terminal-ness given: it decides whether `shell -xTt` is a local error.
@@ -41,7 +45,10 @@ pub fn refusal_with(word: &str, rest: &[String], stdin_tty: bool) -> Option<&'st
 /// adbd an empty command, which it answers with a login shell, shell_service.cpp:387-389).
 /// An option getopt rejects makes stock print its usage and exit, which is not unbounded.
 fn shell_is_interactive(rest: &[String], stdin_tty: bool) -> bool {
-    matches!(shell_scan(rest, stdin_tty), Some(ShellOpts { empty: true, .. }))
+    matches!(
+        shell_scan(rest, stdin_tty),
+        Some(ShellOpts { empty: true, .. })
+    )
 }
 
 /// An argument as text whose BYTE length is the raw one: each byte of invalid UTF-8 becomes one
@@ -306,7 +313,11 @@ mod tests {
         // terminal on stdin, so stock falls to raw mode and exits "-x only supports allocating a
         // pty", rc 1 (`client/commandline.cpp:763-788`, android-17.0.0_r2)
         for args in [&["-xTt"][..], &["-x", "-T", "-t"], &["-xT", "-t"]] {
-            assert_eq!(shell_session_with(args, false), Session::Rejected, "{args:?}");
+            assert_eq!(
+                shell_session_with(args, false),
+                Session::Rejected,
+                "{args:?}"
+            );
             assert_eq!(shell_session_with(args, true), Session::Stdin, "{args:?}");
             let owned = r(args);
             assert!(refusal_with("shell", &owned, true).is_some(), "{args:?}");
