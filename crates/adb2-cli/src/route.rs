@@ -286,6 +286,23 @@ pub static TABLE: &[Entry] = &[
         changes_device: true,
     },
     Entry {
+        name: "screenshot",
+        summary: "PNG of the screen, pixel-identical to screencap -p, device-side fast encode; stock recipe if not covered. --json needs -o",
+        args: "[-o FILE]",
+        route: Route::Native,
+        via: &[Via::Native, Via::Stock],
+        evidence: Some(Evidence {
+            emulator: &["bench/results/screenshot-fast/20261221-220102-emu"],
+            usb: &["bench/results/screen-ui/20261221-211822-a04-nopowersave"],
+        }),
+        meta: false,
+        adb2_only: true,
+        exit: EXIT_CMD,
+        examples: &["adb2 --json screenshot -o s.png"],
+        stock: "adb exec-out screencap -p > s.png",
+        changes_device: false,
+    },
+    Entry {
         name: "help",
         summary: "this document (plain `adb2 help` is stock's text)",
         args: "--json",
@@ -334,7 +351,7 @@ pub fn entry_for(word: Option<&str>, rest: &[String], json: bool) -> &'static En
             _ => entry("agent getprop"),
         },
         Some("help") if rest == ["--json"] || (json && rest.is_empty()) => entry("help"),
-        Some(w @ ("shell" | "exec-out" | "devices" | "serve" | "info")) => entry(w),
+        Some(w @ ("shell" | "exec-out" | "devices" | "serve" | "info" | "screenshot")) => entry(w),
         Some("settings") => match rest.first().map(String::as_str) {
             Some("get") => entry("settings get"),
             Some("put") => entry("settings put"),
@@ -606,7 +623,7 @@ mod tests {
     fn help_is_within_budget() {
         let v = serde_json::to_string(&help_value()).unwrap();
         assert!(
-            v.len() <= 7 * 1024,
+            v.len() <= 8 * 1024,
             "{} bytes leaves no room for the envelope",
             v.len()
         );

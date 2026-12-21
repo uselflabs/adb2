@@ -335,6 +335,30 @@ Default route and `via`: native; the stock recipe, with `fallback_reason`, when 
 
 `serve --stdio` methods `info`, `settings.get` and `settings.put` run the same recipes in one shell-v2 call each; `rpc.discover` and `help --json` list the three rows.
 
+## `screenshot` (#74, adb2-only)
+
+`adb2 [-s SERIAL] [--json] screenshot [-o FILE|-]` writes one PNG, pixel-identical to `adb exec-out screencap -p`
+(stock's PNG bytes differ from run to run, so exactness is a pixel comparison, `bench/probes/screen-ui/rawenc/src/bin/pixcmp.rs`).
+- **Native route** (default, `--via native`): one `shell,v2` call (no PTY) running `screencap | <agent> encode png-fast`.
+  The agent (`adb2-agent-<triple>` in the agent folder) is pushed once and verified like `serve`'s. Header of the raw frame:
+  `w, h, format, dataspace`, four little-endian u32 (`frameworks/base/cmds/screencap/screencap.cpp:246-255`, android-17.0.0_r2).
+  The encoder accepts only RGBA_8888 with a 16-byte header and exactly `w*h*4` pixel bytes; anything else makes it exit 2 (wrong
+  byte count: `screencap` failed or was cut short), 3 (format or size not verified) or 4 (I/O) with one line on stderr and nothing on stdout.
+  The host also checks the PNG signature, IHDR and the closing IEND before it writes the file.
+- **Fallback** (default route, never with `--via native`): the stock recipe `exec-out screencap -p`, with `fallback_reason`,
+  when the device lacks `shell_v2`, no agent exists for the ABI, adbd runs as root, the global arguments have no native path, the
+  encoder exited non-zero, or `screenshot` got arguments other than `-o` (they go to `screencap -p` as written: `-d <id>`). A screenshot
+  only reads the device, so stock may run after a failed attempt. `--via stock` runs it directly. `--via agent` is a usage error.
+- **Output**: `-o FILE` (written through a temporary file and a rename: a failure leaves no partial file), or the PNG on stdout in plain mode
+  (refused when stdout is a terminal). `--json` needs `-o` (the envelope owns stdout). Success envelope: the usual fields plus
+  `path`, `bytes`, `width`, `height`, `format: "png"`, and on the native route `encoder: "png-fast"`, `agent_pushed`.
+- **Failures** (JSON): `usage` 2; device selection errors typed as for `shell` (10-13); `timeout` 30 (`--timeout`, else a 30 s default for the
+  whole run, so no wait is unbounded); `protocol` 14 when stock printed text instead of a PNG (`exec-out` has no exit status; the text, e.g.
+  `screencap`'s own error, is in `error.message`); `server` 14 for `--via native` when the native route could not produce a PNG; stock's own
+  failure `20` with `exit_code`. Plain: `adb2: <message>` on stderr, exit 1 (124 on timeout, 2 usage).
+- Plain-mode `exec-out screencap -p` keeps stock's bytes (this contract's plain-mode rule), so it is not rerouted; use `screenshot`.
+Covered by `crates/adb2-cli/tests/screenshot.rs`, `crates/adb2-core/tests/screenshot.rs`, `crates/adb2-agent/src/pngenc.rs`.
+
 ## Registry
 
 Native ops are `adb2_core::ops::Op` implementations (`NAMES`): a typed request and response per op,

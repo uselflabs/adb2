@@ -1,0 +1,370 @@
+//! `adb2 screenshot` through the binary. Two stand-ins: a fake adb server that also plays the
+//! device (`adb2-core/tests/support/shot_device.rs`: deploys the agent, runs the real encoder on a
+//! raw frame the test chooses), and a stock `adb` shell stub that logs its argv and answers
+//! `exec-out screencap -p` with a PNG or text of the test's choosing.
+#![cfg(unix)]
+
+#[path = "../../adb2-core/tests/fake_server.rs"]
+mod fake_server;
+#[path = "support/hermetic.rs"]
+mod hermetic;
+#[path = "../../adb2-core/tests/support/shot_device.rs"]
+mod shot_device;
+
+use hermetic::Hermetic;
+use serde_json::Value;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+struct Tmp(PathBuf);
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+fn tempdir(name: &str) -> Tmp {
+    let d = std::env::temp_dir().join(format!("adb2-shot-it-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    Tmp(d)
+}
+
+/// What the stock stub prints for `exec-out screencap -p ...`: the bytes of this file.
+fn stock_stub(dir: &Path, answer: &[u8]) {
+    std::fs::write(dir.join("answer"), answer).unwrap();
+    let body = format!(
+        "#!/bin/sh\nPATH=/usr/bin:/bin\nIFS='|'; echo \"$*\" >> '{log}'\nunset IFS\ncat '{ans}'\n",
+        log = dir.join("calls.log").display(),
+        ans = dir.join("answer").display()
+    );
+    let p = dir.join("adb");
+    std::fs::write(&p, body).unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn stock_calls(dir: &Path) -> Vec<String> {
+    std::fs::read_to_string(dir.join("calls.log"))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A PNG made from the fake device's frame by the real encoder: what stock would print.
+fn stock_png() -> Vec<u8> {
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let raw = shot_device::frame_2x2();
+    assert_eq!(
+        adb2_agent::pngenc::run(&mut raw.as_slice(), &mut out, &mut err),
+        0
+    );
+    out
+}
+
+fn agent_dir(t: &Path) -> PathBuf {
+    let d = t.join("agents");
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(d.join("adb2-agent-aarch64-linux-android"), shot_device::BIN).unwrap();
+    d
+}
+
+fn adb2(t: &Path, port: Option<u16>, args: &[&str]) -> Output {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_adb2"));
+    c.hermetic().path_stock().env("PATH", t);
+    c.env("ADB2_AGENT_DIR", agent_dir(t));
+    if let Some(p) = port {
+        c.args(["-P", &p.to_string()]);
+    }
+    c.args(["-s", "fake"])
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
+}
+
+fn json(o: &Output) -> Value {
+    serde_json::from_slice(&o.stdout).unwrap_or_else(|e| {
+        panic!(
+            "not one JSON object: {e}: {} / {}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        )
+    })
+}
+
+fn decode(bytes: &[u8]) -> (u32, u32, Vec<u8>) {
+    let mut r = png::Decoder::new(std::io::Cursor::new(bytes))
+        .read_info()
+        .unwrap();
+    let mut buf = vec![0; r.output_buffer_size()];
+    let i = r.next_frame(&mut buf).unwrap();
+    buf.truncate(i.buffer_size());
+    (i.width, i.height, buf)
+}
+
+fn fake_with_frame() -> shot_device::Fake {
+    let f = shot_device::start();
+    *f.dev.raw.lock().unwrap() = shot_device::frame_2x2();
+    f
+}
+
+#[test]
+fn json_native_writes_the_png_and_reports_it() {
+    let t = tempdir("native");
+    let f = fake_with_frame();
+    let out = t.0.join("shot.png");
+    let o = adb2(
+        &t.0,
+        Some(f.addr.port()),
+        &["--json", "screenshot", "-o", out.to_str().unwrap()],
+    );
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
+    assert!(o.stderr.is_empty());
+    let v = json(&o);
+    assert_eq!(v["op"], "screenshot");
+    assert_eq!(v["via"], "native");
+    assert_eq!(v["ok"], true);
+    assert_eq!(
+        (v["width"].as_u64(), v["height"].as_u64()),
+        (Some(2), Some(2))
+    );
+    assert_eq!(v["agent_pushed"], true);
+    assert_eq!(v["path"], out.to_str().unwrap());
+    let bytes = std::fs::read(&out).unwrap();
+    assert_eq!(v["bytes"].as_u64(), Some(bytes.len() as u64));
+    assert_eq!(decode(&bytes).2, shot_device::frame_2x2()[16..]);
+    assert!(stock_calls(&t.0).is_empty(), "native must not start stock");
+    // the second shot finds the agent in place
+    let o = adb2(
+        &t.0,
+        Some(f.addr.port()),
+        &["--json", "screenshot", "-o", out.to_str().unwrap()],
+    );
+    assert_eq!(json(&o)["agent_pushed"], false);
+}
+
+#[test]
+fn plain_mode_prints_nothing_with_o_and_the_png_on_stdout_without_it() {
+    let t = tempdir("plain");
+    let f = fake_with_frame();
+    let out = t.0.join("a.png");
+    let o = adb2(
+        &t.0,
+        Some(f.addr.port()),
+        &["screenshot", "-o", out.to_str().unwrap()],
+    );
+    assert_eq!(o.status.code(), Some(0));
+    assert!(o.stdout.is_empty() && o.stderr.is_empty());
+    let o2 = adb2(&t.0, Some(f.addr.port()), &["screenshot"]);
+    assert_eq!(o2.status.code(), Some(0));
+    assert_eq!(decode(&o2.stdout).2, shot_device::frame_2x2()[16..]);
+    assert_eq!(decode(&std::fs::read(&out).unwrap()).0, 2);
+}
+
+#[test]
+fn a_cut_short_screencap_falls_back_to_stock_and_says_why() {
+    let t = tempdir("short");
+    let f = fake_with_frame();
+    f.dev.raw.lock().unwrap().truncate(20);
+    stock_stub(&t.0, &stock_png());
+    let out = t.0.join("shot.png");
+    let o = adb2(
+        &t.0,
+        Some(f.addr.port()),
+        &["--json", "screenshot", "-o", out.to_str().unwrap()],
+    );
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
+    let v = json(&o);
+    assert_eq!(v["via"], "stock-adb");
+    let why = v["fallback_reason"].as_str().unwrap();
+    assert!(why.contains("encoder exited 2"), "{why}");
+    assert_eq!(
+        std::fs::read(&out).unwrap(),
+        std::fs::read(t.0.join("answer")).unwrap()
+    );
+    let calls = stock_calls(&t.0);
+    assert_eq!(calls.len(), 1);
+    assert!(calls[0].ends_with("exec-out|screencap|-p"), "{calls:?}");
+}
+
+#[test]
+fn via_native_never_hands_over_and_leaves_no_file() {
+    let t = tempdir("strict");
+    let f = fake_with_frame();
+    f.dev.raw.lock().unwrap().truncate(20);
+    stock_stub(&t.0, &stock_png());
+    let out = t.0.join("shot.png");
+    let o = adb2(
+        &t.0,
+        Some(f.addr.port()),
+        &[
+            "--json",
+            "--via",
+            "native",
+            "screenshot",
+            "-o",
+            out.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(o.status.code(), Some(14));
+    let v = json(&o);
+    assert_eq!(
+        (v["ok"].clone(), v["error"]["kind"].clone()),
+        (false.into(), "server".into())
+    );
+    assert!(!out.exists());
+    assert!(stock_calls(&t.0).is_empty());
+}
+
+#[test]
+fn extra_screencap_arguments_take_the_stock_route() {
+    let t = tempdir("extra");
+    let f = fake_with_frame();
+    stock_stub(&t.0, &stock_png());
+    let out = t.0.join("shot.png");
+    let o = adb2(
+        &t.0,
+        Some(f.addr.port()),
+        &[
+            "--json",
+            "screenshot",
+            "-d",
+            "42",
+            "-o",
+            out.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
+    let v = json(&o);
+    assert_eq!(v["via"], "stock-adb");
+    assert!(v["fallback_reason"].as_str().unwrap().contains("-d 42"));
+    assert!(stock_calls(&t.0)[0].ends_with("exec-out|screencap|-p|-d|42"));
+    assert!(
+        f.dev.log.lock().unwrap().is_empty(),
+        "the device must not be touched by adb2 itself"
+    );
+}
+
+#[test]
+fn a_device_without_shell_v2_takes_the_stock_route() {
+    let t = tempdir("nov2");
+    let f = fake_with_frame();
+    *f.dev.no_v2.lock().unwrap() = true;
+    stock_stub(&t.0, &stock_png());
+    let out = t.0.join("shot.png");
+    let o = adb2(
+        &t.0,
+        Some(f.addr.port()),
+        &["--json", "screenshot", "-o", out.to_str().unwrap()],
+    );
+    let v = json(&o);
+    assert_eq!(v["via"], "stock-adb", "{v}");
+    assert!(v["fallback_reason"].as_str().unwrap().contains("shell_v2"));
+}
+
+#[test]
+fn stock_text_instead_of_a_png_is_an_error_not_a_file() {
+    let t = tempdir("text");
+    stock_stub(
+        &t.0,
+        b"Failed to take take screenshot. Display Id '0' is not valid.\n",
+    );
+    let out = t.0.join("shot.png");
+    let o = adb2(
+        &t.0,
+        None,
+        &[
+            "--json",
+            "--via",
+            "stock",
+            "screenshot",
+            "-o",
+            out.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(o.status.code(), Some(14));
+    let v = json(&o);
+    assert_eq!(v["error"]["kind"], "protocol");
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Display Id '0'")
+    );
+    assert!(!out.exists());
+}
+
+#[test]
+fn json_mode_needs_a_file_and_asks_nothing_of_the_device() {
+    let t = tempdir("usage");
+    let o = adb2(&t.0, None, &["--json", "screenshot"]);
+    assert_eq!(o.status.code(), Some(2));
+    assert_eq!(json(&o)["error"]["kind"], "usage");
+    let o = adb2(&t.0, None, &["--json", "screenshot", "-o"]);
+    assert_eq!(o.status.code(), Some(2));
+    let o = adb2(&t.0, None, &["--via", "agent", "screenshot", "-o", "x"]);
+    assert_eq!(o.status.code(), Some(2));
+}
+
+#[test]
+fn a_server_that_never_answers_ends_at_the_budget() {
+    use fake_server::{Fake, Step};
+    let t = tempdir("timeout");
+    // the features query is the first thing the native route sends; the server then goes silent
+    let silent = || {
+        vec![
+            Step::Expect(b"0016host-serial:fake:features".to_vec()),
+            Step::Sleep(4000),
+        ]
+    };
+    let f = Fake::start(vec![silent(), silent()]);
+    let started = std::time::Instant::now();
+    let o = adb2(
+        &t.0,
+        Some(f.addr.port()),
+        &[
+            "--json",
+            "--timeout",
+            "400",
+            "screenshot",
+            "-o",
+            t.0.join("x.png").to_str().unwrap(),
+        ],
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(3));
+    assert_eq!(
+        o.status.code(),
+        Some(30),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
+    assert_eq!(json(&o)["error"]["kind"], "timeout");
+    let o = adb2(
+        &t.0,
+        Some(f.addr.port()),
+        &[
+            "--timeout",
+            "400",
+            "screenshot",
+            "-o",
+            t.0.join("x.png").to_str().unwrap(),
+        ],
+    );
+    assert_eq!(o.status.code(), Some(124));
+}
