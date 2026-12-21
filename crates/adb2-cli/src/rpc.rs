@@ -230,7 +230,7 @@ fn value_json(v: &[u8], via: &str) -> Value {
 
 /// `values`: strings, null where the value is not UTF-8; those are base64 at the same index of
 /// `values_b64` (present only if any).
-fn values_json(v: &[Vec<u8>], via: &str) -> Value {
+pub(crate) fn values_json(v: &[Vec<u8>], via: &str) -> Value {
     let mut texts = Vec::new();
     let mut b64 = Vec::new();
     for x in v {
