@@ -1,12 +1,19 @@
 //! The multi-call helpers `adb2 info` and `adb2 settings get|put` (issue #34). Each is a recipe of
-//! named shell commands ([`adb2_core::helper`]). The default route is the stock recipe, one
-//! `adb shell` call per command (ADR-0004 §1: no fast default without a same-session emulator and
-//! USB measurement). `--via native` runs the same commands in one shell-v2 call and splits the
-//! output into the same sections, so both routes feed one parser. Not in the route table yet
-//! (`route.rs` is owned by another change): `help --json` does not list these commands.
+//! named shell commands ([`adb2_core::helper`]). The default route is native (measured faster on
+//! an emulator and a USB phone, `bench/results/adb2-info-settings`): all commands in one shell-v2
+//! call, split back into the same sections the stock recipe (one `adb shell -n` per command,
+//! `--via stock`) produces, so both routes feed one parser. The default hands the recipe to stock,
+//! with a `fallback_reason`, whenever native could not start anything on the device: the arguments
+//! have no native path, the server is down or of another version, the device lacks shell v2 (the
+//! rule of ADR-0004 point 2, as `native.rs` applies it to `shell`). A server `FAIL` in JSON mode
+//! (no such serial, several devices) is reported typed and labelled `native`, like `shell --json`.
 //!
-//! A device-side action never runs twice: stock is not tried after a native attempt (`--via
-//! native` never hands over), and a stock recipe stops at its first failure without retrying.
+//! A device-side action never runs twice: once the service request went out, a failure is reported
+//! and stock is not tried; `--via native` never hands over; a stock recipe stops at its first
+//! failure without retrying. `via` (envelope and `ADB2_VIA_LOG`) names the route that ran last.
+//! The commands are also `serve --stdio` methods (`info`, `settings.get`, `settings.put`, [`rpc`]).
+//!
+//! [`rpc`]: crate::rpc
 
 use crate::budget::{Budget, EXIT_TIMEOUT};
 use crate::json::{self, Kind};
@@ -182,6 +189,8 @@ struct Run<'a> {
 struct Failed {
     kind: Kind,
     message: String,
+    /// Nothing can have run on the device, so the default route may give the recipe to stock.
+    handoff: bool,
 }
 
 struct Done {
@@ -192,29 +201,37 @@ struct Done {
 
 impl Run<'_> {
     fn go(&self) -> ExitCode {
-        let (res, reason) = match self.split.via {
-            Via::Native => (self.native(), None),
-            Via::Stock => (self.stock(), None),
-            // measured faster on both devices (bench/results/adb2-info-settings): native by default,
-            // the stock recipe only where native declines the global arguments
+        // `ran` is the route that produced the result, for `via` and ADB2_VIA_LOG
+        let (res, reason, ran) = match self.split.via {
+            Via::Native => (self.native(), None, "native"),
+            Via::Stock => (self.stock(), None, "stock-adb"),
+            // measured faster on both devices (bench/results/adb2-info-settings): native by
+            // default, the stock recipe where native declines the global arguments or could not
+            // start anything on the device (server down, no shell v2, stale server)
             _ => match self.native() {
-                Err(Failed {
-                    kind: Kind::Usage, ..
-                }) => (self.stock(), Some(DEFAULT_STOCK)),
-                r => (r, None),
+                Err(f) if f.handoff => {
+                    let why = if f.kind == Kind::Usage {
+                        DEFAULT_STOCK.to_owned()
+                    } else {
+                        format!(
+                            "native path failed before anything ran on the device ({}); ran the stock recipe",
+                            f.message
+                        )
+                    };
+                    (self.stock(), Some(why), "stock-adb")
+                }
+                r => (r, None, "native"),
             },
         };
+        let reason = reason.as_deref();
         match res {
             Ok(d) => {
                 crate::via::note(d.via);
                 self.render(&d, reason)
             }
             Err(f) => {
-                crate::via::note(match self.split.via {
-                    Via::Native => "native",
-                    _ => "stock-adb",
-                });
-                self.fail(&f, reason)
+                crate::via::note(ran);
+                self.fail(&f, reason, ran)
             }
         }
     }
@@ -231,6 +248,7 @@ impl Run<'_> {
                     message: format!(
                         "--via native: these arguments have no native path ({why}); use --via stock"
                     ),
+                    handoff: true,
                 });
             }
             _ => unreachable!("a `shell true` plan is a shell plan or a decline"),
@@ -266,6 +284,7 @@ impl Run<'_> {
             return Err(Failed {
                 kind: Kind::OutputLimit,
                 message: "the device printed more than the helper's output cap".into(),
+                handoff: false,
             });
         }
         if !r.exit_seen {
@@ -273,12 +292,14 @@ impl Run<'_> {
                 kind: Kind::Protocol,
                 message: "the shell stream ended without an exit status (device gone or connection reset)"
                     .into(),
+                handoff: false,
             });
         }
         let names: Vec<&str> = self.cmds.iter().map(|c| c.0.as_str()).collect();
         let sections = helper::parse_sections(&sentinel, &out.buf, &names).map_err(|m| Failed {
             kind: Kind::Protocol,
             message: m,
+            handoff: false,
         })?;
         Ok(Done {
             sections,
@@ -289,11 +310,19 @@ impl Run<'_> {
 
     fn native_failure(&self, e: &Error) -> Failed {
         let mut message = String::from_utf8_lossy(&e.message_bytes()).into_owned();
+        let started = e.command_may_have_started();
         let kind = if e.is_timeout() {
-            if let Some(b) = self.budget {
+            // after the service request any timeout is ours; before it, only once the budget is
+            // spent (a short setup timeout inside a longer budget still goes to stock)
+            let ours = started || self.budget.is_some_and(|b| b.expired());
+            if let Some(b) = self.budget.filter(|_| ours) {
                 message = b.message();
             }
-            Kind::Timeout
+            return Failed {
+                kind: Kind::Timeout,
+                message,
+                handoff: !ours,
+            };
         } else {
             match e {
                 Error::Fail(m) => json::classify_fail(m),
@@ -305,7 +334,14 @@ impl Run<'_> {
                 _ => Kind::Server,
             }
         };
-        Failed { kind, message }
+        // `shell --json` reports a server FAIL before the service request (no such serial,
+        // several devices) typed instead of handing it to stock; plain mode hands it over
+        let reported = self.split.json && matches!(e, Error::Fail(_));
+        Failed {
+            kind,
+            message,
+            handoff: !started && !reported,
+        }
     }
 
     /// One stock `adb shell -n '<command>'` per command, in order, each at most once.
@@ -320,36 +356,47 @@ impl Run<'_> {
                 .map_err(|m| Failed {
                     kind: Kind::StockAdb,
                     message: m,
+                    handoff: false,
                 })?;
             if c.timed_out {
                 return Err(Failed {
                     kind: Kind::Timeout,
                     message: self.budget.map_or_else(String::new, |b| b.message()),
+                    handoff: false,
                 });
             }
             if let Some(sig) = c.signal {
                 return Err(Failed {
                     kind: Kind::Interrupted,
                     message: format!("interrupted by signal {sig}"),
+                    handoff: false,
                 });
             }
             if c.over_cap {
                 return Err(Failed {
                     kind: Kind::OutputLimit,
                     message: "stock printed more than the helper's output cap".into(),
+                    handoff: false,
                 });
             }
+            // stock names its errors with its own basename (`adb: `, `adb.exe: `)
+            let stderr = normalize_prefix(&c.stderr, &c.stock);
             if c.code != 0
-                && let Some((kind, message)) = json::classify_stock_stderr(&c.stderr)
+                && let Some((kind, message)) = json::classify_stock_stderr(&stderr)
             {
-                return Err(Failed { kind, message });
+                return Err(Failed {
+                    kind,
+                    message,
+                    handoff: false,
+                });
             }
-            if c.code != 0 && adb_level_failure(&c.stderr) {
+            if stock_itself_failed(c.code, &c.stdout, &stderr) {
                 // stock itself failed (server down, protocol fault): not the device command's own
                 // failure, so the recipe stops here instead of reading every field as unset
                 return Err(Failed {
                     kind: Kind::Server,
-                    message: String::from_utf8_lossy(&c.stderr).trim_end().to_owned(),
+                    message: String::from_utf8_lossy(&stderr).trim_end().to_owned(),
+                    handoff: false,
                 });
             }
             sections.push(Section {
@@ -370,6 +417,7 @@ impl Run<'_> {
         Err(Failed {
             kind: Kind::StockAdb,
             message: "passthrough is not supported on this platform".into(),
+            handoff: false,
         })
     }
 
@@ -404,13 +452,9 @@ impl Run<'_> {
         ExitCode::from(status)
     }
 
-    fn fail(&self, f: &Failed, reason: Option<&str>) -> ExitCode {
+    fn fail(&self, f: &Failed, reason: Option<&str>, ran: &str) -> ExitCode {
         if self.split.json {
-            let via = match (self.split.via, f.kind) {
-                (_, Kind::Usage) => None,
-                (Via::Native, _) => Some("native"),
-                _ => Some("stock-adb"),
-            };
+            let via = (f.kind != Kind::Usage).then_some(ran);
             let mut s = self.head(false, via, reason, None);
             s.push_str(&format!(
                 ",\"error\":{{\"kind\":{},\"message\":{}}}",
@@ -465,21 +509,27 @@ impl Run<'_> {
                     }
                     return self.tail(s, if failed.is_empty() { 0 } else { 20 });
                 }
-                if !failed.is_empty() {
-                    for (k, c) in &failed {
-                        let _ = writeln!(
-                            std::io::stderr(),
-                            "adb2: settings get {k}: the device command exited {c}"
-                        );
-                    }
-                    return ExitCode::from(1);
-                }
+                // one line per key, so the lines still line up with the keys: the values that
+                // were read are printed even when another failed, whose line is empty
                 let text: String = vals
                     .iter()
-                    .map(|v| format!("{}\n", v.as_deref().unwrap_or("null")))
+                    .zip(&d.sections)
+                    .map(|(v, s)| {
+                        if s.code != 0 {
+                            "\n".to_owned()
+                        } else {
+                            format!("{}\n", v.as_deref().unwrap_or("null"))
+                        }
+                    })
                     .collect();
                 let _ = std::io::stdout().write_all(text.as_bytes());
-                ExitCode::SUCCESS
+                for (k, c) in &failed {
+                    let _ = writeln!(
+                        std::io::stderr(),
+                        "adb2: settings get {k}: the device command exited {c}"
+                    );
+                }
+                ExitCode::from(u8::from(!failed.is_empty()))
             }
             Request::Put { pairs, .. } => {
                 let wanted: Vec<&str> = pairs.iter().map(|p| p.1.as_str()).collect();
@@ -519,12 +569,42 @@ impl Run<'_> {
     }
 }
 
-/// A stock stderr line that stock adb itself wrote (`adb: ...`, `error: ...`), as opposed to the
-/// device command's own stderr, which shell v2 forwards without such a prefix.
-fn adb_level_failure(stderr: &[u8]) -> bool {
-    String::from_utf8_lossy(stderr)
-        .lines()
-        .any(|l| l.starts_with("adb: ") || l.starts_with("error: "))
+/// Stock's stderr with its own `<basename>: ` prefix (`adb: `, `adb.exe: `, a renamed copy) made
+/// `adb: `, the form the classifier knows (`adb_client.cpp:449` prints the executable's basename).
+fn normalize_prefix(stderr: &[u8], stock: &std::path::Path) -> Vec<u8> {
+    let Some(name) = stock.file_name().and_then(|n| n.to_str()) else {
+        return stderr.to_vec();
+    };
+    let own = format!("{name}: ");
+    let own = own.as_bytes();
+    let mut out = Vec::with_capacity(stderr.len());
+    for line in stderr.split_inclusive(|&b| b == b'\n') {
+        match line.strip_prefix(own) {
+            Some(rest) if own != b"adb: " => {
+                out.extend_from_slice(b"adb: ");
+                out.extend_from_slice(rest);
+            }
+            _ => out.extend_from_slice(line),
+        }
+    }
+    out
+}
+
+/// Did stock adb itself fail (server down, protocol fault), as opposed to the device command?
+/// Stock's own failure of `shell` exits 1 (`adb_client.cpp:460`) with nothing on stdout and its
+/// last stderr line `adb: ...` / `error: ...`; the device's exit status is the command's own, so
+/// any other code, or any stdout, is the device's. The residual case, a device command that exits
+/// 1 with no stdout and ends its stderr with such a line, reads as a server failure: the run stops
+/// with a visible `server` error and no value is invented, which is the safe side (the
+/// device-selection classifier in `json_run.rs` closes it with a probe; a recipe would pay one more
+/// call per failure for it).
+fn stock_itself_failed(code: i32, stdout: &[u8], stderr: &[u8]) -> bool {
+    code == 1
+        && stdout.is_empty()
+        && String::from_utf8_lossy(stderr)
+            .lines()
+            .rfind(|l| !l.trim().is_empty())
+            .is_some_and(|l| l.starts_with("adb: ") || l.starts_with("error: "))
 }
 
 fn opt_str(v: Option<&str>) -> String {
@@ -605,10 +685,121 @@ fn info_plain(i: &Info) -> String {
     s
 }
 
+// ---- `serve --stdio` (rpc.rs): the same recipes, one shell-v2 call per method ----
+
+/// A `serve --stdio` request for one of the helpers, validated like the command line is.
+pub(crate) struct RpcCall {
+    req: Request,
+    cmds: Vec<(String, String)>,
+}
+
+/// `method` is `info`, `settings.get` or `settings.put`; `params` carry `ns` and `keys` (array
+/// of strings) or `values` (object key -> string). `Err` is an invalid-params message.
+pub(crate) fn rpc_call(method: &str, params: &serde_json::Value) -> Result<RpcCall, String> {
+    let ns = || -> Result<Ns, String> {
+        settings::parse_ns(
+            params
+                .get("ns")
+                .and_then(|v| v.as_str())
+                .ok_or("params.ns must be a string: system, secure or global")?,
+        )
+    };
+    let req = match method {
+        "info" => Request::Info,
+        "settings.get" => {
+            let keys: Vec<String> = params
+                .get("keys")
+                .and_then(|v| v.as_array())
+                .and_then(|a| {
+                    a.iter()
+                        .map(|k| k.as_str().map(str::to_owned))
+                        .collect::<Option<_>>()
+                })
+                .ok_or("params.keys must be an array of strings")?;
+            let mut seen = std::collections::HashSet::new();
+            if let Some(d) = keys.iter().find(|k| !seen.insert(k.as_str())) {
+                return Err(format!("settings.get: key '{d}' is given twice"));
+            }
+            Request::Get { ns: ns()?, keys }
+        }
+        "settings.put" => {
+            let pairs: Vec<(String, String)> = params
+                .get("values")
+                .and_then(|v| v.as_object())
+                .and_then(|o| {
+                    o.iter()
+                        .map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_owned())))
+                        .collect::<Option<_>>()
+                })
+                .ok_or("params.values must be an object of key -> string")?;
+            Request::Put { ns: ns()?, pairs }
+        }
+        m => return Err(format!("not a helper method: {m}")),
+    };
+    let cmds = req.plan()?;
+    Ok(RpcCall { req, cmds })
+}
+
+impl RpcCall {
+    pub(crate) fn script(&self, sentinel: &str) -> String {
+        helper::script(
+            sentinel,
+            &self
+                .cmds
+                .iter()
+                .map(|(n, c)| (n.as_str(), c.as_str()))
+                .collect::<Vec<_>>(),
+        )
+    }
+
+    pub(crate) fn parse(&self, sentinel: &str, out: &[u8]) -> Result<Vec<Section>, String> {
+        let names: Vec<&str> = self.cmds.iter().map(|c| c.0.as_str()).collect();
+        helper::parse_sections(sentinel, out, &names)
+    }
+
+    /// The result object, without `via`. A failed `settings get` key is `null` and listed in
+    /// `errors`; `ok` is false when any key failed or a put did not read back.
+    pub(crate) fn result(&self, sections: &[Section]) -> serde_json::Value {
+        use serde_json::{Value, json};
+        match &self.req {
+            Request::Info => {
+                let i = info::parse(sections);
+                json!({"info": serde_json::from_str::<Value>(&info_json(&i)).unwrap_or(Value::Null)})
+            }
+            Request::Get { keys, .. } => {
+                let vals = settings::get_results(sections);
+                let mut values = serde_json::Map::new();
+                let mut errors = serde_json::Map::new();
+                for ((k, v), s) in keys.iter().zip(&vals).zip(sections) {
+                    values.insert(k.clone(), json!(v));
+                    if s.code != 0 {
+                        errors.insert(k.clone(), json!(s.code));
+                    }
+                }
+                let mut o = json!({"ok": errors.is_empty(), "values": values});
+                if !errors.is_empty() {
+                    o["errors"] = Value::Object(errors);
+                }
+                o
+            }
+            Request::Put { pairs, .. } => {
+                let wanted: Vec<&str> = pairs.iter().map(|p| p.1.as_str()).collect();
+                let res = settings::put_results(sections, &wanted);
+                let results: Vec<Value> = pairs
+                    .iter()
+                    .zip(&res)
+                    .map(|((k, _), r)| json!({"key": k, "value": r.value, "ok": r.ok}))
+                    .collect();
+                json!({"ok": res.iter().all(|r| r.ok), "results": results})
+            }
+        }
+    }
+}
+
 /// A marker no device output can predict: pid and clock, so a setting whose value imitates a marker
 /// cannot forge a section. `ADB2_TEST_SENTINEL` pins it for tests (the service string is compared
 /// byte for byte by the scripted fake server).
-fn sentinel() -> String {
+pub(crate) fn sentinel() -> String {
     sentinel_from(std::env::var("ADB2_TEST_SENTINEL").ok())
 }
 
@@ -669,7 +860,12 @@ mod tests {
     }
 
     /// F4: a knob is only honoured when it is a plain token; it is never spliced raw into the script.
+    /// (The last assertion needs the knob, which release builds compile out.)
     #[test]
+    #[cfg_attr(
+        not(debug_assertions),
+        ignore = "needs the debug-only ADB2_TEST_SENTINEL knob"
+    )]
     fn a_weak_or_hostile_knob_is_ignored() {
         for bad in [
             "",

@@ -417,6 +417,10 @@ fn native_server(cmds: &[(&str, &str)], out: Vec<u8>) -> Fake {
 }
 
 #[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "needs the debug-only ADB2_TEST_SENTINEL knob"
+)]
 fn info_via_native_is_one_shell_call_with_the_same_result() {
     let t = tempdir("j");
     stock_stub(&t, ""); // must stay unused
@@ -465,6 +469,10 @@ fn info_via_native_is_one_shell_call_with_the_same_result() {
 }
 
 #[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "needs the debug-only ADB2_TEST_SENTINEL knob"
+)]
 fn native_put_quotes_the_value_and_reads_it_back() {
     let t = tempdir("k");
     let cmds = [
@@ -512,7 +520,7 @@ fn native_server_fail_is_typed_and_never_handed_to_stock() {
     stock_stub(&t, "");
     let f = Fake::start_v(vec![vec![
         expect(FEATURES_REQ),
-        send(b"FAIL0018device 'x' not found"),
+        send(b"FAIL0014device 'x' not found"),
     ]]);
     let port = f.addr.port().to_string();
     let o = adb2(
@@ -532,9 +540,10 @@ fn native_server_fail_is_typed_and_never_handed_to_stock() {
         &t,
         &[],
     );
-    // FAIL text from transport.cpp: "device 'x' not found" -> device_not_found
+    // FAIL text from transport.cpp: "device 'x' not found" (20 bytes, 0x14) -> device_not_found
     let v = env_json(&o);
-    assert_ne!(o.status.code(), Some(0));
+    assert_eq!(o.status.code(), Some(10));
+    assert_eq!(v["error"]["kind"], "device_not_found");
     assert_eq!(v["ok"], false);
     assert!(
         calls(&t).is_empty(),
@@ -544,6 +553,10 @@ fn native_server_fail_is_typed_and_never_handed_to_stock() {
 }
 
 #[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "needs the debug-only ADB2_TEST_SENTINEL knob"
+)]
 fn a_cut_native_stream_is_a_protocol_error_not_a_partial_snapshot() {
     let t = tempdir("m");
     let mut cut = device_out(&[("model", b"Pixel\n", 0)]);
@@ -570,6 +583,10 @@ fn a_cut_native_stream_is_a_protocol_error_not_a_partial_snapshot() {
 }
 
 #[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "needs the debug-only ADB2_TEST_SENTINEL knob"
+)]
 fn a_hostile_value_cannot_forge_a_section() {
     // the setting's value imitates an end marker of another sentinel: it is just data
     let t = tempdir("n");
@@ -674,6 +691,10 @@ fn f1_stock_adb_level_failure_fails_the_envelope_and_stops_the_recipe() {
 
 /// F2: a read that failed on the device is not "unset".
 #[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "needs the debug-only ADB2_TEST_SENTINEL knob"
+)]
 fn f2_a_failed_get_is_not_null_on_either_route() {
     let o = run_native_get(device_out(&[("s0", b"", 255)]));
     let v = env_json(&o);
@@ -694,14 +715,14 @@ fn f2_a_failed_get_is_not_null_on_either_route() {
     assert_eq!(v["ok"], false);
     assert_eq!(v["errors"], json!({"k": 255}));
     assert_eq!(o.status.code(), Some(20));
-    // plain mode: a failure, not a `null` line
+    // plain mode: a failure, not a `null` line (the key's line is empty; see the L3 test)
     let o = adb2(
         &["--via", "stock", "settings", "get", "global", "k"],
         &t,
         &[],
     );
     assert_eq!(o.status.code(), Some(1));
-    assert!(o.stdout.is_empty());
+    assert_eq!(o.stdout, b"\n");
 }
 
 /// F3: `put k=null` can never verify (`get` prints `null` for unset), so it is a usage error.
@@ -743,6 +764,10 @@ fn f6_json_is_global_so_the_doc_must_say_so() {
 
 /// Default route: native (measured faster on both devices); stock never runs when native serves it.
 #[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "needs the debug-only ADB2_TEST_SENTINEL knob"
+)]
 fn default_route_is_native_and_does_not_touch_stock() {
     let t = tempdir("dflt");
     stock_stub(&t, "");
@@ -772,4 +797,303 @@ fn default_route_is_native_and_does_not_touch_stock() {
     assert!(v.get("fallback_reason").is_none());
     assert_eq!(v["values"], json!({"k": "v"}));
     assert!(calls(&t).is_empty());
+}
+
+// ======== fixes for the PR #137 re-review (N1-N3, L1-L5) ========
+
+fn closed_port() -> String {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let p = l.local_addr().unwrap().port();
+    drop(l);
+    p.to_string()
+}
+
+fn via_log(t: &Path) -> (PathBuf, String) {
+    let p = t.join("via.log");
+    let s = p.to_str().unwrap().to_owned();
+    (p, s)
+}
+
+/// N1: nothing was sent to the device (server down), so the default route hands the recipe to
+/// stock, once per command, and says why.
+#[test]
+fn n1_default_route_server_down_runs_the_stock_recipe_with_a_reason() {
+    let t = tempdir("n1a");
+    stock_stub(&t, "");
+    let port = closed_port();
+    let (log, logs) = via_log(&t);
+    let o = adb2(
+        &["-P", &port, "-s", "emu-1", "--json", "info"],
+        &t,
+        &[("ADB2_VIA_LOG", &logs)],
+    );
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
+    let v = env_json(&o);
+    assert_eq!(v["via"], "stock-adb");
+    assert!(
+        v["fallback_reason"]
+            .as_str()
+            .is_some_and(|r| r.contains("before anything ran")),
+        "{v}"
+    );
+    assert_eq!(calls(&t).len(), 13);
+    assert_eq!(std::fs::read_to_string(log).unwrap(), "stock-adb\n");
+}
+
+/// N1: a device without shell_v2 (`Error::Unsupported`) never got a command: stock serves it.
+#[test]
+fn n1_default_route_without_shell_v2_runs_the_stock_recipe() {
+    let t = tempdir("n1b");
+    stock_stub(&t, "");
+    let f = Fake::start_v(vec![vec![expect(FEATURES_REQ), send(b"OKAY0007cmd,abb")]]);
+    let port = f.addr.port().to_string();
+    let o = adb2(
+        &["-P", &port, "-s", "emulator-5572", "--json", "info"],
+        &t,
+        &[],
+    );
+    f.finish();
+    assert_eq!(o.status.code(), Some(0));
+    let v = env_json(&o);
+    assert_eq!(v["via"], "stock-adb");
+    assert!(v["fallback_reason"].is_string());
+    assert_eq!(calls(&t).len(), 13);
+}
+
+/// N1: plain mode follows the same rule (stock runs the recipe when native could not start).
+#[test]
+fn n1_plain_default_route_server_down_runs_the_stock_recipe() {
+    let t = tempdir("n1c");
+    stock_stub(&t, "");
+    let port = closed_port();
+    let o = adb2(&["-P", &port, "-s", "emu-1", "info"], &t, &[]);
+    assert_eq!(o.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&o.stdout).starts_with("model: sdk_gphone64_arm64\n"));
+    assert_eq!(calls(&t).len(), 13);
+}
+
+/// N1: once the service request went out, the failure is reported and stock never runs the put.
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "needs the debug-only ADB2_TEST_SENTINEL knob"
+)]
+fn n1_default_route_failure_after_the_service_request_never_reaches_stock() {
+    let t = tempdir("n1d");
+    stock_stub(&t, "");
+    let mut cut = device_out(&[("p0", b"", 0)]);
+    cut.truncate(cut.len() - 5);
+    let cmds = [
+        ("p0", "settings put global k 'v'"),
+        ("g0", "settings get global k"),
+    ];
+    let f = native_server(&cmds, cut);
+    let port = f.addr.port().to_string();
+    let (log, logs) = via_log(&t);
+    let o = adb2(
+        &[
+            "-P",
+            &port,
+            "-s",
+            "emulator-5572",
+            "--json",
+            "settings",
+            "put",
+            "global",
+            "k=v",
+        ],
+        &t,
+        &[("ADB2_VIA_LOG", &logs)],
+    );
+    f.finish();
+    assert_eq!(o.status.code(), Some(14));
+    let v = env_json(&o);
+    assert_eq!(v["error"]["kind"], "protocol");
+    assert_eq!(v["via"], "native");
+    assert!(v.get("fallback_reason").is_none());
+    assert!(calls(&t).is_empty(), "the put must not run twice");
+    assert_eq!(std::fs::read_to_string(log).unwrap(), "native\n");
+}
+
+/// N2 and the compat nit: a server FAIL before any device call (nonexistent serial, several
+/// devices) is a native failure, labelled `native`, typed, and stock never ran.
+#[test]
+fn n2_default_route_selection_failure_is_labelled_native() {
+    for (fail, kind, status) in [
+        (&b"FAIL0014device 'x' not found"[..], "device_not_found", 10),
+        (
+            &b"FAIL001bmore than one device/emulator"[..],
+            "multiple_devices",
+            11,
+        ),
+    ] {
+        let t = tempdir("n2");
+        stock_stub(&t, "");
+        let f = Fake::start_v(vec![vec![expect(FEATURES_REQ), send(fail)]]);
+        let port = f.addr.port().to_string();
+        let (log, logs) = via_log(&t);
+        let o = adb2(
+            &[
+                "-P",
+                &port,
+                "-s",
+                "emulator-5572",
+                "--json",
+                "settings",
+                "get",
+                "global",
+                "k",
+            ],
+            &t,
+            &[("ADB2_VIA_LOG", &logs)],
+        );
+        f.finish();
+        let v = env_json(&o);
+        assert_eq!(v["error"]["kind"], kind, "{v}");
+        assert_eq!(o.status.code(), Some(status));
+        assert_eq!(v["via"], "native", "stock never ran: {v}");
+        assert!(v.get("fallback_reason").is_none());
+        assert!(calls(&t).is_empty());
+        assert_eq!(std::fs::read_to_string(log).unwrap(), "native\n");
+    }
+}
+
+/// N3: stock names its errors with its own basename (`adb.exe: ` on Windows).
+#[test]
+fn n3_adb_level_failure_does_not_depend_on_the_stock_binary_name() {
+    let t = tempdir("n3");
+    let p = t.join("adb.exe");
+    std::fs::write(
+        &p,
+        format!(
+            "#!/bin/sh\necho x >> '{}'\necho 'adb.exe: protocol fault (couldn'\"'\"'t read status): Connection reset by peer' >&2\nexit 1\n",
+            t.join("calls.log").display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for args in [
+        &["--via", "stock", "--json", "info"][..],
+        &["--via", "stock", "--json", "settings", "get", "global", "k"][..],
+    ] {
+        let _ = std::fs::remove_file(t.join("calls.log"));
+        let o = adb2(args, &t, &[("ADB2_STOCK_ADB", p.to_str().unwrap())]);
+        let v = env_json(&o);
+        assert_eq!(v["error"]["kind"], "server", "{args:?} {v}");
+        assert_eq!(o.status.code(), Some(14));
+        assert_eq!(calls(&t).len(), 1);
+    }
+}
+
+/// L1: the decline arm. `-a` has no native path, so the default route runs the stock recipe and
+/// says so; without the fallback or the reason this fails.
+#[test]
+fn l1_a_declined_default_route_runs_the_stock_recipe_with_the_reason() {
+    let t = tempdir("l1");
+    stock_stub(&t, "");
+    let o = adb2(&["-a", "-s", "emu-1", "--json", "info"], &t, &[]);
+    assert_eq!(o.status.code(), Some(0));
+    let v = env_json(&o);
+    assert_eq!(v["via"], "stock-adb");
+    assert_eq!(
+        v["fallback_reason"],
+        "no native path for these arguments (see --via native); ran the stock recipe"
+    );
+    assert_eq!(calls(&t).len(), 13);
+}
+
+/// L2: a stderr line alone does not make a stock failure: the device command may print it. Only
+/// stock's own exit code (1) with empty stdout counts.
+#[test]
+fn l2_a_device_command_that_prints_an_error_line_is_not_a_server_failure() {
+    for (stdout, code) in [("some-value\n", 1), ("", 3)] {
+        let t = tempdir("l2");
+        exe_stub(
+            &t,
+            &format!(
+                "#!/bin/sh\nprintf '{stdout}'\necho 'error: no such thing' >&2\nexit {code}\n"
+            ),
+        );
+        let o = adb2(
+            &["--via", "stock", "--json", "settings", "get", "global", "k"],
+            &t,
+            &[],
+        );
+        let v = env_json(&o);
+        assert_eq!(v["status"], 20, "stdout {stdout:?} code {code}: {v}");
+        assert!(v["error"].is_null());
+        assert_eq!(v["errors"], json!({"k": code}));
+    }
+}
+
+/// L3: in plain mode the good values are still printed (one line per key, an empty line for the
+/// one that failed), the failure goes to stderr and the exit status is 1.
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "needs the debug-only ADB2_TEST_SENTINEL knob"
+)]
+fn l3_plain_partial_get_prints_the_good_values() {
+    let t = tempdir("l3");
+    let f = native_server(
+        &[
+            ("s0", "settings get global a"),
+            ("s1", "settings get global b"),
+        ],
+        device_out(&[("s0", b"good\n", 0), ("s1", b"", 255)]),
+    );
+    let port = f.addr.port().to_string();
+    let o = adb2(
+        &[
+            "-P",
+            &port,
+            "-s",
+            "emulator-5572",
+            "settings",
+            "get",
+            "global",
+            "a",
+            "b",
+        ],
+        &t,
+        &[],
+    );
+    f.finish();
+    assert_eq!(o.status.code(), Some(1));
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "good\n\n");
+    assert!(String::from_utf8_lossy(&o.stderr).contains("settings get b"));
+}
+
+/// L3: the contract row for status 20 admits the per-key shape these envelopes have.
+#[test]
+fn l3_the_contract_row_for_20_matches_the_helper_envelopes() {
+    let doc = std::fs::read_to_string(format!(
+        "{}/../../docs/agents/cli-contract.md",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    let row = doc.lines().find(|l| l.starts_with("| 20 |")).unwrap();
+    assert!(
+        row.contains("settings get") && row.contains("errors") && row.contains("results"),
+        "{row}"
+    );
+}
+
+/// L5: the status the contract gives a stock device-selection failure is the selection kind's.
+#[test]
+fn l5_the_contract_does_not_call_a_selection_failure_14() {
+    let doc = std::fs::read_to_string(format!(
+        "{}/../../docs/agents/cli-contract.md",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    assert!(
+        !doc.contains("(or the device-selection kind), status 14"),
+        "selection kinds are 10-13"
+    );
 }

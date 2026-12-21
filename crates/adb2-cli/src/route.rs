@@ -154,7 +154,7 @@ pub static TABLE: &[Entry] = &[
     },
     Entry {
         name: "serve",
-        summary: "warm JSON-RPC 2.0 session on stdin/stdout; methods: ping devices getprop shell agent.getprop agent.exec agent.stat agent.read_file rpc.discover; per-request timeout_ms",
+        summary: "warm JSON-RPC 2.0 session on stdin/stdout; methods: ping devices getprop shell info settings.get settings.put agent.getprop agent.exec agent.stat agent.read_file rpc.discover; per-request timeout_ms",
         args: "--stdio",
         route: Route::Agent,
         via: &[Via::Agent],
@@ -235,6 +235,57 @@ pub static TABLE: &[Entry] = &[
         changes_device: false,
     },
     Entry {
+        name: "info",
+        summary: "model, sdk, abi, screen, battery, foreground, ime, uptime, free /data in one call (stock: 13). Failed field = null. serve: info",
+        args: "",
+        route: Route::Native,
+        via: &[Via::Native, Via::Stock],
+        evidence: Some(Evidence {
+            emulator: &["bench/results/adb2-info-settings/emulator/20261221-140224"],
+            usb: &["bench/results/adb2-info-settings/a32/20261221-140418"],
+        }),
+        meta: false,
+        adb2_only: true,
+        exit: EXIT_CMD,
+        examples: &["adb2 --json -s emulator-5554 info"],
+        stock: "adb -s SERIAL shell -n '<command>' per fact (13); --via stock",
+        changes_device: false,
+    },
+    Entry {
+        name: "settings get",
+        summary: "read settings keys in one call; null = unset; a failed key is null and in errors (20). serve: settings.get",
+        args: "<ns> <key>...",
+        route: Route::Native,
+        via: &[Via::Native, Via::Stock],
+        evidence: Some(Evidence {
+            emulator: &["bench/results/adb2-info-settings/emulator/20261221-140224"],
+            usb: &["bench/results/adb2-info-settings/a32/20261221-140418"],
+        }),
+        meta: false,
+        adb2_only: true,
+        exit: EXIT_CMD,
+        examples: &["adb2 --json -s emulator-5554 settings get global adb_enabled"],
+        stock: "adb -s SERIAL shell -n 'settings get <ns> <key>' per key",
+        changes_device: false,
+    },
+    Entry {
+        name: "settings put",
+        summary: "set key=value pairs, read each back; results[].ok needs a match (20 otherwise). serve: settings.put",
+        args: "<ns> <key>=<value>...",
+        route: Route::Native,
+        via: &[Via::Native, Via::Stock],
+        evidence: Some(Evidence {
+            emulator: &["bench/results/adb2-info-settings/emulator/20261221-140224"],
+            usb: &["bench/results/adb2-info-settings/a32/20261221-140418"],
+        }),
+        meta: false,
+        adb2_only: true,
+        exit: EXIT_CMD,
+        examples: &["adb2 --json -s emulator-5554 settings put global key=value"],
+        stock: "adb -s SERIAL shell -n 'settings put <ns> <k> <v>', then get, per pair",
+        changes_device: true,
+    },
+    Entry {
         name: "help",
         summary: "this document (plain `adb2 help` is stock's text)",
         args: "--json",
@@ -283,7 +334,12 @@ pub fn entry_for(word: Option<&str>, rest: &[String], json: bool) -> &'static En
             _ => entry("agent getprop"),
         },
         Some("help") if rest == ["--json"] || (json && rest.is_empty()) => entry("help"),
-        Some(w @ ("shell" | "exec-out" | "devices" | "serve")) => entry(w),
+        Some(w @ ("shell" | "exec-out" | "devices" | "serve" | "info")) => entry(w),
+        Some("settings") => match rest.first().map(String::as_str) {
+            Some("get") => entry("settings get"),
+            Some("put") => entry("settings put"),
+            _ => entry("*"),
+        },
         _ => entry("*"),
     }
 }
@@ -417,7 +473,8 @@ mod tests {
     fn the_native_rows_are_exactly_the_registered_ops() {
         let mut native: Vec<&str> = TABLE
             .iter()
-            .filter(|e| e.route == Route::Native && !e.meta)
+            // the multi-call helpers are recipes over shell v2, not `Op`s
+            .filter(|e| e.route == Route::Native && !e.meta && !e.adb2_only)
             .map(|e| e.name)
             .collect();
         let mut ops: Vec<&str> = NAMES.to_vec();
@@ -507,6 +564,29 @@ mod tests {
             (s.route, decide(Via::Auto, s, "serve")),
             (Route::Agent, Decision::Proceed)
         );
+    }
+
+    #[test]
+    fn the_helpers_have_rows_and_help_lists_them() {
+        assert_eq!(entry_for(Some("info"), &[], false).name, "info");
+        for (sub, row) in [("get", "settings get"), ("put", "settings put")] {
+            let e = entry_for(Some("settings"), &[sub.to_string()], false);
+            assert_eq!((e.name, e.route, e.adb2_only), (row, Route::Native, true));
+        }
+        assert_eq!(entry_for(Some("settings"), &[], false).name, "*");
+        // `--via agent` has no path for them; `--via stock` is the recipe
+        let e = entry_for(Some("info"), &[], false);
+        assert!(matches!(decide(Via::Agent, e, "info"), Decision::Reject(_)));
+        assert_eq!(decide(Via::Auto, e, "info"), Decision::Proceed);
+        let help = serde_json::to_string(&help_value()).unwrap();
+        for name in ["\"info\"", "\"settings get\"", "\"settings put\""] {
+            assert!(help.contains(&format!("\"name\":{name}")), "{name} missing");
+        }
+        // serve names the methods
+        let serve = TABLE.iter().find(|e| e.name == "serve").unwrap();
+        for m in ["info", "settings.get", "settings.put"] {
+            assert!(serve.summary.contains(m), "{m}");
+        }
     }
 
     #[test]
