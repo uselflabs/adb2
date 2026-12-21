@@ -6,8 +6,8 @@
 # option `-P 51xx` / `-P51xx`, or already in this hook's environment. A port taken from a variable
 # (`=$p`) cannot be checked here and passes. `-L ...:5037` and `ADB_SERVER_SOCKET=...:5037` block.
 # Commands that never touch a server (`version`, `help`, `--adb2-version`) pass.
-# A sourced file (`source F` / `. F`) is read for the port; unreadable counts as unknown and passes.
-# Unbalanced quotes pass (bash refuses them too). Best effort, known gaps: `bash -c "..."`, `$(...)` inside double quotes, a call through a variable
+# A sourced file (`source F` / `. F`) is read for exported lines; an unreadable one changes nothing.
+# Unparsable quoting falls back to a plain split (fails closed). Best effort, known gaps: `bash -c "..."`, `$(...)` inside double quotes, a call through a variable
 # ($ADB) or inside a script. Fails open (exit != 2) if python3 is missing or the input is malformed.
 # Test: tools/test-adb-port-hook.sh.
 exec python3 -I -c '
@@ -27,17 +27,37 @@ SEP = ";&|()`\n"
 def ok_port(v):
     return v.startswith("$") or (v.isdigit() and LO <= int(v) <= HI)
 
-def strip_comments_and_heredocs(text):
-    # drop unquoted # comments (a # that starts a word) and heredoc bodies: both are data
+HEREDOC = re.compile(r"<<-?\s*(?:\\([A-Za-z_][\w-]*)|([\"\x27])([A-Za-z_][\w-]*)\2|([A-Za-z_][\w-]*))")
+
+def strip_heredocs(text):
+    # heredoc bodies are data: drop them first, so an apostrophe inside cannot skew quote tracking
+    lines, kept, i = text.split("\n"), [], 0
+    while i < len(lines):
+        line = lines[i]
+        kept.append(line)
+        i += 1
+        for m in HEREDOC.finditer(line):
+            if line[max(0, m.start() - 1)] == "<" and m.start() > 0:
+                continue  # <<< here-string or $((1<<X))
+            word = m.group(1) or m.group(3) or m.group(4)
+            while i < len(lines) and lines[i].strip() != word:
+                i += 1
+            i += 1
+    return "\n".join(kept)
+
+def strip_comments(text):
+    # drop unquoted # comments (a # that starts a word); handles "..", \x27..\x27, $\x27..\x27 and escapes
     out, i, q, n = [], 0, None, len(text)
     while i < n:
         c = text[i]
         if q:
             out.append(c)
-            if c == "\\" and q == "\"" and i + 1 < n:
+            if c == "\\" and q in ("\"", "$") and i + 1 < n:
                 out.append(text[i + 1]); i += 1
-            elif c == q:
+            elif c == ("\x27" if q == "$" else q):
                 q = None
+        elif c == "$" and i + 1 < n and text[i + 1] == "\x27":
+            q = "$"; out.append(c); out.append(text[i + 1]); i += 1
         elif c in "\"\x27":
             q = c; out.append(c)
         elif c == "\\" and i + 1 < n:
@@ -49,16 +69,7 @@ def strip_comments_and_heredocs(text):
         else:
             out.append(c)
         i += 1
-    lines, kept, i = "".join(out).split("\n"), [], 0
-    while i < len(lines):
-        kept.append(lines[i])
-        m = re.search(r"<<-?\s*([\"\x27]?)([A-Za-z_][A-Za-z0-9_]*)\1", lines[i])
-        i += 1
-        if m:
-            while i < len(lines) and lines[i].strip() != m.group(2):
-                i += 1
-            i += 1
-    return "\n".join(kept)
+    return "".join(out)
 
 def segments(text):
     lex = shlex.shlex(text, posix=True, punctuation_chars=SEP)
@@ -71,7 +82,9 @@ def segments(text):
                 seg = []
             else:
                 seg.append(tok[:-1] if tok.endswith("$") and tok != "$" else tok)
-    except ValueError:  # unbalanced quotes: bash would refuse it too, so nothing runs
+    except ValueError:  # shlex cannot parse it: fall back to a plain split and check every piece
+        for part in re.split(r"[;&|()`\n]", text):
+            yield part.split()
         return
     yield seg
 
@@ -81,7 +94,7 @@ def bad_socket(v):
 exported = os.environ.get("ANDROID_ADB_SERVER_PORT")
 exported_sock = os.environ.get("ADB_SERVER_SOCKET")
 problem = None
-for words in segments(strip_comments_and_heredocs(cmd)):
+for words in segments(strip_comments(strip_heredocs(cmd))):
     port, sock, i = None, None, 0
     while i < len(words):
         w = words[i]
@@ -92,26 +105,36 @@ for words in segments(strip_comments_and_heredocs(cmd)):
             elif m.group(1) == "ADB_SERVER_SOCKET":
                 sock = m.group(2)
             i += 1
-        elif w in ("export", "declare", "local", "readonly"):
+        elif w in ("export", "declare", "local", "readonly", "typeset"):
+            # only export, or declare/local/readonly/typeset with -x, reaches the environment of adb
+            flags = []
             i += 1
-            while i < len(words) and re.fullmatch(r"-?[A-Za-z_][A-Za-z0-9_]*(=.*)?", words[i]):
-                m = re.fullmatch(r"ANDROID_ADB_SERVER_PORT=(.*)", words[i])
-                if m:
-                    exported = m.group(1)
-                m = re.fullmatch(r"ADB_SERVER_SOCKET=(.*)", words[i])
-                if m:
-                    exported_sock = m.group(1)
+            while i < len(words) and words[i].startswith("-"):
+                flags.append(words[i]); i += 1
+            exports = w == "export" or any("x" in f for f in flags)
+            while i < len(words) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(=.*)?", words[i]):
+                m = re.fullmatch(r"(ANDROID_ADB_SERVER_PORT|ADB_SERVER_SOCKET)=(.*)", words[i])
+                if m and exports:
+                    if m.group(1) == "ANDROID_ADB_SERVER_PORT":
+                        exported = m.group(2)
+                    else:
+                        exported_sock = m.group(2)
                 i += 1
         elif w in ("source", ".") and i + 1 < len(words):
-            # a sourced env file usually sets the port: read it; unreadable means unknown, so allowed
+            # a sourced env file may export the port: read it (exported, uncommented lines only).
+            # An unreadable path changes nothing, so a later bare adb call still blocks.
+            path = os.path.expanduser(os.path.expandvars(words[i + 1]))
             try:
-                body = open(os.path.expanduser(words[i + 1])).read()
-                for m in re.finditer(r"ANDROID_ADB_SERVER_PORT=[\"\x27]?([^\s\"\x27;]+)", body):
-                    exported = m.group(1)
-                for m in re.finditer(r"ADB_SERVER_SOCKET=[\"\x27]?([^\s\"\x27;]+)", body):
-                    exported_sock = m.group(1)
+                body = open(path).read() if "$" not in path else ""
             except OSError:
-                exported = "$sourced"
+                body = ""
+            for line in body.splitlines():
+                m = re.match(r"\s*export\s+(?:[A-Za-z_]\w*=\S*\s+)*(ANDROID_ADB_SERVER_PORT|ADB_SERVER_SOCKET)=[\"\x27]?([^\s\"\x27;]+)", line)
+                if m:
+                    if m.group(1) == "ANDROID_ADB_SERVER_PORT":
+                        exported = m.group(2)
+                    else:
+                        exported_sock = m.group(2)
             i = len(words)
         elif w in KEYWORDS:
             i += 1
@@ -127,15 +150,15 @@ for words in segments(strip_comments_and_heredocs(cmd)):
     if i >= len(words) or os.path.basename(words[i]) not in ("adb", "adb2"):
         continue
     # global options come before the subcommand (client/commandline.cpp, adb_commandline)
-    args, j, first = words[i + 1:], 0, None
+    args, j, first, cli_port, cli_sock = words[i + 1:], 0, None, None, None
     while j < len(args):
         a = args[j]
         if a == "-P" and j + 1 < len(args):
-            port = args[j + 1]; j += 2
+            port = cli_port = args[j + 1]; j += 2
         elif a.startswith("-P") and len(a) > 2:
-            port = a[2:]; j += 1
+            port = cli_port = a[2:]; j += 1
         elif a == "-L" and j + 1 < len(args):
-            sock = args[j + 1]; j += 2
+            cli_sock = args[j + 1]; j += 2
         elif a in ("-s", "-t", "-H", "--one-device") and j + 1 < len(args):
             j += 2
         elif a.startswith("-") and a not in NO_SERVER:
@@ -143,12 +166,13 @@ for words in segments(strip_comments_and_heredocs(cmd)):
         else:
             first = a
             break
-    eff_sock = sock if sock is not None else exported_sock
-    if bad_socket(eff_sock):
-        problem = (" ".join(words), "a server socket on 5037")
-        break
-    if eff_sock:  # the server is named by a socket that is not 5037
-        continue
+    # precedence as in adb: -L, then -P/-H on the command line, then ADB_SERVER_SOCKET, then the port var
+    if cli_sock is not None or (cli_port is None and (sock if sock is not None else exported_sock)):
+        eff_sock = cli_sock if cli_sock is not None else (sock if sock is not None else exported_sock)
+        if bad_socket(eff_sock):
+            problem = (" ".join(words), "a server socket on 5037")
+            break
+        continue  # the server is named by a socket that is not 5037
     if port is None and first in NO_SERVER:
         continue
     eff = port if port is not None else exported

@@ -5,10 +5,11 @@ HOOK="$(cd "$(dirname "$0")/.." && pwd)/.claude/hooks/guard-adb-port.sh"
 fail=0
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 ENVF=$TMP/env.sh; echo "export ANDROID_ADB_SERVER_PORT=5146" > "$ENVF"
+UNEXPORTED=$TMP/unexported.sh; printf "%s\n" "# export ANDROID_ADB_SERVER_PORT=5131" "ANDROID_ADB_SERVER_PORT=5131" > "$UNEXPORTED"
 NOPORT=$TMP/noport.sh; echo "export FOO=1" > "$NOPORT"
 check() { # check <want-exit> <command>
   local want=$1 cmd=$2 got
-  jq -n --arg c "$cmd" '{tool_input:{command:$c}}' | env -u ANDROID_ADB_SERVER_PORT "$HOOK" >/dev/null 2>&1
+  jq -n --arg c "$cmd" '{tool_input:{command:$c}}' | env -u ANDROID_ADB_SERVER_PORT -u ADB_SERVER_SOCKET "$HOOK" >/dev/null 2>&1
   got=$?
   if [ "$got" != "$want" ]; then echo "FAIL want=$want got=$got: $cmd"; fail=1; else echo "ok   $want: $cmd"; fi
 }
@@ -87,7 +88,36 @@ check 0 "git commit -m 'note: run adb devices # later'"
 check 0 "source $ENVF; adb -s X shell getprop"
 check 0 ". $ENVF && adb devices"
 check 2 "source $NOPORT; adb devices"
-check 0 'source /nonexistent/env.sh; adb devices'
 check 0 'env -i PATH=/x ADB_SERVER_SOCKET=localfilesystem:/adb2-no-sock ./target/debug/adb2 shell true'
-check 0 'echo "unbalanced; adb devices'
+check 2 'echo "unbalanced; adb devices'
+# review round 2 (PR #148): heredoc-first stripping, $'..', unreadable source, non-exported vars, -P over a socket
+check 2 "cat > notes.txt <<EOF
+don't forget
+EOF
+adb devices # it's the shared server"
+check 2 "cat > n <<EOF
+don't forget
+EOF
+echo 'step # 2'; adb devices"
+check 2 "printf %s \$'can\\'t'; adb devices"
+check 2 "cat <<'MSG-END'
+don't
+MSG-END
+adb devices"
+check 2 "cat <<\\EOF
+don't
+EOF
+adb devices"
+check 2 '. "$HOME/.cargo/env"; adb devices'
+check 2 'source /nonexistent/env.sh; adb devices'
+check 2 'declare ANDROID_ADB_SERVER_PORT=5131; adb devices'
+check 0 'declare -x ANDROID_ADB_SERVER_PORT=5131; adb devices'
+check 2 "source $UNEXPORTED; adb devices"
+check 2 'ADB_SERVER_SOCKET=tcp:localhost:5140 adb -P 5037 devices'
+check 0 "cat <<A <<B
+x
+A
+y
+B
+ANDROID_ADB_SERVER_PORT=5131 adb devices"
 exit $fail
