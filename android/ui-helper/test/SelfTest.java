@@ -64,6 +64,12 @@ public class SelfTest {
         eq("dump 8 bytes", "[1000, 600]", java.util.Arrays.toString(Session.parseDump(unhex("e803000058020000"))));
         eq("dump 5 bytes refused", "null", "" + Session.parseDump(new byte[5]));
         eq("dump 0xffffffff idle is unsigned", "[4294967295, -1]", java.util.Arrays.toString(Session.parseDump(unhex("ffffffff"))));
+        // dump_file: idle_ms, then the path
+        Object[] df = Session.parseDumpFile(unhex("e8030000" + hex("/sdcard/x.xml".getBytes())));
+        eq("dump_file", "[1000, /sdcard/x.xml]", java.util.Arrays.toString(df));
+        eq("dump_file relative path refused", "null", "" + Session.parseDumpFile(unhex("e8030000" + hex("x.xml".getBytes()))));
+        eq("dump_file empty path refused", "null", "" + Session.parseDumpFile(unhex("e8030000")));
+        eq("dump_file newline refused", "null", "" + Session.parseDumpFile(unhex("e8030000" + hex("/a\nb".getBytes()))));
         eq("busy marker", "41324259", hex(Session.BUSY));
         // the two idle clocks: only ui ops keep the UiAutomation slot, every op keeps the process
         Idle idle = new Idle(0);

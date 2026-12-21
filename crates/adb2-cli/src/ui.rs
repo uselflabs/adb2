@@ -223,12 +223,28 @@ pub fn helper_dump(
                 (s, if o == Origin::Warm { "warm" } else { "started" })
             }
         };
+        let note_live = || {
+            // the helper now holds the slot until its ui idle TTL: passthrough `uiautomator` must know
+            if let Some(m) = crate::resident::state_dir() {
+                crate::uipass::marker_note(
+                    &crate::uipass::marker_path(&m.secret_path()),
+                    &server.addr().to_string(),
+                    ttl,
+                    crate::uipass::unix_now(),
+                );
+            }
+        };
         match s.dump(idle_ms, ttl.and_then(|t| u32::try_from(t).ok()), dl) {
             Ok(xml) => {
+                note_live();
                 *cache = Some(s);
                 return Ok((xml, origin));
             }
             Err(CallError::Ui(e)) => {
+                // a helper that could not dump has released UiAutomation (`other`) or never had it
+                if e.code == ERR_NOT_IDLE || e.code == ERR_NO_ROOT {
+                    note_live();
+                }
                 *cache = Some(s);
                 return Err(call_failure(e));
             }
@@ -242,7 +258,7 @@ pub fn helper_dump(
 
 /// `ui release`: release this host's helper. `true`: it was running and is gone; `false`: none was
 /// found running at first contact (the slot may still be held by another owner).
-pub fn helper_release(
+fn helper_release_inner(
     server: &Server,
     sel: &Selector,
     cache: &mut Option<UiSession>,
@@ -266,6 +282,26 @@ pub fn helper_release(
         return Ok(false);
     };
     ui_helper::release(server, sel, &secret, dl).map_err(release_failure)
+}
+
+pub fn helper_release(
+    server: &Server,
+    sel: &Selector,
+    cache: &mut Option<UiSession>,
+    dl: Deadline,
+) -> Result<bool, Fail> {
+    let r = helper_release_inner(server, sel, cache, dl);
+    // gone (or never there): passthrough stops expecting a helper on this server. A failed release
+    // leaves the marker: the helper may still hold the slot.
+    if r.is_ok()
+        && let Some(m) = crate::resident::state_dir()
+    {
+        crate::uipass::marker_forget(
+            &crate::uipass::marker_path(&m.secret_path()),
+            &server.addr().to_string(),
+        );
+    }
+    r
 }
 
 /// A `ui.dump` request of a `serve` session.

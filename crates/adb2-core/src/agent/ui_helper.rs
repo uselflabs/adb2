@@ -15,7 +15,8 @@
 use super::*;
 use adb2_proto::auth::{AuthError, Channel, Client, hmac_sha256};
 use adb2_proto::ui::{
-    BUSY, OP_UI_DUMP, OP_UI_RELEASE, UiError, dump_payload, dump_payload_ttl, parse_error,
+    BUSY, OP_UI_DUMP, OP_UI_DUMP_FILE, OP_UI_RELEASE, UiError, dump_file_payload, dump_payload,
+    dump_payload_ttl, parse_error,
 };
 
 /// How long the handshake may take on a helper that is up and idle.
@@ -331,6 +332,19 @@ impl UiSession {
             Some(t) => self.call(OP_UI_DUMP, &dump_payload_ttl(idle_ms, t), deadline),
             None => self.call(OP_UI_DUMP, &dump_payload(idle_ms), deadline),
         }
+    }
+
+    /// The helper writes the dump to `path` (absolute) with the platform's own dumper, as
+    /// `uiautomator dump <path>` does, and answers empty. `None` when `path` is not a valid
+    /// request path (nothing was sent).
+    pub fn dump_file(
+        &mut self,
+        idle_ms: u32,
+        path: &str,
+        deadline: Deadline,
+    ) -> Option<Result<(), CallError>> {
+        let payload = dump_file_payload(idle_ms, path)?;
+        Some(self.call(OP_UI_DUMP_FILE, &payload, deadline).map(|_| ()))
     }
 
     /// The helper disconnects UiAutomation, answers, and exits: the slot is free when this returns

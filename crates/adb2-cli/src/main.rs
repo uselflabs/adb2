@@ -13,6 +13,7 @@ mod rpc;
 mod selfversion;
 mod serve;
 mod ui;
+mod uipass;
 mod via;
 
 use std::ffi::OsString;
@@ -109,6 +110,10 @@ fn main() -> ExitCode {
             Ok(code) => code,
             Err(serve::Usage(msg)) => usage_exit(&split, &msg),
         };
+    }
+    // while our UI helper holds the UiAutomation slot stock `uiautomator` would be killed
+    if let Some(code) = uipass::try_run(&split, !split.json, started) {
+        return code;
     }
     let budget = split.timeout_ms.map(|ms| budget::Budget::new(ms, started));
     if split.json {

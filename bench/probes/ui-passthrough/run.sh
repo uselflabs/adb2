@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# #73 slice 2: `uiautomator` through adb2 `shell` / `exec-out` while OUR UI helper holds the
+# UiAutomation slot, compared with stock adb byte for byte (cmp).
+#
+#   PORT=51xx SERIAL=emulator-55xx [ADB2=path] [ADB=path] [OUT=dir] bench/probes/ui-passthrough/run.sh
+#
+# For each form: stock with no helper (A), our helper started, adb2 (H), helper released, stock again
+# (B). stdout, stderr, exit status and the file the command writes must `cmp` equal to A or to B
+# (the screen clock can tick between runs, so one of the two brackets has to match).
+# Needs a private server on PORT (ADB_USB=0) and a device that is not being used by someone else.
+set -u
+: "${PORT:?}" "${SERIAL:?}"
+ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+ADB=${ADB:-adb}
+ADB2=${ADB2:-$ROOT/target/release/adb2}
+OUT=${OUT:-$ROOT/bench/results/ui-passthrough/$(date +%Y%m%d-%H%M%S)}
+mkdir -p "$OUT"
+export ANDROID_ADB_SERVER_PORT=$PORT ADB_USB=0 ANDROID_SERIAL=$SERIAL
+unset ADB_SERVER_SOCKET ANDROID_ADB_SERVER_ADDRESS
+STATE=$(mktemp -d); export ADB2_STATE_DIR=$STATE
+export ADB2_VIA_LOG=$OUT/via.log; : > "$ADB2_VIA_LOG"
+trap '"$ADB2" ui release >/dev/null 2>&1; rm -rf "$STATE"' EXIT
+FAILS=0
+say() { echo "$*" | tee -a "$OUT/summary.txt"; }
+: > "$OUT/summary.txt"
+say "adb:  $($ADB version | head -1)"
+say "adb2: $($ADB2 --version 2>&1 | head -1)  device: $SERIAL  port: $PORT"
+
+# run <tag> <file-or-empty> <tool> <args...>: capture stdout, stderr, rc and the file's bytes
+run() {
+  local tag=$1 file=$2; shift 2
+  "$@" > "$OUT/$tag.out" 2> "$OUT/$tag.err"; echo $? > "$OUT/$tag.rc"
+  if [ -n "$file" ]; then
+    $ADB shell cat "$file" > "$OUT/$tag.file" 2>/dev/null
+    $ADB shell rm -f "$file" >/dev/null
+  fi
+}
+same() { # same <name> <suffix> : H equals A or B
+  local n=$1 s=$2
+  if [ ! -e "$OUT/$n.H.$s" ]; then return; fi
+  if cmp -s "$OUT/$n.H.$s" "$OUT/$n.A.$s"; then say "  $s: == stock-before"
+  elif cmp -s "$OUT/$n.H.$s" "$OUT/$n.B.$s"; then say "  $s: == stock-after"
+  else say "  $s: DIFFERS"; FAILS=$((FAILS+1)); fi
+}
+form() { # form <name> <file-or-empty> <word> <remote args...>
+  local n=$1 file=$2 w=$3; shift 3
+  say "== $n: $w $*"
+  "$ADB2" ui release >/dev/null 2>&1
+  [ -n "$file" ] && $ADB shell rm -f "$file" >/dev/null
+  run "$n.A" "$file" $ADB "$w" "$@"
+  "$ADB2" ui dump > /dev/null || { say "  helper did not start"; FAILS=$((FAILS+1)); return; }
+  run "$n.H" "$file" "$ADB2" "$w" "$@"
+  "$ADB2" ui release >/dev/null 2>&1
+  run "$n.B" "$file" $ADB "$w" "$@"
+  for s in out err rc file; do same "$n" "$s"; done
+  say "  stdout bytes: $(wc -c < "$OUT/$n.H.out")  rc: $(cat "$OUT/$n.H.rc")"
+}
+
+form shell-nopath    /sdcard/window_dump.xml shell uiautomator dump
+form shell-file      /sdcard/adb2-uipass.xml shell uiautomator dump /sdcard/adb2-uipass.xml
+form shell-tty       ""                      shell uiautomator dump /dev/tty
+form exec-nopath     /sdcard/window_dump.xml exec-out uiautomator dump
+form exec-file       /sdcard/adb2-uipass.xml exec-out uiautomator dump /sdcard/adb2-uipass.xml
+form exec-tty        ""                      exec-out uiautomator dump /dev/tty
+
+say "== route log (one line per adb2 call that was served or released)"
+sort "$ADB2_VIA_LOG" | uniq -c | tee -a "$OUT/summary.txt"
+
+say "== other uiautomator forms while the helper is alive: slot released first, stock unchanged"
+"$ADB2" ui dump >/dev/null
+: > "$ADB2_VIA_LOG"
+"$ADB2" shell uiautomator dump --compressed /sdcard/adb2-uipass-c.xml > "$OUT/compressed.out" 2> "$OUT/compressed.err"; echo $? > "$OUT/compressed.rc"
+$ADB shell rm -f /sdcard/adb2-uipass-c.xml >/dev/null
+say "  --compressed rc=$(cat "$OUT/compressed.rc") out=$(tr -d '\n' < "$OUT/compressed.out") (stock would be 137 with the slot held)"
+[ "$(cat "$OUT/compressed.rc")" = 0 ] || FAILS=$((FAILS+1))
+say "  route log: $(tr '\n' ' ' < "$ADB2_VIA_LOG")"
+"$ADB2" ui dump >/dev/null && say "  ui dump after the release: ok (a fresh helper)" || { say "  ui dump after the release FAILED"; FAILS=$((FAILS+1)); }
+
+say "== --via stock is the pure passthrough: the helper's slot makes stock die"
+: > "$ADB2_VIA_LOG"
+"$ADB2" --via stock shell uiautomator dump /sdcard/adb2-uipass-v.xml > "$OUT/via-stock.out" 2> "$OUT/via-stock.err"; echo $? > "$OUT/via-stock.rc"
+$ADB shell rm -f /sdcard/adb2-uipass-v.xml >/dev/null
+say "  rc=$(cat "$OUT/via-stock.rc") route log: $(tr '\n' ' ' < "$ADB2_VIA_LOG")"
+[ "$(cat "$OUT/via-stock.rc")" != 0 ] || { say "  expected stock to be killed"; FAILS=$((FAILS+1)); }
+
+say "== a foreign stock dump right after ui release"
+"$ADB2" ui dump >/dev/null
+"$ADB2" ui release; t0=$(python3 -c 'import time;print(time.time())')
+$ADB shell uiautomator dump /sdcard/adb2-uipass-f.xml > "$OUT/foreign.out" 2>&1; rc=$?
+t1=$(python3 -c 'import time;print(time.time())')
+$ADB shell rm -f /sdcard/adb2-uipass-f.xml >/dev/null
+say "  rc=$rc, $(python3 -c "print(round($t1-$t0,2))") s from the release to the end of the stock dump: $(tr -d '\n' < "$OUT/foreign.out")"
+[ "$rc" = 0 ] || FAILS=$((FAILS+1))
+
+say "== no helper: passthrough unchanged (adb2 vs stock, no marker)"
+"$ADB2" ui release >/dev/null 2>&1; rm -f "$STATE/ui-live"
+: > "$ADB2_VIA_LOG"
+run np.A "" $ADB shell uiautomator dump /dev/tty
+run np.H "" "$ADB2" shell uiautomator dump /dev/tty
+run np.B "" $ADB shell uiautomator dump /dev/tty
+for s in out err rc; do same np "$s"; done
+say "  route log: $(tr '\n' ' ' < "$ADB2_VIA_LOG")"
+say "FAILS=$FAILS"
+exit $((FAILS>0))

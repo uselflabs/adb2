@@ -6,6 +6,9 @@
 //! OP_UI_DUMP     payload: u32le idle_ms [, u32le ttl_secs]
 //!                                              -> OK: the dump's XML bytes, as `uiautomator dump` writes them.
 //!                                                 ttl_secs (optional) sets the ui idle TTL from now on.
+//! OP_UI_DUMP_FILE payload: u32le idle_ms, then the UTF-8 path (absolute, no control characters)
+//!                                              -> OK (empty): the helper wrote the dump to that path with the
+//!                                                 platform's own dumper, as `uiautomator dump <path>` does.
 //! OP_UI_RELEASE  payload: empty                -> the helper disconnects UiAutomation and stops
 //!                                                 accepting, then OK (empty), then exits
 //! ERR payload:   "<code>\n<message>"           code is one of the `ERR_*` tokens below
@@ -15,6 +18,22 @@
 
 pub const OP_UI_DUMP: u8 = 0x20;
 pub const OP_UI_RELEASE: u8 = 0x21;
+pub const OP_UI_DUMP_FILE: u8 = 0x22;
+
+/// Longest path of a [`OP_UI_DUMP_FILE`] request (the helper refuses more).
+pub const MAX_DUMP_PATH: usize = 4096;
+
+/// `idle_ms`, then `path`; `None` when the helper would refuse it (relative, empty, too long, a
+/// control character).
+pub fn dump_file_payload(idle_ms: u32, path: &str) -> Option<Vec<u8>> {
+    if !path.starts_with('/') || path.len() > MAX_DUMP_PATH || path.chars().any(|c| c.is_control())
+    {
+        return None;
+    }
+    let mut b = idle_ms.to_le_bytes().to_vec();
+    b.extend_from_slice(path.as_bytes());
+    Some(b)
+}
 
 /// UiAutomation could not be connected because another client owns the slot
 /// (`UiAutomationManager.java:127-130` "already registered!", android-17.0.0_r2).
@@ -104,6 +123,23 @@ mod tests {
     }
     fn arr<const N: usize>(s: &str) -> [u8; N] {
         unhex(s).try_into().unwrap()
+    }
+
+    #[test]
+    fn dump_file_payload_is_idle_then_the_path() {
+        // 1000 ms = e8 03 00 00 little endian, then "/sdcard/x.xml" in ASCII
+        assert_eq!(
+            dump_file_payload(1000, "/sdcard/x.xml").unwrap(),
+            unhex("e8030000")
+                .into_iter()
+                .chain(*b"/sdcard/x.xml")
+                .collect::<Vec<u8>>()
+        );
+        assert_eq!(OP_UI_DUMP_FILE, 0x22);
+        for bad in ["", "x.xml", "/a\nb", "/a\0b"] {
+            assert!(dump_file_payload(1, bad).is_none(), "{bad:?}");
+        }
+        assert!(dump_file_payload(1, &format!("/{}", "a".repeat(MAX_DUMP_PATH))).is_none());
     }
 
     // Literals: python3 hmac/struct, bench/probes/resident-agent/vectors.py ("ui helper" block).

@@ -181,7 +181,7 @@ vectors of `bench/probes/resident-agent/vectors.py`, Rust in `adb2-proto`, Java 
 Differences: the abstract name is `adb2-ui-<16 hex of HMAC(secret, "adb2-ui-name")>` (no host record; a helper of an older jar
 is found at the same name, and a client that proved the secret may release and replace it); the hello's hash is the jar's
 SHA-256 (`/proc/self/exe` is `app_process`); its protocol version is 1. Ops (`adb2_proto::ui`): `0x20` dump (u32le idle_ms →
-the XML), `0x21` release (disconnect UiAutomation, answer, exit). ERR payload: `<code>\n<message>`, codes `already_registered`,
+the XML), `0x21` release (disconnect UiAutomation, answer, exit), `0x22` dump_file (u32le idle_ms, then the UTF-8 absolute path → empty OK: the helper wrote the dump to that path with the platform's dumper, exactly as `uiautomator dump <path>` writes it). ERR payload: `<code>\n<message>`, codes `already_registered`,
 `no_root`, `not_idle`. Peers other than uid 0, 2000 and its own are dropped silently; it refuses to run as root. The jar is built by
 `android/ui-helper/build.sh` (stored zip, fixed timestamps; CI rebuilds and `cmp`s the committed `crates/adb2-cli/assets/adb2-ui.jar`).
 

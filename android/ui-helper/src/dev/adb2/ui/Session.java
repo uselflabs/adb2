@@ -90,6 +90,22 @@ public final class Session {
         return new long[] {idle, p.length == 8 ? (b.getInt() & 0xffffffffL) : -1};
     }
 
+    /**
+     * {Long idle_ms, String path} of a dump_file request: u32le idle_ms, then the UTF-8 path, which
+     * must be absolute, at most 4096 bytes, and free of NUL and control characters. Else null.
+     */
+    public static Object[] parseDumpFile(byte[] p) {
+        if (p.length < 5 || p.length > 4 + 4096) return null;
+        java.nio.ByteBuffer b = java.nio.ByteBuffer.wrap(p).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        long idle = b.getInt() & 0xffffffffL;
+        String path = new String(p, 4, p.length - 4, java.nio.charset.StandardCharsets.UTF_8);
+        if (path.charAt(0) != '/') return null;
+        for (int i = 0; i < path.length(); i++) {
+            if (path.charAt(i) < 0x20 || path.charAt(i) == 0x7f) return null;
+        }
+        return new Object[] {idle, path};
+    }
+
     public byte[] greeting() {
         ByteBuffer b = ByteBuffer.allocate(GREETING_LEN).order(ByteOrder.LITTLE_ENDIAN);
         b.put(new byte[] {'A', '2', 'A', 'L'}).putShort((short) 1).put(ns);
