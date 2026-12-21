@@ -23,7 +23,7 @@ adb2: Android Debug Bridge version 1.0.41  device: emulator-5576  port: 5140
   out: == stock-before
   err: == stock-before
   rc: == stock-before
-  file: == stock-after
+  file: == stock-before
   mode: == stock-before
   stdout bytes:       48  rc: 0
 == exec-file: exec-out uiautomator dump /sdcard/adb2-uipass.xml
@@ -90,7 +90,11 @@ adb2: Android Debug Bridge version 1.0.41  device: emulator-5576  port: 5140
   pipe:      rc=0 route log: ui-release native 
   /dev/null: rc=0 route log: ui-helper 
 == route log (one line per adb2 call that was served or released)
-   1 ui-helper
+  16 agent
+   6 native
+   1 stock-adb
+   8 ui-helper
+   6 ui-release
 == other uiautomator forms while the helper is alive: slot released first, stock unchanged
   --compressed rc=0 out=UI hierchary dumped to: /sdcard/adb2-uipass-c.xml (stock would be 137 with the slot held)
   route log: ui-release native 
@@ -98,7 +102,7 @@ adb2: Android Debug Bridge version 1.0.41  device: emulator-5576  port: 5140
 == --via stock is the pure passthrough: the helper's slot makes stock die
   rc=137 route log: stock-adb 
 == a foreign stock dump right after ui release
-  rc=0, 2.13 s from the release to the end of the stock dump: UI hierchary dumped to: /sdcard/adb2-uipass-f.xml
+  rc=0, 2.14 s from the release to the end of the stock dump: UI hierchary dumped to: /sdcard/adb2-uipass-f.xml
 == no helper: passthrough unchanged (adb2 vs stock, no marker)
   out: == stock-before
   err: == stock-before
