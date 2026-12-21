@@ -411,6 +411,8 @@ enum Helper {
     /// answers every request OK and records its op byte, but drops a connection right after it
     /// answered a dump (the transport or the helper went away under a cached session)
     DropAfterDump,
+    /// greets, answers dumps, and closes every release unanswered: a live helper that never releases
+    DropEveryRelease,
     /// records every op byte; the first release is closed unanswered, later requests are answered
     DropFirstRelease,
     /// `Other` with the slot left held: the helper the fix is about (the mutation of `Other`)
@@ -529,8 +531,16 @@ fn helper_server_logged(mode: Helper, state: PathBuf) -> (u16, Payloads) {
                     }
                     for f in reqs {
                         let mut out = Vec::new();
-                        if matches!(mode, Helper::DropAfterDump | Helper::DropFirstRelease) {
+                        if matches!(
+                            mode,
+                            Helper::DropAfterDump
+                                | Helper::DropFirstRelease
+                                | Helper::DropEveryRelease
+                        ) {
                             log.lock().unwrap().push(vec![f.kind]);
+                            if matches!(mode, Helper::DropEveryRelease) && f.kind == 0x21 {
+                                return;
+                            }
                             if matches!(mode, Helper::DropFirstRelease)
                                 && f.kind == 0x21
                                 && releases.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0
@@ -846,4 +856,55 @@ fn a_helper_that_answers_other_and_keeps_the_slot_leaves_auto_with_slot_busy() {
     let o = adb2_on(port, &["-s", "emu-1", "--json", "ui", "dump"], &t);
     let v = envelope_of(&o);
     assert_eq!(v["error"]["kind"], "ui_slot_busy", "{v}");
+}
+
+#[test]
+fn a_live_helper_that_closes_on_every_release_is_not_released() {
+    let t = tempdir("rv1");
+    stock_stub(&t, b"unused");
+    let (port, log) = helper_server_logged(Helper::DropEveryRelease, t.join("state"));
+    let _ = adb2_on(
+        port,
+        &["-s", "emu-1", "--json", "--via", "agent", "ui", "dump"],
+        &t,
+    );
+    let o = adb2_on(port, &["-s", "emu-1", "--json", "ui", "release"], &t);
+    let v = envelope_of(&o);
+    // the helper greeted three times and never released: that is an error, never `released:true`
+    assert_eq!(o.status.code(), Some(14), "{v}");
+    assert_eq!(v["ok"], false, "{v}");
+    assert_ne!(v["released"], true, "{v}");
+    assert_eq!(ops_of(&log), vec![0x20, 0x21, 0x21, 0x21]);
+}
+
+#[test]
+fn a_stock_device_error_before_any_section_is_stocks_own_message() {
+    let t = tempdir("sd");
+    let p = t.join("adb");
+    std::fs::write(
+        &p,
+        "#!/bin/sh\necho \"adb: device 'nosuch' not found\" >&2\nexit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let o = adb2(&["-s", "nosuch", "--via", "stock", "ui", "dump"], &t);
+    assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
+    assert!(
+        stderr(&o)
+            .trim_end()
+            .ends_with(": device 'nosuch' not found"),
+        "{}",
+        stderr(&o)
+    );
+    assert!(!stderr(&o).contains("start marker"), "{}", stderr(&o));
+    let o = adb2(
+        &["-s", "nosuch", "--via", "stock", "--json", "ui", "dump"],
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(10));
+    let m = envelope_of(&o)["error"]["message"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(m, "device 'nosuch' not found");
 }

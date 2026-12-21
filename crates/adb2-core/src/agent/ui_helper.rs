@@ -522,12 +522,14 @@ pub fn start(
 const RELEASE_TRIES: usize = 3;
 
 /// Free the UiAutomation slot: ask the helper (if there is one for this secret) to disconnect and
-/// exit. `Ok(false)`: none was running.
+/// exit. `Ok(true)`: it was running and is gone. `Ok(false)`: none of this secret's was found
+/// running at first contact (the slot may still be held by another owner).
 ///
 /// A close after the handshake does not answer the question. A helper that is already releasing for
-/// another client closes the connections it had accepted, and so does a dead transport; the next
-/// fresh connect tells them apart: nothing there (or closed before the greeting) means the helper
-/// is gone, a greeting means one is alive and gets its own release.
+/// another client closes the connections it had accepted (our `0x21` is never handled), and so does
+/// a dead transport; the next fresh connect tells them apart: no socket, or a close before the
+/// greeting or during the handshake, means the helper is gone; a greeting means one is alive and
+/// gets its own release.
 pub fn release(
     server: &Server,
     sel: &Selector,
@@ -549,7 +551,8 @@ pub fn release(
                     ))));
                 }
             },
-            // gone for good: after a close that is the release we asked for, else nothing was there
+            // gone: after an earlier close, that helper went away (released); on first contact
+            // nothing was running
             Err(ConnectError::Miss(Miss::NoSocket(_) | Miss::Gone(_))) => return Ok(closed),
             Err(e) => return Err(e),
         }

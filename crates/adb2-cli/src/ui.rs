@@ -253,7 +253,8 @@ pub fn helper_release(
             "no adb2 state directory (set ADB2_STATE_DIR)",
         ));
     };
-    // an existing session is used first; either way the helper is gone afterwards
+    // an existing session is tried first; if it fails, the fresh-connect path below decides (and
+    // may still end in an error with the helper alive: busy, timeout, or it never released)
     if let Some(mut s) = cache.take()
         && s.release(dl).is_ok()
     {
@@ -597,10 +598,13 @@ impl Run<'_> {
                 Ok(sections) => uidump::parse_recipe(&sections).map_err(|e| Fail::from_recipe(&e)),
                 Err(m) => {
                     let err = String::from_utf8_lossy(&c.stderr).trim().to_owned();
-                    // a stock failure of the device selection keeps its typed kind
-                    let (kind, status) = json::classify_stock_stderr(err.as_bytes())
-                        .map_or(("stock_adb", 14), |(k, _)| (k.name(), k.exit()));
-                    let mut f = Fail::new("stock_adb", format!("{m}: {err}"));
+                    // a stock failure of the device selection keeps its typed kind, and says it
+                    // in stock's own words (as the helper route does), not as a cut recipe
+                    let (kind, status, msg) = match json::classify_stock_stderr(err.as_bytes()) {
+                        Some((k, text)) => (k.name(), k.exit(), text),
+                        None => ("stock_adb", 14, format!("{m}: {err}")),
+                    };
+                    let mut f = Fail::new("stock_adb", msg);
                     f.kind = kind.to_owned();
                     f.status = status;
                     Err(f)

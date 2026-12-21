@@ -301,7 +301,7 @@ pub static TABLE: &[Entry] = &[
     },
     Entry {
         name: "ui release",
-        summary: "free the UiAutomation slot (the helper exits)",
+        summary: "release this host's UI helper (frees its UiAutomation slot)",
         args: "",
         route: Route::Agent,
         via: &[Via::Agent],

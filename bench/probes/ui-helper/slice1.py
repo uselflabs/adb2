@@ -65,9 +65,26 @@ def goto(action):
     time.sleep(2.5)
 
 
+def my_secret():
+    f = os.path.join(state_dir, "secret")
+    return open(f, "rb").read() if os.path.exists(f) else None
+
+
+def my_dir():
+    """This probe's own device directory (the helper derives it from the secret alone), or None."""
+    k = my_secret()
+    return f"/data/local/tmp/adb2-ui-{hashlib.sha256(k).hexdigest()[:8]}" if k else None
+
+
 def helpers_running():
-    """UiHelper pids only: `pidof app_process` also lists stock uiautomator and `uiautomator events`."""
-    return sh("for p in $(pidof app_process); do grep -q UiHelper /proc/$p/cmdline 2>/dev/null && echo $p; done").split()
+    """UiHelper pids of THIS probe's secret only (matched by its abstract name on the cmdline): a
+    helper of another session on a shared device is not ours to count, `pidof app_process` also
+    lists stock uiautomator and `uiautomator events`."""
+    k = my_secret()
+    if not k:
+        return []
+    name = "adb2-ui-" + hmac.new(k, b"adb2-ui-name", hashlib.sha256).hexdigest()[:16]
+    return sh(f"for p in $(pidof app_process); do grep -q UiHelper /proc/$p/cmdline 2>/dev/null && grep -q {name} /proc/$p/cmdline 2>/dev/null && echo $p; done").split()
 
 
 def release():
@@ -381,16 +398,18 @@ say("== a helper failure after UiAutomation connected gives the slot back (the s
 release()
 w, _ = a2("--json", "--via", "agent", "ui", "dump")
 hp = helpers_running()
-dump_file = sh(f"ls /data/local/tmp/adb2-ui-*/dump-{hp[0]}.xml 2>/dev/null") if hp else ""
-if w.returncode == 0 and dump_file.endswith(".xml"):
+dump_file = f"{my_dir()}/dump-{hp[0]}.xml" if hp and my_dir() else ""
+if w.returncode == 0 and dump_file and sh(f"ls {dump_file} 2>/dev/null") == dump_file:
     # the helper rewrites its own dump file in place, so the directory alone being read-only is
     # not enough to make it fail: remove that exact file too
-    d = dump_file.rsplit("/", 1)[0]
-    sh(f"rm -f {dump_file}; chmod 500 {d}")
-    p, _ = a2("--json", "ui", "dump")
-    v = json.loads(p.stdout or b"{}")
-    stock_rc = sh("uiautomator dump /sdcard/slice1.xml >/dev/null 2>&1; echo $?")
-    sh(f"chmod 700 {d}")
+    d = my_dir()
+    try:
+        sh(f"rm -f {dump_file}; chmod 500 {d}")
+        p, _ = a2("--json", "ui", "dump")
+        v = json.loads(p.stdout or b"{}")
+        stock_rc = sh("uiautomator dump /sdcard/slice1.xml >/dev/null 2>&1; echo $?")
+    finally:
+        sh(f"chmod 700 {d}")
     say(f"  auto dump: ok={v.get('ok')} via={v.get('via')} status={v.get('status')} reason={v.get('fallback_reason')!r}")
     say(f"  stock uiautomator right after: rc={stock_rc}")
     verdict("helper `other` frees the slot: auto falls back to a stock run that succeeds",
@@ -457,11 +476,11 @@ if timed:
     say("  cold, jar on device: stock recipe (interleaved):", stats(ys))
     zs = []
     for _ in range(3):
-        release(); sh("rm -rf /data/local/tmp/adb2-ui-*"); time.sleep(0.5)
+        release(); sh(f"rm -rf {my_dir()}"); time.sleep(0.5)
         zs.append(a2("ui", "dump")[1])
     say("  cold, jar absent (push + start + dump):", stats(zs))
     say("  load1 at end", os.getloadavg()[0])
 release()
 say("== cleanup: helpers left on device:", helpers_running())
-sh("rm -f /sdcard/slice1.xml /sdcard/window_dump.xml")
+sh("rm -f /sdcard/slice1.xml")
 say("VERDICT", "ALL PASS" if all(verdicts.values()) else "FAIL: " + ", ".join(k for k, v in verdicts.items() if not v), f"({sum(verdicts.values())}/{len(verdicts)})")
