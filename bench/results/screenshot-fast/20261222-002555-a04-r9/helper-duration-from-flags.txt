@@ -1,0 +1,7 @@
+flag-file mtimes in each block's private ADB2_STATE_DIR: last flag (install record) minus first flag (bgspawn, written by call 1 just before it spawns the helper; for block C the 'seen' flag of nobg1). Dirs mapped to blocks by creation order and the per-round rotation.
+home block A (cold+b2b): n=13 median 488.9 ms min 460.1 max 508.9
+home block B (cold+after): n=13 median 483.7 ms min 474.4 max 498.8
+home block C (nobg: seen flag -> inline install record): n=13 median 2870.0 ms min 2814.6 max 2911.5
+settings block A (cold+b2b): n=13 median 467.9 ms min 458.7 max 514.5
+settings block B (cold+after): n=13 median 479.4 ms min 470.7 max 497.8
+settings block C (nobg: seen flag -> inline install record): n=13 median 1870.8 ms min 1800.2 max 1918.8
