@@ -231,6 +231,8 @@ impl Backend for Sys {
             unsafe { libc::kill(-pg, libc::SIGKILL) };
             let _ = child.kill();
             let _ = child.wait();
+            // a pump blocked in `send` on the full channel only wakes when the receiver is gone
+            drop(rx);
             let _ = (t1.join(), t2.join());
             return Err(ExecFail::Sink(e));
         }
