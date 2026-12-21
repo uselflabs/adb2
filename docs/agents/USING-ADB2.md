@@ -10,14 +10,14 @@ Provenance of the examples below: **real** = copied from the release binary on 2
 Pick the archive for your host from the [releases page](https://github.com/USelfLabs/adb2/releases): `adb2-<tag>-x86_64-unknown-linux-musl.tar.gz` (Linux and WSL2, static, runs on any glibc), `aarch64-unknown-linux-musl`, `aarch64-apple-darwin`, `x86_64-apple-darwin`, or `x86_64-pc-windows-msvc.zip`. Each archive holds `adb2` plus the Android device helpers `adb2-agent-aarch64-linux-android` and `adb2-agent-x86_64-linux-android`. adb2 looks for the helpers next to its own binary (or in `$ADB2_AGENT_DIR`), so keep the folder together.
 
 ```sh
-tag=v0.1.0-alpha; t=x86_64-unknown-linux-musl          # change both to what you need
+tag=v0.1.0-alpha.2; t=x86_64-unknown-linux-musl          # change both to what you need
 base=https://github.com/USelfLabs/adb2/releases/download/$tag
 curl -fLO $base/adb2-$tag-$t.tar.gz -O $base/SHA256SUMS
 sha256sum -c SHA256SUMS --ignore-missing                # macOS: shasum -a 256 -c SHA256SUMS --ignore-missing
 mkdir -p ~/.local/share ~/.local/bin && tar xzf adb2-$tag-$t.tar.gz -C ~/.local/share
 chmod +x ~/.local/share/adb2-$tag-$t/adb2*             # tar keeps the bit; this is belt and braces
 ln -sf ~/.local/share/adb2-$tag-$t/adb2 ~/.local/bin/adb2   # ~/.local/bin must be on PATH
-adb2 --adb2-version                                     # prints `adb2 0.1.0-alpha (v0.1.0-alpha)` for a release build; quote it in bug reports
+adb2 --adb2-version                                     # prints `adb2 0.1.0-alpha.2 (v0.1.0-alpha.2)` for a release build; quote it in bug reports
 adb2 --json --adb2-version                              # same, as {"adb2":{"version","git","target"}}
 ```
 
