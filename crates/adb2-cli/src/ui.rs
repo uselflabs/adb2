@@ -227,8 +227,9 @@ pub fn helper_dump(
             // the helper now holds the slot until its ui idle TTL: passthrough `uiautomator` must know
             if let Some(m) = crate::resident::state_dir() {
                 crate::uipass::marker_note(
-                    &crate::uipass::marker_path(&m.secret_path()),
+                    &crate::uipass::marker_dir(&m.secret_path()),
                     &server.addr().to_string(),
+                    &crate::uipass::selector_key(sel),
                     ttl,
                     crate::uipass::unix_now(),
                 );
@@ -297,8 +298,9 @@ pub fn helper_release(
         && let Some(m) = crate::resident::state_dir()
     {
         crate::uipass::marker_forget(
-            &crate::uipass::marker_path(&m.secret_path()),
+            &crate::uipass::marker_dir(&m.secret_path()),
             &server.addr().to_string(),
+            &crate::uipass::selector_key(sel),
         );
     }
     r

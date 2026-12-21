@@ -7,16 +7,17 @@
 //!   `crates/adb2-core/tests/fixtures/ui/stock-dump`);
 //! - any other mention of `uiautomator` releases our slot first and then runs unchanged.
 //!
-//! "Known to be alive" is a host-side marker (`<state dir>/ui-live`, one line per adb server:
-//! `<addr> <expiry unix secs> <ttl secs>`), written by every helper-served request with the expiry
-//! of the helper's ui idle TTL. It is only a hint: a hit is confirmed with a connect-only
-//! handshake, a miss costs nothing, and a stale line expires by itself or is dropped at the first
-//! "no helper" answer. A command that does not mention `uiautomator` never looks at the marker.
+//! "Known to be alive" is a host-side marker (one file per adb server and device selector in the
+//! state directory, see [`marker_note`]), written by every helper-served request with the expiry of
+//! the helper's ui idle TTL. It is only a hint: a hit is confirmed with a connect-only handshake, a
+//! miss costs nothing, and a stale entry expires by itself or is dropped, for its own device only,
+//! at the first "no helper" answer. A command that does not mention `uiautomator` never looks at the marker.
 
 use crate::opts::{self, Split};
 use crate::route::Via;
 use adb2_core::agent::ui_helper::{CallError, ConnectError, Miss, UiSession};
 use adb2_core::transport::{Deadline, Server};
+use adb2_proto::smart::Selector;
 use adb2_proto::ui::ERR_NOT_IDLE;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -54,29 +55,34 @@ pub enum Action {
     Release,
 }
 
-/// A character that needs no quoting for the device shell and that `exec-out` leaves unquoted
-/// (`escape_arg`, `client/commandline.cpp:1819`).
+/// A character that needs no quoting for the device shell. `exec-out` quotes every argument after
+/// the first without exception (`escape_arg`, `adb_utils.cpp:79-100`, called at
+/// `client/commandline.cpp:1820`, android-17.0.0_r2) and the device shell strips the quotes again,
+/// so for these characters the quoted and the plain command are the same remote command.
 fn plain(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '/' | '+' | '-')
 }
 
 /// A path whose meaning is the same to the shell, to stock's `File` and to the helper: absolute,
-/// plain characters, no `..`, no directory form. Device nodes and `/proc` name the caller's own
-/// streams (`/dev/stdout`), which the helper's process does not share, so they are not served.
+/// plain characters and canonical text (stock prints `File.getAbsolutePath()`, which collapses
+/// `//`, so the raw argument would be echoed wrongly, and `//dev/tty` would slip past the `/dev`
+/// check): no empty, `.` or `..` segment, no trailing `/`. Device nodes, `/proc` and `/sys` name the
+/// caller's own streams (`/dev/stdout`), which the helper's process does not share, so they are
+/// never served (`/dev/tty` itself is the separate [`Form::Tty`]). Links the text cannot show are
+/// refused by the helper (`not_servable`).
 fn servable_path(p: &str) -> bool {
     p.starts_with('/')
-        && !p.ends_with('/')
         && p.chars().all(plain)
-        && !p.split('/').any(|c| c == "..")
-        && !["/dev/", "/proc/", "/sys/"]
+        && p[1..].split('/').all(|c| !matches!(c, "" | "." | ".."))
+        && !["/dev", "/proc", "/sys"]
             .iter()
-            .any(|d| p.starts_with(d))
+            .any(|d| p == *d || p.starts_with(&format!("{d}/")))
 }
 
 /// Whether `rest` (the arguments after `shell` / `exec-out`) is a `uiautomator` command, and if
 /// so whether it is exactly one of the forms the helper reproduces. The remote command is the
-/// arguments joined by single spaces (`shell`, `commandline.cpp:797`); `exec-out` joins the same way
-/// but quotes every argument after the first (`:1815-1821`), so a later argument with a character
+/// arguments joined by single spaces (`shell`, `client/commandline.cpp:797`, android-17.0.0_r2); `exec-out` joins the same way
+/// but quotes every argument after the first (`:1815-1821`, same tag), so a later argument with a character
 /// that would be quoted is a different command and is not the exact form.
 pub fn classify(word: &str, rest: &[&str]) -> Option<Cmd> {
     if !matches!(word, "shell" | "exec-out") {
@@ -127,7 +133,7 @@ pub struct Served {
 
 /// Stock's output for a dump the helper made. `xml`: the dump (only the tty form prints it);
 /// `None`: the helper said not idle, which stock reports as an error line and exit status 0
-/// (`DumpCommand.java`: the `TimeoutException` branch returns). `shell` keeps stderr apart (shell
+/// (`DumpCommand.java`, android-17.0.0_r2: the `TimeoutException` branch returns). `shell` keeps stderr apart (shell
 /// protocol v2), `exec-out` is a raw `exec:` stream with one channel for both. The message keeps
 /// stock's typo. With no controlling terminal (`shell` here never has a pty) stock's write to
 /// `/dev/tty` fails inside the dumper and is swallowed, so only the message is left
@@ -168,6 +174,152 @@ const IDLE_MS: u32 = 1000;
 /// Without `--timeout` a run still ends: a dump waits at most 10 s for idle.
 const NO_BUDGET: Duration = Duration::from_secs(40);
 
+/// What the router needs from a connected helper (a fake in the tests).
+pub trait Helper {
+    fn dump(&mut self) -> Result<Vec<u8>, CallError>;
+    /// `None`: the path is not a valid request path.
+    fn dump_file(&mut self, path: &str) -> Option<Result<(), CallError>>;
+    /// True when the helper answered the release: the slot is free.
+    fn release(&mut self) -> bool;
+}
+
+pub enum Conn {
+    Up(Box<dyn Helper>),
+    /// No socket, or a close before the greeting: no helper of this host on that device.
+    Gone,
+    /// Anything else (busy, a squatter, transport trouble): nothing can be asked of a helper.
+    Failed,
+}
+
+pub struct Req<'a> {
+    pub word: &'a str,
+    pub rest: &'a [&'a str],
+    pub via_stock: bool,
+    /// False in `--json`: its envelope is stock's, so a live helper is only released.
+    pub serve_ok: bool,
+    /// Whether a served `shell` may skip reading stdin: stock's `shell` forwards it to the command.
+    /// Asked only when it matters.
+    pub stdin_ok: &'a dyn Fn() -> bool,
+    /// The state directory's marker files.
+    pub dir: &'a Path,
+    pub addr: &'a str,
+    pub key: &'a str,
+    pub now: u64,
+}
+
+#[derive(Default)]
+pub struct Outcome {
+    /// Stock's output, made by the helper. `None`: run the command as before.
+    pub served: Option<Served>,
+    /// Route-log lines, in order.
+    pub notes: Vec<&'static str>,
+}
+
+/// The decision and its effects, apart from the real connection. `connect` is called only for a
+/// `uiautomator` command with a live marker, never with `--via stock`.
+pub fn route(req: &Req, connect: &mut dyn FnMut() -> Conn) -> Outcome {
+    let mut out = Outcome::default();
+    let cmd = classify(req.word, req.rest);
+    let action = decide(cmd.as_ref(), req.via_stock, || {
+        marker_lookup(req.dir, req.addr, req.now)
+    });
+    if action == Action::Pass {
+        return out;
+    }
+    let mut helper = match connect() {
+        Conn::Up(h) => h,
+        Conn::Gone => {
+            marker_forget(req.dir, req.addr, req.key);
+            return out;
+        }
+        Conn::Failed => return out,
+    };
+    let release = |mut h: Box<dyn Helper>, out: &mut Outcome| {
+        if h.release() {
+            marker_forget(req.dir, req.addr, req.key);
+            out.notes.push("ui-release");
+        } else {
+            // the helper may still hold the slot: the marker stays
+            out.notes.push("ui-release-failed");
+        }
+    };
+    let form = match action {
+        Action::Serve(f) if req.serve_ok && (req.word != "shell" || (req.stdin_ok)()) => f,
+        _ => {
+            release(helper, &mut out);
+            return out;
+        }
+    };
+    let dumped = match &form {
+        Form::File(p) => helper.dump_file(p).map(|r| r.map(|()| Vec::new())),
+        Form::Tty => Some(helper.dump()),
+    };
+    let xml = match dumped {
+        Some(Ok(xml)) => Some(xml),
+        Some(Err(CallError::Ui(e))) if e.code == ERR_NOT_IDLE => None,
+        // no root, not servable, a helper error of its own, a foreign owner, a timeout: stock
+        // decides what the user sees, and it needs the slot free
+        _ => {
+            release(helper, &mut out);
+            return out;
+        }
+    };
+    marker_note(req.dir, req.addr, req.key, None, req.now);
+    out.served = Some(compose(req.word, &form, xml.as_deref()));
+    out.notes.push("ui-helper");
+    out
+}
+
+struct Live(UiSession, Deadline);
+
+impl Helper for Live {
+    fn dump(&mut self) -> Result<Vec<u8>, CallError> {
+        self.0.dump(IDLE_MS, None, self.1)
+    }
+    fn dump_file(&mut self, path: &str) -> Option<Result<(), CallError>> {
+        self.0.dump_file(IDLE_MS, path, self.1)
+    }
+    fn release(&mut self) -> bool {
+        self.0.release(self.1).is_ok()
+    }
+}
+
+/// Stock's `shell` copies its stdin to the command; a served dump has no command to give it to, so
+/// it may only be served when there is nothing to copy that stock would consume: a terminal, or
+/// `/dev/null`. Never reads stdin.
+fn stdin_is_tty_or_null() -> bool {
+    #[cfg(unix)]
+    {
+        // SAFETY: isatty and fstat only look at descriptor 0; `st` is a plain-old-data out buffer.
+        unsafe {
+            if libc::isatty(0) == 1 {
+                return true;
+            }
+            let (mut a, mut b): (libc::stat, libc::stat) = (std::mem::zeroed(), std::mem::zeroed());
+            let null = c"/dev/null";
+            libc::fstat(0, &mut a) == 0
+                && libc::stat(null.as_ptr(), &mut b) == 0
+                && a.st_rdev == b.st_rdev
+                && a.st_ino == b.st_ino
+                && (a.st_mode & libc::S_IFMT) == libc::S_IFCHR
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
+pub fn selector_key(sel: &Selector) -> String {
+    match sel {
+        Selector::Serial(s) => format!("s:{}", s.replace(char::is_whitespace, "_")),
+        Selector::TransportId(n) => format!("t:{n}"),
+        Selector::Usb => "usb".into(),
+        Selector::Local => "local".into(),
+        Selector::Any => "any".into(),
+    }
+}
+
 /// `Some(code)` when the helper served the command (`serve_ok`; JSON mode asks for releases only,
 /// its envelope is stock's). `None`: run the command as before, with our slot released first when
 /// that was needed. Never starts a helper, and never touches the device unless the marker says a
@@ -188,71 +340,65 @@ pub fn try_run(split: &Split, serve_ok: bool, started: Instant) -> Option<ExitCo
     let g = opts::parse_globals(&args, &|k| std::env::var_os(k)).ok()?;
     let addr = g.server.ok()?;
     let addr_s = addr.to_string();
-    let cmd = classify(word, g.rest);
-    let state = std::cell::OnceCell::new();
-    let state = || state.get_or_init(crate::resident::state_dir).clone();
-    let marker = || state().map(|s| marker_path(&s.secret_path()));
-    let action = decide(cmd.as_ref(), false, || {
-        marker().is_some_and(|m| marker_lookup(&m, &addr_s, unix_now()).is_some())
-    });
-    if action == Action::Pass {
-        return None;
-    }
-    let (state, marker) = (state()?, marker()?);
-    let secret = state.secret_existing().ok()?;
+    let key = selector_key(&g.selector);
+    let state = crate::resident::state_dir()?;
+    let dir = marker_dir(&state.secret_path());
     let end = split.timeout_ms.map_or_else(
         || Instant::now() + NO_BUDGET,
         |ms| crate::budget::Budget::new(ms, started).end(),
     );
     let dl = Deadline::at(end);
-    let mut session = match UiSession::connect(&Server::new(addr), &g.selector, &secret, dl) {
-        Ok(s) => s,
-        Err(ConnectError::Miss(Miss::NoSocket(_) | Miss::Gone(_))) => {
-            marker_forget(&marker, &addr_s);
-            return None;
-        }
-        Err(_) => return None,
+    let req = Req {
+        word,
+        rest: g.rest,
+        via_stock: false,
+        serve_ok,
+        stdin_ok: &stdin_is_tty_or_null,
+        dir: &dir,
+        addr: &addr_s,
+        key: &key,
+        now: unix_now(),
     };
-    let release = |mut s: UiSession| {
-        crate::via::note("ui-release");
-        let _ = s.release(dl);
-        marker_forget(&marker, &addr_s);
-    };
-    let form = match action {
-        Action::Serve(f) if serve_ok => f,
-        _ => {
-            release(session);
-            return None;
-        }
-    };
-    let dumped = match &form {
-        Form::File(p) => session
-            .dump_file(IDLE_MS, p, dl)
-            .map(|r| r.map(|()| Vec::new())),
-        Form::Tty => Some(session.dump(IDLE_MS, None, dl)),
-    };
-    let xml = match dumped {
-        Some(Ok(xml)) => Some(xml),
-        Some(Err(CallError::Ui(e))) if e.code == ERR_NOT_IDLE => None,
-        // no root, a helper error of its own, a foreign owner, a timeout: stock decides what the
-        // user sees, and it needs the slot free
-        _ => {
-            release(session);
-            return None;
+    let mut connect = || {
+        let Ok(secret) = state.secret_existing() else {
+            return Conn::Failed;
+        };
+        match UiSession::connect(&Server::new(addr), &g.selector, &secret, dl) {
+            Ok(s) => Conn::Up(Box::new(Live(s, dl))),
+            Err(ConnectError::Miss(Miss::NoSocket(_) | Miss::Gone(_))) => Conn::Gone,
+            Err(_) => Conn::Failed,
         }
     };
-    marker_note(&marker, &addr_s, None, unix_now());
-    let out = compose(word, &form, xml.as_deref());
-    crate::via::note("ui-helper");
+    let out = route(&req, &mut connect);
+    for n in &out.notes {
+        crate::via::note(n);
+    }
+    let served = out.served?;
     // a closed or broken pipe ends stock's copy loop silently too
-    let _ = std::io::stdout().write_all(&out.stdout);
+    let _ = std::io::stdout().write_all(&served.stdout);
     let _ = std::io::stdout().flush();
-    let _ = std::io::stderr().write_all(&out.stderr);
-    Some(ExitCode::from(out.code))
+    let _ = std::io::stderr().write_all(&served.stderr);
+    Some(ExitCode::from(served.code))
 }
 
-pub fn marker_path(secret_path: &Path) -> PathBuf {
-    secret_path.with_file_name("ui-live")
+/// The marker: one small file per (adb server, device selector) in the state directory, so no
+/// update reads or writes another key's file and writers never share a read-modify-write.
+/// `ui-live.<fnv(addr)>.<fnv(key)>`, content `addr key expiry ttl`. A hint only.
+pub fn marker_dir(secret_path: &Path) -> PathBuf {
+    secret_path
+        .parent()
+        .map_or_else(PathBuf::new, Path::to_path_buf)
+}
+
+fn fnv(s: &str) -> String {
+    let h = s.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    });
+    format!("{h:016x}")
+}
+
+fn entry_prefix(addr: &str) -> String {
+    format!("ui-live.{}.", fnv(addr))
 }
 
 struct Line {
@@ -261,78 +407,65 @@ struct Line {
     ttl: u64,
 }
 
-fn read_lines(path: &Path) -> Vec<Line> {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return Vec::new();
+fn read_line(path: &Path) -> Option<Line> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let mut f = text.trim_end().split(' ');
+    let (addr, _key) = (f.next()?, f.next()?);
+    let line = Line {
+        addr: addr.to_owned(),
+        expiry: f.next()?.parse().ok()?,
+        ttl: f.next()?.parse().ok()?,
     };
-    text.lines()
-        .filter_map(|l| {
-            let mut f = l.split(' ');
-            let line = Line {
-                addr: f.next()?.to_owned(),
-                expiry: f.next()?.parse().ok()?,
-                ttl: f.next()?.parse().ok()?,
-            };
-            f.next().is_none().then_some(line)
-        })
-        .collect()
+    f.next().is_none().then_some(line)
 }
 
-fn write_lines(path: &Path, lines: &[Line]) {
-    let text: String = lines
-        .iter()
-        .map(|l| format!("{} {} {}\n", l.addr, l.expiry, l.ttl))
-        .collect();
-    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
-    if std::fs::write(&tmp, text).is_ok() && std::fs::rename(&tmp, path).is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
+/// Whether some device behind `addr` has a helper that has not passed its TTL. Any key counts:
+/// the passthrough's selector may spell the device differently from the `ui dump` that wrote it,
+/// and the connect that follows is what says whether this device has one.
+pub fn marker_lookup(dir: &Path, addr: &str, now: u64) -> bool {
+    let prefix = entry_prefix(addr);
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    rd.flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
+        .filter_map(|e| read_line(&e.path()))
+        .any(|l| l.addr == addr && l.expiry >= now)
 }
 
-/// The expiry (unix secs) of the line for `addr`, if it has not passed.
-pub fn marker_lookup(path: &Path, addr: &str, now: u64) -> Option<u64> {
-    read_lines(path)
-        .into_iter()
-        .find(|l| l.addr == addr && l.expiry >= now)
-        .map(|l| l.expiry)
+fn entry_path(dir: &Path, addr: &str, key: &str) -> PathBuf {
+    dir.join(format!("{}{}", entry_prefix(addr), fnv(key)))
 }
 
-/// The helper served a ui request for `addr` at `now`: its slot is held until the ui idle TTL has
-/// passed. `ttl` is what the request set; without one the helper keeps the last, so the marker
-/// keeps its own (else the default). Best effort: the marker is a hint.
-pub fn marker_note(path: &Path, addr: &str, ttl: Option<u64>, now: u64) {
-    let mut lines = read_lines(path);
-    lines.retain(|l| l.expiry >= now);
-    let prev = lines
-        .iter()
-        .position(|l| l.addr == addr)
-        .map(|i| lines.remove(i));
+/// The helper served a ui request for (`addr`, `key`) at `now`: its slot is held until the ui idle
+/// TTL has passed. `ttl` is what the request set; without one the helper keeps the last, so the
+/// marker keeps its own (else the default). Atomic (temp file, rename in the same directory);
+/// best effort, the marker is a hint.
+pub fn marker_note(dir: &Path, addr: &str, key: &str, ttl: Option<u64>, now: u64) {
+    let path = entry_path(dir, addr, key);
+    let prev = read_line(&path).filter(|l| l.expiry >= now);
     let ttl = ttl
         .or(prev.as_ref().map(|l| l.ttl))
         .unwrap_or(DEFAULT_TTL_SECS);
     let expiry = now + ttl + SLACK_SECS;
-    if prev
-        .as_ref()
-        .is_some_and(|l| l.expiry == expiry && l.ttl == ttl)
-    {
+    if prev.is_some_and(|l| l.expiry == expiry && l.ttl == ttl) {
         return;
     }
-    lines.push(Line {
-        addr: addr.to_owned(),
-        expiry,
-        ttl,
-    });
-    write_lines(path, &lines);
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let tmp = dir.join(format!(
+        ".ui-live.tmp.{}.{}",
+        std::process::id(),
+        SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    let text = format!("{addr} {key} {expiry} {ttl}\n");
+    if std::fs::write(&tmp, text).is_ok() && std::fs::rename(&tmp, &path).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
 }
 
-/// The helper of `addr` is gone (no socket, or released): drop its line.
-pub fn marker_forget(path: &Path, addr: &str) {
-    let mut lines = read_lines(path);
-    let n = lines.len();
-    lines.retain(|l| l.addr != addr);
-    if lines.len() != n {
-        write_lines(path, &lines);
-    }
+/// The helper of (`addr`, `key`) is gone (no socket, or released): drop that entry only.
+pub fn marker_forget(dir: &Path, addr: &str, key: &str) {
+    let _ = std::fs::remove_file(entry_path(dir, addr, key));
 }
 
 #[cfg(test)]
@@ -397,6 +530,18 @@ mod tests {
             vec!["sh", "-c", "uiautomator dump"],
             vec!["-n", "uiautomator", "dump"],
             vec!["uiautomator", "dump", "/sdcard/../data/x.xml"],
+            // File collapses these, so the raw text would be echoed wrongly or slip past /dev
+            vec!["uiautomator", "dump", "//sdcard/x.xml"],
+            vec!["uiautomator", "dump", "/sdcard//x.xml"],
+            vec!["uiautomator", "dump", "/./sdcard/x.xml"],
+            vec!["uiautomator", "dump", "/sdcard/./x.xml"],
+            vec!["uiautomator", "dump", "/sdcard/."],
+            vec!["uiautomator", "dump", "//dev/tty"],
+            vec!["uiautomator", "dump", "/./dev/tty"],
+            vec!["uiautomator", "dump", "/dev//tty"],
+            vec!["uiautomator", "dump", "//proc/self/fd/1"],
+            vec!["uiautomator", "dump", "/dev"],
+            vec!["uiautomator", "dump", "/sdcard/"],
         ] {
             assert_eq!(classify("shell", &rest), Some(Cmd::Other), "{rest:?}");
         }
@@ -494,37 +639,308 @@ mod tests {
         assert_eq!((s.stdout, s.stderr, s.code), (want, vec![], 0));
     }
 
+    // --- marker -----------------------------------------------------------------------------
+
+    fn tmpdir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("adb2-uilive-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+    const A: &str = "127.0.0.1:5140";
+
     #[test]
-    fn the_marker_is_a_hint_that_expires_and_is_dropped() {
-        let dir = std::env::temp_dir().join(format!("adb2-uilive-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let p = marker_path(&dir.join("secret"));
-        assert_eq!(p, dir.join("ui-live"));
-        let a = "127.0.0.1:5140";
-        assert_eq!(marker_lookup(&p, a, 100), None, "no file");
-        marker_note(&p, a, None, 100);
+    fn the_marker_is_a_hint_that_expires_and_is_dropped_per_device() {
+        let d = tmpdir("hint");
+        assert!(!marker_lookup(&d, A, 100), "no entry");
+        marker_note(&d, A, "s:one", None, 100);
         let until = 100 + DEFAULT_TTL_SECS + SLACK_SECS;
-        assert_eq!(marker_lookup(&p, a, 100), Some(until));
-        assert_eq!(marker_lookup(&p, a, until + 1), None);
-        assert_eq!(
-            marker_lookup(&p, "127.0.0.1:5037", 100),
-            None,
-            "another server"
-        );
+        assert!(marker_lookup(&d, A, until));
+        assert!(!marker_lookup(&d, A, until + 1));
+        assert!(!marker_lookup(&d, "127.0.0.1:5037", 100), "another server");
         // an explicit TTL is remembered by a later request that gives none
-        marker_note(&p, a, Some(600), 200);
-        marker_note(&p, a, None, 300);
-        assert_eq!(marker_lookup(&p, a, 300), Some(300 + 600 + SLACK_SECS));
-        marker_note(&p, "127.0.0.1:5141", Some(5), 300);
-        marker_forget(&p, a);
-        assert_eq!(marker_lookup(&p, a, 300), None);
+        marker_note(&d, A, "s:one", Some(600), 200);
+        marker_note(&d, A, "s:one", None, 300);
+        assert!(marker_lookup(&d, A, 300 + 600 + SLACK_SECS));
+        assert!(!marker_lookup(&d, A, 300 + 600 + SLACK_SECS + 1));
+        // two devices behind one server: forgetting one leaves the other
+        marker_note(&d, A, "s:two", Some(600), 300);
+        marker_forget(&d, A, "s:one");
+        assert!(marker_lookup(&d, A, 400), "s:two is still there");
+        marker_forget(&d, A, "s:two");
+        assert!(!marker_lookup(&d, A, 400));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn garbage_entries_are_no_hit() {
+        let d = tmpdir("junk");
+        marker_note(&d, A, "k", None, 1);
+        let f = std::fs::read_dir(&d)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        for junk in ["x\n", "127.0.0.1:5140 k abc 1\n", "127.0.0.1:5140\n", ""] {
+            std::fs::write(&f, junk).unwrap();
+            assert!(!marker_lookup(&d, A, 1), "{junk:?}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn eight_concurrent_writers_lose_no_entry() {
+        for round in 0..20 {
+            let d = tmpdir("race");
+            let handles: Vec<_> = (0..8)
+                .map(|i| {
+                    let d = d.clone();
+                    std::thread::spawn(move || {
+                        // same server, one key each, and every thread also writes a shared key
+                        marker_note(&d, A, &format!("s:{i}"), None, 100);
+                        marker_note(&d, A, "shared", None, 100);
+                    })
+                })
+                .collect();
+            for h in handles {
+                h.join().unwrap();
+            }
+            for i in 0..8 {
+                marker_forget(&d, A, &format!("s:{i}"));
+                // after forgetting i, the others (and "shared") must still be live
+                assert!(
+                    marker_lookup(&d, A, 100),
+                    "round {round}, after forgetting {i}"
+                );
+            }
+            marker_forget(&d, A, "shared");
+            assert!(!marker_lookup(&d, A, 100));
+            let _ = std::fs::remove_dir_all(&d);
+        }
+    }
+
+    // --- route: the decisions with a fake helper ---------------------------------------------
+
+    #[derive(Clone, Default)]
+    struct Script {
+        dump: Option<&'static str>, // Err code of the dump, None = ok
+        release_ok: bool,
+    }
+    struct Fake(Script, std::rc::Rc<std::cell::RefCell<Vec<&'static str>>>);
+    impl Helper for Fake {
+        fn dump(&mut self) -> Result<Vec<u8>, CallError> {
+            self.1.borrow_mut().push("dump");
+            self.err().map_or(Ok(b"<xml/>".to_vec()), Err)
+        }
+        fn dump_file(&mut self, _p: &str) -> Option<Result<(), CallError>> {
+            self.1.borrow_mut().push("dump_file");
+            Some(self.err().map_or(Ok(()), Err))
+        }
+        fn release(&mut self) -> bool {
+            self.1.borrow_mut().push("release");
+            self.0.release_ok
+        }
+    }
+    impl Fake {
+        fn err(&self) -> Option<CallError> {
+            self.0
+                .dump
+                .map(|c| CallError::Ui(adb2_proto::ui::parse_error(format!("{c}\nm").as_bytes())))
+        }
+    }
+
+    struct World {
+        dir: PathBuf,
+        calls: std::rc::Rc<std::cell::RefCell<Vec<&'static str>>>,
+        connects: std::cell::Cell<u32>,
+    }
+    impl World {
+        fn new(tag: &str, seeded: &[&str]) -> World {
+            let dir = tmpdir(tag);
+            for k in seeded {
+                marker_note(&dir, A, k, None, 1000);
+            }
+            World {
+                dir,
+                calls: Default::default(),
+                connects: 0.into(),
+            }
+        }
+        #[allow(clippy::too_many_arguments)]
+        fn go(
+            &self,
+            word: &str,
+            rest: &[&str],
+            via_stock: bool,
+            serve_ok: bool,
+            stdin_ok: bool,
+            key: &str,
+            conn: Option<Script>, // None: Gone
+        ) -> Outcome {
+            let stdin = move || stdin_ok;
+            let req = Req {
+                word,
+                rest,
+                via_stock,
+                serve_ok,
+                stdin_ok: &stdin,
+                dir: &self.dir,
+                addr: A,
+                key,
+                now: 1000,
+            };
+            let calls = self.calls.clone();
+            route(&req, &mut || {
+                self.connects.set(self.connects.get() + 1);
+                match conn.clone() {
+                    Some(s) => Conn::Up(Box::new(Fake(s, calls.clone()))),
+                    None => Conn::Gone,
+                }
+            })
+        }
+        fn calls(&self) -> Vec<&'static str> {
+            self.calls.borrow().clone()
+        }
+    }
+    impl Drop for World {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+    const OK: Script = Script {
+        dump: None,
+        release_ok: true,
+    };
+    const DUMP: [&str; 3] = ["uiautomator", "dump", "/sdcard/x.xml"];
+
+    #[test]
+    fn without_a_marker_or_with_via_stock_or_another_command_nothing_is_connected() {
+        let w = World::new("none", &[]);
+        let o = w.go("shell", &DUMP, false, true, true, "any", Some(OK));
+        assert!(o.served.is_none() && o.notes.is_empty());
+        let w2 = World::new("viastock", &["any"]);
+        let o = w2.go("shell", &DUMP, true, true, true, "any", Some(OK));
+        assert!(o.served.is_none() && o.notes.is_empty());
+        let o = w2.go("shell", &["ls"], false, true, true, "any", Some(OK));
+        assert!(o.served.is_none() && o.notes.is_empty());
+        assert_eq!((w.connects.get(), w2.connects.get()), (0, 0));
+    }
+
+    #[test]
+    fn a_live_helper_serves_an_exact_dump_and_refreshes_its_entry() {
+        let w = World::new("serve", &["any"]);
+        let o = w.go("exec-out", &DUMP, false, true, false, "any", Some(OK));
+        assert_eq!(o.notes, ["ui-helper"]);
         assert_eq!(
-            marker_lookup(&p, "127.0.0.1:5141", 300),
-            Some(300 + 5 + SLACK_SECS)
+            o.served.unwrap().stdout,
+            b"UI hierchary dumped to: /sdcard/x.xml\n"
         );
-        // garbage and torn lines are no hit, never a panic
-        std::fs::write(&p, "x\n127.0.0.1:5140 abc 1\n127.0.0.1:5140\n").unwrap();
-        assert_eq!(marker_lookup(&p, a, 1), None);
-        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(w.calls(), ["dump_file"]);
+    }
+
+    #[test]
+    fn other_uiautomator_commands_release_first() {
+        let w = World::new("other", &["any"]);
+        let o = w.go(
+            "shell",
+            &["uiautomator", "events"],
+            false,
+            true,
+            true,
+            "any",
+            Some(OK),
+        );
+        assert!(o.served.is_none());
+        assert_eq!(o.notes, ["ui-release"]);
+        assert_eq!(w.calls(), ["release"]);
+        assert!(
+            !marker_lookup(&w.dir, A, 1000),
+            "released: the entry is gone"
+        );
+    }
+
+    #[test]
+    fn json_and_a_shell_whose_stdin_stock_would_consume_release_instead_of_serving() {
+        let w = World::new("stdin", &["any"]);
+        let o = w.go("shell", &DUMP, false, false, true, "any", Some(OK));
+        assert_eq!(
+            (o.served.is_none(), o.notes.clone()),
+            (true, vec!["ui-release"])
+        );
+        let w = World::new("stdin2", &["any"]);
+        let o = w.go("shell", &DUMP, false, true, false, "any", Some(OK));
+        assert_eq!(
+            (o.served.is_none(), o.notes.clone()),
+            (true, vec!["ui-release"])
+        );
+        // exec-out has no stdin to consume
+        let w = World::new("stdin3", &["any"]);
+        let o = w.go("exec-out", &DUMP, false, true, false, "any", Some(OK));
+        assert_eq!(o.notes, ["ui-helper"]);
+    }
+
+    #[test]
+    fn a_failed_release_keeps_the_marker_and_is_logged_as_failed() {
+        let w = World::new("relfail", &["any"]);
+        let s = Script {
+            dump: None,
+            release_ok: false,
+        };
+        let o = w.go(
+            "shell",
+            &["uiautomator", "events"],
+            false,
+            true,
+            true,
+            "any",
+            Some(s),
+        );
+        assert_eq!(o.notes, ["ui-release-failed"]);
+        assert!(
+            marker_lookup(&w.dir, A, 1000),
+            "the helper may still hold the slot"
+        );
+    }
+
+    #[test]
+    fn a_dump_the_helper_cannot_make_is_released_and_left_to_stock() {
+        for code in ["not_servable", "no_root", "other", "already_registered"] {
+            let w = World::new(code, &["any"]);
+            let s = Script {
+                dump: Some(code),
+                release_ok: true,
+            };
+            let o = w.go("exec-out", &DUMP, false, true, true, "any", Some(s));
+            assert!(o.served.is_none(), "{code}");
+            assert_eq!(o.notes, ["ui-release"], "{code}");
+            assert_eq!(w.calls(), ["dump_file", "release"], "{code}");
+        }
+        // not idle is an answer of its own: stock's error line
+        let w = World::new("notidle", &["any"]);
+        let s = Script {
+            dump: Some("not_idle"),
+            release_ok: true,
+        };
+        let o = w.go("shell", &DUMP, false, true, true, "any", Some(s));
+        assert_eq!(
+            o.served.unwrap().stderr,
+            b"ERROR: could not get idle state.\n"
+        );
+        assert_eq!(o.notes, ["ui-helper"]);
+    }
+
+    #[test]
+    fn no_helper_on_this_device_forgets_this_device_only() {
+        let w = World::new("two", &["s:A", "s:B"]);
+        let o = w.go("shell", &DUMP, false, true, true, "s:B", None);
+        assert!(o.served.is_none() && o.notes.is_empty());
+        marker_forget(&w.dir, A, "s:B"); // already gone
+        assert!(
+            marker_lookup(&w.dir, A, 1000),
+            "device A's helper is still recorded"
+        );
+        w.go("shell", &DUMP, false, true, true, "s:A", None);
+        assert!(!marker_lookup(&w.dir, A, 1000));
     }
 }

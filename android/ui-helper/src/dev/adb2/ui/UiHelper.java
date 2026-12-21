@@ -520,6 +520,10 @@ public final class UiHelper {
                     if (procTtlMs < ttlMs) procTtlMs = ttlMs;
                 }
             }
+            if (target != null && !servable(target)) {
+                send(sess, out, STATUS_ERR, f.id, err("not_servable", "the target is not a plain file path"));
+                return false;
+            }
             byte[] xml;
             try {
                 xml = dump(idleMs, target);
@@ -566,6 +570,30 @@ public final class UiHelper {
         }
         send(sess, out, STATUS_BAD_REQUEST, f.id, err("bad_request", "unknown op " + f.kind));
         return false;
+    }
+
+    /**
+     * Whether writing the dump to `f` from this process is what `uiautomator dump f` would do in
+     * the caller's shell: the last component is missing or a regular file and not a link, and the
+     * directory it lives in does not resolve into /proc, /dev or /sys (names for the writer's own
+     * streams: `/proc/self/fd/1`, `/dev/stdout`, `/dev/tty` are a different thing here than in
+     * the client's command). A parent that is a link elsewhere (`/sdcard`) is fine.
+     */
+    static boolean servable(File f) {
+        try {
+            File parent = f.getParentFile();
+            if (parent == null) return false;
+            String dir = parent.getCanonicalPath() + "/";
+            for (String bad : new String[] {"/proc/", "/dev/", "/sys/"}) {
+                if (dir.startsWith(bad)) return false;
+            }
+            java.nio.file.Path p = f.toPath();
+            if (java.nio.file.Files.isSymbolicLink(p)) return false;
+            return !java.nio.file.Files.exists(p, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                    || java.nio.file.Files.isRegularFile(p, java.nio.file.LinkOption.NOFOLLOW_LINKS);
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
     }
 
     static final class NoRootException extends Exception {

@@ -42,9 +42,17 @@ pub const ERR_ALREADY_REGISTERED: &str = "already_registered";
 pub const ERR_NO_ROOT: &str = "no_root";
 /// No accessibility event gap of `idle_ms` within the global timeout: stock's "could not get idle state".
 pub const ERR_NOT_IDLE: &str = "not_idle";
+/// A `dump_file` target the helper cannot reproduce faithfully (a link, a device node, a
+/// directory, a parent that resolves into /proc, /dev or /sys): the client releases and runs stock.
+pub const ERR_NOT_SERVABLE: &str = "not_servable";
 /// Anything else (`message` carries the original code, if any).
 pub const ERR_OTHER: &str = "other";
-const KNOWN: [&str; 3] = [ERR_ALREADY_REGISTERED, ERR_NO_ROOT, ERR_NOT_IDLE];
+const KNOWN: [&str; 4] = [
+    ERR_ALREADY_REGISTERED,
+    ERR_NO_ROOT,
+    ERR_NOT_IDLE,
+    ERR_NOT_SERVABLE,
+];
 
 /// What a helper at its connection limit sends in place of the auth greeting (`A2AL`), before any
 /// handshake byte: "full". Unauthenticated, so it proves nothing about the peer, and nothing has
@@ -123,6 +131,12 @@ mod tests {
     }
     fn arr<const N: usize>(s: &str) -> [u8; N] {
         unhex(s).try_into().unwrap()
+    }
+
+    #[test]
+    fn a_not_servable_error_is_a_known_code() {
+        let e = parse_error(b"not_servable\nthe target is not a plain file path");
+        assert_eq!(e.code, ERR_NOT_SERVABLE);
     }
 
     #[test]

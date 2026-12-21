@@ -29,9 +29,10 @@ say "adb2: $($ADB2 --version 2>&1 | head -1)  device: $SERIAL  port: $PORT"
 # run <tag> <file-or-empty> <tool> <args...>: capture stdout, stderr, rc and the file's bytes
 run() {
   local tag=$1 file=$2; shift 2
-  "$@" > "$OUT/$tag.out" 2> "$OUT/$tag.err"; echo $? > "$OUT/$tag.rc"
+  "$@" > "$OUT/$tag.out" 2> "$OUT/$tag.err" < /dev/null; echo $? > "$OUT/$tag.rc"
   if [ -n "$file" ]; then
     $ADB shell cat "$file" > "$OUT/$tag.file" 2>/dev/null
+    $ADB shell stat -c '"%a %U %G"' "$file" > "$OUT/$tag.mode" 2>/dev/null
     $ADB shell rm -f "$file" >/dev/null
   fi
 }
@@ -52,7 +53,7 @@ form() { # form <name> <file-or-empty> <word> <remote args...>
   run "$n.H" "$file" "$ADB2" "$w" "$@"
   "$ADB2" ui release >/dev/null 2>&1
   run "$n.B" "$file" $ADB "$w" "$@"
-  for s in out err rc file; do same "$n" "$s"; done
+  for s in out err rc file mode; do same "$n" "$s"; done
   say "  stdout bytes: $(wc -c < "$OUT/$n.H.out")  rc: $(cat "$OUT/$n.H.rc")"
 }
 
@@ -62,6 +63,28 @@ form shell-tty       ""                      shell uiautomator dump /dev/tty
 form exec-nopath     /sdcard/window_dump.xml exec-out uiautomator dump
 form exec-file       /sdcard/adb2-uipass.xml exec-out uiautomator dump /sdcard/adb2-uipass.xml
 form exec-tty        ""                      exec-out uiautomator dump /dev/tty
+
+# spellings File collapses, device nodes by another name, and a link to the helper's own stdout
+form dslash1   /sdcard/adb2-uipass-d1.xml shell    uiautomator dump //sdcard/adb2-uipass-d1.xml
+form dslash2   /sdcard/adb2-uipass-d2.xml exec-out uiautomator dump /sdcard//adb2-uipass-d2.xml
+form dev-tty2  ""                         exec-out uiautomator dump //dev/tty
+form dev-dot   ""                         exec-out uiautomator dump /./dev/tty
+form proc-fd1  ""                         exec-out uiautomator dump //proc/self/fd/1
+$ADB shell ln -s /proc/self/fd/1 /data/local/tmp/adb2-uipass-ln
+form symlink   ""                         exec-out uiautomator dump /data/local/tmp/adb2-uipass-ln
+$ADB shell rm -f /data/local/tmp/adb2-uipass-ln
+# the mode of a file the command creates: 666 under /data/local/tmp (stock), 660 on /sdcard
+form mode-tmp  /data/local/tmp/adb2-uipass-m.xml exec-out uiautomator dump /data/local/tmp/adb2-uipass-m.xml
+form mode-sd   /sdcard/adb2-uipass-m.xml         exec-out uiautomator dump /sdcard/adb2-uipass-m.xml
+
+say "== shell stdin: a pipe is left to stock (released first), /dev/null is served"
+"$ADB2" ui dump >/dev/null; : > "$ADB2_VIA_LOG"
+printf 'a\nb\n' | "$ADB2" shell uiautomator dump /sdcard/adb2-uipass-s.xml > "$OUT/stdin-pipe.out" 2>&1
+say "  pipe:      rc=$? route log: $(tr '\n' ' ' < "$ADB2_VIA_LOG")"
+"$ADB2" ui dump >/dev/null; : > "$ADB2_VIA_LOG"
+"$ADB2" shell uiautomator dump /sdcard/adb2-uipass-s.xml > "$OUT/stdin-null.out" 2>&1 < /dev/null
+say "  /dev/null: rc=$? route log: $(tr '\n' ' ' < "$ADB2_VIA_LOG")"
+$ADB shell rm -f /sdcard/adb2-uipass-s.xml
 
 say "== route log (one line per adb2 call that was served or released)"
 sort "$ADB2_VIA_LOG" | uniq -c | tee -a "$OUT/summary.txt"
