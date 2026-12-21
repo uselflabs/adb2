@@ -188,6 +188,37 @@ fn exec_json(r: ExecResult, via: &str) -> Value {
     Value::Object(o)
 }
 
+/// The bytes of standard padded base64; `None` for anything else.
+pub fn unbase64(s: &str) -> Option<Vec<u8>> {
+    let val = |c: u8| match c {
+        b'A'..=b'Z' => Some(c - b'A'),
+        b'a'..=b'z' => Some(c - b'a' + 26),
+        b'0'..=b'9' => Some(c - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    };
+    let b = s.as_bytes();
+    if !b.len().is_multiple_of(4) {
+        return None;
+    }
+    let mut o = Vec::with_capacity(b.len() / 4 * 3);
+    for (i, c) in b.chunks(4).enumerate() {
+        let last = i == b.len() / 4 - 1;
+        let pad = c.iter().rev().take_while(|&&x| x == b'=').count();
+        if pad > 2 || (pad > 0 && !last) {
+            return None;
+        }
+        let mut n = 0u32;
+        for &x in &c[..4 - pad] {
+            n = (n << 6) | u32::from(val(x)?);
+        }
+        n <<= 6 * pad as u32;
+        o.extend_from_slice(&n.to_be_bytes()[1..4 - pad]);
+    }
+    Some(o)
+}
+
 /// RFC 4648 base64 (standard alphabet, padded).
 pub fn base64(b: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
