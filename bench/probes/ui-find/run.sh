@@ -86,10 +86,7 @@ HF() { # name dir prep? command...   (hyperfine, wall clock, output discarded)
   local extra=(); [ -n "$prep" ] && extra=(--prepare "$prep")
   hyperfine -N -w "$warm" -r "$runs" ${extra[@]+"${extra[@]}"} --export-json "$OUT/$d/$n.json" --output null "$@" >> "$OUT/hyperfine.log" 2>&1 \
     || echo "hyperfine failed for $n" >> "$OUT/FAILED.txt"
-  python3 -I -c "
-import json, statistics
-t = sorted(json.load(open('$OUT/$d/$n.json'))['results'][0]['times'])
-print('  %-18s median %8.1f ms  min %8.1f  max %8.1f  n=%d' % ('$n', statistics.median(t)*1000, t[0]*1000, t[-1]*1000, len(t)))"
+  python3 -I bench/probes/ui-find/line.py "$OUT/$d/$n.json" "$n"
 }
 
 stock_block() { # dir
@@ -158,7 +155,7 @@ echo "== helper idle CPU and TTL exit"
 {
   "$A2" -s "$SERIAL" ui release >/dev/null 2>&1
   "$A2" -s "$SERIAL" ui dump >/dev/null
-  PID=$("$ADB" -s "$SERIAL" shell "for p in /proc/[0-9]*; do grep -l 'dev.adb2.ui.UiHelper' \$p/cmdline 2>/dev/null; done" | head -1 | sed 's#/proc/##; s#/cmdline##' | tr -d '\r')
+  PID=$("$ADB" -s "$SERIAL" shell "for p in /proc/[0-9]*; do grep -l '[d]ev.adb2.ui.UiHelper' \$p/cmdline 2>/dev/null; done" | head -1 | sed 's#/proc/##; s#/cmdline##' | tr -d '\r')
   case $PID in ''|*[!0-9]*) echo "NO HELPER PID FOUND on the device (got '$PID'): idle and TTL checks not made"; PID="" ;; esac
   ticks() { "$ADB" -s "$SERIAL" shell "cat /proc/$PID/stat" | sed 's/.*) //' | awk '{print $12+$13}'; }
   [ -n "$PID" ] || exit 0
