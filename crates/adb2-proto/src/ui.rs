@@ -28,8 +28,9 @@ pub const ERR_OTHER: &str = "other";
 const KNOWN: [&str; 3] = [ERR_ALREADY_REGISTERED, ERR_NO_ROOT, ERR_NOT_IDLE];
 
 /// What a helper at its connection limit sends in place of the auth greeting (`A2AL`), before any
-/// handshake byte: "alive and ours, but full". It proves nothing, so it only ever sends a client to
-/// the stock route (no request or secret has been sent).
+/// handshake byte: "full". Unauthenticated, so it proves nothing about the peer, and nothing has
+/// been sent to it: a client reads it as busy, never as a squatter (`--via agent` and a release
+/// report it, `auto` runs the stock route).
 pub const BUSY: &[u8; 4] = b"A2BY";
 
 /// `idle_ms` followed by the ui idle TTL the helper should apply from now on.

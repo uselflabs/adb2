@@ -357,8 +357,9 @@ UiAutomation slot. Serve methods: `ui.dump` (`serial`, `idle_ms`, `via`, `ttl_se
   starts a fresh helper. Our own connect never kills an owner: "already registered" is answered `ui_slot_busy` and the owner is left alone.
 - **TTLs** count from the end of the last request; an open silent connection keeps neither alive. Two clocks: the ui
   idle TTL (frees the slot) counts only `ui` ops, the process TTL counts every op. `--ttl SECS` (or `ADB2_UI_TTL_SECS`,
-  also honoured by `serve` and by `ttl_secs`) is the ui idle TTL, default 120, range 1..=86400. It rides in every dump
-  request, so the latest one wins on a warm helper too. A bad flag or variable is a usage error (status 2); the variable
+  also honoured by `serve` and by `ttl_secs`) is the ui idle TTL, default 120, range 1..=86400. When one is given it
+  rides in the dump request, so it applies to a warm helper too and the latest one wins; a dump without one leaves the
+  helper's TTL as it is. A bad flag or variable is a usage error (status 2); the variable
   is read only on the helper routes (not `--via stock`), and empty means unset. The helper process itself ends after 300 s
   without any request (or after the ui TTL, if longer).
 - **A full helper** (16 open connections, e.g. 16 idle `serve` sessions) answers a new client with a busy marker before any
