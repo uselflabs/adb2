@@ -39,6 +39,13 @@ fn shell_is_interactive(rest: &[String]) -> bool {
     matches!(shell_scan(rest), Some(ShellOpts { empty: true, .. }))
 }
 
+/// `shell_is_interactive` for borrowed arguments: stock would run no command (a login shell, or
+/// whatever arrives on stdin).
+pub fn shell_has_no_command(rest: &[&str]) -> bool {
+    let owned: Vec<String> = rest.iter().map(|a| (*a).to_owned()).collect();
+    shell_is_interactive(&owned)
+}
+
 /// How stock's `-t` / `-T` / `-x` options leave the pty choice (`adb_shell`, `PtyAllocationMode`,
 /// `client/commandline.cpp:704-760` at android-17.0.0_r2).
 #[derive(Clone, Copy, PartialEq, PartialOrd)]

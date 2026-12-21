@@ -427,21 +427,25 @@ UiAutomation slot. Serve methods: `ui.dump` (`serial`, `idle_ms`, `via`, `ttl_se
 ### `uiautomator` through `shell` / `exec-out` while our helper holds the slot (#73 slice 2)
 
 Stock `uiautomator dump` is killed (137) while our helper holds UiAutomation, so `shell` and `exec-out` (plain and
-`--json`; also under the name `adb`) look at the command before they run it. Only three kinds of command do anything
+`--json`; also under the name `adb`) look at the command before they run it. Only two kinds of command do anything
 different: one that names `uiautomator` (a token `uiautomator` or `*/uiautomator`, also in a non-UTF-8 argument), and a
-`shell` with no command (interactive, or lines on stdin: they may start `uiautomator`). Nothing else reads anything extra.
+`shell` with no command, as stock's own option parser reads it (`shell`, `-e none`, `-x -e none`, `--`, `''`: lines on stdin may start
+`uiautomator`). Nothing else reads anything extra.
 
-- **Is a helper alive?** `ui dump` (and every served passthrough dump) writes one marker file per (adb server, device
-  selector spelling): `<state dir>/ui-live.<h(addr)>.<h(key)>`, content `addr key expiry ttl`, written atomically (temp
-  file and rename), so writers never share a read-modify-write. The expiry is the time of the reply plus the TTL **the helper
-  reported in that reply** (every ui reply starts with `u32le slot_ttl_ms`, its ui idle TTL, which is how long it keeps the
-  slot) plus 2 s of watchdog slack; the selector spelling does not change it. An error answer carries no TTL: then the TTL the call
-  asked for, else the longest one any live entry of the server has, else 120 s. `ui release` removes its own spelling's file;
-  expired files are deleted when met. The marker is a hint: any live entry of the server triggers one connect-only handshake
-  (to the helper of this host's secret on the selected device); no socket, or a close before the greeting, removes the entry of
-  the spelling that asked only, so an entry another spelling of the same device wrote stays until it expires (one wasted connect
-  per passthrough `uiautomator`). adb2 never starts a helper for a passthrough command. A helper of another jar is released and
-  stock runs.
+- **Is a helper alive? Ask it.** A command that names `uiautomator` always makes one connect-only probe to the helper of this
+  host's secret on the selected device (a few ms, against about 930 ms for a stock `uiautomator` run; measured in `overhead.json`).
+  No marker is needed, so a helper started by an adb2 that keeps none is found too: it runs another jar, so it is only released.
+  No socket, or a close before the greeting, means no helper and the command runs as before; any other probe failure (busy, a
+  squatter, transport) runs stock with no release. adb2 never starts a helper for a passthrough command.
+- **The marker** gates only the no-command `shell` (a probe on every interactive shell would cost too much). `ui dump` (and every served
+  passthrough dump) writes one file per (adb server, device selector spelling): `<state dir>/ui-live.<h(addr)>.<h(key)>`, content
+  `addr key expiry ttl`, written atomically (temp file and rename), so writers never share a read-modify-write. The expiry is a
+  timestamp taken after the reply, plus the TTL **the helper reported in that reply** (replies of `0x20` and `0x22` start with
+  `u32le slot_ttl_ms`, its ui idle TTL, which is how long it keeps the slot; the `0x21` reply and every error answer carry none)
+  plus 2 s of watchdog slack; the selector spelling does not change it. An answer without a TTL falls back to the TTL the call asked
+  for, else the longest one any live entry of the server has, else 120 s. `ui release` removes its own spelling's file; a probe that finds no
+  socket removes the asking spelling's file only (an entry another spelling of the same device wrote stays until it expires). Expired
+  files are deleted when met, unless the file changed since it was read (best effort).
 - **Served** (plain mode, not `--via stock`): exactly `uiautomator dump`, `uiautomator dump <path>` and
   `uiautomator dump /dev/tty`, as `shell` or `exec-out`. The path is absolute with only `A-Za-z0-9._/+-`, no empty, `.`
   or `..` segment (so no `//`, `/./`), no trailing `/`, and is not `/dev`, `/proc`, `/sys` or under them (only exactly

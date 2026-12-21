@@ -913,3 +913,29 @@ fn a_stock_device_error_before_any_section_is_stocks_own_message() {
         .to_owned();
     assert_eq!(m, "device 'nosuch' not found");
 }
+
+#[test]
+fn the_marker_takes_its_ttl_from_the_helpers_reply_not_from_the_request() {
+    let t = tempdir("markerttl");
+    stock_stub(&t, b"unused");
+    let port = helper_server(Helper::Ok, t.join("state"));
+    // the request asks for 600 s, the helper's reply says 120 s (`ok_dump`): the reply wins
+    let o = adb2_on(
+        port,
+        &[
+            "-s", "emu-1", "--via", "agent", "ui", "dump", "--ttl", "600",
+        ],
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let entries: Vec<String> = std::fs::read_dir(t.join("state"))
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("ui-live."))
+        .map(|e| std::fs::read_to_string(e.path()).unwrap())
+        .collect();
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    let f: Vec<&str> = entries[0].trim_end().split(' ').collect();
+    assert_eq!(f[1], "s:emu-1");
+    assert_eq!(f[3], "120", "{entries:?}");
+}

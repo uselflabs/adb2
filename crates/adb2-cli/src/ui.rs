@@ -293,7 +293,8 @@ pub fn helper_release(
     dl: Deadline,
 ) -> Result<bool, Fail> {
     let r = helper_release_inner(server, sel, cache, dl);
-    // gone (or never there): passthrough stops expecting a helper on this server. A failed release
+    // gone (or never there): this selector spelling's marker entry is removed, and only that one;
+    // an entry another spelling of the same device wrote stays until it expires. A failed release
     // leaves the marker: the helper may still hold the slot.
     if r.is_ok()
         && let Some(m) = crate::resident::state_dir()

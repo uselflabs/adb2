@@ -2,7 +2,8 @@
 # #73 slice 2: `uiautomator` through adb2 `shell` / `exec-out` while OUR UI helper holds the
 # UiAutomation slot, compared with stock adb byte for byte (cmp).
 #
-#   PORT=51xx SERIAL=emulator-55xx [ADB2=path] [ADB=path] [OUT=dir] bench/probes/ui-passthrough/run.sh
+#   PORT=51xx SERIAL=emulator-55xx [ADB2=path] [ADB=path] [OLD_ADB2=path of an adb2 built from main without
+#   the passthrough] [OUT=dir] bench/probes/ui-passthrough/run.sh
 #
 # For each form: stock with no helper (A), our helper started, adb2 (H), helper released, stock again
 # (B). stdout, stderr, exit status and the file the command writes must `cmp` equal to A or to B
@@ -102,6 +103,19 @@ printf "$SCRIPT" | $ADB shell > "$OUT/inter.B.out" 2> "$OUT/inter.B.err"; echo $
 $ADB shell rm -f /sdcard/adb2-uipass-i.xml
 for s in out err rc; do same inter "$s"; done
 say "  route log: $(tr '\n' ' ' < "$L")"
+
+say "== a command that names uiautomator probes the device whether or not a marker exists"
+"$ADB2" ui dump >/dev/null; find "$STATE" -maxdepth 1 -name 'ui-live.*' -delete; : > "$L"
+ADB2_VIA_LOG=$L "$ADB2" exec-out uiautomator dump /dev/tty > "$OUT/nomarker.out" 2>&1
+say "  helper alive, no marker file: rc=$? bytes=$(wc -c < "$OUT/nomarker.out") route log: $(tr '\n' ' ' < "$L")"
+grep -q '^ui-helper$' "$L" || FAILS=$((FAILS+1))
+if [ -n "${OLD_ADB2:-}" ]; then
+  "$ADB2" ui release >/dev/null 2>&1; find "$STATE" -maxdepth 1 -name 'ui-live.*' -delete
+  "$OLD_ADB2" ui dump >/dev/null; : > "$L"   # an older adb2's helper (another jar), no marker written
+  ADB2_VIA_LOG=$L "$ADB2" exec-out uiautomator dump /dev/tty > "$OUT/oldhelper.out" 2>&1
+  say "  older adb2's helper: rc=$? bytes=$(wc -c < "$OUT/oldhelper.out") route log: $(tr '\n' ' ' < "$L")"
+  grep -q '^ui-release$' "$L" && [ "$(head -c 5 "$OUT/oldhelper.out")" = "<?xml" ] || FAILS=$((FAILS+1))
+fi
 
 say "== route log (one line per adb2 call that was served or released)"
 sort "$ADB2_VIA_LOG" | uniq -c | tee -a "$OUT/summary.txt"

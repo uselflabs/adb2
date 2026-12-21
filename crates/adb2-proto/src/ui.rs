@@ -12,7 +12,8 @@
 //! OK payload of 0x20 and 0x22: u32le slot_ttl_ms, then the body (0x20: the XML; 0x22: empty).
 //!                slot_ttl_ms is how long the helper keeps UiAutomation connected after this
 //!                reply unless another ui request comes (its ui idle TTL): the time during which
-//!                stock `uiautomator` is killed, so the client's marker expiry is now + this.
+//!                stock `uiautomator` is killed; a client's marker expiry is the reply's end + this + 2 s slack.
+//!                The 0x21 reply and every ERR payload carry no TTL.
 //! OP_UI_RELEASE  payload: empty                -> the helper disconnects UiAutomation and stops
 //!                                                 accepting, then OK (empty), then exits
 //! ERR payload:   "<code>\n<message>"           code is one of the `ERR_*` tokens below

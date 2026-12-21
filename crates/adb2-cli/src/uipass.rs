@@ -1,18 +1,21 @@
 //! `uiautomator` through `shell` / `exec-out` while OUR UI helper holds the UiAutomation slot
 //! (ticket #73, slice 2). Stock `uiautomator dump` is killed (exit 137) while the helper is
-//! connected, so, only when a helper of this host is known to be alive:
+//! connected, so a command that names `uiautomator` first probes (connect only) for a helper of
+//! this host on the selected device, and if there is one:
 //!
 //! - the exact forms `uiautomator dump`, `uiautomator dump <abs path>` and `... /dev/tty` are served
 //!   by the helper, with stock's stdout, stderr, exit status and file side effect (fixtures:
 //!   `crates/adb2-core/tests/fixtures/ui/stock-dump`);
 //! - any other mention of `uiautomator` releases our slot first and then runs unchanged.
 //!
-//! "Known to be alive" is a host-side marker (one file per adb server and device selector in the
-//! state directory, see [`marker_note`]), written by every helper-served request with the expiry of
-//! the helper's ui idle TTL. It is only a hint: a hit is confirmed with a connect-only handshake, a
-//! miss costs nothing, and a stale entry expires by itself (expired files are deleted when met) or,
-//! at the first "no helper" answer, is dropped for the selector spelling that asked only: an entry
-//! written under another spelling of the same device stays until it expires. A command that does not mention `uiautomator` never looks at the marker.
+//! The probe costs a few ms against about 930 ms for a stock `uiautomator` run, so it does not
+//! depend on any record: a helper that an adb2 without this feature started is found too. A
+//! host-side marker (one file per adb server and device selector in the state directory, see
+//! [`marker_note`], written by every helper-served request with the expiry of the helper's ui idle
+//! TTL) gates only a `shell` with no command, where a probe on every interactive session would
+//! cost too much. It is a hint: a stale entry expires by itself (expired files are deleted when
+//! met) or, at the first "no helper" answer, is dropped for the selector spelling that asked only.
+//! Any other command never looks at the marker.
 
 use crate::opts::{self, Split};
 use crate::route::Via;
@@ -45,8 +48,12 @@ pub enum Form {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cmd {
     Dump(Form),
-    /// Mentions `uiautomator` in any other way.
+    /// Names `uiautomator` in any other way, or is a dump of a form the helper cannot reproduce
+    /// exactly (for instance with a non-UTF-8 argument).
     Other,
+    /// A `shell` with no command: the device shell runs what arrives on stdin, which may start
+    /// `uiautomator`. Only this form depends on the marker: a probe for every interactive shell would cost too much.
+    NoCommand,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,9 +96,10 @@ pub fn classify(word: &str, rest: &[&str]) -> Option<Cmd> {
     if !matches!(word, "shell" | "exec-out") {
         return None;
     }
-    // no command: a session whose lines may start `uiautomator` (a script on stdin, a person)
-    if word == "shell" && rest.iter().all(|a| a.starts_with('-')) {
-        return Some(Cmd::Other);
+    // no command, as stock's own getopt reads the options (`-e none`, `-x`, `--`, `''`): a session
+    // whose lines may start `uiautomator` (a script on stdin, a person)
+    if word == "shell" && crate::refuse::shell_has_no_command(rest) {
+        return Some(Cmd::NoCommand);
     }
     let joined = rest.join(" ");
     // loose on purpose: a false hit only costs a release when a helper is alive
@@ -114,17 +122,22 @@ pub fn classify(word: &str, rest: &[&str]) -> Option<Cmd> {
     })
 }
 
-/// `live` is asked only for a uiautomator command, and only when `--via stock` is not in force.
+/// A command that names `uiautomator` always gets the connect-only probe (a few ms against about
+/// 930 ms for a stock `uiautomator` run): the marker is not asked, so a helper started by an adb2
+/// that keeps no marker is found too. `live` (the marker) gates only the no-command `shell`, where
+/// a probe for every interactive session would cost too much. Never with `--via stock`.
 pub fn decide(cmd: Option<&Cmd>, via_stock: bool, live: impl FnOnce() -> bool) -> Action {
     let Some(cmd) = cmd else {
         return Action::Pass;
     };
-    if via_stock || !live() {
+    if via_stock {
         return Action::Pass;
     }
     match cmd {
         Cmd::Dump(f) => Action::Serve(f.clone()),
         Cmd::Other => Action::Release,
+        Cmd::NoCommand if live() => Action::Release,
+        Cmd::NoCommand => Action::Pass,
     }
 }
 
@@ -213,7 +226,9 @@ pub struct Req<'a> {
     pub dir: &'a Path,
     pub addr: &'a str,
     pub key: &'a str,
-    pub now: u64,
+    /// Unix seconds, read when needed: the marker's expiry counts from the end of the helper's
+    /// reply (its ui clock starts when the request ends), not from the start of this command.
+    pub clock: &'a dyn Fn() -> u64,
 }
 
 #[derive(Default)]
@@ -224,8 +239,9 @@ pub struct Outcome {
     pub notes: Vec<&'static str>,
 }
 
-/// The decision and its effects, apart from the real connection. `connect` is called only for a
-/// `uiautomator` command with a live marker, never with `--via stock`.
+/// The decision and its effects, apart from the real connection. `connect` is called for a
+/// `uiautomator` command, and for a no-command `shell` only with a live marker; never with
+/// `--via stock`.
 pub fn route(req: &Req, connect: &mut dyn FnMut() -> Conn) -> Outcome {
     let mut out = Outcome::default();
     let cmd = match classify(req.word, req.rest) {
@@ -233,7 +249,7 @@ pub fn route(req: &Req, connect: &mut dyn FnMut() -> Conn) -> Outcome {
         c => c,
     };
     let action = decide(cmd.as_ref(), req.via_stock, || {
-        marker_lookup(req.dir, req.addr, req.now)
+        marker_lookup(req.dir, req.addr, (req.clock)())
     });
     if action == Action::Pass {
         return out;
@@ -281,7 +297,7 @@ pub fn route(req: &Req, connect: &mut dyn FnMut() -> Conn) -> Outcome {
         req.addr,
         req.key,
         helper.slot_ttl_ms().map(|ms| u64::from(ms).div_ceil(1000)),
-        req.now,
+        (req.clock)(),
     );
     out.served = Some(compose(req.word, &form, xml.as_deref()));
     out.notes.push("ui-helper");
@@ -331,6 +347,26 @@ fn stale() -> CallError {
     })
 }
 
+/// Some argument is not valid UTF-8: the command cannot be the exact form of anything.
+fn any_non_utf8(args: &[std::ffi::OsString]) -> bool {
+    args.iter().any(|a| a.to_str().is_none())
+}
+
+enum Adopt {
+    Live,
+    Stale,
+}
+
+/// A helper of another jar (an older adb2) is only ever released: its replies do not have the
+/// format this client reads.
+fn adopt(runs_this_jar: bool) -> Adopt {
+    if runs_this_jar {
+        Adopt::Live
+    } else {
+        Adopt::Stale
+    }
+}
+
 /// Stock's `shell` copies its stdin to the command; a served dump has no command to give it to, so
 /// it may only be served when there is nothing to copy that stock would consume: a terminal, or
 /// `/dev/null`. Never reads stdin.
@@ -372,8 +408,8 @@ pub fn selector_key(sel: &Selector) -> String {
 
 /// `Some(code)` when the helper served the command (`serve_ok`; JSON mode asks for releases only,
 /// its envelope is stock's). `None`: run the command as before, with our slot released first when
-/// that was needed. Never starts a helper, and never touches the device unless the marker says a
-/// helper of this host may be alive and the command is a `uiautomator` one.
+/// that was needed. Never starts a helper. Touches the device only for a command that names
+/// `uiautomator` (a connect-only probe) and, with a live marker, for a no-command `shell`.
 pub fn try_run(split: &Split, serve_ok: bool, started: Instant) -> Option<ExitCode> {
     if split.via == Via::Stock || split.server_mode {
         return None;
@@ -384,9 +420,11 @@ pub fn try_run(split: &Split, serve_ok: bool, started: Instant) -> Option<ExitCo
     }
     let lossy: Vec<std::borrow::Cow<str>> =
         split.args.iter().map(|a| a.to_string_lossy()).collect();
-    let non_utf8 = split.args.iter().any(|a| a.to_str().is_none());
+    let non_utf8 = any_non_utf8(&split.args);
     let args: Vec<&str> = lossy.iter().map(|a| &**a).collect();
     let g = opts::parse_globals(&args, &|k| std::env::var_os(k)).ok()?;
+    // everything else costs nothing more than this parse
+    classify(word, g.rest)?;
     let addr = g.server.ok()?;
     let addr_s = addr.to_string();
     let key = selector_key(&g.selector);
@@ -407,15 +445,17 @@ pub fn try_run(split: &Split, serve_ok: bool, started: Instant) -> Option<ExitCo
         dir: &dir,
         addr: &addr_s,
         key: &key,
-        now: unix_now(),
+        clock: &unix_now,
     };
     let mut connect = || {
         let Ok(secret) = state.secret_existing() else {
             return Conn::Failed;
         };
         match UiSession::connect(&Server::new(addr), &g.selector, &secret, dl) {
-            Ok(s) if s.runs_jar(crate::ui::JAR) => Conn::Up(Box::new(Live(s, dl))),
-            Ok(s) => Conn::Up(Box::new(Stale(s, dl))),
+            Ok(s) => match adopt(s.runs_jar(crate::ui::JAR)) {
+                Adopt::Live => Conn::Up(Box::new(Live(s, dl))),
+                Adopt::Stale => Conn::Up(Box::new(Stale(s, dl))),
+            },
             Err(ConnectError::Miss(Miss::NoSocket(_) | Miss::Gone(_))) => Conn::Gone,
             Err(_) => Conn::Failed,
         }
@@ -480,24 +520,42 @@ pub fn marker_lookup(dir: &Path, addr: &str, now: u64) -> bool {
 
 fn live_entries<'a>(dir: &Path, addr: &'a str, now: u64) -> impl Iterator<Item = Line> + 'a {
     let prefix = entry_prefix(addr);
-    let found: Vec<(PathBuf, Option<Line>)> = std::fs::read_dir(dir)
+    let found: Vec<PathBuf> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
         .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
-        .map(|e| (e.path(), read_line(&e.path())))
+        .map(|e| e.path())
         .collect();
     let mut live = Vec::new();
-    for (path, line) in found {
-        match line {
-            Some(l) if l.addr == addr && l.expiry < now => {
-                let _ = std::fs::remove_file(path);
-            }
+    for path in found {
+        let seen = file_id(&path);
+        match read_line(&path) {
+            Some(l) if l.addr == addr && l.expiry < now => prune_if_unchanged(&path, seen),
             Some(l) if l.addr == addr => live.push(l),
             _ => {}
         }
     }
     live.into_iter()
+}
+
+/// (inode, mtime) of an entry file: what it was when it was read.
+fn file_id(path: &Path) -> Option<(u64, std::time::SystemTime)> {
+    let m = std::fs::metadata(path).ok()?;
+    #[cfg(unix)]
+    let ino = std::os::unix::fs::MetadataExt::ino(&m);
+    #[cfg(not(unix))]
+    let ino = m.len();
+    Some((ino, m.modified().ok()?))
+}
+
+/// Delete an expired entry unless the file at that name is no longer the one that was read (a
+/// `marker_note` renamed a fresh entry over it meanwhile). Best effort: a rename between this
+/// check and the unlink can still be lost, and a lost entry only costs one missed release.
+fn prune_if_unchanged(path: &Path, seen: Option<(u64, std::time::SystemTime)>) {
+    if seen.is_some() && file_id(path) == seen {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 fn entry_path(dir: &Path, addr: &str, key: &str) -> PathBuf {
@@ -656,12 +714,22 @@ mod tests {
             Action::Serve(Form::Tty)
         );
         assert_eq!(decide(Some(&Cmd::Other), false, live), Action::Release);
-        // no live helper: passthrough as before, for every form
-        assert_eq!(decide(Some(&d), false, dead), Action::Pass);
-        assert_eq!(decide(Some(&Cmd::Other), false, dead), Action::Pass);
+        // a command that names uiautomator is probed whether or not a marker exists
+        assert_eq!(
+            decide(Some(&d), false, || panic!("no marker lookup")),
+            Action::Serve(file("/sdcard/x.xml"))
+        );
+        assert_eq!(
+            decide(Some(&Cmd::Other), false, || panic!("no marker lookup")),
+            Action::Release
+        );
+        // the no-command shell is the one form the marker gates
+        assert_eq!(decide(Some(&Cmd::NoCommand), false, live), Action::Release);
+        assert_eq!(decide(Some(&Cmd::NoCommand), false, dead), Action::Pass);
         // --via stock is the pure passthrough, even with a helper alive
         assert_eq!(decide(Some(&d), true, live), Action::Pass);
         assert_eq!(decide(Some(&Cmd::Other), true, live), Action::Pass);
+        assert_eq!(decide(Some(&Cmd::NoCommand), true, live), Action::Pass);
         // not a uiautomator command: the marker is never read
         assert_eq!(
             decide(None, false, || panic!("the marker must not be read")),
@@ -823,15 +891,21 @@ mod tests {
         dump: Option<&'static str>, // Err code of the dump, None = ok
         release_ok: bool,
         ttl_ms: Option<u32>,
+        /// seconds the dump takes (an idle wait)
+        takes_s: u64,
     }
-    struct Fake(Script, std::rc::Rc<std::cell::RefCell<Vec<&'static str>>>);
+    type Calls = std::rc::Rc<std::cell::RefCell<Vec<&'static str>>>;
+    type Clock = std::rc::Rc<std::cell::Cell<u64>>;
+    struct Fake(Script, Calls, Clock);
     impl Helper for Fake {
         fn dump(&mut self) -> Result<Vec<u8>, CallError> {
             self.1.borrow_mut().push("dump");
+            self.2.set(self.2.get() + self.0.takes_s);
             self.err().map_or(Ok(b"<xml/>".to_vec()), Err)
         }
         fn dump_file(&mut self, _p: &str) -> Option<Result<(), CallError>> {
             self.1.borrow_mut().push("dump_file");
+            self.2.set(self.2.get() + self.0.takes_s);
             Some(self.err().map_or(Ok(()), Err))
         }
         fn slot_ttl_ms(&self) -> Option<u32> {
@@ -854,6 +928,7 @@ mod tests {
         dir: PathBuf,
         calls: std::rc::Rc<std::cell::RefCell<Vec<&'static str>>>,
         connects: std::cell::Cell<u32>,
+        clock: Clock,
         non_utf8: std::cell::Cell<bool>,
         fail: std::cell::Cell<bool>,
     }
@@ -867,6 +942,7 @@ mod tests {
                 dir,
                 calls: Default::default(),
                 connects: 0.into(),
+                clock: std::rc::Rc::new(std::cell::Cell::new(1000)),
                 non_utf8: false.into(),
                 fail: false.into(),
             }
@@ -893,7 +969,7 @@ mod tests {
                 dir: &self.dir,
                 addr: A,
                 key,
-                now: 1000,
+                clock: &|| self.clock.get(),
             };
             let calls = self.calls.clone();
             route(&req, &mut || {
@@ -902,7 +978,7 @@ mod tests {
                     return Conn::Failed;
                 }
                 match conn.clone() {
-                    Some(s) => Conn::Up(Box::new(Fake(s, calls.clone()))),
+                    Some(s) => Conn::Up(Box::new(Fake(s, calls.clone(), self.clock.clone()))),
                     None => Conn::Gone,
                 }
             })
@@ -920,20 +996,37 @@ mod tests {
         dump: None,
         release_ok: true,
         ttl_ms: None,
+        takes_s: 0,
     };
     const DUMP: [&str; 3] = ["uiautomator", "dump", "/sdcard/x.xml"];
 
     #[test]
-    fn without_a_marker_or_with_via_stock_or_another_command_nothing_is_connected() {
-        let w = World::new("none", &[]);
-        let o = w.go("shell", &DUMP, false, true, true, "any", Some(OK));
+    fn via_stock_and_other_commands_connect_to_nothing_and_a_probe_needs_no_marker() {
+        let w = World::new("viastock", &["any"]);
+        let o = w.go("shell", &DUMP, true, true, true, "any", Some(OK));
         assert!(o.served.is_none() && o.notes.is_empty());
-        let w2 = World::new("viastock", &["any"]);
-        let o = w2.go("shell", &DUMP, true, true, true, "any", Some(OK));
+        let o = w.go("shell", &["ls"], false, true, true, "any", Some(OK));
         assert!(o.served.is_none() && o.notes.is_empty());
-        let o = w2.go("shell", &["ls"], false, true, true, "any", Some(OK));
+        assert_eq!(w.connects.get(), 0);
+        // no marker at all, a helper there (started by an adb2 that keeps no marker): found
+        let w = World::new("nomarker", &[]);
+        let o = w.go("exec-out", &DUMP, false, true, true, "any", Some(OK));
+        assert_eq!(o.notes, ["ui-helper"]);
+        let o = w.go(
+            "shell",
+            &["uiautomator", "events"],
+            false,
+            true,
+            true,
+            "any",
+            Some(OK),
+        );
+        assert_eq!(o.notes, ["ui-release"]);
+        // no helper there: a miss leaves the command as it was
+        let w = World::new("nohelper", &[]);
+        let o = w.go("shell", &DUMP, false, true, true, "any", None);
         assert!(o.served.is_none() && o.notes.is_empty());
-        assert_eq!((w.connects.get(), w2.connects.get()), (0, 0));
+        assert_eq!(w.connects.get(), 1);
     }
 
     #[test]
@@ -996,6 +1089,7 @@ mod tests {
             dump: None,
             release_ok: false,
             ttl_ms: None,
+            takes_s: 0,
         };
         let o = w.go(
             "shell",
@@ -1021,6 +1115,7 @@ mod tests {
                 dump: Some(code),
                 release_ok: true,
                 ttl_ms: None,
+                takes_s: 0,
             };
             let o = w.go("exec-out", &DUMP, false, true, true, "any", Some(s));
             assert!(o.served.is_none(), "{code}");
@@ -1033,6 +1128,7 @@ mod tests {
             dump: Some("not_idle"),
             release_ok: true,
             ttl_ms: None,
+            takes_s: 0,
         };
         let o = w.go("shell", &DUMP, false, true, true, "any", Some(s));
         assert_eq!(
@@ -1064,6 +1160,7 @@ mod tests {
         marker_note(&w.dir, A, "s:X", Some(30), 1000);
         let s = Script {
             ttl_ms: Some(150_000),
+            takes_s: 0,
             release_ok: true,
             dump: None,
         };
@@ -1086,6 +1183,7 @@ mod tests {
             dump: Some("not_idle"),
             release_ok: true,
             ttl_ms: None,
+            takes_s: 0,
         };
         w.go("shell", &DUMP, false, true, true, "t:1", Some(s));
         assert!(marker_lookup(&w.dir, A, 1000 + 590));
@@ -1116,16 +1214,76 @@ mod tests {
 
     #[test]
     fn a_shell_with_no_command_releases_a_live_helper_and_costs_nothing_without_one() {
-        // `printf 'uiautomator dump x\n' | adb shell`: the lines come from stdin
-        assert_eq!(classify("shell", &[]), Some(Cmd::Other));
-        assert_eq!(classify("shell", &["-t"]), Some(Cmd::Other));
+        // `printf 'uiautomator dump x\n' | adb shell`: the lines come from stdin. Stock's own
+        // option parser decides what is "no command" (`-e none`, `-x -e none`, `--`, '')
+        for rest in [
+            &[][..],
+            &["-t"],
+            &["-e", "none"],
+            &["-x", "-e", "none"],
+            &["-enone"],
+            &[""],
+            &["--"],
+            &["-n"],
+        ] {
+            assert_eq!(classify("shell", rest), Some(Cmd::NoCommand), "{rest:?}");
+        }
+        assert_eq!(classify("shell", &["-e", "none", "ls"]), None);
         assert_eq!(classify("exec-out", &[]), None);
         let w = World::new("interactive", &["any"]);
-        let o = w.go("shell", &[], false, true, true, "any", Some(OK));
+        let o = w.go("shell", &["-e", "none"], false, true, true, "any", Some(OK));
         assert!(o.served.is_none());
         assert_eq!(o.notes, ["ui-release"]);
         let w = World::new("interactive2", &[]);
         let o = w.go("shell", &[], false, true, true, "any", Some(OK));
         assert!(o.notes.is_empty() && w.connects.get() == 0);
+    }
+
+    #[test]
+    fn the_marker_expiry_counts_from_the_end_of_the_reply() {
+        // a dump that waited 8 s for idle: the helper's ui clock started when it ended
+        let w = World::new("clock", &[]);
+        let s = Script {
+            takes_s: 8,
+            ttl_ms: Some(10_000),
+            ..OK
+        };
+        w.go("exec-out", &DUMP, false, true, true, "any", Some(s));
+        let e = read_line(&entry_path(&w.dir, A, "any")).unwrap();
+        assert_eq!(e.expiry, 1008 + 10 + SLACK_SECS);
+    }
+
+    #[test]
+    fn a_non_utf8_argument_is_found() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStringExt;
+            let bad = std::ffi::OsString::from_vec(b"/sdcard/\xff.xml".to_vec());
+            assert!(any_non_utf8(&["shell".into(), bad]));
+        }
+        assert!(!any_non_utf8(&["shell".into(), "ls".into()]));
+    }
+
+    #[test]
+    fn only_a_helper_of_this_jar_is_adopted() {
+        assert!(matches!(adopt(true), Adopt::Live));
+        assert!(matches!(adopt(false), Adopt::Stale));
+    }
+
+    #[test]
+    fn a_fresh_entry_written_over_an_expired_one_is_not_pruned() {
+        let d = tmpdir("prune");
+        marker_note(&d, A, "k", Some(5), 100);
+        let f = entry_path(&d, A, "k");
+        let seen = file_id(&f);
+        // a marker_note renames a fresh file over the name between the read and the prune
+        marker_note(&d, A, "k", Some(5), 1000);
+        prune_if_unchanged(&f, seen);
+        assert!(read_line(&f).is_some(), "the fresh entry survived");
+        // unchanged expired entries are removed
+        let seen = file_id(&f);
+        prune_if_unchanged(&f, seen);
+        assert!(!f.exists());
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

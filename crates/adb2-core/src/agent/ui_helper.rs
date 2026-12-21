@@ -334,12 +334,23 @@ impl UiSession {
     }
 
     fn dump_call(&mut self, op: u8, payload: &[u8], dl: Deadline) -> Result<Vec<u8>, CallError> {
+        // "latest reply" means a reply that carried one: an error answer leaves none
+        self.slot_ttl_ms = None;
         let p = self.call(op, payload, dl)?;
         let (ttl, body) = split_ok(&p).ok_or_else(|| {
             AgentError::Protocol(
                 "UI helper: a dump reply without its TTL (an older helper?)".into(),
             )
         })?;
+        // An older helper's reply is the bare XML: its first four bytes read as a TTL and the
+        // rest would be served minus them. A dump body is an XML document, so it starts with `<`.
+        if op == OP_UI_DUMP && body.first() != Some(&b'<') {
+            return Err(AgentError::Protocol(
+                "UI helper: a dump reply that is not XML after its TTL (a helper of another jar?)"
+                    .into(),
+            )
+            .into());
+        }
         self.slot_ttl_ms = Some(ttl);
         Ok(body.to_vec())
     }
@@ -677,9 +688,16 @@ pub fn open(
     })?;
     // the helper printed its line, so it accepts; a concurrent starter's helper (`in_use`) may
     // still be finishing, hence the longer handshake and a few tries
-    connect_started(Duration::from_millis(50), || {
+    let (s, origin) = connect_started(Duration::from_millis(50), || {
         UiSession::connect_within(server, sel, secret, deadline, FRESH_HANDSHAKE)
-    })
+    })?;
+    // a concurrent starter of another adb2 version under the same secret may have won the name
+    if *s.jar_sha() != want {
+        return Err(OpenError::Miss(Miss::Version(
+            "the helper that answered runs another adb2 version".into(),
+        )));
+    }
+    Ok((s, origin))
 }
 
 /// The retries after a start. Only repetition is evidence of a squatter here: a silent close of a

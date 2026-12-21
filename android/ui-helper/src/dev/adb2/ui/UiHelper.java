@@ -548,7 +548,8 @@ public final class UiHelper {
                 send(sess, out, STATUS_ERR, f.id, err("other", root(t).toString()));
                 return false;
             }
-            // every ui reply says how long the slot stays held after it: the host's route table
+            // every dump reply (0x20, 0x22) says how long the slot stays held after it (release and error
+            // replies carry nothing): the host's `uiautomator` passthrough
             // for `uiautomator` passthrough lives off this, not off a guess of the TTL
             long ttl;
             synchronized (lock) {

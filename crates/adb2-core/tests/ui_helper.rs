@@ -161,6 +161,8 @@ fn helper(mode: Mode, s: &mut TcpStream, ops: &Mutex<Vec<(u8, Vec<u8>)>>) {
                 (OP_UI_DUMP, Some(2)) => chan
                     .seal(STATUS_ERR, f.id, b"not_idle\nno idle state", &mut out)
                     .unwrap(),
+                // a helper of an older jar: the bare XML, no TTL in front
+                (OP_UI_DUMP, Some(3)) => chan.seal(STATUS_OK, f.id, XML, &mut out).unwrap(),
                 (OP_UI_DUMP, Some(_)) => {
                     // slot_ttl_ms = 90 000 (90 s), then the XML
                     let mut ok = vec![0x90, 0x5f, 0x01, 0x00];
@@ -398,4 +400,35 @@ fn the_ttl_travels_in_the_dump_request() {
     let ops = f.ops.lock().unwrap();
     assert_eq!(ops[0].1, dump_payload_ttl(1000, 600).to_vec());
     assert_eq!(ops[1].1, dump_payload(1000).to_vec());
+}
+
+#[test]
+fn an_error_after_an_ok_carries_no_ttl() {
+    let f = fake(Mode::Normal);
+    let mut s = connect(&f).unwrap();
+    assert_eq!(s.dump(1000, None, dl()).unwrap(), XML);
+    assert_eq!(s.slot_ttl_ms(), Some(90_000));
+    match s.dump(2, Some(600), dl()) {
+        Err(CallError::Ui(e)) => assert_eq!(e.code, ERR_NOT_IDLE),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(s.slot_ttl_ms(), None, "an error reply carries no TTL");
+}
+
+#[test]
+fn a_reply_in_the_old_format_is_an_error_never_xml_minus_four_bytes() {
+    let f = fake(Mode::Normal);
+    let mut s = connect(&f).unwrap();
+    match s.dump(3, None, dl()) {
+        Err(CallError::Agent(_)) => {}
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(s.slot_ttl_ms(), None);
+}
+
+#[test]
+fn a_helper_of_a_jar_we_did_not_hash_is_not_ours_to_read() {
+    let f = fake(Mode::Normal);
+    let s = connect(&f).unwrap();
+    assert!(!s.runs_jar(b"some other jar"));
 }
