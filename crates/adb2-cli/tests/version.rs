@@ -12,7 +12,10 @@ fn run_env(args: &[&str], env: &[(&str, &str)]) -> std::process::Output {
         .env_remove("ADB2_TIMEOUT_MS")
         .env_remove("ANDROID_SERIAL")
         // no stock adb: any fall-through to passthrough is visible as a stock_adb error
-        .env("PATH", "/nonexistent");
+        .env("PATH", "/nonexistent")
+        .env("HOME", "/nonexistent-home") // no real SDK adb may be found (#105)
+        .env_remove("ANDROID_HOME")
+        .env_remove("ANDROID_SDK_ROOT");
     for (k, v) in env {
         c.env(k, v);
     }
@@ -95,6 +98,9 @@ fn under_the_name_adb_it_is_stock_identical_and_not_intercepted() {
     let o = Command::new(&link)
         .arg("--adb2-version")
         .env("PATH", "/nonexistent")
+        .env("HOME", "/nonexistent-home") // no real SDK adb may be found (#105)
+        .env_remove("ANDROID_HOME")
+        .env_remove("ANDROID_SDK_ROOT")
         .env_remove("ADB2_JSON")
         .output()
         .unwrap();

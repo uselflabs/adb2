@@ -8,7 +8,7 @@ The device-side `adb2-agent` is built for Android in its own job.
 
 Every command that adb2 does not implement natively runs stock adb (ADR-0002 §2, ADR-0003).
 Lookup and the recursion guard are the same everywhere: `$ADB2_STOCK_ADB` (empty = unset), else the
-first `adb` on PATH that is not adb2 itself; `ADB2_PASSTHROUGH_DEPTH` stops at 5 hops.
+first `adb` on PATH that is not adb2 itself, else the SDK's `platform-tools/adb` (`$ANDROID_HOME`, `$ANDROID_SDK_ROOT`, then `~/Library/Android/sdk` on macOS, `~/Android/Sdk` on Linux, `%LOCALAPPDATA%\Android\Sdk` on Windows; adb2 itself is skipped; the not-found error lists every path tried); `ADB2_PASSTHROUGH_DEPTH` stops at 5 hops.
 
 | | Unix (macOS, Linux, WSL2) | Windows |
 |---|---|---|
