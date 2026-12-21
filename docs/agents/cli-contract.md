@@ -61,8 +61,8 @@ Stock's `--version` and `version` still go to stock.
 | `status` | adb2's own process exit code (table below). Always present, so a caller that lost the process status can still read it. |
 | `duration_ms` | Wall time of the operation. |
 | `stdout`, `stderr` | Command output. See the `_b64` rule. `exec-out` has `stdout` only (the service has no stderr and no exit code). |
-| `devices` | `devices` only: list of `{"serial","state","info"}`, parsed by `adb2_proto::smart::parse_devices` (from the right, so a state with spaces such as `no permissions (...); see [url]` is kept whole). `info` holds only what the line has: `usb` (device path), `product`, `model`, `device` (strings), `transport_id` (number). |
-| `raw`, `raw_b64` | `devices` only: the server's reply text, or its base64 under `raw_b64` when it is not valid UTF-8 (same rule as `stdout`). |
+| `devices` | `devices` only: list of `{"serial","state","info"}`, parsed by `adb2_proto::smart::parse_devices` (from the right, so a state with spaces such as `no permissions (...); see [url]` is kept whole). In JSON mode `devices` always sends `host:devices-l` (one round trip, same as `devices -l`; `adb.cpp:1402-1412` at android-17.0.0_r2), with or without `-l`, so `info` carries what the server reports. `info` holds only what the line has: `usb` (device path), `product`, `model`, `device` (strings), `transport_id` (number). |
+| `raw`, `raw_b64` | `devices` only: the server's `host:devices-l` reply text (always the long form in JSON mode, whether or not `-l` was passed), or its base64 under `raw_b64` when it is not valid UTF-8 (same rule as `stdout`). |
 
 **`_b64` rule.** `stdout` / `stderr` are JSON strings when the bytes are valid UTF-8. Otherwise the
 text field is absent and `stdout_b64` / `stderr_b64` carries the standard base64 (RFC 4648, padded)
@@ -73,7 +73,8 @@ Examples:
 
 ```
 $ adb2 --json devices
-{"schema":1,"op":"devices","ok":true,"via":"native","devices":[{"serial":"emulator-5568","state":"device","info":{}},{"serial":"emulator-5574","state":"device","info":{}}],"raw":"emulator-5568\tdevice\nemulator-5574\tdevice\n","status":0,"duration_ms":0}
+{"schema":1,"op":"devices","ok":true,"via":"native","devices":[{"serial":"emulator-5578","state":"device","info":{"product":"sdk_gphone64_arm64","model":"sdk_gphone64_arm64","device":"emu64a","transport_id":1}}],"raw":"emulator-5578          device product:sdk_gphone64_arm64 model:sdk_gphone64_arm64 device:emu64a transport_id:1
+","status":0,"duration_ms":1}
 
 $ adb2 --json -s emulator-5574 exec-out 'head -c 8 /dev/urandom'
 {"schema":1,"op":"exec-out","ok":true,"via":"native","serial":"emulator-5574","stdout_b64":"IBUalbf6LAE=","status":0,"duration_ms":11}
