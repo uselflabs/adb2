@@ -541,33 +541,13 @@ fn property_names_follow_inits_dot_rules() {
     assert!(out(&o).contains("arg:getprop a.b.c"), "{o:?}");
 }
 
-/// Top-level object keys, in order, scanned without collapsing duplicates (#93).
-fn top_level_keys(raw: &[u8]) -> Vec<String> {
-    serde_json::from_slice::<Value>(raw).expect("envelope is one JSON object");
-    let (mut keys, mut depth, mut i) = (Vec::new(), 0usize, 0usize);
-    while i < raw.len() {
-        match raw[i] {
-            b'{' | b'[' => depth += 1,
-            b'}' | b']' => depth -= 1,
-            b'"' => {
-                let start = i + 1;
-                i += 1;
-                while raw[i] != b'"' {
-                    i += if raw[i] == b'\\' { 2 } else { 1 };
-                }
-                if depth == 1 && raw[i + 1] == b':' {
-                    keys.push(String::from_utf8_lossy(&raw[start..i]).into_owned());
-                }
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    keys
-}
+#[path = "support/envelope.rs"]
+mod envelope;
 
+/// Stock-recipe rows only (default, `--via stock`; `--via agent|native` fail early against this
+/// stub server). The agent/native success envelope is covered in tests/serve.rs.
 #[test]
-fn agent_getprop_envelope_has_no_duplicate_keys_on_any_route() {
+fn agent_getprop_stock_recipe_envelope_has_no_duplicate_keys() {
     let s = getprop_stock("dupkeys");
     let (port, _) = counting_server();
     let routes: [&[&str]; 4] = [
@@ -581,14 +561,6 @@ fn agent_getprop_envelope_has_no_duplicate_keys_on_any_route() {
         args.extend_from_slice(via);
         args.extend(["agent", "getprop", "ro.a"]);
         let o = adb2(&args, port, &s.0);
-        let keys = top_level_keys(&o.stdout);
-        let mut seen = std::collections::HashSet::new();
-        for k in &keys {
-            assert!(
-                seen.insert(k),
-                "{args:?}: duplicate key {k:?} in {keys:?}: {}",
-                out(&o)
-            );
-        }
+        envelope::assert_no_duplicate_keys(&o.stdout, &format!("{args:?}"));
     }
 }
