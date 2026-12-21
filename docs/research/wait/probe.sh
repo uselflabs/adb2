@@ -16,7 +16,7 @@ echo "## logcat -d -T epoch -m 1"; T=$(S shell 'date +%s.%N'); S shell "log -t a
 echo "## self-match: RE text in the service string (adbd logs it)"; S shell "logcat -d -T 1 -e 'zzself-adb2-mark' -m 1"
 echo "## self-match hex-encoded RE"; S shell 'R=$(printf "\x7a\x7a\x73\x65\x6c\x66\x2d\x61\x64\x62\x32\x2d\x6d\x61\x72\x6b"); logcat -d -T 1 -e "$R" -m 1'
 
-echo "## blocking logcat -T <time>: how many of 6 new lines does it see? (emulator: about half)"
+echo "## blocking logcat -T <time>: how many of 6 new lines does it see? (emulator [M]: 20/56 seen in one session, 22/24 and 12/12 in two others)"
 ok=0; for i in 1 2 3 4 5 6; do M=trial$RANDOM
   ( S shell "t=\$(date +%s.%N); exec timeout 6 logcat -T \"\$t\" -e $M -m 1" > /tmp/adb2-probe-t.txt 2>&1 ) &
   sleep 1.5; S shell "log -t adb2wait $M"; wait; grep -q "$M" /tmp/adb2-probe-t.txt && ok=$((ok+1)); done

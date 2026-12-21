@@ -2,8 +2,8 @@
 //! on a device condition and report how long that took. Both routes feed one verdict function
 //! ([`adb2_core::wait`]): the stock route polls with one `adb shell -n` per probe and sleeps on the
 //! host; the native route runs the same probe text in a device-side loop inside one shell-v2
-//! stream, for `wait log` too (a blocking `logcat -T <time>` loses about half of the new lines, see
-//! `docs/research/wait/emulator-probe.txt`). A wait is read-only, so nothing here
+//! stream, for `wait log` too (a blocking `logcat -T <time>` saw 20/56, 22/24 and 12/12 of the new lines in three
+//! emulator sessions [M], see `docs/research/wait/emulator-probe.txt`). A wait is read-only, so nothing here
 //! is retried after the service request went out: a native timeout or a cut stream is final, never
 //! handed to stock and never reopened (a `wait boot` before the device exists is the exception:
 //! the server answered FAIL before any service request, so nothing ran).
@@ -607,7 +607,7 @@ pub(crate) struct Ended {
     pub expired: bool,
 }
 
-/// What a finished native stream means: the verdict, or `(kind, message, logcat exit status)`.
+/// What a finished native stream means: the verdict, or `(kind, message, exit status)`, the status being logcat's or the device loop's.
 /// A `Timeout` kind's message is the caller's to fill in (it knows the budget).
 pub(crate) fn conclude(
     w: &core::Watcher,
@@ -696,6 +696,8 @@ pub(crate) struct RpcWait {
     interval_ms: u64,
     sentinel: String,
     pub(crate) sink: core::Watcher,
+    /// Setup attempts that found no device (`wait boot`): the CLI counts them as polls too.
+    pub(crate) retries: usize,
 }
 
 /// `method` is `wait.boot` or `wait.log`; `params` carry `regex` and `tag` (log) and `interval_ms`.
@@ -732,6 +734,7 @@ pub(crate) fn rpc_wait(method: &str, params: &serde_json::Value) -> Result<RpcWa
     Ok(RpcWait {
         sink: core::Watcher::new(&sentinel, probe_kind(&which, "")),
         interval_ms: interval_ms.unwrap_or_else(|| kind.default_interval_ms()),
+        retries: 0,
         which,
         sentinel,
     })
@@ -770,7 +773,7 @@ impl RpcWait {
         use serde_json::{Value, json};
         let extra = |o: &mut Value| {
             o["waited_ms"] = json!(waited_ms);
-            o["polls"] = json!(self.sink.rounds());
+            o["polls"] = json!(self.sink.rounds() + self.retries);
             o["interval_ms"] = json!(self.interval_ms);
         };
         match conclude(&self.sink, &Ended { exit, expired }) {
@@ -795,7 +798,7 @@ impl RpcWait {
         let mut d = json!({
             "kind": kind.name(),
             "waited_ms": waited_ms,
-            "polls": self.sink.rounds(),
+            "polls": self.sink.rounds() + self.retries,
             "interval_ms": self.interval_ms,
         });
         if let Some(l) = self.sink.last() {
@@ -827,4 +830,23 @@ fn obs_value(o: &Obs) -> serde_json::Value {
         );
     }
     Value::Object(m)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A device loop that exits non-zero ends the wait as a timeout only once the budget is spent;
+    /// before that it is the device's failure (review of #166, B2).
+    #[test]
+    fn conclude_reads_an_exit_by_status_and_budget() {
+        let w = core::Watcher::new("@@s@@", core::Kind::Boot);
+        let at = |exit, expired| conclude(&w, &Ended { exit, expired }).unwrap_err();
+        assert_eq!(at(Some(0), false).0, Kind::Timeout);
+        assert_eq!(at(Some(143), true).0, Kind::Timeout);
+        let (kind, msg, code) = at(Some(143), false);
+        assert_eq!((kind, code), (Kind::Server, Some(143)));
+        assert!(msg.contains("exited 143"), "{msg}");
+        assert_eq!(at(None, false).0, Kind::Protocol);
+    }
 }

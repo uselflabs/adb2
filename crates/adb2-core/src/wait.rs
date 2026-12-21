@@ -405,7 +405,7 @@ fn poll_cmd(spec: &LogSpec, since_expr: &str) -> String {
 /// The native recipe for any kind: [`loop_script`] of the kind's probes. `wait log` first takes the
 /// device clock into `$t` and prints it behind a start marker (the [`Watcher`] reads it), then
 /// polls `logcat -d -T "$t"` each round. A blocking `logcat -T <time> -e RE -m 1` would need no
-/// polling but misses about half of the new lines on a quiet device [M, docs/research/wait], and
+/// polling but sometimes misses new lines on a quiet device (20/56 seen in one session, 22/24 and 12/12 in others [M], docs/research/wait), and
 /// leaks a logcat when the host hangs up; a poll loop dies of SIGPIPE on its next write.
 pub fn native_script(sentinel: &str, kind: &Kind, rounds: u64, interval_ms: u64) -> String {
     let probes = kind.native_probes();

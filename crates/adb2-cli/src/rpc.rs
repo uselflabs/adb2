@@ -443,7 +443,8 @@ fn dispatch_inner(
             v["via"] = Value::from("shell-v2");
             Ok(v)
         }
-        // read-only waits (#35): one shell-v2 stream that loops on the device, never retried
+        // read-only waits (#35): one shell-v2 stream that loops on the device. Never retried once
+        // the service request went out; only `wait.boot` asks again, for a device not there yet
         "wait.boot" | "wait.log" => {
             let mut w = crate::helpers::rpc_wait(method, params)
                 .map_err(|m| rerr(ERR_INVALID_PARAMS, m))?;
@@ -463,6 +464,7 @@ fn dispatch_inner(
                             && !e.stale
                             && crate::helpers::rpc_absent(&e.msg) =>
                     {
+                        w.retries += 1;
                         match dl.remaining() {
                             Ok(left) => std::thread::sleep(left.min(Duration::from_millis(100))),
                             Err(_) => break r,
@@ -1582,6 +1584,20 @@ mod tests {
         );
         assert_eq!(r["result"]["boot_completed"], true, "{r}");
         assert_eq!(f.calls.len(), 4);
+        // the three absent attempts count as polls, as the CLI counts them
+        assert_eq!(r["result"]["polls"], 4, "{r}");
+        // only `wait.boot` waits for the device: `wait.log` on an absent device ends at once
+        let mut f = Fake {
+            watch: Some(boot_rounds(&["1"])),
+            watch_fails: vec!["device 'emu-1' not found"; 3],
+            ..Default::default()
+        };
+        let r = call(
+            &mut f,
+            r#"{"jsonrpc":"2.0","id":1,"method":"wait.log","params":{"regex":"x","timeout_ms":5000}}"#,
+        );
+        assert_eq!(r["error"]["code"], ERR_DEVICE, "{r}");
+        assert_eq!(f.calls.len(), 1);
         // what waiting cannot fix ends it at once
         for msg in ["device unauthorized.", "more than one device/emulator"] {
             let mut f = Fake {

@@ -263,6 +263,27 @@ fn under_the_name_adb_wait_goes_to_stock_untouched() {
     assert_eq!(calls(&t), vec!["wait|boot".to_owned()]);
 }
 
+/// `wait` has no agent route, so the stock hand-off under the name `adb` must not point at
+/// `--via agent` (review of #166, N2).
+#[test]
+fn under_the_name_adb_the_hand_off_hint_does_not_mention_the_agent() {
+    use std::os::unix::process::CommandExt;
+    let t = tempdir("a1");
+    stock_stub(&t, &[("", "adb: unknown command wait\n", 1)]);
+    let o = Command::new(env!("CARGO_BIN_EXE_adb2"))
+        .hermetic()
+        .arg0("adb")
+        .args(["--json", "wait", "boot"])
+        .path_stock()
+        .env("PATH", &*t)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&o.stdout).into_owned();
+    assert!(!out.contains("--via agent"), "{out}");
+    assert_eq!(calls(&t), vec!["wait|boot".to_owned()]);
+}
+
 // ---- wait boot, stock route ----
 
 #[test]

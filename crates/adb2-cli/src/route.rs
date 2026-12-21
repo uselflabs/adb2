@@ -348,7 +348,7 @@ pub fn entry_for(word: Option<&str>, rest: &[String], json: bool) -> &'static En
             _ => entry("agent getprop"),
         },
         Some("help") if rest == ["--json"] || (json && rest.is_empty()) => entry("help"),
-        Some(w @ ("shell" | "exec-out" | "devices" | "serve" | "info" | "wait")) => entry(w),
+        Some(w @ ("shell" | "exec-out" | "devices" | "serve" | "info")) => entry(w),
         Some("settings") => match rest.first().map(String::as_str) {
             Some("get") => entry("settings get"),
             Some("put") => entry("settings put"),
