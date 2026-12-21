@@ -209,8 +209,12 @@ failed and printed a device-selection error line (`adb: <msg>` or `error: <msg>`
 texts of the table above), the run gets the same `error.kind` and `status` as a native failure
 (no device 10, not found 10, multiple 11, unauthorized 12, offline 13), so one failure has one code
 whichever path served it. `exit_code` stays stock's own. Success is never reclassified. Only the final non-empty stderr line counts (stock's multi-line
-unauthorized hint is recognised as a block), and never for `shell`, `exec-out` or `exec-in`, whose
-stderr belongs to the device.
+unauthorized hint is recognised as a block), and not for `shell`, `exec-out` or `exec-in`, whose
+stderr belongs to the device. One case of those is classified (#91): stock served the call while it
+started the server (stderr opens with its `* daemon not running` / `* daemon started successfully`
+banner), stdout is empty, one error line follows, and a read-only `host[-serial:S]:features` query to the
+server it started fails the same way. Stock's `adb_connect` failed before sending the service, so nothing
+ran on a device; a device that prints the same text is not reclassified.
 A SIGINT, SIGTERM or SIGHUP to adb2 is forwarded to stock, unless that signal was ignored when adb2
 started (`nohup`): it then stays ignored, as for stock (Unix; on Windows stock is in a job object
 and sees the Ctrl-C itself), so a cancelled run leaves no orphan.

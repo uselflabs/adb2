@@ -607,13 +607,18 @@ fn passthrough(
             // same failure, same code: a device-selection error line of stock's gets the typed
             // status a native run would have reported; exit_code stays stock's
             // (not for commands whose stderr is the device's)
-            if c.code != 0
-                && !["shell", "exec-out", "exec-in"].contains(&out.op.as_str())
-                && let Some((kind, msg)) = json::classify_stock_stderr(&c.stderr)
-            {
-                let mut f = fields;
-                f.insert(0, ("exit_code", c.code.to_string()));
-                return out.error_with(kind, &msg, kind.exit(), f);
+            if c.code != 0 {
+                let device_op = ["shell", "exec-out", "exec-in"].contains(&out.op.as_str());
+                let hit = if device_op {
+                    autostart_selection_failure(args, &c.stdout, &c.stderr)
+                } else {
+                    json::classify_stock_stderr(&c.stderr)
+                };
+                if let Some((kind, msg)) = hit {
+                    let mut f = fields;
+                    f.insert(0, ("exit_code", c.code.to_string()));
+                    return out.error_with(kind, &msg, kind.exit(), f);
+                }
             }
             if let (Some(rc), 0) = (&mode.getprop, c.code) {
                 let sentinel = rc.sentinel.as_deref().unwrap_or_default();
@@ -636,6 +641,50 @@ fn passthrough(
             out.ran(c.code, fields)
         }
         Err(msg) => out.error_with(Kind::StockAdb, &msg, Kind::StockAdb.exit(), adb2),
+    }
+}
+
+/// The device-selection failure of a `shell` / `exec-out` / `exec-in` that stock itself served
+/// while it started the server (#91), so that the first call after a cold start reports what a
+/// native run against the running server does.
+///
+/// The device's stderr is the command's own and may print any text, so the line alone is never
+/// trusted; all of these must hold:
+/// - stock's autostart banner (`adb_client.cpp:260,277`) leads stderr: the server was down, so
+///   this call is the one that could not have been served natively;
+/// - stdout is empty and what follows the banner is one stock error line (or the unauthorized
+///   block): `adb_connect` failed, and `shell`/`exec-*` then print `error: <msg>` and exit 1
+///   (`commandline.cpp:649-652`, `:1385-1388`, `:1431-1435`);
+/// - the server stock started, asked a read-only host query for the same selector
+///   (`host[-serial:S]:features`, which sends nothing to a device), answers with the same failure.
+///
+/// Nothing ran on any device: `_adb_connect` returns on a failed `host:tport:` switch
+/// (`adb_client.cpp:171-175`) before the service request is sent (`:179`). No device command is
+/// re-run, so ADR-0004 point 2 holds.
+fn autostart_selection_failure(
+    args: &[OsString],
+    stdout: &[u8],
+    stderr: &[u8],
+) -> Option<(Kind, String)> {
+    const SPAWN: &[u8] = b"* daemon not running; starting now at ";
+    const STARTED: &[u8] = b"* daemon started successfully\n";
+    if !stdout.is_empty() || !stderr.starts_with(SPAWN) {
+        return None;
+    }
+    let after_spawn = &stderr[stderr.iter().position(|&b| b == b'\n')? + 1..];
+    let rest = after_spawn.strip_prefix(STARTED)?;
+    let (kind, msg) = json::classify_stock_stderr(rest)?;
+    if kind != Kind::Unauthorized && rest.iter().filter(|&&b| b == b'\n').count() != 1 {
+        return None;
+    }
+    let argv: Vec<&str> = args.iter().map(|a| a.to_str()).collect::<Option<_>>()?;
+    let g = opts::parse_globals(&argv, &|k| std::env::var_os(k)).ok()?;
+    let server = Server::new(g.server.ok()?).with_deadline(adb2_core::transport::Deadline::after(
+        std::time::Duration::from_secs(5),
+    ));
+    match server.features(&g.selector) {
+        Err(Error::Fail(m)) if json::classify_fail(&m) == kind => Some((kind, msg)),
+        _ => None,
     }
 }
 

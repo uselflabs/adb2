@@ -1383,3 +1383,97 @@ fn with_a_transport_id_the_envelope_has_no_serial_but_the_id() {
     assert!(v.get("serial").is_none(), "{v}");
     assert_eq!(v["transport_id"], 7);
 }
+
+// --- #91: one failure, one code, whichever path served it ------------------------------------------
+
+#[cfg(unix)]
+const AUTOSTART: &str =
+    "* daemon not running; starting now at tcp:5037\n* daemon started successfully\n";
+
+/// `adb2 --json -s SERIAL <op>` served by the fake stock adb (which prints `stderr`, exits 1) with
+/// the fake server standing in for the one stock just started.
+#[cfg(unix)]
+fn stock_run_with_server(
+    op: &[&str],
+    stderr: &str,
+    script: Option<Vec<Step>>,
+) -> (Output, Option<Fake>) {
+    let t = tempdir("r91");
+    fake_stock_says(&t, stderr, 1);
+    let f = script.map(|s| Fake::start(vec![s]));
+    let port = f.as_ref().map_or(1, |f| f.addr.port()).to_string();
+    let mut argv = vec!["--json", "-P", port.as_str(), "-s", SERIAL];
+    argv.extend(op.iter().copied());
+    let o = adb2(&argv, &[], b"", &t);
+    (o, f)
+}
+
+#[cfg(unix)]
+const DEVICE_OPS: [&[&str]; 3] = [
+    &["--via", "stock", "shell", "true"],
+    &["--via", "stock", "exec-out", "true"],
+    &["exec-in", "cat"],
+];
+
+// Stock's `shell`/`exec-*` fail in `adb_connect` before the service is sent (client/adb_client.cpp
+// :166-179: switch_socket_transport returns first), so nothing ran on any device.
+#[cfg(unix)]
+#[test]
+fn a_missing_device_after_a_stock_autostart_is_device_not_found() {
+    let line = format!("adb: device '{SERIAL}' not found");
+    for op in DEVICE_OPS {
+        let script = vec![
+            expect(FEATURES_REQ),
+            send(&fail(&format!("device '{SERIAL}' not found"))),
+        ];
+        let (o, f) = stock_run_with_server(op, &format!("{AUTOSTART}{line}"), Some(script));
+        assert_eq!(o.status.code(), Some(10), "{op:?}");
+        let v = envelope(&o);
+        assert_eq!(v["via"], "stock-adb", "{op:?}");
+        assert_eq!(v["error"]["kind"], "device_not_found", "{op:?}: {v}");
+        assert_eq!(v["exit_code"], 1, "{op:?}");
+        assert_eq!(v["stderr"], format!("{AUTOSTART}{line}\n"), "{op:?}");
+        f.unwrap().finish();
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn device_side_stderr_with_stock_error_text_is_not_reclassified() {
+    let line = format!("adb: device '{SERIAL}' not found");
+    for op in DEVICE_OPS {
+        // no autostart banner: not the first-call path (a running server is served natively)
+        let (o, _) = stock_run_with_server(op, &line, None);
+        assert_eq!(o.status.code(), Some(20), "{op:?} plain");
+        assert!(envelope(&o).get("error").is_none(), "{op:?} plain");
+        // banner and line, but the device exists: the text came from the device
+        let (o, f) = stock_run_with_server(
+            op,
+            &format!("{AUTOSTART}{line}"),
+            Some(vec![expect(FEATURES_REQ), send(FEATURES_OK)]),
+        );
+        assert_eq!(o.status.code(), Some(20), "{op:?} device exists");
+        assert!(envelope(&o).get("error").is_none(), "{op:?} device exists");
+        f.unwrap().finish();
+    }
+    // the device printed output first: stock's own failure prints nothing on stdout
+    let t = tempdir("r91-out");
+    std::fs::write(
+        t.join("adb"),
+        format!(
+            "#!/bin/sh\necho out\nprintf '%s' '{AUTOSTART}adb: device '\"'\"'{SERIAL}'\"'\"' not found\n' >&2\nexit 1\n"
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(t.join("adb"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let o = adb2(
+        &[
+            "--json", "-P", "1", "-s", SERIAL, "--via", "stock", "shell", "true",
+        ],
+        &[],
+        b"",
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(20));
+    assert!(envelope(&o).get("error").is_none());
+}
