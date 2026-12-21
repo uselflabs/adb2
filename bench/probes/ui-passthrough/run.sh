@@ -78,12 +78,13 @@ form mode-tmp  /data/local/tmp/adb2-uipass-m.xml exec-out uiautomator dump /data
 form mode-sd   /sdcard/adb2-uipass-m.xml         exec-out uiautomator dump /sdcard/adb2-uipass-m.xml
 
 say "== shell stdin: a pipe is left to stock (released first), /dev/null is served"
-"$ADB2" ui dump >/dev/null; : > "$ADB2_VIA_LOG"
-printf 'a\nb\n' | "$ADB2" shell uiautomator dump /sdcard/adb2-uipass-s.xml > "$OUT/stdin-pipe.out" 2>&1
-say "  pipe:      rc=$? route log: $(tr '\n' ' ' < "$ADB2_VIA_LOG")"
-"$ADB2" ui dump >/dev/null; : > "$ADB2_VIA_LOG"
-"$ADB2" shell uiautomator dump /sdcard/adb2-uipass-s.xml > "$OUT/stdin-null.out" 2>&1 < /dev/null
-say "  /dev/null: rc=$? route log: $(tr '\n' ' ' < "$ADB2_VIA_LOG")"
+L=$OUT/via-stdin.log; : > "$L"
+"$ADB2" ui dump >/dev/null
+printf 'a\nb\n' | ADB2_VIA_LOG=$L "$ADB2" shell uiautomator dump /sdcard/adb2-uipass-s.xml > "$OUT/stdin-pipe.out" 2>&1
+say "  pipe:      rc=$? route log: $(tr '\n' ' ' < "$L")"
+: > "$L"; "$ADB2" ui dump >/dev/null
+ADB2_VIA_LOG=$L "$ADB2" shell uiautomator dump /sdcard/adb2-uipass-s.xml > "$OUT/stdin-null.out" 2>&1 < /dev/null
+say "  /dev/null: rc=$? route log: $(tr '\n' ' ' < "$L")"
 $ADB shell rm -f /sdcard/adb2-uipass-s.xml
 
 say "== route log (one line per adb2 call that was served or released)"
