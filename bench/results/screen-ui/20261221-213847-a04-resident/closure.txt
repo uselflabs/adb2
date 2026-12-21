@@ -1,0 +1,44 @@
+host_load_before: { 10.23 9.34 9.96 }
+device load: 25.35 25.32 25.56 1/3278 30933
+== rep 1
+libbinder.so ok 6.4 ms
+libui.so ok 11.9 ms
+libgui.so ok 16.2 ms
+total 35.5 ms, mapped .so files 53
+libhwui.so ok 379.5 ms
+total 379.8 ms, mapped .so files 215
+libjnigraphics.so ok 458.6 ms
+total 459.0 ms, mapped .so files 262
+== rep 2
+libbinder.so ok 6.2 ms
+libui.so ok 12.8 ms
+libgui.so ok 16.1 ms
+total 36.0 ms, mapped .so files 53
+libhwui.so ok 374.2 ms
+total 374.6 ms, mapped .so files 215
+libjnigraphics.so ok 394.9 ms
+total 395.3 ms, mapped .so files 262
+== rep 3
+libbinder.so ok 6.3 ms
+libui.so ok 12.8 ms
+libgui.so ok 16.1 ms
+total 36.0 ms, mapped .so files 53
+libhwui.so ok 376.1 ms
+total 376.4 ms, mapped .so files 215
+libjnigraphics.so ok 465.5 ms
+total 465.9 ms, mapped .so files 262
+== cpu
+0-7
+/sys/devices/system/cpu/cpu0 2139000 2301000 2301000
+/sys/devices/system/cpu/cpu1 2139000 2301000 2301000
+/sys/devices/system/cpu/cpu2 2301000 2301000 2301000
+/sys/devices/system/cpu/cpu3 2215000 2301000 2301000
+/sys/devices/system/cpu/cpu4 400000 1800000 1800000
+/sys/devices/system/cpu/cpu5 400000 1800000 1800000
+/sys/devices/system/cpu/cpu6 400000 1800000 1800000
+/sys/devices/system/cpu/cpu7 400000 1800000 1800000
+low_power=0
+Real time (s): 0.445267 User time (s): 0.322396 System time (s): 0.119406 Max RSS (KiB): 29856 Minor faults: 12477 
+Real time (s): 0.514118 User time (s): 0.405280 System time (s): 0.104329 Max RSS (KiB): 29848 Minor faults: 12474 
+Real time (s): 0.513063 User time (s): 0.377582 System time (s): 0.131160 Max RSS (KiB): 29868 Minor faults: 12480 
+host_load_after: { 9.81 9.26 9.93 }

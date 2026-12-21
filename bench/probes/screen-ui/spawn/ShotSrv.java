@@ -37,6 +37,17 @@ public class ShotSrv {
 
     public static void main(String[] a) throws Exception {
         System.load("/data/local/tmp/libshotjni.so");
+        if (a[0].equals("methods")) {
+            // Lists hidden capture/token entry points per release, to pick a route without guessing.
+            for (int i = 1; i < a.length; i++) {
+                for (Method m : Class.forName(a[i]).getDeclaredMethods()) {
+                    String n = m.getName();
+                    if (n.contains("Token") || n.contains("capture") || n.contains("Capture") || n.contains("DisplayId"))
+                        System.out.println(a[i] + " " + m);
+                }
+            }
+            return;
+        }
         String mode = a[0], route = a[1], readback = a[2];
         long t0 = System.nanoTime();
         init(route);
@@ -76,6 +87,33 @@ public class ShotSrv {
         try {
             return (IBinder) sc.getMethod("getInternalDisplayToken").invoke(null);
         } catch (NoSuchMethodException e) {
+            System.err.println("token: no SurfaceControl.getInternalDisplayToken");
+        }
+        try {
+            // Present on API <= 33 and still on Samsung's SDK 34 build (A04, `ShotSrv methods`).
+            long[] ids = (long[]) sc.getMethod("getPhysicalDisplayIds").invoke(null);
+            IBinder t = (IBinder) sc.getMethod("getPhysicalDisplayToken", long.class).invoke(null, ids[0]);
+            System.err.println("token: SurfaceControl.getPhysicalDisplayToken");
+            return t;
+        } catch (NoSuchMethodException e) {
+            System.err.println("token: no SurfaceControl.getPhysicalDisplayToken");
+        }
+        try {
+            // SurfaceFlinger's own AIDL interface, if framework.jar carries its Java stub: no
+            // libandroid_servers needed (that load fails on SDK 34 Samsung: libadb_pairing_server.so
+            // is not visible from the shared class-loader namespace).
+            IBinder sf = (IBinder) Class.forName("android.os.ServiceManager").getMethod("getService", String.class)
+                    .invoke(null, "SurfaceFlingerAIDL");
+            Object comp = Class.forName("android.gui.ISurfaceComposer$Stub").getMethod("asInterface", IBinder.class)
+                    .invoke(null, sf);
+            long[] ids = (long[]) comp.getClass().getMethod("getPhysicalDisplayIds").invoke(comp);
+            IBinder t = (IBinder) comp.getClass().getMethod("getPhysicalDisplayToken", long.class).invoke(comp, ids[0]);
+            System.err.println("token: ISurfaceComposer");
+            return t;
+        } catch (ReflectiveOperationException e) {
+            System.err.println("token: no ISurfaceComposer Java stub: " + e);
+        }
+        {
             // API 34+: DisplayControl lives in services.jar with its JNI in libandroid_servers
             // (the route scrcpy takes; see its DisplayControl wrapper).
             ClassLoader cl = (ClassLoader) Class.forName("com.android.internal.os.ClassLoaderFactory")
@@ -88,6 +126,7 @@ public class ShotSrv {
             load.setAccessible(true);
             load.invoke(Runtime.getRuntime(), dc, "android_servers");
             long[] ids = (long[]) dc.getMethod("getPhysicalDisplayIds").invoke(null);
+            System.err.println("token: DisplayControl");
             return (IBinder) dc.getMethod("getPhysicalDisplayToken", long.class).invoke(null, ids[0]);
         }
     }

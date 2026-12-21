@@ -13,10 +13,14 @@ which captures nothing, costs ~500 ms there. Why, and how do we remove or hide t
    native graph: **259 shared objects, ~153k relocations and 952 constructors**. They are linked at every exec before `main` runs.
    - On the emulator, **90–93% of `screencap -h` user CPU is in `linker64`** (3 saved runs), and 63% is in the symbol lookup alone (1 run) [M].
    - On the A04, `screencap -h` is **497 ms, of which 374 ms is user CPU** (power saving off). Power mode is not the cause [M].
-     That the linker is the cost *on the A04* is [E] until the lease commands in §5 run.
+   - The A04 links the same closure: dlopen of libjnigraphics maps **262 .so in 395–466 ms**, against 257 in 35 ms on the
+     emulator. The CPUs ran at their maximum clocks (2.3/1.8 GHz) with `low_power=0` [M] (`bench/results/screen-ui/20261221-213847-a04-resident/closure.txt`).
 2. **Fix: a resident `app_process` capturer.** It asks SurfaceFlinger for a display capture (the same request `screencap` makes),
    locks the returned buffer on the CPU, and pipes the pixels to `png-fast`.
-   - On the emulator it is **pixel-identical** to `screencap` (§4) [M].
+   - **On the A04 (SDK 34, USB) it is pixel-identical** in every control-valid round. Inside an open session it takes
+     **171 ms against stock's 1378 ms on home (8.08×)** and **86.6 against 898 ms on Settings (10.3×)**, with drift
+     1.00×/1.01× (§4b) [M]. **The kill test passes.**
+   - On the emulator it is also pixel-identical (§4) [M].
    - Inside an open session it is **9.0× faster than stock on home (62.7 vs 566 ms) and 4.36× on Settings**, and
      1.86× / 2.58× faster than the `screencap | png-fast` route, with drift 1.00× (§4; emulator numbers, not USB) [M].
    - It holds no UiAutomation slot.
@@ -24,6 +28,7 @@ which captures nothing, costs ~500 ms there. Why, and how do we remove or hide t
 3. **The ±1 mystery is solved.** The `UiAutomation.takeScreenshot` diffs come from the **route**: WindowManager turns
    `captureDisplay` into a *layer* capture of the display root. They do not come from the GPU readback. Through the
    SurfaceFlinger display-capture route, CPU and GPU readback both give identical pixels on the emulator [M].
+   On the A04, both routes and both readbacks matched stock on home and Settings [M], so the WM difference depends on the content and the device.
 
 ## 1. Baseline (approach #1): `shell -T 'screencap | png-fast'`
 
@@ -99,8 +104,20 @@ load-8 rule). The device load stayed under 1.5. The mapped-`.so` counts and dlop
 - **Linker section.** A binary in `/data/local/tmp` links under the `unrestricted` section of `/linkerconfig/ld.config.txt`,
   while `/system/bin/screencap` uses `system` (`LD_DEBUG`, `env.txt`). System libraries dlopen fine from `/data/local/tmp` on API 37 [M].
 
-**A04 vs emulator.** `screencap -h` takes 497 ms against 41 ms: about 12×. That fits the same ~259-object link running on
-in-order Cortex-A53 cores [E] (the A04 SoC is not identified in our data). The lease in §5 checks this: closure size, `libload` split and CPU frequencies.
+**A04 vs emulator** [M] (`bench/results/screen-ui/20261221-213847-a04-resident/closure.txt`, 3 reps on the device; host load1 was 9.8–10.2, but every time here is
+measured on the device, which the host barely touches).
+
+| | emulator | A04 | ratio |
+|---|---|---|---|
+| `libload libjnigraphics` (dlopen; mapped .so) | 35 ms; 257 | **395–466 ms; 262** | ~12× |
+| `libload libhwui` | 28 ms; 204 | 374–380 ms; 215 | ~13× |
+| `libload libbinder libui libgui` | 4.4 ms (dlopen); 49 | 36 ms (process total; 16 ms for libgui); 53 | |
+| `toybox time -v screencap -h` | 33–40 ms, 4.4k minor faults | 445–514 ms (user 322–405), 12.5k minor faults | ~12× |
+
+- **Same closure, slower cores.** The phone loads 262 objects against 257, while each step costs ~12×.
+- **Not throttled.** All 8 CPUs were online. cpu0–3 ran at 2.14–2.30 of 2.30 GHz, cpu4–7 idled at 0.4 with a 1.8 GHz max, and `low_power=0`.
+- **Conclusion:** the A04's ~500 ms start is the dynamic link of the hwui/jnigraphics closure, plus constructors and page
+  faults, on slow cores [M for the link time; the share of constructors is not separated].
 
 ## 3. Approaches
 
@@ -113,11 +130,11 @@ Each approach answers four questions:
 | # | approach (angle) | start removed? | exact? | shell uid, no settings? | SDK 34 / emulator | verdict |
 |---|---|---|---|---|---|---|
 | 1 | **Baseline** `shell -T 'screencap \| png-fast'` (tooling + protocol) | no | **yes** [M, A04 + emu] | yes | yes [M] / yes [M] | ship now as the floor (1.36–1.89× A04) |
-| 2 | **Resident `app_process` + SurfaceFlinger display capture + CPU lock + png-fast** (device process model + framework) | **yes, once per session** | **yes** [M emu, both scenes] | yes; hidden API under `app_process` | emulator [M]; SDK 34 [E], kill test 1 | **winner** |
+| 2 | **Resident `app_process` + SurfaceFlinger display capture + CPU lock + png-fast** (device process model + framework) | **yes, once per session** | **yes** [M emu + A04, both scenes] | yes; hidden API under `app_process` | emulator [M]; **SDK 34 A04 [M]** (display token from `SurfaceControl.getPhysicalDisplayToken`) | **winner: 8.08× home, 10.3× Settings on the A04** |
 | 3 | Resident native capturer: `dlopen("libgui.so")` + `ScreenshotClient::captureDisplay` from `/data/local/tmp` (process model, native) | yes | same SF request as `screencap` [E] | yes; dlopen works [M API 37] | per-release C++ ABI (`gui::CaptureArgs` is generated, unstable AIDL) | reject: one build per SDK, crashes on mismatch |
 | 3b | Slim native one-shot linking libgui only (no hwui) | **~85% of link** (4.4 vs 35 ms emu) | [E] same request | yes | same ABI problem as 3 | reject unless resident is impossible |
 | 4 | Speak `ISurfaceComposer` over `libbinder_ndk` and read the buffer with `AHardwareBuffer_readFromParcel` (NDK, API 34+) | yes (resident) or mostly (tiny closure) | [E] same request | yes | Parcel layout of `CaptureArgs` changes between releases [E] | keep as a fallback if `app_process` is unavailable; not probed |
-| 5 | WindowManager / UiAutomation route (`IWindowManager.captureDisplay`) | yes (resident) | **no**: 1,178,752 px differ, max 42 on home [M] | yes | yes | reject for exact; also UiAutomation is exclusive (#73) |
+| 5 | WindowManager / UiAutomation route (`IWindowManager.captureDisplay`) | yes (resident) | **no** on emulator home: 1,178,752 px differ, max 42 [M]; identical on the A04 [M] | yes | yes | reject for exact: it depends on the device; also UiAutomation is exclusive (#73) |
 | 6 | Pre-started or speculative capture: spawn `screencap` early, or capture after each action, or overlap with host setup | hides it at best | stale frame unless the screen is static | yes | yes | reject: `screencap` captures at start with no gate on stdin, so a pre-spawned one returns an old frame; overlap saves only the host's channel open |
 | 7 | Mirror virtual display into an `ImageReader` (scrcpy-style, always a frame ready) | yes, and no capture wait | unknown: recomposited into another display [E] | yes (scrcpy does this as shell [C, scrcpy `doc/develop.md`]) | yes [E] | later: costs GPU/battery while open, exactness unproven |
 | 8 | Lossy stream (MediaCodec, screen-ui.md E) | yes | **no** (lossy) | yes | device-dependent encoders | opt-in only (ADR-0004) |
@@ -201,9 +218,61 @@ the one-time session start is reported on its own line.
 - transfer of 1.53 MB plus the round trip: ~60 ms (742 − 681 ms);
 - total **≈ 160–190 ms against 1385 ms stock, ≈ 7–9×**.
 
-Settings is smaller, so ≈ 6× [E]. The kill test in §5 replaces this projection with a measurement.
+Settings is smaller, so ≈ 6× [E]. **Measured afterwards (§4b): 8.08× home, 10.3× Settings.**
 
-## 5. A04 lease: read-only commands (worker runs; no settings change)
+## 4b. A04 results (SDK 34, USB 2.0, lease on server 5146)
+
+Results are in `bench/results/screen-ui/20261221-213847-a04-resident/`.
+
+**Route on SDK 34.** The `DisplayControl` token path (from `services.jar`) **fails** on this Samsung build:
+`UnsatisfiedLinkError: library "libadb_pairing_server.so" not found: needed by libandroid_servers.so in namespace
+clns-shared-2`, and the process ends with rc=137. That was seen in logcat during the first smoke test and is not saved.
+`ShotSrv methods` showed that this build still has `SurfaceControl.getPhysicalDisplayIds()`/`getPhysicalDisplayToken(long)`
+(`methods-sdk34.txt`). With that path tried first, all four route/readback pairs ran with rc=0 (`smoke-shotsrv.txt`) [M].
+The probe now tries, in order: `getInternalDisplayToken`, `SurfaceControl.getPhysicalDisplayToken`, an `ISurfaceComposer`
+Java stub (absent on this device), then `DisplayControl`.
+
+**Exactness** (`exact-home/`, `exact-settings/`, 3 reps each) [M]:
+- `sf-cpu` matched stock in **6/6 reps**, and so did `sf-gpu`.
+- `wm-*` matched in every valid rep. One Settings rep is void, because the stock bracket moved.
+- Readback-only comparisons were identical.
+- The negative control gave `diff_pixels=1`.
+- No demo mode was used: the stock before/after bracket stands in for it.
+
+**Timing** (10 rotated rounds after 1 warmup; load1 per round 5.7–7.8 on home and 5.3–7.5 on Settings, all < 8) [M]:
+
+| candidate | home ms | × stock | Settings ms | × stock |
+|---|---|---|---|---|
+| stock `exec-out screencap -p` | 1377.8 | 1.00 | 897.9 | 1.00 |
+| #1 `shell -T 'screencap \| png-fast'` | 746.4 | 1.84 | 653.0 | 1.38 |
+| Java one-shot (`ShotSrv once`) | 1166.6 | 1.19 | 1118.2 | 0.80 |
+| **#2 resident, in session** | **171.2** | **8.08** | **86.6** | **10.34** |
+| stock again (drift check) | 1368.7 | 1.00 | 888.9 | 1.01 |
+
+- **Pixel checks** against the same round's stock PNG (`ab-*/pixcmp.tsv`):
+  - Settings: every candidate identical in 10/10 rounds.
+  - Home: identical in 9/10 rounds. In the remaining round the resident shot **and the stock drift control** both differ from
+    that round's first stock PNG by the same 945 px, so the screen changed in that round. Every other candidate there matched.
+- **Cold session start, including the first shot:** 1187 ms on home and 1105 ms on Settings.
+  - **Break-even against #1 is the 2nd shot** [M arithmetic]: home 1187 + 171 = 1358 ms against 2 × 746 = 1492 ms, and
+    Settings 1105 + 87 = 1192 ms against 2 × 653 = 1306 ms.
+  - A single shot with no live helper should stay on #1.
+- **Device-side split, steady state** (`resident-split-*.txt`):
+
+  | part | home | Settings |
+  |---|---|---|
+  | SurfaceFlinger capture | 24–26 ms | 21–22 ms |
+  | CPU lock + copy | 7.5–8 ms | 7.3–8.5 ms |
+  | pipe of 4.6 MB to the encoder | 15–27 ms | 18–23 ms |
+  | png-fast | **90–110 ms**, 1.53 MB | 23–28 ms, 195 KB |
+
+  - The home encode is 4× slower than the same encoder on a frozen frame (21–26 ms, `20261221-211822-a04-nopowersave`).
+  - Running beside the JVM, the encoder may be scheduled on the 1.8 GHz cores [E]. CPU pinning, or an in-process JNI encode,
+    is the next lever for home.
+- **Java one-shot is slower than #1 on the phone.** A cold JVM (~1.1 s) costs more than `screencap`'s link. Only the
+  resident form wins.
+
+## 5. A04 lease: read-only commands (run 2026-12-21, results in §4b)
 
 Push once: `spawn/out/libload`, `spawn/out/shotsrv.jar`, `spawn/out/libshotjni.so`, and `rawenc` (aarch64) to `/data/local/tmp`
 (`spawn/build.sh` builds the first three). Then, with `ANDROID_ADB_SERVER_PORT=5146` and `-s <A04>`:
@@ -229,7 +298,7 @@ Push once: `spawn/out/libload`, `spawn/out/shotsrv.jar`, `spawn/out/libshotjni.s
 5. **Cleanup:** `adb shell 'rm -f /data/local/tmp/libload /data/local/tmp/shotsrv.jar /data/local/tmp/libshotjni.so /data/local/tmp/shotsrv.err /data/local/tmp/rawenc-loop.err'`.
    Keep `rawenc` only if worker-1's runs still need it.
 
-## 5b. Kill tests (in order)
+## 5b. Kill tests (in order); 1–2 passed on the A04 (§4b), 3–4 below
 
 1. **SDK 34 exactness and route availability (A04).**
    - `ShotSrv once sf cpu` must run: the class `android.window.ScreenCapture` and `DisplayControl` loaded from `services.jar`
@@ -246,15 +315,15 @@ Push once: `spawn/out/libload`, `spawn/out/shotsrv.jar`, `spawn/out/libshotjni.s
      alive by #73's TTL.
 3. **Coexistence.** With the resident capturer open, stock `screencap` and stock `uiautomator dump` must still work. It holds
    no UiAutomation; check this anyway.
-4. **GPU readback on real hardware.** If `sf-gpu` is also identical on the A04, the JNI library can be dropped and pure Java
-   used. Otherwise keep the CPU lock.
+4. **GPU readback on real hardware.** `sf-gpu` was identical on the A04 too [M], but it costs 392–588 ms on the first shot
+   (`smoke-shotsrv.txt`, against 13 ms for the CPU lock). Keep the JNI CPU lock for speed.
 
 ## 6. Recommendation
 
 | rank | approach | measured | next |
 |---|---|---|---|
-| 1 | **#2 resident SurfaceFlinger capture + CPU lock + png-fast** | emulator: exact; in session 9.0× home / 4.36× Settings vs stock, 1.86× / 2.58× vs #1 [M]; A04 ≈ 7–9× [E] | kill tests 1–2 on the A04 |
-| 2 | #1 baseline `screencap \| png-fast` | A04 1.89× / 1.36×, exact [M] | keep as the no-helper floor and fallback |
+| 1 | **#2 resident SurfaceFlinger capture + CPU lock + png-fast** | **A04: exact, in session 8.08× home / 10.3× Settings vs stock** (4.4× / 7.5× vs #1); emulator 9.0× / 4.36× [M]; cold start ~1.1 s on the A04 | land in #73's helper; kill test 3 (coexistence); encoder pinning |
+| 2 | #1 baseline `screencap \| png-fast` | A04 1.84–1.89× / 1.36–1.38×, exact [M] | keep as the one-shot route when no helper is alive (break-even at the 2nd shot) |
 | 3 | #4 NDK binder route | — | only if `app_process` is unavailable |
 | 4 | #7 mirror into `ImageReader` | — | for watch/stream modes, after an exactness check |
 | — | 3, 3b, 5, 6, 8–11 | | rejected for the exact default (reasons in §3) |
@@ -272,7 +341,9 @@ Until #167 merges, nothing lands in `crates/`; the probe stays in `bench/probes/
 
 ## 7. Open
 
-- Every resident [M] number is emulator TCP; the A04 numbers are kill tests 1–2.
+- Resident numbers exist for the emulator and the A04 (USB). There is no second phone yet.
+- The display-token path differs per build: Samsung SDK 34 still has `SurfaceControl.getPhysicalDisplayToken`, and AOSP
+  34+ moves it to `DisplayControl`, which this Samsung cannot load from `app_process`. Probe both on each new device family.
 - Settings change on the emulator: SystemUI demo mode (`settings put global sysui_demo_allowed 1` plus demo broadcasts),
   which froze the status bar for pixel comparisons. It was made only on this private `-read-only` AVD, and nothing was
   changed on the phone.
