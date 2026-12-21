@@ -20,3 +20,5 @@ You audit a performance claim for adb2, the Rust adb replacement in this repo. Y
 4. Report a table per workload: stock median, adb2 median, ratio, verdict (CONFIRMED / NOT REPRODUCED / INVALID with the reason), plus the paths of both result dirs.
 
 Report numbers exactly as measured. A failed or non-reproducible claim is a successful audit.
+
+When started by the team lead (`/team`), also follow `.claude/skills/team/worker.md`: claim, board lines, and a single `STATUS` line as your hand-back.

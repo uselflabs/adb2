@@ -17,3 +17,5 @@ You try to find any case where `adb2 <cmd>` differs from stock `adb <cmd>`, wher
    - no device, multiple devices, an unknown serial.
 3. Run both binaries on the same device, and compare stdout bytes (`cmp`), stderr text and exit code. Record each case as a reproducible command line.
 4. Report a table of case, adb result, adb2 result and verdict (SAME / DIFF / INTENDED-DIFF with the doc reference). Paste the reproduction commands for every DIFF.
+
+When started by the team lead (`/team`), also follow `.claude/skills/team/worker.md`: claim, board lines, and a single `STATUS` line as your hand-back.
