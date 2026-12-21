@@ -251,11 +251,30 @@ pub fn capture_png(
     bin_for: &dyn Fn(&str) -> Option<Vec<u8>>,
     deadline: Deadline,
 ) -> Result<Shot, ShotError> {
+    capture_png_tracked(
+        server,
+        sel,
+        bin_for,
+        deadline,
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+}
+
+/// [`capture_png`], and `install_started` is set before the install begins, so a caller that gets
+/// an error knows whether a push may have left a temporary file to remove.
+pub fn capture_png_tracked(
+    server: &Server,
+    sel: &Selector,
+    bin_for: &dyn Fn(&str) -> Option<Vec<u8>>,
+    deadline: Deadline,
+    install_started: &std::sync::atomic::AtomicBool,
+) -> Result<Shot, ShotError> {
     let bins = load_bins(bin_for);
     match capture_warm(server, sel, &bins, deadline) {
         Err(ShotError::AgentMissing { .. }) => {}
         r => return r,
     }
+    install_started.store(true, std::sync::atomic::Ordering::SeqCst);
     let (path, pushed) = install_agent(server, sel, bin_for, deadline).map_err(ShotError::Agent)?;
     match capture_warm(server, sel, &bins, deadline) {
         Ok(mut s) => {

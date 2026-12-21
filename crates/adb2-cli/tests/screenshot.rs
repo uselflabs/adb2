@@ -941,3 +941,116 @@ fn a_via_native_push_cut_by_the_timeout_removes_its_part_file() {
     assert!(started.elapsed() < std::time::Duration::from_millis(4000));
     assert_eq!(part_files(&f), Vec::<String>::new());
 }
+
+fn rm_requests(f: &shot_device::Fake) -> usize {
+    shot_device::device_services(&f.dev)
+        .iter()
+        .filter(|s| s.starts_with("exec:rm "))
+        .count()
+}
+
+/// No allowance beyond `--timeout`: the install stops early enough, and the cleanup of its part
+/// file is cut at the deadline too, even when the device is slow to run it.
+#[test]
+fn a_slow_push_and_a_slow_cleanup_still_end_at_the_timeout_on_both_routes() {
+    for (route, via) in [("default", None), ("native", Some("native"))] {
+        for timeout in [400u64, 1500] {
+            let t = tempdir(&format!("deadline-{route}-{timeout}"));
+            let f = cold_fake();
+            *f.dev.push_delay_ms.lock().unwrap() = 20_000;
+            *f.dev.rm_delay_ms.lock().unwrap() = 5_000;
+            stock_stub(&t.0, &stock_png());
+            let out = t.0.join("shot.png");
+            let timeout_arg = timeout.to_string();
+            let mut args = vec!["--timeout", timeout_arg.as_str()];
+            if let Some(v) = via {
+                args.extend(["--via", v]);
+            }
+            args.extend(["--json", "screenshot", "-o", out.to_str().unwrap()]);
+            let started = std::time::Instant::now();
+            adb2(&t.0, Some(f.addr.port()), &args);
+            let took = started.elapsed();
+            assert!(
+                took < std::time::Duration::from_millis(timeout + 150),
+                "{route} {timeout}: {took:?}"
+            );
+        }
+    }
+}
+
+/// `--via native` removes part files only when this call started a push.
+#[test]
+fn via_native_sends_no_cleanup_when_it_never_pushed() {
+    let t = tempdir("native-nopush");
+    let f = fake_with_frame();
+    f.dev.raw.lock().unwrap().clear();
+    let out = t.0.join("shot.png");
+    let o = adb2(
+        &t.0,
+        Some(f.addr.port()),
+        &[
+            "--via",
+            "native",
+            "--json",
+            "screenshot",
+            "-o",
+            out.to_str().unwrap(),
+        ],
+    );
+    assert_ne!(o.status.code(), Some(0));
+    assert_eq!(
+        rm_requests(&f),
+        0,
+        "{:?}",
+        shot_device::device_services(&f.dev)
+    );
+}
+
+/// A completing install cut off by a `--timeout` that is too short for the push keeps the
+/// slow-link flag: the next call, with time enough, still completes it.
+#[test]
+fn a_timed_out_completing_install_keeps_the_slow_link_flag() {
+    let t = tempdir("slow-timeout");
+    let f = cold_fake();
+    stock_stub(&t.0, &stock_png());
+    let out = t.0.join("shot.png");
+    let run = |timeout: &str| {
+        json(&adb2(
+            &t.0,
+            Some(f.addr.port()),
+            &[
+                "--timeout",
+                timeout,
+                "--json",
+                "screenshot",
+                "-o",
+                out.to_str().unwrap(),
+            ],
+        ))
+    };
+    *f.dev.push_delay_ms.lock().unwrap() = 3000;
+    let v = run("20000");
+    assert!(
+        v["fallback_reason"].as_str().unwrap().contains("abandoned"),
+        "{v}"
+    );
+    let v = run("1500");
+    assert!(
+        v["fallback_reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("agent-install-timeout"),
+        "{v}"
+    );
+    assert_eq!(v["agent_installed"], false);
+    *f.dev.push_delay_ms.lock().unwrap() = 300;
+    let v = run("20000");
+    assert!(
+        v["fallback_reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("agent-installing-slow-link"),
+        "{v}"
+    );
+    assert_eq!(v["agent_installed"], true, "{v}");
+}

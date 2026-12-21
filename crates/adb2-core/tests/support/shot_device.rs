@@ -34,6 +34,8 @@ pub struct Device {
     pub noexec: Mutex<bool>,
     /// What `host:get-serialno` answers (empty: "fake").
     pub serial: Mutex<String>,
+    /// `rm` takes this long (ms) before it removes anything, as a loaded device would.
+    pub rm_delay_ms: Mutex<u64>,
 }
 
 fn sha_hex(b: &[u8]) -> String {
@@ -188,6 +190,9 @@ fn serve_exec(dev: &Arc<Device>, cmd: &str, mut s: TcpStream) {
         }
     } else if let Some(pat) = cmd.strip_prefix("rm -f ") {
         // `rm -f /data/local/tmp/adb2-agent-*.part.<pid>.*`
+        std::thread::sleep(std::time::Duration::from_millis(
+            *dev.rm_delay_ms.lock().unwrap(),
+        ));
         let (pre, rest) = pat.split_once('*').unwrap();
         let mid = rest.rsplit_once('*').unwrap().0;
         dev.fs

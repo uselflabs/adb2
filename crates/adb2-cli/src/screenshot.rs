@@ -36,13 +36,10 @@ const DEFAULT_BUDGET_MS: u64 = 30_000;
 /// that is already in its last moments (the agent is ~1 MB; the emulator and fast USB finish it
 /// while stock is still encoding) completes inside this; anything slower would cost the caller
 /// more than the next call saves, so it is abandoned (then remembered: see `SLOW_LINK_MEMORY`).
-/// A cold call costs at most stock + this + `CLEANUP_CAP`; the one exception is the call after
-/// an abandoned push.
+/// A cold call costs at most stock + this (this is also cut at `--timeout`), and the cleanup
+/// of an abandoned push ends by `--timeout` too; the one exception is the call after an
+/// abandoned push, which waits for the install, bounded by `--timeout`.
 const INSTALL_GRACE: Duration = Duration::from_millis(200);
-
-/// How long the cleanup of an abandoned or cut-off push may take. Part of the cold call's cost
-/// bound: stock + [`INSTALL_GRACE`] + this, and the cleanup runs only after an abandoned push.
-const CLEANUP_CAP: Duration = Duration::from_secs(1);
 
 /// How long an abandoned push is remembered: the next cold call for that device (and agent
 /// build) then lets the install finish, so a slow link costs one slow call, not a loop.
@@ -312,7 +309,13 @@ enum Install {
     Done(bool),
     /// On the device but the shell cannot run it.
     ExecFailed(String),
+    /// The install ran into the run's deadline.
+    TimedOut,
     Failed(String),
+}
+
+fn timed_out(e: &AgentError) -> bool {
+    matches!(e, AgentError::Timeout) || matches!(e, AgentError::Transport(t) if t.is_timeout())
 }
 
 /// What a host-side flag is about: the server, the device the server resolved the selector to
@@ -439,9 +442,16 @@ impl Run<'_> {
                     .into(),
             );
         }
+        let installing = std::sync::atomic::AtomicBool::new(false);
         let r = if self.split.via == Via::Native {
             // may not use stock: install the agent first when it is missing, then shoot
-            screenshot::capture_png(&server, &n.selector, &agent_file, self.budget.deadline())
+            screenshot::capture_png_tracked(
+                &server,
+                &n.selector,
+                &agent_file,
+                self.install_deadline(),
+                &installing,
+            )
         } else {
             screenshot::capture_warm(
                 &server,
@@ -478,7 +488,7 @@ impl Run<'_> {
                 Native::ExecFailed(e.to_string())
             }
             Err(e) => {
-                if self.split.via == Via::Native {
+                if installing.load(std::sync::atomic::Ordering::SeqCst) {
                     self.cleanup_parts(&n);
                 }
                 self.classify(e)
@@ -488,12 +498,14 @@ impl Run<'_> {
 
     /// The agent is missing: stock takes this shot (never slower than stock) while a second
     /// connection installs the agent, so the next call is warm. Once stock has delivered, the
-    /// install gets [`INSTALL_GRACE`] more; if it is still running, it is abandoned (the process
-    /// exit closes its connection) and this process's temporary files are removed, so a cold call
-    /// costs at most stock + [`INSTALL_GRACE`], never up to `--timeout`. The one case that waits
-    /// longer: stock cannot run at all, so the install is the only way to a shot. It is then
-    /// bounded by the run's budget minus a short reserve, kept for the cleanup of a push the
-    /// deadline cut off and for nothing else.
+    /// install gets [`INSTALL_GRACE`] more (never past `--timeout`); a push still running is then
+    /// abandoned (the process exit closes its connection), this process's temporary files are
+    /// removed by a command that is itself cut at `--timeout`, and the abandonment is remembered.
+    /// Cost: at most stock + [`INSTALL_GRACE`]. Two cases wait for the install instead, always
+    /// bounded by `--timeout` minus a reserve for the cleanup: stock cannot run at all (the install
+    /// is the only way to a shot), and the call after an abandoned push (a slow link then costs
+    /// one slow call, not a loop; if that call's `--timeout` is too short for the push, the flag
+    /// is kept and `fallback_reason` says `agent-install-timeout`).
     fn cold(&self, why: &str) -> (Result<Done, Failed>, Option<String>) {
         let Ok(n) = self.device() else {
             return (
@@ -501,9 +513,7 @@ impl Run<'_> {
                 Some(format!("native route declined ({why}); ran stock")),
             );
         };
-        let reserve = Duration::from_millis(300)
-            .min(self.budget.end().saturating_duration_since(Instant::now()) / 4);
-        let install_by = adb2_core::transport::Deadline::at(self.budget.end() - reserve);
+        let install_by = self.install_deadline();
         let (addr, sel, end) = (n.server, n.selector.clone(), self.budget.deadline());
         let (tx, rx) = std::sync::mpsc::channel();
         let key = self
@@ -521,12 +531,17 @@ impl Run<'_> {
                     match screenshot::verify_agent_runs(&srv, &sel, &path, install_by) {
                         Ok(()) => Install::Done(pushed),
                         Err(e @ ShotError::AgentExec { .. }) => Install::ExecFailed(e.to_string()),
+                        Err(ShotError::Agent(e)) if timed_out(&e) => Install::TimedOut,
                         Err(e) => Install::Failed(e.to_string()),
                     }
                 }
                 Err(e) => {
                     screenshot::remove_own_parts(&srv, &sel, end);
-                    Install::Failed(e.to_string())
+                    if timed_out(&e) {
+                        Install::TimedOut
+                    } else {
+                        Install::Failed(e.to_string())
+                    }
                 }
             };
             let _ = tx.send(out);
@@ -536,7 +551,8 @@ impl Run<'_> {
         let waited = if stock_down || slow {
             rx.recv().ok()
         } else {
-            rx.recv_timeout(INSTALL_GRACE).ok()
+            let left = self.budget.end().saturating_duration_since(Instant::now());
+            rx.recv_timeout(INSTALL_GRACE.min(left)).ok()
         };
         let mut reason = format!(
             "{}: {why}; this shot by stock `exec-out screencap -p`",
@@ -549,7 +565,22 @@ impl Run<'_> {
         let mut installed = false;
         let mut pushed = false;
         match waited {
-            Some(Install::Done(p)) => (installed, pushed) = (true, p),
+            Some(Install::Done(p)) => {
+                (installed, pushed) = (true, p);
+                if slow && let (Some(k), Some(d)) = (&key, StateDir::from_env()) {
+                    d.unflag(&format!("slowpush|{k}"));
+                }
+            }
+            Some(Install::TimedOut) => {
+                reason = format!(
+                    "agent-install-timeout: the install did not finish within --timeout; this shot by stock `exec-out screencap -p`{}",
+                    if slow {
+                        " (the slow-link flag is kept: the next call tries the same way)"
+                    } else {
+                        ""
+                    }
+                );
+            }
             Some(Install::ExecFailed(e)) => {
                 flag(&key, "noexec");
                 reason =
@@ -565,9 +596,6 @@ impl Run<'_> {
                     INSTALL_GRACE.as_millis()
                 ));
             }
-        }
-        if slow && let Some(d) = StateDir::from_env().filter(|_| key.is_some()) {
-            d.unflag(&format!("slowpush|{}", key.as_deref().unwrap_or_default()));
         }
         if stock_down
             && installed
@@ -588,15 +616,19 @@ impl Run<'_> {
         (shot, Some(reason))
     }
 
+    /// When an install must be finished: `--timeout` minus a short reserve (300 ms, at most a
+    /// quarter of what is left) in which [`Run::cleanup_parts`] can still run inside the budget.
+    fn install_deadline(&self) -> adb2_core::transport::Deadline {
+        let reserve = Duration::from_millis(300)
+            .min(self.budget.end().saturating_duration_since(Instant::now()) / 4);
+        adb2_core::transport::Deadline::at(self.budget.end() - reserve)
+    }
+
     /// Remove this process's temporary push files after an install was cut off or abandoned: one
-    /// device command, capped at [`CLEANUP_CAP`] and never run when nothing was abandoned. It may
-    /// run past `--timeout` by up to the cap, which is what keeps the device clean.
+    /// device command, cut at `--timeout` like everything else, and run only when this call
+    /// started a push that did not finish.
     fn cleanup_parts(&self, n: &opts::NativeShell) {
-        screenshot::remove_own_parts(
-            &Server::new(n.server),
-            &n.selector,
-            adb2_core::transport::Deadline::after(CLEANUP_CAP),
-        );
+        screenshot::remove_own_parts(&Server::new(n.server), &n.selector, self.budget.deadline());
     }
 
     fn classify(&self, e: ShotError) -> Native {

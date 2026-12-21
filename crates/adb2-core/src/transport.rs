@@ -563,7 +563,9 @@ impl Server {
     }
 
     /// `host[-serial:..]:get-serialno`: the serial of the device the selector resolves to. Answered
-    /// by the adb server from its device list; nothing reaches the device.
+    /// by the adb server from its device list; nothing reaches the device. With no device or
+    /// several, the server answers "unknown" instead of an error (`adb.cpp:1503`, which also says
+    /// so for scripts; the ambiguity itself is `transport.cpp:1032`, android-17.0.0_r2).
     pub fn serialno(&self, sel: &Selector) -> Result<String, Error> {
         let mut c = Conn::connect(self.addr, self.deadline)?;
         c.send_request(&smart::host_query(sel, "get-serialno"))?;
