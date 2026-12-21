@@ -1,0 +1,1 @@
+INVALID: triple 1 (session audit-a32-20261221-091752): drift stock1 vs stock2 above 15% on d_dumpsys_window (-15.7%, compare.py exit 1), and rustc (another session's cargo build) ran during stock1's d_push_100m window. See bench/results/perf-audit-a32/AUDIT-A32.md.

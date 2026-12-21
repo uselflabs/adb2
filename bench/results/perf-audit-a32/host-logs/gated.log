@@ -1,0 +1,24 @@
+bench/fixtures/big-100m.bin: 1 file pushed, 0 skipped. 21.8 MB/s (104857600 bytes in 4.583s)
+PASS x50
+PASS batch50
+PASS dumpsys
+PASS push100m
+PASS pull100m
+PASS push1000
+try 1 10:17:49-10:18:58 rustc-1s-hits=0 max-load1=8 DIRTY
+try 2 10:19:08-10:20:16 rustc-1s-hits=0 max-load1=4.64 KEPT
+try 3 10:20:21-10:21:28 rustc-1s-hits=5 max-load1=7.13 DIRTY
+try 4 10:21:33-10:22:40 rustc-1s-hits=7 max-load1=6.01 DIRTY
+try 5 10:22:45-10:23:54 rustc-1s-hits=0 max-load1=6.71 DIRTY
+try 6 10:25:09-10:26:17 rustc-1s-hits=3 max-load1=4.98 DIRTY
+try 7 10:26:22-10:27:29 rustc-1s-hits=3 max-load1=4.51 DIRTY
+try 8 10:27:34-10:28:42 rustc-1s-hits=4 max-load1=5.9 DIRTY
+try 9 10:29:02-10:30:11 rustc-1s-hits=3 max-load1=4.74 DIRTY
+try 10 10:30:16-10:31:23 rustc-1s-hits=0 max-load1=3.9 KEPT
+try 11 10:31:28-10:32:36 rustc-1s-hits=0 max-load1=3.94 KEPT
+try 12 10:32:41-10:33:49 rustc-1s-hits=0 max-load1=3.37 KEPT
+try 13 10:33:54-10:35:02 rustc-1s-hits=2 max-load1=3.42 DIRTY
+try 14 10:35:07-10:36:16 rustc-1s-hits=1 max-load1=4.44 DIRTY
+try 15 10:36:21-10:37:28 rustc-1s-hits=0 max-load1=4.06 KEPT
+try 16 10:37:33-10:38:41 rustc-1s-hits=5 max-load1=4.04 DIRTY
+kept 5 of 16 tries

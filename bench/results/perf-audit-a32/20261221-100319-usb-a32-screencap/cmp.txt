@@ -1,0 +1,7 @@
+try 1  stock1 172774 B 7f671dd040095e1d | adb2 172774 B 7f671dd040095e1d exit=0 via=native  | stock2 172774 B 7f671dd040095e1d | IDENTICAL
+try 2  stock1 172774 B 7f671dd040095e1d | adb2 172774 B 7f671dd040095e1d exit=0 via=native  | stock2 172774 B 7f671dd040095e1d | IDENTICAL
+try 3  stock1 172774 B 7f671dd040095e1d | adb2 172774 B 7f671dd040095e1d exit=0 via=native  | stock2 172774 B 7f671dd040095e1d | IDENTICAL
+try 4  stock1 172774 B 7f671dd040095e1d | adb2 172774 B 7f671dd040095e1d exit=0 via=native  | stock2 172774 B 7f671dd040095e1d | IDENTICAL
+try 5  stock1 172812 B 3fda4aab20a5350b | adb2 172812 B 3fda4aab20a5350b exit=0 via=native  | stock2 172812 B 3fda4aab20a5350b | IDENTICAL
+png cmp adb2 vs stock (stable pairs only): identical 5, different 0, tries 5
+adb2 png header: 89504e470d0a1a0a

@@ -1,0 +1,172 @@
+session audit-a32-20261221-095251
+gate ok 09:52:52 load={ 3.09 4.04 4.11 } 5037-listeners=1
+STEP floor pre server5146=30843, tid=transport_id:3 screen= mWakefulness=Awake isKeyguardShowing=false 
+STEP floor start 09:52:52
+STEP floor end 09:53:15 load={ 4.33 4.26 4.19 } inrun-max-load1=4.33 rustc-1s-hits=0
+STEP floor post server5146=30843, tid=transport_id:3 screen= mWakefulness=Awake isKeyguardShowing=false 
+gate ok 09:53:16 load={ 4.33 4.26 4.19 } 5037-listeners=1
+STEP stall pre server5146=30843, tid=transport_id:3 screen= mWakefulness=Awake isKeyguardShowing=false 
+STEP stall start 09:53:16
+adb: runs 60, complete 60, stalled/failed 0
+adb2: runs 60, complete 60, stalled/failed 0
+STEP stall end 09:55:51 load={ 3.56 4.10 4.14 } inrun-max-load1=5.11 rustc-1s-hits=0
+STEP stall post server5146=30843, tid=transport_id:3 screen= mWakefulness=Awake isKeyguardShowing=false 
+gate ok 09:55:51 load={ 3.56 4.10 4.14 } 5037-listeners=1
+STEP stock3 pre server5146=30843, tid=transport_id:3 screen= mWakefulness=Awake isKeyguardShowing=false 
+STEP stock3 start 09:55:52
+verified: 14
+# 20261221-095552
+
+```
+date: 2026-12-21T02:55:52Z
+bin: adb label: stock-adb-usb-a32
+Android Debug Bridge version 1.0.41
+Version 37.0.0-14910828
+serial: usb-a32
+transport: USB (usb:2-1)
+usb-link: 480 Mb/s
+session: audit-a32-20261221-095251
+boot_id: 2457c617-d13c-42f4-82a0-2627e860fd91
+bin-sha256: 5759ea07285e5a5b66d84f489c118a3fa3998e69cd37725e5a3dc7cbe0597278
+stock-sha256: 5759ea07285e5a5b66d84f489c118a3fa3998e69cd37725e5a3dc7cbe0597278
+android: 13
+uptime: 3630501.34s
+host: Apple M2 Pro, loadavg { 3.56 4.10 4.14 }
+```
+
+| bench | mean ms | stddev | median | min | max | runs |
+|---|---:|---:|---:|---:|---:|---:|
+| d_dumpsys_window | 71.3 | 4.5 | 70.6 | 65.1 | 79.4 | 10 |
+| d_exec_out_true | 36.7 | 2.6 | 36.7 | 30.9 | 40.8 | 30 |
+| d_getprop | 47.3 | 2.6 | 46.9 | 42.6 | 53.0 | 30 |
+| d_pm_list | 95.8 | 6.3 | 95.7 | 86.1 | 109.3 | 10 |
+| d_pull_100m | 3851.4 | 157.7 | 3781.2 | 3773.6 | 4133.3 | 5 |
+| d_push_1000x4k | 748.6 | 5.8 | 750.3 | 739.1 | 753.2 | 5 |
+| d_push_100m | 4702.1 | 41.5 | 4692.4 | 4644.0 | 4749.4 | 5 |
+| d_screencap | 706.5 | 19.2 | 705.4 | 678.1 | 737.3 | 10 |
+| d_shell_batch50 | 761.3 | 20.2 | 758.9 | 726.4 | 794.9 | 10 |
+| d_shell_true | 34.1 | 2.3 | 33.8 | 31.2 | 40.7 | 30 |
+| d_shell_x50 | 2375.0 | 95.1 | 2422.6 | 2259.0 | 2465.1 | 5 |
+| d_uidump | 2536.1 | 24.5 | 2534.8 | 2513.7 | 2576.8 | 5 |
+| h_devices | 12.5 | 0.4 | 12.6 | 11.5 | 13.4 | 30 |
+| h_version | 12.2 | 0.9 | 11.9 | 11.3 | 15.8 | 30 |
+STEP stock3 end 09:58:02 load={ 1.66 3.19 3.77 } inrun-max-load1=3.56 rustc-1s-hits=0
+STEP stock3 post server5146=30843, tid=transport_id:3 screen= mWakefulness=Awake isKeyguardShowing=false 
+gate wait 09:58:03 load1=1.66 rustc=5 hyperfine=0 5037=1 phone-tid3=1
+gate wait 09:58:33 load1=1.46 rustc=1 hyperfine=0 5037=1 phone-tid3=1
+gate ok 09:59:03 load={ 1.40 2.85 3.60 } 5037-listeners=1
+STEP adb2b pre server5146=30843, tid=transport_id:3 screen= mWakefulness=Awake isKeyguardShowing=false 
+STEP adb2b start 09:59:03
+verified: 14
+# 20261221-095903
+
+```
+date: 2026-12-21T02:59:04Z
+bin: target/release/adb2 label: adb2-usb-a32
+Android Debug Bridge version 1.0.41
+Version 37.0.0-14910828
+serial: usb-a32
+transport: USB (usb:2-1)
+usb-link: 480 Mb/s
+session: audit-a32-20261221-095251
+boot_id: 2457c617-d13c-42f4-82a0-2627e860fd91
+bin-sha256: f7792de56e67f13741d797272281a1297b3b6b3191599d499062d3e91613a034
+stock-sha256: 5759ea07285e5a5b66d84f489c118a3fa3998e69cd37725e5a3dc7cbe0597278
+android: 13
+uptime: 3630692.58s
+host: Apple M2 Pro, loadavg { 1.37 2.82 3.58 }
+```
+
+| bench | mean ms | stddev | median | min | max | runs |
+|---|---:|---:|---:|---:|---:|---:|
+| d_dumpsys_window | 79.4 | 37.2 | 65.9 | 57.5 | 182.5 | 10 |
+| d_exec_out_true | 21.4 | 1.7 | 21.4 | 17.6 | 24.5 | 30 |
+| d_getprop | 34.1 | 2.8 | 33.8 | 29.3 | 38.9 | 30 |
+| d_pm_list | 77.2 | 7.6 | 75.5 | 69.6 | 96.8 | 10 |
+| d_pull_100m | 3790.6 | 1.8 | 3790.2 | 3788.3 | 3793.1 | 5 |
+| d_push_1000x4k | 759.1 | 10.3 | 754.4 | 750.7 | 774.7 | 5 |
+| d_push_100m | 4667.0 | 17.3 | 4672.6 | 4637.0 | 4681.7 | 5 |
+| d_screencap | 683.9 | 18.0 | 682.9 | 656.8 | 718.9 | 10 |
+| d_shell_batch50 | 751.3 | 16.2 | 753.8 | 722.3 | 773.6 | 10 |
+| d_shell_true | 20.8 | 1.7 | 20.1 | 18.6 | 24.9 | 30 |
+| d_shell_x50 | 1783.4 | 83.3 | 1811.8 | 1641.2 | 1850.5 | 5 |
+| d_uidump | 2519.7 | 18.2 | 2508.7 | 2506.2 | 2548.6 | 5 |
+| h_devices | 2.3 | 0.2 | 2.2 | 2.0 | 2.9 | 30 |
+| h_version | 13.7 | 0.6 | 13.6 | 12.8 | 15.0 | 30 |
+STEP adb2b end 10:01:07 load={ 4.76 3.52 3.76 } inrun-max-load1=4.91 rustc-1s-hits=3
+STEP adb2b post server5146=30843, tid=transport_id:3 screen= mWakefulness=Awake isKeyguardShowing=false 
+gate ok 10:01:08 load={ 4.76 3.52 3.76 } 5037-listeners=1
+STEP stock4 pre server5146=30843, tid=transport_id:3 screen= mWakefulness=Awake isKeyguardShowing=false 
+STEP stock4 start 10:01:08
+verified: 14
+# 20261221-100108
+
+```
+date: 2026-12-21T03:01:09Z
+bin: adb label: stock-adb-usb-a32
+Android Debug Bridge version 1.0.41
+Version 37.0.0-14910828
+serial: usb-a32
+transport: USB (usb:2-1)
+usb-link: 480 Mb/s
+session: audit-a32-20261221-095251
+boot_id: 2457c617-d13c-42f4-82a0-2627e860fd91
+bin-sha256: 5759ea07285e5a5b66d84f489c118a3fa3998e69cd37725e5a3dc7cbe0597278
+stock-sha256: 5759ea07285e5a5b66d84f489c118a3fa3998e69cd37725e5a3dc7cbe0597278
+android: 13
+uptime: 3630817.62s
+host: Apple M2 Pro, loadavg { 4.70 3.53 3.76 }
+```
+
+| bench | mean ms | stddev | median | min | max | runs |
+|---|---:|---:|---:|---:|---:|---:|
+| d_dumpsys_window | 75.9 | 5.2 | 75.7 | 67.4 | 82.4 | 10 |
+| d_exec_out_true | 33.5 | 2.4 | 33.5 | 30.2 | 38.8 | 30 |
+| d_getprop | 43.5 | 2.4 | 43.2 | 40.5 | 50.5 | 30 |
+| d_pm_list | 97.1 | 10.8 | 95.6 | 82.3 | 120.4 | 10 |
+| d_pull_100m | 3879.8 | 150.2 | 3781.3 | 3759.5 | 4061.8 | 5 |
+| d_push_1000x4k | 754.6 | 4.1 | 754.9 | 748.4 | 759.2 | 5 |
+| d_push_100m | 4714.7 | 11.2 | 4709.7 | 4705.1 | 4729.9 | 5 |
+| d_screencap | 689.2 | 7.5 | 690.4 | 676.5 | 698.3 | 10 |
+| d_shell_batch50 | 745.2 | 19.3 | 746.3 | 704.6 | 766.5 | 10 |
+| d_shell_true | 34.5 | 3.0 | 33.4 | 30.9 | 42.3 | 30 |
+| d_shell_x50 | 2425.8 | 48.5 | 2418.6 | 2375.4 | 2506.3 | 5 |
+| d_uidump | 2549.1 | 8.3 | 2549.6 | 2536.8 | 2559.9 | 5 |
+| h_devices | 13.0 | 0.6 | 12.9 | 12.1 | 14.7 | 30 |
+| h_version | 12.4 | 0.5 | 12.1 | 11.6 | 13.5 | 30 |
+STEP stock4 end 10:03:19 load={ 4.08 3.80 3.84 } inrun-max-load1=5.91 rustc-1s-hits=14
+STEP stock4 post server5146=30843, tid=transport_id:3 screen= mWakefulness=Awake isKeyguardShowing=false 
+gate ok 10:03:19 load={ 3.84 3.76 3.82 } 5037-listeners=1
+STEP screencap pre server5146=30843, tid=transport_id:3 screen= mWakefulness=Awake isKeyguardShowing=false 
+STEP screencap start 10:03:19
+Failed to write while dumping service power: Broken pipe
+Failed to write while dumping service window: Broken pipe
+Failed to write while dumping service window: Broken pipe
+png cmp adb2 vs stock (stable pairs only): identical 5, different 0, tries 5
+Failed to write while dumping service power: Broken pipe
+Failed to write while dumping service window: Broken pipe
+Failed to write while dumping service window: Broken pipe
+# screencap probe, bench/results/perf-audit-a32/20261221-100319-usb-a32-screencap
+
+png cmp adb2 vs stock (stable pairs only): identical 5, different 0, tries 5
+
+| `exec-out screencap -p` | pooled median ms | per-round median range | mean | sd/mean | n |
+|---|---:|---:|---:|---:|---:|
+| stock | 687.3 | 680.1-690.7 | 687.4 | 1% | 48 |
+| adb2 | 667.9 | 661.1-672.8 | 667.2 | 2% | 48 |
+
+ratio stock/adb2 (pooled medians): 1.029x
+Non-zero exit codes during timing: none
+
+## Device-side floors (stock adb, device clock)
+
+| floor | median ms | min | max | n |
+|---|---:|---:|---:|---:|
+| `screencap -p >/dev/null` (capture + PNG encode) | 638 | 625 | 646 | 15 |
+| `screencap >/dev/null` (capture, raw) | 249 | 239 | 257 | 15 |
+| `exec-out cat` of a saved PNG (host wall, transfer + one round trip) | 64 | 61 | 71 | 10 |
+
+png-bytes: 172614 raw-bytes: 10368016 png-file-bytes: 172614
+STEP screencap end 10:05:05 load={ 1.77 3.07 3.54 } inrun-max-load1=3.84 rustc-1s-hits=2
+STEP screencap post server5146=30843, tid=transport_id:3 screen= mWakefulness=Awake isKeyguardShowing=false 
+CHAIN DONE

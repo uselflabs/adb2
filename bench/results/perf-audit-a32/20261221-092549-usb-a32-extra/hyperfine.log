@@ -1,0 +1,716 @@
+Benchmark 1: target/release/adb2 -s usb-a32 exec-out true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     22.9 ms  ±     3.8 ms      18.1 ms  …    29.4 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: target/release/adb2 --timeout 60000 -s usb-a32 exec-out true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     24.3 ms  ±     2.6 ms      19.8 ms  …    27.6 ms            +5.7%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB            0.0%
+ 
+Benchmark 3: adb -s usb-a32 exec-out true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     38.6 ms  ±     5.4 ms      31.3 ms  …    45.8 ms           +68.4%  (1.7x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +404.7%  (5.0x more)
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 shell true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     22.1 ms  ±     2.5 ms      19.4 ms  …    26.7 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: target/release/adb2 --timeout 60000 -s usb-a32 shell true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     26.6 ms  ±     2.4 ms      24.0 ms  …    31.3 ms           +20.6%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB            0.0%
+ 
+Benchmark 3: adb -s usb-a32 shell true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     36.3 ms  ±     4.1 ms      31.6 ms  …    42.5 ms           +64.5%  (1.6x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +393.1%  (4.9x more)
+ 
+Benchmark 1: target/release/adb2 version (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     15.8 ms  ±     0.9 ms      14.8 ms  …    17.2 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 --timeout 60000 version (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     15.6 ms  ±     0.4 ms      14.8 ms  …    16.0 ms            -1.7%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 3: adb version (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     13.0 ms  ±     0.3 ms      12.6 ms  …    13.8 ms           -18.0%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 get-state (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     16.1 ms  ±     0.6 ms      15.3 ms  …    17.0 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 --timeout 60000 -s usb-a32 get-state (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     16.0 ms  ±     0.5 ms      15.3 ms  …    16.7 ms            -0.8%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 3: adb -s usb-a32 get-state (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     13.7 ms  ±     0.4 ms      13.2 ms  …    14.4 ms           -14.5%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 exec-out 'head -c 16777216 /dev/zero' (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    1.274 s   ±   0.042 s      1.180 s   …   1.315 s
+  Memory         2.1 MiB ±     0.0 MiB      2.1 MiB …     2.1 MiB
+ 
+Benchmark 2: target/release/adb2 --timeout 60000 -s usb-a32 exec-out 'head -c 16777216 /dev/zero' (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    1.304 s   ±   0.021 s      1.279 s   …   1.345 s             +2.3%
+  Memory         2.1 MiB ±     0.0 MiB      2.1 MiB …     2.1 MiB            0.0%
+ 
+Benchmark 3: adb -s usb-a32 exec-out 'head -c 16777216 /dev/zero' (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    1.334 s   ±   0.029 s      1.290 s   …   1.387 s             +4.6%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +385.7%  (4.9x more)
+ 
+Benchmark 1: target/release/adb2 devices (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      3.8 ms  ±     0.3 ms       3.3 ms  …     4.2 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: target/release/adb2 --timeout 60000 devices (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      3.0 ms  ±     0.2 ms       2.7 ms  …     3.4 ms           -19.9%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB           -0.2%
+ 
+Benchmark 3: adb devices (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     14.1 ms  ±     0.5 ms      13.4 ms  …    14.8 ms          +270.7%  (3.7x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +408.3%  (5.1x more)
+ 
+Benchmark 1: target/release/adb2 --timeout 60000 -s usb-a32 shell true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     20.3 ms  ±     0.9 ms      19.2 ms  …    22.6 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: adb -s usb-a32 shell true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     38.0 ms  ±     4.9 ms      31.4 ms  …    45.7 ms           +87.1%  (1.9x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +393.5%  (4.9x more)
+ 
+Benchmark 3: target/release/adb2 -s usb-a32 shell true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     21.4 ms  ±     2.0 ms      18.3 ms  …    24.4 ms            +5.7%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB           +0.1%
+ 
+Benchmark 1: target/release/adb2 --timeout 60000 version (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     15.2 ms  ±     0.4 ms      14.6 ms  …    15.6 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: adb version (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     13.1 ms  ±     0.4 ms      12.4 ms  …    13.7 ms           -14.0%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 3: target/release/adb2 version (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     15.8 ms  ±     0.3 ms      15.3 ms  …    16.5 ms            +3.8%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 --timeout 60000 -s usb-a32 get-state (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     17.5 ms  ±     1.3 ms      16.4 ms  …    20.8 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: adb -s usb-a32 get-state (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     13.6 ms  ±     0.4 ms      13.1 ms  …    14.1 ms           -22.2%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 3: target/release/adb2 -s usb-a32 get-state (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     15.3 ms  ±     0.4 ms      15.0 ms  …    15.9 ms           -12.4%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 --timeout 60000 -s usb-a32 exec-out 'head -c 16777216 /dev/zero' (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    1.296 s   ±   0.024 s      1.237 s   …   1.328 s
+  Memory         2.1 MiB ±     0.0 MiB      2.1 MiB …     2.1 MiB
+ 
+Benchmark 2: adb -s usb-a32 exec-out 'head -c 16777216 /dev/zero' (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    1.301 s   ±   0.110 s      1.002 s   …   1.396 s             +0.4%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +385.7%  (4.9x more)
+ 
+Benchmark 3: target/release/adb2 -s usb-a32 exec-out 'head -c 16777216 /dev/zero' (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    1.277 s   ±   0.061 s      1.113 s   …   1.322 s             -1.5%
+  Memory         2.1 MiB ±     0.0 MiB      2.1 MiB …     2.1 MiB           -0.1%
+ 
+Benchmark 1: target/release/adb2 --timeout 60000 devices (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      3.9 ms  ±     0.5 ms       3.2 ms  …     5.0 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: adb devices (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     12.6 ms  ±     0.5 ms      12.0 ms  …    13.5 ms          +225.0%  (3.2x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +408.7%  (5.1x more)
+ 
+Benchmark 3: target/release/adb2 devices (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.2 ms  ±     0.2 ms       2.0 ms  …     2.7 ms           -42.3%  (1.7x faster)
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB           -0.1%
+ 
+Benchmark 1: target/release/adb2 --timeout 60000 -s usb-a32 exec-out true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     22.7 ms  ±     1.7 ms      21.0 ms  …    25.4 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: adb -s usb-a32 exec-out true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     33.8 ms  ±     2.0 ms      31.1 ms  …    36.8 ms           +48.8%  (1.5x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +404.7%  (5.0x more)
+ 
+Benchmark 3: target/release/adb2 -s usb-a32 exec-out true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     24.1 ms  ±     2.3 ms      21.3 ms  …    28.0 ms            +6.4%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB           -0.1%
+ 
+Benchmark 1: adb version (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     13.0 ms  ±     0.4 ms      12.3 ms  …    13.5 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 version (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     14.3 ms  ±     1.1 ms      13.0 ms  …    16.1 ms           +10.0%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 3: target/release/adb2 --timeout 60000 version (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     14.0 ms  ±     0.6 ms      13.3 ms  …    15.2 ms            +8.2%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: adb -s usb-a32 get-state (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     12.9 ms  ±     0.8 ms      12.0 ms  …    14.3 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 get-state (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     14.8 ms  ±     0.8 ms      14.1 ms  …    16.1 ms           +14.6%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 3: target/release/adb2 --timeout 60000 -s usb-a32 get-state (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     14.7 ms  ±     0.8 ms      13.7 ms  …    15.9 ms           +13.5%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: adb -s usb-a32 exec-out 'head -c 16777216 /dev/zero' (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    1.314 s   ±   0.072 s      1.118 s   …   1.364 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 exec-out 'head -c 16777216 /dev/zero' (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    1.264 s   ±   0.105 s      0.969 s   …   1.322 s             -3.8%
+  Memory         2.1 MiB ±     0.0 MiB      2.1 MiB …     2.1 MiB          -79.4%  (4.9x less)
+ 
+Benchmark 3: target/release/adb2 --timeout 60000 -s usb-a32 exec-out 'head -c 16777216 /dev/zero' (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    1.219 s   ±   0.146 s      0.940 s   …   1.323 s             -7.2%
+  Memory         2.1 MiB ±     0.0 MiB      2.1 MiB …     2.1 MiB          -79.4%  (4.9x less)
+ 
+Benchmark 1: adb devices (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     12.4 ms  ±     0.6 ms      11.6 ms  …    13.5 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 devices (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.2 ms  ±     0.1 ms       2.0 ms  …     2.4 ms           -82.3%  (5.6x faster)
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -80.4%  (5.1x less)
+ 
+Benchmark 3: target/release/adb2 --timeout 60000 devices (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.2 ms  ±     0.2 ms       2.0 ms  …     2.6 ms           -82.2%  (5.6x faster)
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -80.3%  (5.1x less)
+ 
+Benchmark 1: adb -s usb-a32 exec-out true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     36.0 ms  ±     4.8 ms      31.5 ms  …    45.9 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 exec-out true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     23.7 ms  ±     2.6 ms      20.5 ms  …    28.8 ms           -34.2%  (1.5x faster)
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -80.2%  (5.0x less)
+ 
+Benchmark 3: target/release/adb2 --timeout 60000 -s usb-a32 exec-out true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     25.4 ms  ±     2.9 ms      22.3 ms  …    31.7 ms           -29.3%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -80.2%  (5.0x less)
+ 
+Benchmark 1: adb -s usb-a32 shell true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     35.4 ms  ±     2.9 ms      31.6 ms  …    39.7 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 shell true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     22.5 ms  ±     1.7 ms      19.9 ms  …    24.5 ms           -36.5%  (1.6x faster)
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.1 MiB          -79.7%  (4.9x less)
+ 
+Benchmark 3: target/release/adb2 --timeout 60000 -s usb-a32 shell true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     26.3 ms  ±     2.7 ms      21.7 ms  …    30.1 ms           -25.8%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -79.7%  (4.9x less)
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 get-state (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     15.7 ms  ±     0.3 ms      15.4 ms  …    16.3 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 --timeout 60000 -s usb-a32 get-state (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     15.7 ms  ±     0.4 ms      15.1 ms  …    16.7 ms            -0.4%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 3: adb -s usb-a32 get-state (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     13.6 ms  ±     0.6 ms      13.0 ms  …    14.8 ms           -13.5%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 exec-out 'head -c 16777216 /dev/zero' (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    1.290 s   ±   0.083 s      1.063 s   …   1.346 s
+  Memory         2.1 MiB ±     0.0 MiB      2.1 MiB …     2.1 MiB
+ 
+Benchmark 2: target/release/adb2 --timeout 60000 -s usb-a32 exec-out 'head -c 16777216 /dev/zero' (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    1.254 s   ±   0.092 s      1.022 s   …   1.327 s             -2.8%
+  Memory         2.1 MiB ±     0.0 MiB      2.1 MiB …     2.1 MiB            0.0%
+ 
+Benchmark 3: adb -s usb-a32 exec-out 'head -c 16777216 /dev/zero' (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    1.277 s   ±   0.131 s      1.010 s   …   1.368 s             -1.0%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +386.1%  (4.9x more)
+ 
+Benchmark 1: target/release/adb2 devices (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      4.2 ms  ±     1.0 ms       3.0 ms  …     5.8 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: target/release/adb2 --timeout 60000 devices (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.4 ms  ±     0.4 ms       2.1 ms  …     3.3 ms           -41.8%  (1.7x faster)
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB            0.0%
+ 
+Benchmark 3: adb devices (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     12.3 ms  ±     0.6 ms      11.5 ms  …    13.4 ms          +195.1%  (3.0x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +408.7%  (5.1x more)
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 exec-out true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     24.4 ms  ±     4.1 ms      20.1 ms  …    32.4 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: target/release/adb2 --timeout 60000 -s usb-a32 exec-out true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     26.1 ms  ±     4.6 ms      20.1 ms  …    34.1 ms            +7.0%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB            0.0%
+ 
+Benchmark 3: adb -s usb-a32 exec-out true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     32.6 ms  ±     1.4 ms      30.6 ms  …    36.0 ms           +33.5%  (1.3x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +404.7%  (5.0x more)
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 shell true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     21.9 ms  ±     2.6 ms      20.2 ms  …    28.2 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: target/release/adb2 --timeout 60000 -s usb-a32 shell true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     24.4 ms  ±     2.0 ms      20.3 ms  …    26.4 ms           +11.3%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB            0.0%
+ 
+Benchmark 3: adb -s usb-a32 shell true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     32.6 ms  ±     1.9 ms      29.5 ms  …    35.0 ms           +48.9%  (1.5x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +393.1%  (4.9x more)
+ 
+Benchmark 1: target/release/adb2 version (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     13.6 ms  ±     0.6 ms      13.0 ms  …    15.2 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 --timeout 60000 version (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     14.1 ms  ±     0.6 ms      13.1 ms  …    14.8 ms            +3.6%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 3: adb version (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     12.2 ms  ±     0.6 ms      11.3 ms  …    13.1 ms           -10.3%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 --timeout 60000 -s usb-a32 exec-out 'head -c 16777216 /dev/zero' (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    1.276 s   ±   0.030 s      1.212 s   …   1.312 s
+  Memory         2.1 MiB ±     0.0 MiB      2.1 MiB …     2.1 MiB
+ 
+Benchmark 2: adb -s usb-a32 exec-out 'head -c 16777216 /dev/zero' (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    1.300 s   ±   0.044 s      1.221 s   …   1.347 s             +1.8%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +386.1%  (4.9x more)
+ 
+Error: Command 'target/release/adb2 -s usb-a32 exec-out 'head -c 16777216 /dev/zero'' was terminated by a signal in warmup iteration 1. Use the '-i'/'--ignore-failure' option if you want to ignore this. Alternatively, use the '--show-output' option to debug what went wrong.
+Benchmark 1: target/release/adb2 --timeout 60000 devices (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.5 ms  ±     0.2 ms       2.2 ms  …     3.0 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: adb devices (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     12.4 ms  ±     0.3 ms      11.9 ms  …    13.1 ms          +395.0%  (4.9x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +408.7%  (5.1x more)
+ 
+Benchmark 3: target/release/adb2 devices (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.3 ms  ±     0.2 ms       2.1 ms  …     2.6 ms            -7.7%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 --timeout 60000 -s usb-a32 exec-out true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     20.2 ms  ±     1.7 ms      18.5 ms  …    24.6 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: adb -s usb-a32 exec-out true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     38.3 ms  ±     2.2 ms      35.3 ms  …    42.0 ms           +89.4%  (1.9x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +404.7%  (5.0x more)
+ 
+Benchmark 3: target/release/adb2 -s usb-a32 exec-out true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     21.7 ms  ±     1.7 ms      19.6 ms  …    24.4 ms            +7.3%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 --timeout 60000 -s usb-a32 shell true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     20.5 ms  ±     2.5 ms      16.5 ms  …    24.5 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: adb -s usb-a32 shell true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     36.4 ms  ±     2.9 ms      33.1 ms  …    41.1 ms           +77.2%  (1.8x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +393.5%  (4.9x more)
+ 
+Benchmark 3: target/release/adb2 -s usb-a32 shell true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     20.7 ms  ±     1.7 ms      19.4 ms  …    25.3 ms            +0.9%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB           +0.1%
+ 
+Benchmark 1: target/release/adb2 --timeout 60000 version (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     14.7 ms  ±     0.8 ms      13.8 ms  …    16.5 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: adb version (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     12.2 ms  ±     0.4 ms      11.4 ms  …    12.8 ms           -17.1%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 3: target/release/adb2 version (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     14.6 ms  ±     0.5 ms      14.0 ms  …    15.2 ms            -0.7%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 --timeout 60000 -s usb-a32 get-state (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     14.7 ms  ±     0.5 ms      14.1 ms  …    15.5 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: adb -s usb-a32 get-state (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     12.2 ms  ±     0.6 ms      11.5 ms  …    13.2 ms           -17.2%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 3: target/release/adb2 -s usb-a32 get-state (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     15.2 ms  ±     0.5 ms      14.4 ms  …    16.0 ms            +3.1%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: adb devices (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     12.9 ms  ±     0.4 ms      12.1 ms  …    13.4 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 devices (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.3 ms  ±     0.1 ms       2.1 ms  …     2.5 ms           -82.3%  (5.6x faster)
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -80.4%  (5.1x less)
+ 
+Benchmark 3: target/release/adb2 --timeout 60000 devices (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.1 ms  ±     0.1 ms       2.1 ms  …     2.2 ms           -83.4%  (6.0x faster)
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -80.3%  (5.1x less)
+ 
+Benchmark 1: adb -s usb-a32 exec-out true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     35.5 ms  ±     1.4 ms      31.9 ms  …    36.9 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 exec-out true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     22.1 ms  ±     1.4 ms      20.1 ms  …    25.5 ms           -37.7%  (1.6x faster)
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -80.2%  (5.1x less)
+ 
+Benchmark 3: target/release/adb2 --timeout 60000 -s usb-a32 exec-out true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     22.4 ms  ±     2.3 ms      19.2 ms  …    25.5 ms           -37.0%  (1.6x faster)
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -80.2%  (5.0x less)
+ 
+Benchmark 1: adb -s usb-a32 shell true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     32.1 ms  ±     2.1 ms      29.4 ms  …    35.8 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 shell true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     20.1 ms  ±     1.9 ms      18.1 ms  …    23.9 ms           -37.5%  (1.6x faster)
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -79.7%  (4.9x less)
+ 
+Benchmark 3: target/release/adb2 --timeout 60000 -s usb-a32 shell true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     19.9 ms  ±     2.2 ms      17.5 ms  …    24.5 ms           -38.1%  (1.6x faster)
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB          -79.7%  (4.9x less)
+ 
+Benchmark 1: adb version (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     13.0 ms  ±     0.3 ms      12.5 ms  …    13.6 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 version (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     14.9 ms  ±     0.6 ms      14.1 ms  …    16.0 ms           +14.3%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 3: target/release/adb2 --timeout 60000 version (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     14.6 ms  ±     0.6 ms      13.8 ms  …    15.4 ms           +12.5%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: adb -s usb-a32 get-state (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     12.8 ms  ±     0.4 ms      12.3 ms  …    13.8 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 get-state (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     15.3 ms  ±     0.8 ms      14.3 ms  …    16.8 ms           +19.5%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 3: target/release/adb2 --timeout 60000 -s usb-a32 get-state (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     15.2 ms  ±     0.5 ms      14.2 ms  …    15.9 ms           +18.7%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: adb -s usb-a32 exec-out 'head -c 16777216 /dev/zero' (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    1.196 s   ±   0.110 s      1.017 s   …   1.366 s
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 -s usb-a32 exec-out 'head -c 16777216 /dev/zero' (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    1.196 s   ±   0.161 s      0.942 s   …   1.330 s             -0.1%
+  Memory         2.1 MiB ±     0.0 MiB      2.1 MiB …     2.1 MiB          -79.4%  (4.9x less)
+ 
+Benchmark 3: target/release/adb2 --timeout 60000 -s usb-a32 exec-out 'head -c 16777216 /dev/zero' (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    1.230 s   ±   0.112 s      0.957 s   …   1.324 s             +2.8%
+  Memory         2.1 MiB ±     0.0 MiB      2.1 MiB …     2.1 MiB          -79.4%  (4.9x less)
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 exec-out true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     21.2 ms  ±     3.8 ms      16.8 ms  …    29.5 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: target/release/adb2 --timeout 60000 -s usb-a32 exec-out true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     27.8 ms  ±     5.8 ms      21.0 ms  …    39.6 ms           +31.2%  (1.3x slower)
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB           +0.1%
+ 
+Benchmark 3: adb -s usb-a32 exec-out true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     49.2 ms  ±    18.7 ms      34.1 ms  …    98.9 ms          +132.7%  (2.3x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +404.7%  (5.0x more)
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 shell true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     20.4 ms  ±     2.0 ms      18.1 ms  …    24.5 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: target/release/adb2 --timeout 60000 -s usb-a32 shell true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     20.8 ms  ±     2.6 ms      18.3 ms  …    25.1 ms            +1.8%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB           -0.1%
+ 
+Benchmark 3: adb -s usb-a32 shell true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     52.0 ms  ±    15.6 ms      37.5 ms  …    86.8 ms          +155.0%  (2.6x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +393.1%  (4.9x more)
+ 
+Benchmark 1: target/release/adb2 version (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     26.9 ms  ±     4.7 ms      20.4 ms  …    33.4 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 --timeout 60000 version (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     24.0 ms  ±     2.9 ms      19.5 ms  …    28.7 ms           -10.9%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 3: adb version (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     18.5 ms  ±     2.1 ms      15.8 ms  …    22.6 ms           -31.1%  (1.5x faster)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 get-state (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     20.3 ms  ±     9.0 ms      15.4 ms  …    45.5 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: target/release/adb2 --timeout 60000 -s usb-a32 get-state (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     16.1 ms  ±     0.8 ms      15.2 ms  …    17.9 ms           -20.7%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 3: adb -s usb-a32 get-state (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     12.6 ms  ±     0.6 ms      12.0 ms  …    13.6 ms           -37.8%  (1.6x faster)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 -s usb-a32 exec-out 'head -c 16777216 /dev/zero' (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    1.301 s   ±   0.047 s      1.223 s   …   1.355 s
+  Memory         2.1 MiB ±     0.0 MiB      2.1 MiB …     2.1 MiB
+ 
+Benchmark 2: target/release/adb2 --timeout 60000 -s usb-a32 exec-out 'head -c 16777216 /dev/zero' (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    1.272 s   ±   0.092 s      1.029 s   …   1.336 s             -2.2%
+  Memory         2.1 MiB ±     0.0 MiB      2.1 MiB …     2.1 MiB            0.0%
+ 
+Benchmark 3: adb -s usb-a32 exec-out 'head -c 16777216 /dev/zero' (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    1.201 s   ±   0.125 s      1.003 s   …   1.359 s             -7.7%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +385.7%  (4.9x more)
+ 
+Benchmark 1: target/release/adb2 devices (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      3.5 ms  ±     0.4 ms       3.0 ms  …     4.1 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: target/release/adb2 --timeout 60000 devices (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.4 ms  ±     0.2 ms       2.2 ms  …     3.1 ms           -31.6%  (1.5x faster)
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB           -0.1%
+ 
+Benchmark 3: adb devices (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     12.7 ms  ±     0.8 ms      12.0 ms  …    14.1 ms          +262.0%  (3.6x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +408.7%  (5.1x more)
+ 
+Benchmark 1: target/release/adb2 --timeout 60000 -s usb-a32 shell true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     21.6 ms  ±     2.4 ms      19.6 ms  …    26.4 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: adb -s usb-a32 shell true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     36.8 ms  ±     3.4 ms      31.8 ms  …    40.8 ms           +69.9%  (1.7x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +393.1%  (4.9x more)
+ 
+Benchmark 3: target/release/adb2 -s usb-a32 shell true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     19.9 ms  ±     0.7 ms      18.8 ms  …    20.8 ms            -7.9%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 --timeout 60000 version (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     14.3 ms  ±     0.5 ms      13.7 ms  …    15.3 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: adb version (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     12.2 ms  ±     0.3 ms      11.8 ms  …    12.8 ms           -14.7%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 3: target/release/adb2 version (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     14.0 ms  ±     0.7 ms      13.0 ms  …    15.1 ms            -1.9%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 --timeout 60000 -s usb-a32 get-state (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     14.5 ms  ±     0.6 ms      13.8 ms  …    15.3 ms
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB
+ 
+Benchmark 2: adb -s usb-a32 get-state (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     12.7 ms  ±     0.3 ms      12.3 ms  …    13.3 ms           -12.1%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 3: target/release/adb2 -s usb-a32 get-state (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     14.3 ms  ±     0.4 ms      13.6 ms  …    14.9 ms            -1.0%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 --timeout 60000 -s usb-a32 exec-out 'head -c 16777216 /dev/zero' (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    1.196 s   ±   0.116 s      1.029 s   …   1.342 s
+  Memory         2.1 MiB ±     0.0 MiB      2.1 MiB …     2.1 MiB
+ 
+Benchmark 2: adb -s usb-a32 exec-out 'head -c 16777216 /dev/zero' (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    1.267 s   ±   0.101 s      0.998 s   …   1.340 s             +5.9%
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +386.1%  (4.9x more)
+ 
+Benchmark 3: target/release/adb2 -s usb-a32 exec-out 'head -c 16777216 /dev/zero' (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time    1.271 s   ±   0.120 s      0.935 s   …   1.340 s             +6.3%
+  Memory         2.1 MiB ±     0.0 MiB      2.1 MiB …     2.1 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 --timeout 60000 devices (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.6 ms  ±     0.2 ms       2.3 ms  …     3.0 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: adb devices (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     12.4 ms  ±     0.6 ms      11.7 ms  …    13.3 ms          +369.1%  (4.7x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +408.7%  (5.1x more)
+ 
+Benchmark 3: target/release/adb2 devices (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time      2.3 ms  ±     0.2 ms       2.1 ms  …     2.9 ms           -13.7%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB            0.0%
+ 
+Benchmark 1: target/release/adb2 --timeout 60000 -s usb-a32 exec-out true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     23.4 ms  ±     2.2 ms      20.1 ms  …    26.9 ms
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB
+ 
+Benchmark 2: adb -s usb-a32 exec-out true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     37.7 ms  ±     2.2 ms      34.6 ms  …    40.8 ms           +61.3%  (1.6x slower)
+  Memory        10.1 MiB ±     0.0 MiB     10.1 MiB …    10.1 MiB         +404.7%  (5.0x more)
+ 
+Benchmark 3: target/release/adb2 -s usb-a32 exec-out true (10 runs)
+                mean     ±       σ          min     …     max
+  Wall Time     24.1 ms  ±     1.8 ms      21.8 ms  …    26.2 ms            +3.1%
+  Memory         2.0 MiB ±     0.0 MiB      2.0 MiB …     2.0 MiB            0.0%
+ 
