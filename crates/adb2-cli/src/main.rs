@@ -54,6 +54,10 @@ fn main() -> ExitCode {
         started: Some(started),
         ..Default::default()
     };
+    // One rule for every route: a limit that cannot be enforced is refused, never dropped.
+    if split.idle().explicit && !idle_enforceable(&split) {
+        return usage_exit(&split, budget::Idle::REFUSED);
+    }
     match route::decide(split.via, entry, word.as_deref().unwrap_or("")) {
         route::Decision::Reject(msg) => return usage_exit(&split, &msg),
         d @ (route::Decision::Stock { .. } | route::Decision::Resident) => {
@@ -97,9 +101,6 @@ fn main() -> ExitCode {
     if split.json {
         return json_run::run(&split, budget, mode);
     }
-    if mode.force_stock && split.idle().explicit {
-        return usage_exit(&split, budget::Idle::REFUSED);
-    }
     if let Some(e) = &split.timeout_error {
         // a closed or broken stderr must not turn the usage error into a panic (`eprintln!` would)
         let _ = writeln!(std::io::stderr(), "adb2: {e}");
@@ -117,6 +118,17 @@ fn main() -> ExitCode {
         Some(b) => passthrough::run_bounded(&split.args, b, plan_raws_tty(&split)),
         _ => fallback(&split.args),
     }
+}
+
+/// Whether `--idle-timeout` can be enforced: only the native `shell` and `exec-out` streams have an
+/// idle timer. Every other route (stock passthrough, `devices`, `agent *`, `serve`, `--via stock`)
+/// cannot, so an explicit limit there is a usage error.
+fn idle_enforceable(split: &opts::Split) -> bool {
+    split.via != route::Via::Stock
+        && matches!(
+            opts::plan(&split.args, &|k| std::env::var_os(k)),
+            opts::Plan::Shell(_) | opts::Plan::ExecOut(_)
+        )
 }
 
 /// A usage error of adb2's own (an adb2-only subcommand or option): exit 2 in both modes, an

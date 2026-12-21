@@ -72,7 +72,7 @@ Covered by `crates/adb2-cli/tests/version_json.rs` and `tests/version.rs`.
 | `exit_code` | Exit status of the command that ran (device command, or stock). Present only when a command ran. |
 | `error` | `{"kind", "message"}`. Present when no command ran to completion, and when a failed passthrough run printed a device-selection error (then `exit_code` is stock's too). |
 | `truncated` | `true` when output was cut: a stream reset mid-output (`protocol`), the cap (`output_limit`), or a `--timeout` that ran out (`timeout`, partial output kept). |
-| `phase`, `idle_ms`, `bytes_received` | Only on a `timeout` caused by the idle limit (see `--idle-timeout`): `phase` is `"stream"`, `idle_ms` the limit that passed with nothing received, `bytes_received` the bytes read from the stream socket before it went silent (for `shell` the raw shell-protocol stream, packet headers included; the decoded partial output is in `stdout` / `stderr`). |
+| `phase`, `idle_ms`, `bytes_received` | Only on a `timeout` caused by the idle limit (see `--idle-timeout`): `phase` is `"stream"`, `idle_ms` the limit that passed with nothing received, `bytes_received` the payload bytes delivered before it went silent (`exec-out`: the stream's bytes; `shell`: decoded stdout plus stderr, no packet headers), so it equals the length of the partial output kept in `stdout` / `stderr`. |
 | `status` | adb2's own process exit code (table below). Always present, so a caller that lost the process status can still read it. |
 | `duration_ms` | Wall time of the operation. |
 | `adb2` | `version` / `--version` only, also on their `stock_adb` error: `{version, git, agents, stock}` (see Detecting adb2). |
@@ -222,11 +222,16 @@ command to stock: the command may be running, the same final rule as a `--timeou
 - JSON: the `timeout` envelope, status 30, `message` `timed out: no data for <s> s`, with `phase: "stream"`,
   `idle_ms`, `bytes_received`, the partial `stdout` / `stderr` and `truncated: true`.
 
-An explicit `--idle-timeout <s>` with `s > 0` on a command that has no native stream (anything that
-runs through stock: `logcat`, `pull`, ..., or `--via stock`) is a usage error (status 2), not silently
-ignored, because stock cannot enforce it; use `--timeout <ms>` there. If the native attempt hands over
-before the service request (server not running, stale server), stock runs the command without the limit,
-as it does today. Why this exists: a stalled adbd to server flow-control ack leaves a stream open and silent
+The timer counts progress in both directions: for `shell`, a successful write of stdin to the device re-arms it too, so
+an upload through `cat > f` that prints nothing until stdin closes is not idle while stdin keeps flowing. A write that
+blocks (the device stopped reading) is no progress.
+
+One rule for every route: an explicit `--idle-timeout <s>` with `s > 0` on a route that cannot enforce it is a usage error
+(status 2), checked before anything runs and never silently dropped. That is every route except native `shell` and
+`exec-out`: stock passthrough (`logcat`, `pull`, `install`, ...), `--via stock`, `devices`, `agent *` (including
+`agent status`, `agent getprop`), `serve`. `--idle-timeout 0` is accepted everywhere. Use `--timeout <ms>` to bound those. If the native
+attempt hands over before the service request (server not running, stale server), stock runs the command without the
+limit, as it does today. Why this exists: a stalled adbd to server flow-control ack leaves a stream open and silent
 forever ([docs/research/exec-out-stall/README.md](../research/exec-out-stall/README.md)), and "every wait has a timeout" is the agent contract.
 
 ## Passthrough under `--json`

@@ -176,7 +176,8 @@ fn json_shell_idle_timeout_is_typed_and_keeps_the_partial_output() {
     assert_eq!(v["error"]["kind"], "timeout");
     assert_eq!(v["phase"], "stream");
     assert_eq!(v["idle_ms"], 1000);
-    assert_eq!(v["bytes_received"], 10);
+    // decoded payload ("part\n"), not the 10 raw packet bytes
+    assert_eq!(v["bytes_received"], 5);
     assert_eq!(v["stdout"], "part\n");
     assert!(!marker.exists());
 }
@@ -310,4 +311,95 @@ fn the_flag_on_a_command_with_no_native_stream_is_refused_not_silently_ignored()
     assert_eq!(o.status.code(), Some(2));
     assert_eq!(envelope(&o)["error"]["kind"], "usage");
     assert!(!marker.exists());
+}
+
+/// An upload through shell stdin is progress even though the device prints nothing until stdin
+/// closes (`cat > f`): stdin moves every 400 ms for 2 s under a 1 s idle limit (review of #155).
+#[test]
+fn stdin_that_keeps_flowing_is_not_idle() {
+    use std::io::Write as _;
+    let t = tempdir("stdin");
+    let pkt = b"\x00\x01\0\0\0a";
+    let mut s = vec![
+        expect(TPORT_REQ),
+        send(TPORT_OK),
+        expect(&svc("shell,v2,TERM=xterm,raw:cat > /dev/null")),
+        send(b"OKAY"),
+    ];
+    for _ in 0..5 {
+        s.push(expect(pkt));
+    }
+    s.extend([
+        expect(CLOSE),
+        send(b"\x01\x05\0\0\0done\n"),
+        send(b"\x03\x01\0\0\0\0"),
+    ]);
+    let f = Fake::start_v(vec![vec![expect(FEATURES_REQ), send(FEATURES_OK)], s]);
+    let port = f.addr.port().to_string();
+    let mut c = Command::new(env!("CARGO_BIN_EXE_adb2"));
+    c.args(args(
+        &port,
+        &["--idle-timeout", "1"],
+        &["shell", "cat > /dev/null"],
+    ))
+    .env_remove("ANDROID_ADB_SERVER_PORT")
+    .env_remove("ADB2_JSON")
+    .env_remove("ANDROID_SERIAL")
+    .env("PATH", format!("{}:/bin:/usr/bin", t.display()))
+    .env("TERM", "xterm")
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+    let mut child = c.spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    for _ in 0..5 {
+        std::thread::sleep(Duration::from_millis(400));
+        if stdin.write_all(b"a").and_then(|()| stdin.flush()).is_err() {
+            break;
+        }
+    }
+    drop(stdin);
+    let o = child.wait_with_output().unwrap();
+    assert_eq!(o.status.code(), Some(0), "stderr: {}", stderr(&o));
+    assert_eq!(o.stdout, b"done\n");
+}
+
+/// One rule on every route that has no native stream timer (review of #155, F2): an explicit
+/// limit is a usage error and never reaches stock or a resident agent; `0` stays accepted.
+#[test]
+fn an_explicit_limit_is_refused_on_every_route_that_cannot_enforce_it() {
+    let t = tempdir("every");
+    let marker = tripwire(&t);
+    for cmd in [
+        &["devices"][..],
+        &["-s", SERIAL, "agent", "status"],
+        &["-s", SERIAL, "agent", "getprop", "ro.x"],
+        &["serve", "--stdio"],
+        &["logcat", "-d"],
+        &["--via", "stock", "-s", SERIAL, "exec-out", "ls"],
+    ] {
+        let mut a = vec!["--idle-timeout", "5"];
+        a.extend(cmd);
+        let (o, _) = run(&a, &t);
+        assert_eq!(o.status.code(), Some(2), "{cmd:?}: {}", stderr(&o));
+        assert!(stderr(&o).contains("--idle-timeout"), "{cmd:?}");
+        let mut a = vec!["--json", "--idle-timeout", "5"];
+        a.extend(cmd);
+        let (o, _) = run(&a, &t);
+        assert_eq!(o.status.code(), Some(2), "{cmd:?}");
+        let v = envelope(&o);
+        assert_eq!(v["error"]["kind"], "usage", "{cmd:?}");
+        // the op is the command the caller typed, not a recipe it would have run through
+        assert_eq!(
+            v["op"],
+            cmd.iter()
+                .find(|w| !w.starts_with('-') && **w != SERIAL && **w != "stock")
+                .map_or("", |w| w),
+            "{cmd:?}"
+        );
+    }
+    assert!(!marker.exists(), "stock ran");
+    // 0 is accepted on every route: it reaches stock (the tripwire, exit 9)
+    let (o, _) = run(&["--idle-timeout", "0", "devices"], &t);
+    assert_ne!(o.status.code(), Some(2), "{}", stderr(&o));
 }

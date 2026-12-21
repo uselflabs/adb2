@@ -34,11 +34,6 @@ pub fn try_run(
         Plan::Shell(n) => shell(n, budget, idle, strict),
         Plan::ExecOut(n) => exec_out(n, budget, idle, strict),
         Plan::Devices(n) => devices(n, budget, strict),
-        // an explicit --idle-timeout must not be dropped by handing the command to stock
-        Plan::Decline(_) if idle.explicit => {
-            let _ = writeln!(std::io::stderr(), "adb2: {}", Idle::REFUSED);
-            Some(ExitCode::from(2))
-        }
         Plan::Decline(why) if strict => {
             let _ = writeln!(
                 std::io::stderr(),

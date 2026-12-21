@@ -6,6 +6,8 @@ use adb2_proto::smart::{
 };
 use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 /// Bound on connecting and on each setup reply. Streaming a command's output has no bound.
@@ -69,8 +71,8 @@ impl Deadline {
 pub struct IdleTimeout {
     /// The limit that passed with nothing received.
     pub idle_ms: u64,
-    /// Bytes read from the stream socket before it went silent (for `shell` that is the raw
-    /// packet stream, headers included).
+    /// Payload bytes delivered to the caller before the stream went silent: the exec stream's
+    /// bytes, or a shell's decoded stdout plus stderr (not the packet headers).
     pub bytes_received: u64,
 }
 
@@ -423,7 +425,7 @@ impl Server {
     }
 
     /// The same server, with a no-progress limit on the streams it opens (`exec:`, shell): the
-    /// timer restarts on every read, and when `idle` passes with nothing received the socket is
+    /// timer restarts on every read (and, for a shell, on every stdin write), and when `idle` passes with nothing received the socket is
     /// shut down and the op fails with a timeout whose [`Error::idle_timeout`] is set. Independent
     /// of [`Server::with_deadline`] (the earlier of the two ends the stream). Default: none, like
     /// stock. Setup waits are not affected.
@@ -732,10 +734,15 @@ impl ShellSession {
             pending,
             ..
         } = conn;
-        let mut received = pending.len() as u64;
         // best effort, see `ExecSession::copy`
         let _ = stream.set_read_timeout(None);
         let _ = stream.set_write_timeout(None);
+
+        // A command that reads stdin and prints nothing until EOF (`cat > f`) is making progress
+        // while the pump writes: the idle timer counts the last successful STDIN write too.
+        let base = Instant::now();
+        let stdin_progress = Arc::new(AtomicU64::new(0));
+        let pump_progress = stdin_progress.clone();
 
         let mut writer = stream.try_clone()?;
         // Detached on purpose: it may sit in a blocking stdin read until the process exits
@@ -759,6 +766,8 @@ impl ShellSession {
                 if writer.write_all(&buf[..5 + n]).is_err() {
                     return;
                 }
+                // +1 so that a write in the first millisecond is not mistaken for "never wrote"
+                pump_progress.store(base.elapsed().as_millis() as u64 + 1, Ordering::Relaxed);
             }
         });
 
@@ -767,9 +776,12 @@ impl ShellSession {
         let mut exit_seen = false;
         let mut read_failed = false;
         let mut stopped = false;
+        // decoded stdout + stderr handed to the caller: what `IdleTimeout::bytes_received` reports
+        let delivered = std::cell::Cell::new(0u64);
         let mut handle = |chunk: &[u8]| {
             dec.feed(chunk, |id, data| match id {
                 shell::ID_STDOUT | shell::ID_STDERR => {
+                    delivered.set(delivered.get() + data.len() as u64);
                     let ok = if id == shell::ID_STDOUT {
                         out.write_all(data).and_then(|()| out.flush())
                     } else {
@@ -800,21 +812,34 @@ impl ShellSession {
             });
         }
         let mut buf = vec![0u8; 64 * 1024];
+        let mut last_read = Instant::now();
+        // time since the last sign of life in either direction
+        let quiet_for = |last_read: Instant| {
+            let stdin_at = base + Duration::from_millis(stdin_progress.load(Ordering::Relaxed));
+            Instant::now().saturating_duration_since(last_read.max(stdin_at))
+        };
         loop {
-            if let Err(e) = arm_read(&stream, deadline, idle) {
+            let idle_left = idle.map(|i| i.saturating_sub(quiet_for(last_read)));
+            if let Err(e) = arm_read(&stream, deadline, idle_left) {
                 let _ = stream.shutdown(Shutdown::Both);
                 return Err(e);
             }
             let n = match stream.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => {
-                    received += n as u64;
+                    last_read = Instant::now();
                     n
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(e) if (deadline.is_some() || idle.is_some()) && is_timeout(&e) => {
+                    // stdin moved while this read waited: not idle yet, wait for the rest of the window
+                    if idle.is_some_and(|i| quiet_for(last_read) < i)
+                        && deadline.is_none_or(|d| d.remaining().is_ok())
+                    {
+                        continue;
+                    }
                     let _ = stream.shutdown(Shutdown::Both);
-                    return Err(read_timeout_error(deadline, idle, received));
+                    return Err(read_timeout_error(deadline, idle, delivered.get()));
                 }
                 // stock: `Read()` false on error ends the loop (shell_service_protocol.cpp:33-36)
                 Err(_) => {

@@ -54,13 +54,13 @@ impl Idle {
         }
     }
 
-    /// Plain-mode stderr line for an expired limit.
+    /// Text of both the plain stderr line and the JSON `error.message`, so the two never drift.
     pub fn message(ms: u64) -> String {
         format!("timed out: no data for {}", fmt_secs(ms))
     }
 
-    /// Why a route without a native stream refuses an explicit limit.
-    pub const REFUSED: &'static str = "--idle-timeout bounds the native exec-out and shell streams only; this command runs through stock adb, which has no idle limit (use --timeout <ms> to bound the whole run)";
+    /// Why a route that cannot enforce the limit refuses an explicit one (`0` is always accepted).
+    pub const REFUSED: &'static str = "--idle-timeout bounds the native exec-out and shell streams only; this command cannot enforce it (stock adb, devices, agent and serve have no idle timer). Use --timeout <ms> to bound the whole run, or --idle-timeout 0";
 }
 
 fn fmt_secs(ms: u64) -> String {

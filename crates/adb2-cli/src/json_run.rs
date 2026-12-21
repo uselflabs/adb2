@@ -223,9 +223,6 @@ pub fn run(sp: &Split, budget: Option<Budget>, mode: Mode) -> ExitCode {
     }
     let env = |k: &str| std::env::var_os(k);
     let strict = mode.strict_native;
-    if mode.force_stock && sp.idle().explicit {
-        return usage(sp, Idle::REFUSED);
-    }
     let native = if mode.force_stock {
         None
     } else {
@@ -233,8 +230,6 @@ pub fn run(sp: &Split, budget: Option<Budget>, mode: Mode) -> ExitCode {
             Plan::Shell(n) => shell(n, started, budget, sp.idle(), strict),
             Plan::ExecOut(n) => exec_out(n, started, budget, sp.idle(), strict),
             Plan::Devices(n) => devices(n, started, budget, strict),
-            // an explicit --idle-timeout must not be dropped by handing the command to stock
-            Plan::Decline(_) if sp.idle().explicit => return usage(sp, Idle::REFUSED),
             Plan::Decline(why) if strict => {
                 return usage(
                     sp,
