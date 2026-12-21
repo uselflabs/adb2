@@ -1,0 +1,1 @@
+INVALID: triple 3 (session audit-a32-20261221-100552): in-run host load1 max 7.38 (>= 5, other sessions) and rustc seen in 11 one-second samples during x50/pull/screencap/uidump/dumpsys windows. See bench/results/perf-audit-a32/AUDIT-A32.md.

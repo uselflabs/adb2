@@ -1,0 +1,1 @@
+INVALID: triple 3 (session audit-a32-20261221-100552): rustc seen in 3 one-second samples (batch50, push_100m, uidump windows) and d_dumpsys_window sd/mean 30.6%; excluded with its triple. See bench/results/perf-audit-a32/AUDIT-A32.md.
