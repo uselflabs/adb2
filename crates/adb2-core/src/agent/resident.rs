@@ -12,7 +12,9 @@ use adb2_proto::auth::{AuthError, Client};
 use std::path::PathBuf;
 
 /// Longest the handshake may take (a squatter that never answers must not eat the deadline).
-const HANDSHAKE_BUDGET: Duration = Duration::from_millis(1500);
+/// A hit completes in ~9 ms on USB; a daemon that has not proven itself in this long is a squatter
+/// or wedged, and the call must still have time left for the native path.
+const HANDSHAKE_BUDGET: Duration = Duration::from_millis(300);
 
 /// `(size, mtime ns)` of the host's agent file for an ABI triple (a stat, not a read).
 pub type BinStat<'a> = &'a dyn Fn(&str) -> Option<(u64, u128)>;
@@ -140,10 +142,16 @@ impl StateDir {
     /// The secret if it exists and only we can read it.
     pub fn secret_existing(&self) -> std::io::Result<[u8; 32]> {
         let p = self.secret_path();
+        let mut o = std::fs::OpenOptions::new();
+        o.read(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::custom_flags(&mut o, libc::O_NOFOLLOW);
+        // open first, then look at what we opened: no gap for a swap between check and read
+        let mut f = o.open(&p)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
-            let m = std::fs::symlink_metadata(&p)?;
+            let m = f.metadata()?;
             // SAFETY: geteuid has no preconditions.
             if !m.file_type().is_file()
                 || m.mode() & 0o077 != 0
@@ -158,7 +166,9 @@ impl StateDir {
                 ));
             }
         }
-        std::fs::read(&p)?.try_into().map_err(|_| {
+        let mut v = Vec::new();
+        (&mut f).take(64).read_to_end(&mut v)?;
+        v.try_into().map_err(|_| {
             std::io::Error::new(std::io::ErrorKind::InvalidData, "secret is not 32 bytes")
         })
     }
@@ -190,12 +200,30 @@ impl StateDir {
         self.secret_existing()
     }
 
+    /// The state dir, private to us: created 0700; an existing one must be ours, and its mode is
+    /// tightened to 0700 (a dir others can write would let them plant files next to the secret).
     fn create_dir(&self) -> std::io::Result<()> {
         let mut b = std::fs::DirBuilder::new();
         b.recursive(true);
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
-        b.create(&self.0)
+        b.create(&self.0)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            let m = std::fs::metadata(&self.0)?;
+            // SAFETY: geteuid has no preconditions.
+            if m.uid() != unsafe { libc::geteuid() } {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    format!("{} is owned by another user", self.0.display()),
+                ));
+            }
+            if m.mode() & 0o077 != 0 {
+                std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o700))?;
+            }
+        }
+        Ok(())
     }
 
     pub fn load(&self, serial: &str) -> Option<Record> {
@@ -249,11 +277,34 @@ impl StateDir {
             r.dev_path,
             r.dev_stat
         );
-        let tmp = self
-            .0
-            .join(format!("rec.tmp.{}.{:x}", std::process::id(), unique()));
-        std::fs::write(&tmp, text)?;
-        std::fs::rename(&tmp, self.record_path(&r.serial))
+        // O_EXCL: a pre-planted name (or symlink) is never written through; try another name
+        let mut last = None;
+        for _ in 0..16 {
+            let tmp = self.0.join(format!(
+                "rec.tmp.{}.{:x}.{}",
+                std::process::id(),
+                unique(),
+                hex(&random::<8>()?)
+            ));
+            let mut o = std::fs::OpenOptions::new();
+            o.write(true).create_new(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+            match o.open(&tmp) {
+                Ok(mut f) => {
+                    let w = f.write_all(text.as_bytes());
+                    drop(f);
+                    let w = w.and_then(|()| std::fs::rename(&tmp, self.record_path(&r.serial)));
+                    if w.is_err() {
+                        let _ = std::fs::remove_file(&tmp);
+                    }
+                    return w;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = Some(e),
+                Err(e) => return Err(e),
+            }
+        }
+        Err(last.unwrap_or_else(|| std::io::Error::other("no free temp name")))
     }
 
     fn lock_path(&self, serial: &str) -> PathBuf {
@@ -392,13 +443,8 @@ fn connect(
         .secret_existing()
         .map_err(|e| miss(Miss::NoSecret(e.to_string())))?;
     let nonce = random::<16>().map_err(|e| miss(Miss::NoSecret(format!("no randomness: {e}"))))?;
-    let timed_out = |e: &dyn std::fmt::Display| {
-        if deadline.remaining().is_err() {
-            ConnectError::Fatal(AgentError::Timeout)
-        } else {
-            miss(Miss::Other(format!("handshake: {e}")))
-        }
-    };
+    // a stall in the handshake is a miss, never a failure: the caller still has the native path
+    let timed_out = |e: &dyn std::fmt::Display| miss(Miss::Other(format!("handshake: {e}")));
     let mut io = server
         .with_deadline(deadline)
         .open_raw_unchecked(sel, &format!("localabstract:{}", rec.name), SETUP_IO)
@@ -409,13 +455,10 @@ fn connect(
                 miss(Miss::NoSocket(e.to_string()))
             }
         })?;
-    let by = Deadline::after(
-        HANDSHAKE_BUDGET.min(
-            deadline
-                .remaining()
-                .map_err(|_| ConnectError::Fatal(AgentError::Timeout))?,
-        ),
-    );
+    let left = deadline
+        .remaining()
+        .map_err(|_| ConnectError::Fatal(AgentError::Timeout))?;
+    let by = Deadline::after(HANDSHAKE_BUDGET.min(left / 3));
     io.set_deadline(Some(by));
     let mut client = Client::new(secret, nonce);
     let (mut buf, mut sent) = ([0u8; 1024], false);
@@ -534,7 +577,7 @@ pub fn start(
     let spath = format!("{dir}/secret");
     let via = PushRoute::pick(server, sel, deadline)?;
     let cmd = format!(
-        "umask 077; mkdir -p {dir} && chmod 700 {dir} && head -c 32 > {spath}.part && chmod 600 {spath}.part && mv {spath}.part {spath} || {{ rm -f {spath}.part; exit 1; }}"
+        "umask 077; mkdir -p {dir} && chmod 700 {dir} || exit 1; t={spath}.part.$$; {{ head -c 32 > $t && chmod 600 $t && mv $t {spath} ; }} || {{ rm -f $t; exit 1; }}"
     );
     let r = capture(server, sel, &cmd, Some(&secret), deadline, via)?;
     if via == PushRoute::ShellV2 && r.exit != Some(0) {
@@ -593,8 +636,10 @@ pub fn start(
     )))
 }
 
-/// Stop the recorded daemon with an authenticated `SHUTDOWN` and forget the record. `Ok(false)`:
-/// it was not running (the record is dropped anyway).
+/// Stop the recorded daemon with an authenticated `SHUTDOWN`, then forget the record and remove
+/// our secret directory on the device. `Ok(false)`: it was not running. The record is forgotten
+/// only when the daemon is proven gone (it was shut down, or the name is not listening): a
+/// refusal, a bad proof or another executable leaves it, so `down` can be retried.
 pub fn stop(
     server: &Server,
     sel: &Selector,
@@ -609,9 +654,24 @@ pub fn stop(
             Ok(true)
         }
         Err(ConnectError::Fatal(e)) => return Err(e),
-        Err(ConnectError::Miss(Miss::NoRecord | Miss::NoSocket(_))) => Ok(false),
-        Err(ConnectError::Miss(m)) => Err(AgentError::Protocol(m.to_string())),
+        Err(ConnectError::Miss(Miss::NoRecord)) => return Ok(false),
+        Err(ConnectError::Miss(Miss::NoSocket(_))) => Ok(false),
+        Err(ConnectError::Miss(m)) => return Err(AgentError::Protocol(m.to_string())),
     };
     state.remove(serial);
+    // best effort: the secret directory is ours alone (one per host secret); the agent binary is
+    // content-addressed and shared, so it stays
+    if let Ok(secret) = state.secret_existing()
+        && let Ok(via) = PushRoute::pick(server, sel, deadline)
+    {
+        let _ = capture(
+            server,
+            sel,
+            &format!("rm -rf {}", secret_dir(&secret)),
+            None,
+            deadline,
+            via,
+        );
+    }
     r
 }

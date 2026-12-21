@@ -1360,3 +1360,244 @@ fn what_a_squatter_sees_of_a_pipelined_getprop_is_the_property_names_only() {
     );
     assert!(!seen.windows(32).any(|w| w == SECRET));
 }
+
+// ---- reviewer repros ----
+
+#[cfg(unix)]
+/// A daemon built on `auth::Server` that answers the early GETPROP_MANY in the SAME write as its
+/// proof (what the emulator showed). `split`: write only the first `split` bytes of the reply with
+/// the proof, the rest 50 ms later (reply cut mid-frame).
+fn coalescing_daemon(
+    dev: &Arc<Device>,
+    name: &str,
+    secret: [u8; 32],
+    data_sha: [u8; 32],
+    split: Option<usize>,
+) {
+    let path = sock_dir("coal").join("s");
+    let l = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    dev.socks.lock().unwrap().insert(name.into(), path);
+    std::thread::spawn(move || {
+        let (mut c, _) = l.accept().unwrap();
+        let mut srv =
+            adb2_proto::auth::Server::new(secret, [9; 16], &daemon_cfg(secret, data_sha).hello);
+        c.write_all(&srv.greeting()).unwrap();
+        let mut b = [0u8; 4096];
+        let (mut proof, mut est) = (Vec::new(), None);
+        while est.is_none() {
+            let n = c.read(&mut b).unwrap();
+            est = srv.feed(&b[..n], &mut proof).unwrap();
+        }
+        let mut ch = est.unwrap().channel;
+        let mut req = None;
+        ch.feed(&[], |f| req = Some(f)).unwrap();
+        while req.is_none() {
+            let n = c.read(&mut b).unwrap();
+            ch.feed(&b[..n], |f| req = Some(f)).unwrap();
+        }
+        let req = req.unwrap();
+        let names = decode_names(&req.payload).unwrap();
+        let vals: Vec<Vec<u8>> = names.iter().map(|n| [b"val-", &n[..]].concat()).collect();
+        let mut p = Vec::new();
+        encode_values(&vals, &mut p);
+        let mut reply = Vec::new();
+        ch.seal(STATUS_OK, req.id, &p, &mut reply).unwrap();
+        match split {
+            None => c.write_all(&[proof, reply].concat()).unwrap(),
+            Some(k) => {
+                c.write_all(&[proof, reply[..k].to_vec()].concat()).unwrap();
+                std::thread::sleep(Duration::from_millis(50));
+                c.write_all(&reply[k..]).unwrap();
+            }
+        }
+        let _ = c.read(&mut b);
+    });
+}
+
+#[cfg(unix)]
+fn coalesced(split: Option<usize>) {
+    let f = start();
+    coalescing_daemon(&f.dev, NAME, SECRET, sha(BIN), split);
+    let st = state_with(&record(NAME, &hexs(&sha(BIN))));
+    let r = AgentSession::connect_resident_getprop(
+        &Server::new(f.addr),
+        &sel(),
+        "fake",
+        &st,
+        &bin_stat,
+        Deadline::after(Duration::from_secs(3)),
+        &["ro.x", "ro.y"],
+    );
+    match r {
+        Ok((_, vals)) => assert_eq!(vals, vec![b"val-ro.x".to_vec(), b"val-ro.y".to_vec()]),
+        Err(ConnectError::Miss(m)) => panic!("miss: {m:?}"),
+        Err(ConnectError::Fatal(e)) => panic!("fatal: {e:?}"),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn rv_proof_and_early_reply_in_one_write() {
+    coalesced(None);
+}
+
+#[cfg(unix)]
+#[test]
+fn rv_proof_and_half_the_early_reply_then_the_rest() {
+    coalesced(Some(7));
+}
+
+#[cfg(unix)]
+#[test]
+fn rv_a_squatter_that_stalls_after_its_greeting_is_a_fallback_not_a_timeout() {
+    // #59: "Any failure before the request (... squatted name) falls back silently".
+    let f = start();
+    let path = sock_dir("stall").join("s");
+    let l = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    f.dev.socks.lock().unwrap().insert(NAME.into(), path);
+    std::thread::spawn(move || {
+        let (mut c, _) = l.accept().unwrap();
+        let mut g = b"A2AL\x01\x00".to_vec();
+        g.extend_from_slice(&[1u8; 16]);
+        c.write_all(&g).unwrap();
+        std::thread::sleep(Duration::from_secs(5)); // never proves
+    });
+    let st = state_with(&record(NAME, &hexs(&sha(BIN))));
+    let t = std::time::Instant::now();
+    // a one-shot with `--timeout 1000` (well above the ~10 ms a hit or native call takes)
+    let r = AgentSession::connect_resident(
+        &Server::new(f.addr),
+        &sel(),
+        "fake",
+        &st,
+        &bin_stat,
+        Deadline::after(Duration::from_millis(1000)),
+    );
+    let el = t.elapsed();
+    match r {
+        Err(ConnectError::Miss(m)) => eprintln!("miss after {el:?}: {m}"),
+        Err(ConnectError::Fatal(e)) => panic!(
+            "Fatal({e:?}) after {el:?}: the whole budget went to the squatter, nothing left to fall back"
+        ),
+        Ok(_) => panic!("connected"),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn rv_store_follows_a_planted_symlink_in_a_shared_state_dir() {
+    use std::os::unix::fs::PermissionsExt;
+    // ADB2_STATE_DIR pointing at a directory others can write (or ~/.local/state/adb2 created
+    // earlier by something else with 0755/0777): create_dir() never checks or fixes its mode.
+    let d = sock_dir("shared");
+    std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o777)).unwrap();
+    let victim = sock_dir("victim").join("important");
+    std::fs::write(&victim, b"user data\n").unwrap();
+    for n in 0..64u64 {
+        let _ = std::os::unix::fs::symlink(
+            &victim,
+            d.join(format!("rec.tmp.{}.{n:x}", std::process::id())),
+        );
+    }
+    let st = StateDir::at(&d);
+    st.store(&record(NAME, &hexs(&sha(BIN)))).unwrap();
+    let mode = std::fs::metadata(&d).unwrap().permissions().mode() & 0o777;
+    let now = std::fs::read_to_string(&victim).unwrap();
+    assert!(
+        now == "user data\n" && mode == 0o700,
+        "state dir mode {mode:o}; victim file now:\n{now}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn rv_control_the_same_stall_with_a_3s_budget_is_a_miss_after_the_1_5s_handshake_budget() {
+    let f = start();
+    let path = sock_dir("stall3").join("s");
+    let l = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    f.dev.socks.lock().unwrap().insert(NAME.into(), path);
+    std::thread::spawn(move || {
+        let (mut c, _) = l.accept().unwrap();
+        let mut g = b"A2AL\x01\x00".to_vec();
+        g.extend_from_slice(&[1u8; 16]);
+        c.write_all(&g).unwrap();
+        std::thread::sleep(Duration::from_secs(5));
+    });
+    let st = state_with(&record(NAME, &hexs(&sha(BIN))));
+    let t = std::time::Instant::now();
+    let r = AgentSession::connect_resident(
+        &Server::new(f.addr),
+        &sel(),
+        "fake",
+        &st,
+        &bin_stat,
+        Deadline::after(Duration::from_secs(3)),
+    );
+    let el = t.elapsed();
+    match r {
+        Err(ConnectError::Miss(m)) => eprintln!("miss after {el:?}: {m}"),
+        Err(ConnectError::Fatal(e)) => panic!("Fatal({e:?}) after {el:?}"),
+        Ok(_) => panic!("connected"),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn rv_down_while_all_16_slots_are_busy_forgets_a_daemon_that_is_still_running() {
+    let f = start();
+    let path = sock_dir("busy").join("s");
+    let l = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    f.dev
+        .socks
+        .lock()
+        .unwrap()
+        .insert(NAME.into(), path.clone());
+    std::thread::spawn(move || {
+        let _ = adb2_agent::listen::run(l, daemon_cfg(SECRET, sha(BIN)), move || {
+            Box::new(Be(sha(BIN), false))
+        });
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    // 16 open connections (e.g. 16 `serve` sessions or slow peers)
+    let mut held = Vec::new();
+    for _ in 0..16 {
+        let mut c = std::os::unix::net::UnixStream::connect(&path).unwrap();
+        let mut g = [0u8; 22];
+        c.read_exact(&mut g).unwrap();
+        held.push(c);
+    }
+    let st = state_with(&record(NAME, &hexs(&sha(BIN))));
+    let r = adb2_core::agent::resident::stop(&Server::new(f.addr), &sel(), "fake", &st, dl());
+    let record_kept = st.load("fake").is_some();
+    drop(held);
+    std::thread::sleep(Duration::from_millis(1200)); // connections' handshake timeouts pass
+    let alive = std::os::unix::net::UnixStream::connect(&path).is_ok();
+    eprintln!("stop() = {r:?}; record kept = {record_kept}; daemon still accepting = {alive}");
+    assert!(
+        record_kept || !alive,
+        "the host forgot a daemon that is still running (no way to `down` it now)"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn rv_fresh_state_dir_modes() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = sock_dir("fresh").join("nested").join("adb2");
+    let st = StateDir::at(&d);
+    st.store(&record(NAME, &hexs(&sha(BIN)))).unwrap();
+    st.lock_start("fake", Duration::from_secs(30));
+    let _ = st.secret().unwrap();
+    for e in std::fs::read_dir(&d).unwrap() {
+        let e = e.unwrap();
+        eprintln!(
+            "{:o} {}",
+            e.metadata().unwrap().permissions().mode() & 0o777,
+            e.file_name().to_string_lossy()
+        );
+    }
+    eprintln!(
+        "{:o} <dir>",
+        std::fs::metadata(&d).unwrap().permissions().mode() & 0o777
+    );
+}

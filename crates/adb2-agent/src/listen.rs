@@ -219,6 +219,9 @@ impl Backend for Resident {
     fn read_file(&mut self, path: &str) -> Result<Vec<u8>, String> {
         self.inner.read_file(path)
     }
+    fn set_peer(&mut self, fd: i32) {
+        self.inner.set_peer(fd)
+    }
     fn shutdown(&mut self) -> Result<(), String> {
         self.shared.stop.store(true, Ordering::SeqCst);
         // SAFETY: writing one byte from a valid buffer to our own pipe.
@@ -247,11 +250,18 @@ fn handshake(
 ) -> Result<(adb2_proto::auth::Established, ()), String> {
     let nonce = random::<16>().map_err(|e| format!("random: {e}"))?;
     let mut server = Server::new(shared.cfg.secret, nonce, &shared.cfg.hello);
-    s.set_read_timeout(Some(shared.cfg.handshake_timeout))
+    // one deadline for the whole handshake: a peer that trickles a byte at a time is dropped too
+    let end = Instant::now() + shared.cfg.handshake_timeout;
+    s.set_write_timeout(Some(shared.cfg.handshake_timeout))
         .map_err(|e| e.to_string())?;
     s.write_all(&server.greeting()).map_err(|e| e.to_string())?;
     let mut buf = [0u8; 1024];
     loop {
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err("handshake took too long".into());
+        }
+        s.set_read_timeout(Some(left)).map_err(|e| e.to_string())?;
         let n = s.read(&mut buf).map_err(|e| e.to_string())?;
         if n == 0 {
             return Err("closed during the handshake".into());
@@ -261,6 +271,7 @@ fn handshake(
             Ok(Some(est)) => {
                 s.write_all(&out).map_err(|e| e.to_string())?;
                 s.set_read_timeout(None).map_err(|e| e.to_string())?;
+                s.set_write_timeout(None).map_err(|e| e.to_string())?;
                 return Ok((est, ()));
             }
             Ok(None) => {}
@@ -283,6 +294,7 @@ fn connection(
     let Ok((est, ())) = handshake(&mut s, &shared) else {
         return;
     };
+    let fd = s.as_raw_fd();
     let Ok(w) = s.try_clone() else { return };
     let Ok((rd, wr)) = secure_io::split(
         Touch {
@@ -299,6 +311,7 @@ fn connection(
         inner: make(),
         shared: shared.clone(),
     };
+    b.set_peer(fd);
     let _ = crate::serve_session(rd, wr, &mut b);
 }
 

@@ -32,6 +32,9 @@ pub trait Backend {
     fn exec(&mut self, argv: &[Vec<u8>], sink: &mut Sink<'_>) -> Result<i32, ExecFail>;
     fn stat(&mut self, path: &str) -> Result<(u32, u64, i64), String>;
     fn read_file(&mut self, path: &str) -> Result<Vec<u8>, String>;
+    /// The connection's socket (a raw fd), so a long EXEC can notice that its client went away
+    /// even while the command is silent. Backends that do not care ignore it.
+    fn set_peer(&mut self, _fd: i32) {}
     /// `OP_SHUTDOWN`: ask the process to stop. Only the resident listener supports it.
     fn shutdown(&mut self) -> Result<(), String> {
         Err("shutdown is only available on a resident agent".into())

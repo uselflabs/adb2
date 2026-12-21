@@ -120,6 +120,9 @@ struct Live {
     /// A one-shot that already missed the resident agent: why. Its agent calls fail at once with
     /// this reason, so the request goes straight to shell v2 (the native route).
     preset_miss: Option<String>,
+    /// Device keys whose cached session is a resident daemon's. EXEC never runs there until a
+    /// differential run against stock proves the daemon's commands match (signals, disconnect).
+    resident_keys: std::collections::HashSet<String>,
 }
 
 /// Where the agent files are: `$ADB2_AGENT_DIR`, else the folder of the real adb2 binary. The path
@@ -249,6 +252,7 @@ impl Live {
             devices,
             resident: s.resident,
             preset_miss: None,
+            resident_keys: Default::default(),
         }
     }
 
@@ -337,10 +341,16 @@ impl Live {
                 stale: false,
             });
         }
-        if !self.sessions.contains_key(&key)
+        if !idempotent && self.resident_keys.remove(&key) {
+            // a command (EXEC) does not ride the daemon: open the exec agent instead
+            self.sessions.remove(&key);
+        }
+        if idempotent
+            && !self.sessions.contains_key(&key)
             && let Some(s) = self.resident_session(&sel, dl)?
         {
             self.sessions.insert(key.clone(), s);
+            self.resident_keys.insert(key.clone());
         }
         let fast = self.book.gate(&key).map_err(|msg| OpErr {
             msg,
@@ -376,6 +386,7 @@ impl Live {
                 // Out of step (timeout, closed stream, bad frame): drop it. A timeout is not the
                 // agent's fault, so the next request may reopen at once; other failures back off.
                 self.sessions.remove(&key);
+                self.resident_keys.remove(&key);
                 self.book.session_failed(&key, &e);
                 Err(op_err(&e, !idempotent))
             }

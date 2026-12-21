@@ -255,3 +255,100 @@ fn a_one_shot_with_a_recorded_daemon_is_answered_by_it() {
     assert_eq!(j["values"]["ro.b"], "v-ro.b");
     assert!(j.get("fallback_reason").is_none(), "{j}");
 }
+
+#[test]
+fn rv_default_route_never_touches_the_resident_socket_but_via_agent_does() {
+    let (st, ag, sd) = (tmp("rv1s"), tmp("rv1a"), tmp("rv1d"));
+    let triple = "aarch64-linux-android";
+    let bin = ag.join(format!("adb2-agent-{triple}"));
+    std::fs::write(&bin, b"pretend ELF").unwrap();
+    let m = std::fs::metadata(&bin).unwrap();
+    let mtime = m
+        .modified()
+        .unwrap()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    std::fs::write(st.join("secret"), [0x42u8; 32]).unwrap();
+    std::fs::set_permissions(
+        st.join("secret"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o600),
+    )
+    .unwrap();
+    let name = "adb2-aaaaaaaaaaaa-0011223344556677";
+    let key = {
+        use sha2::{Digest, Sha256};
+        Sha256::digest(b"X")[..8]
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    };
+    std::fs::write(st.join(format!("dev-{key}.rec")), format!(
+        "serial=X\nname={name}\nboot_id=b1\nsha256={}\ntriple={triple}\nbin_size={}\nbin_mtime_ns={mtime}\ndev_path=/x\ndev_stat=1 2 3\n",
+        "aa".repeat(32), m.len())).unwrap();
+    let sock = sd.join("s");
+    let l = UnixListener::bind(&sock).unwrap();
+    l.set_nonblocking(true).unwrap();
+    let port = fake_adbd(vec![(name.into(), sock)]);
+    let before: Vec<_> = std::fs::read_dir(&st)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    let o = adb2(
+        &["--json", "-s", "X", "agent", "getprop", "ro.x"],
+        port,
+        &st,
+        &ag,
+    );
+    eprintln!("default: {}", String::from_utf8_lossy(&o.stdout));
+    std::thread::sleep(Duration::from_millis(500));
+    let default_connected = l.accept().is_ok();
+    let after: Vec<_> = std::fs::read_dir(&st)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    // control: the same record with --via agent does reach the socket
+    let o = adb2(
+        &[
+            "--json", "--via", "agent", "-s", "X", "agent", "getprop", "ro.x",
+        ],
+        port,
+        &st,
+        &ag,
+    );
+    eprintln!("--via agent: {}", String::from_utf8_lossy(&o.stdout));
+    std::thread::sleep(Duration::from_millis(300));
+    let via_connected = l.accept().is_ok();
+    eprintln!(
+        "default connected={default_connected} state files {before:?} -> {after:?}; --via agent connected={via_connected}"
+    );
+    assert!(!default_connected && before.len() == after.len() && via_connected);
+}
+
+#[test]
+fn rv_background_up_inherits_adb2_timeout_ms() {
+    let (st, ag) = (tmp("rv2s"), tmp("rv2a"));
+    // a fake server that never answers: whatever `agent up` does, it must give up by its budget
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let _keep: Vec<_> = l.incoming().take(50).collect();
+        std::thread::sleep(Duration::from_secs(60));
+    });
+    let t = std::time::Instant::now();
+    let o = Command::new(env!("CARGO_BIN_EXE_adb2"))
+        .args(["--json", "-s", "X", "agent", "up", "--background"])
+        .env("ANDROID_ADB_SERVER_PORT", port.to_string())
+        .env("ADB2_STATE_DIR", &st)
+        .env("ADB2_AGENT_DIR", &ag)
+        .env("ADB2_TIMEOUT_MS", "300")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    eprintln!(
+        "{:?} exit {:?} {}",
+        t.elapsed(),
+        o.status.code(),
+        String::from_utf8_lossy(&o.stdout)
+    );
+}

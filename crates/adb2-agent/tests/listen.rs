@@ -255,3 +255,91 @@ fn the_socket_name_carries_the_version_so_an_upgrade_gets_a_new_name() {
     assert_ne!(a, b);
     assert!(b.starts_with("adb2-cdcdcdcdcdcd-"));
 }
+
+// ---- reviewer repros ----
+
+#[test]
+fn trickling_peers_are_cut_by_the_total_handshake_deadline_and_do_not_hold_the_ttl() {
+    // handshake_timeout 500 ms is a per-read timeout: one byte every 300 ms keeps a connection in
+    // the handshake for 48 * 300 ms = 14 s. 16 of them lock out the real client and hold the TTL.
+    let (p, h) = spawn(cfg(SECRET, Duration::from_millis(800)));
+    let mut hogs = Vec::new();
+    for _ in 0..16 {
+        let mut s = UnixStream::connect(&p).unwrap();
+        let mut g = [0u8; 22];
+        s.read_exact(&mut g).unwrap();
+        hogs.push(s);
+    }
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let st2 = stop.clone();
+    let t = std::thread::spawn(move || {
+        let mut i = 0;
+        while !st2.load(Ordering::Relaxed) && i < 40 {
+            for s in &mut hogs {
+                let _ = s.write_all(&[0]);
+            }
+            std::thread::sleep(Duration::from_millis(300));
+            i += 1;
+        }
+    });
+    std::thread::sleep(Duration::from_millis(2500)); // > 4x handshake_timeout, > 3x TTL
+    let ttl_held = !h.is_finished();
+    stop.store(true, Ordering::Relaxed);
+    t.join().unwrap();
+    assert!(
+        !ttl_held,
+        "16 unauthenticated trickling peers kept the daemon up past its 800 ms TTL"
+    );
+}
+
+#[test]
+fn a_client_that_disconnects_during_a_silent_exec_hangs_it_up() {
+    use adb2_agent::sys::Sys;
+    let path = tmp("sock").join("s");
+    let l = UnixListener::bind(&path).unwrap();
+    let marker = tmp("mark").join("done");
+    let c = cfg(SECRET, Duration::from_millis(500));
+    let h = std::thread::spawn(move || listen::run(l, c, || Box::new(Sys::new())));
+    let (mut s, mut ch, _) = connect(&path, SECRET).unwrap();
+    let mut argv = Vec::new();
+    let script = format!("sleep 3; touch {}", marker.display());
+    encode_argv(&["/bin/sh", "-c", &script], &mut argv);
+    let mut w = Vec::new();
+    ch.seal(OP_EXEC, 1, &argv, &mut w).unwrap();
+    s.write_all(&w).unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    drop(s); // host gave up (timeout / Ctrl-C / serve exited)
+    let t = Instant::now();
+    h.join().unwrap().unwrap();
+    let exited_after = t.elapsed();
+    let ran_on = marker.exists();
+    assert!(
+        exited_after < Duration::from_millis(1500) && !ran_on,
+        "daemon exited {exited_after:?} after the client left (TTL 500 ms); orphaned command completed = {ran_on}"
+    );
+}
+
+#[test]
+fn commands_run_by_the_daemon_start_with_default_signal_dispositions() {
+    // listen.rs:145 (daemonize) does signal(SIGHUP, SIG_IGN) in the process that becomes the
+    // daemon; Sys::exec spawns with std::process::Command, which does not reset it.
+    unsafe { libc::signal(libc::SIGHUP, libc::SIG_IGN) };
+    let mut out = Vec::new();
+    let mut sink = |_k: u8, d: &[u8]| -> std::io::Result<()> {
+        out.extend_from_slice(d);
+        Ok(())
+    };
+    let mut b = adb2_agent::sys::Sys::new();
+    let argv: Vec<Vec<u8>> = ["/bin/sh", "-c", "kill -HUP $$; echo survived-SIGHUP"]
+        .iter()
+        .map(|s| s.as_bytes().to_vec())
+        .collect();
+    let code = b.exec(&argv, &mut sink).ok();
+    let text = String::from_utf8_lossy(&out).into_owned();
+    // stock `adb shell` / the exec: agent: the shell dies of SIGHUP (exit 129) and prints nothing
+    assert_eq!(
+        (code, text.as_str()),
+        (Some(129), ""),
+        "child of the daemon ignores SIGHUP"
+    );
+}
