@@ -35,6 +35,7 @@ The adb server on **port 5037** and the AVDs are shared with other sessions and 
 
 - Workflow (vendored from mattpocock/skills, see `.claude/skills/VENDORED.md`): `/grill-with-docs` before a design, `/to-spec` → `/to-tickets` → `/implement`, `tdd`, `diagnosing-bugs` (including perf regressions), `codebase-design`, `research`, `/handoff`.
 - Project skills: `adb-bench`, `device-lab`.
+- **Worktrees** (user rule, 2026-12-21): every git worktree — implementer, reviewer, auditor or scratch — lives in `../adb2-wt/<short-branch>` (next to the repo: `/Users/tronglb/Task/adb2-wt/` on this machine). Do not create other `adb2-*` folders beside the repo, and do not leave worktrees in `.claude/worktrees/` or a scratchpad. Never check out branches in the main checkout. Once a PR merges or a review ends, `git worktree remove` its worktree (first check for uncommitted work; save repro tests or patches to the issue) and `git worktree prune`.
 - Agents (`.claude/agents/`), run per ticket in this order: `implementer` builds the ticket test-first → `reviewer` finds bugs in the diff and proves each one → `compat-auditor` diffs adb2 against stock adb byte-for-byte → `perf-auditor` tries to falsify any speedup claim. Use a fresh agent for each step, so no reviewer judges its own work. Models are pinned in frontmatter: implementer and compat-auditor run sonnet and execute tickets that opus has already planned; reviewer and perf-auditor run opus because they judge.
 
 ## Agent skills
