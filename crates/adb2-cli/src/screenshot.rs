@@ -389,6 +389,35 @@ fn timed_out(e: &AgentError) -> bool {
     matches!(e, AgentError::Timeout) || matches!(e, AgentError::Transport(t) if t.is_timeout())
 }
 
+/// `ADB2_NO_BACKGROUND=1`: adb2 never installs the agent itself (no helper, no inline install);
+/// the user installs it with `adb2 agent up`.
+fn background_off() -> bool {
+    std::env::var_os("ADB2_NO_BACKGROUND").is_some_and(|v| v == "1")
+}
+
+fn not_installed(why: &str) -> String {
+    format!(
+        "agent-not-installed: {why}; ADB2_NO_BACKGROUND is set, so adb2 does not install the agent; run `adb2 agent up` to install it; this shot by stock `exec-out screencap -p`"
+    )
+}
+
+/// The record `screenshot` keeps that the agent is installed and runs on a device: key and flag.
+fn install_key(server: std::net::SocketAddr, serial: &str) -> String {
+    let files: Vec<String> = screenshot::load_bins(&agent_file)
+        .iter()
+        .map(|b| adb2_core::agent::remote_path(b))
+        .collect();
+    format!("{server:?}|{serial}|{}", files.join(","))
+}
+
+/// `adb2 agent up` deploys the same content-addressed file (`adb2_core::agent::deploy`) and runs
+/// it, which is what the record claims: write it so the next `screenshot` is warm.
+pub fn record_install(server: std::net::SocketAddr, serial: &str) {
+    if let Some(d) = StateDir::from_env() {
+        d.flag(&format!("installed|{}", install_key(server, serial)));
+    }
+}
+
 /// What a host-side flag is about: the server, the device the server resolved the selector to
 /// (never `Selector::Any` itself: two devices behind one server must not share a flag) and the
 /// agent file names (content-addressed, so a new agent build starts clean). `None` when the
@@ -401,11 +430,7 @@ fn device_key(srv: &Server, n: &opts::NativeShell) -> Option<(String, String)> {
             .ok()
             .filter(|s| !s.is_empty() && s != "unknown")?,
     };
-    let files: Vec<String> = screenshot::load_bins(&agent_file)
-        .iter()
-        .map(|b| adb2_core::agent::remote_path(b))
-        .collect();
-    let key = format!("{:?}|{serial}|{}", n.server, files.join(","));
+    let key = install_key(n.server, &serial);
     Some((serial, key))
 }
 
@@ -455,27 +480,26 @@ impl Run<'_> {
             via => match self.native() {
                 Native::Done(d) => (Ok(d), None),
                 Native::Fail(f) => (Err(f), None),
+                Native::NeedsAgent(why) if background_off() => (
+                    self.stock().map(|mut d| {
+                        d.installed = Some(false);
+                        d
+                    }),
+                    Some(not_installed(&why)),
+                ),
                 Native::NeedsAgent(why) => self.cold(&why),
+                Native::Unseen(_) if background_off() => (
+                    self.stock().map(|mut d| {
+                        d.installed = Some(false);
+                        d
+                    }),
+                    Some(not_installed("no record of an installed agent")),
+                ),
                 Native::Unseen(serial) => {
-                    let off = std::env::var_os("ADB2_NO_BACKGROUND").is_some_and(|v| v == "1");
-                    if off {
-                        flag(&self.key.get().cloned().flatten().map(|d| d.1), "seen");
-                    }
                     let shot = self.stock();
-                    if !off && shot.as_ref().is_err_and(|f| f.stock_unavailable) {
+                    if shot.as_ref().is_err_and(|f| f.stock_unavailable) {
                         // no stock to serve the shot: the install is the way to one
                         self.cold("no record of an installed agent")
-                    } else if off {
-                        (
-                            shot.map(|mut d| {
-                                d.installed = Some(false);
-                                d
-                            }),
-                            Some(
-                                "agent-install-deferred: ADB2_NO_BACKGROUND=1, no background install; the next call installs it inline; this shot by stock `exec-out screencap -p`"
-                                    .to_owned(),
-                            ),
-                        )
                     } else {
                         if shot.is_ok() {
                             helper = Some(serial);
@@ -486,7 +510,7 @@ impl Run<'_> {
                                 d
                             }),
                             Some(
-                                "agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands one call later"
+                                "agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands within ~0.5 s of the call (measured on A04)"
                                     .to_owned(),
                             ),
                         )
@@ -621,7 +645,6 @@ impl Run<'_> {
         if self.split.via != Via::Native
             && let Some((serial, _)) = &dev
             && !flagged(&key, "installed", RECORD_FOREVER)
-            && !flagged(&key, "seen", RECORD_FOREVER)
         {
             // the background install proves itself by a record: without a writable state
             // directory it never could, so probe and install inline as before
@@ -701,7 +724,7 @@ impl Run<'_> {
     }
 
     /// The inline install, reached when a recorded agent is gone from the device, on the call after
-    /// the `ADB2_NO_BACKGROUND=1` opt-out, when there is no writable state directory, and when
+    /// a call that is neither opted out nor served by a helper, when there is no writable state directory, and when
     /// stock cannot run. (A first cold call otherwise sends no probe and leaves the install to a
     /// detached helper, see [`Run::helper`].)
     ///

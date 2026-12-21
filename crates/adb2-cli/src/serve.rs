@@ -1215,6 +1215,7 @@ fn ctl_run(s: &Settings, sub: &str, serial: &str, background: bool) -> CtlResult
         _ => {
             match connect() {
                 Ok(_) => {
+                    crate::screenshot::record_install(s.server, serial);
                     if background {
                         state.finish_start(serial, StartOutcome::Started);
                     }
@@ -1241,6 +1242,7 @@ fn ctl_run(s: &Settings, sub: &str, serial: &str, background: bool) -> CtlResult
             ) {
                 Ok((rec, started)) => {
                     state.finish_start(serial, StartOutcome::Started);
+                    crate::screenshot::record_install(s.server, serial);
                     Ok(vec![
                         ("running", "true".into()),
                         ("started", started.to_string()),
