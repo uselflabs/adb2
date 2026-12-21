@@ -37,3 +37,8 @@ jobs:
       - run: ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" tools/setup-ndk.sh
       - run: cargo build -p adb2-agent --target aarch64-linux-android
       - run: cargo build -p adb2-agent --target x86_64-linux-android
+      # 16 KB page-size devices (Android 15+) cannot map a 4 KB-aligned agent (#104)
+      - name: Agents are 16 KB aligned (every PT_LOAD p_align >= 0x4000)
+        run: |
+          ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" tools/check-agent-align.sh \
+            target/aarch64-linux-android/debug/adb2-agent target/x86_64-linux-android/debug/adb2-agent

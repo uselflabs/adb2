@@ -32,6 +32,8 @@ struct Device {
     /// raw bytes written instead of an agent (shell error text)
     raw_start: Mutex<Option<Vec<u8>>>,
     silent_agent: Mutex<bool>,
+    /// the started agent dies at once with this shell exit status (139 = SIGSEGV)
+    crash_rc: Mutex<Option<u8>>,
     /// like raw_start, but only for the first start attempt
     raw_start_once: Mutex<Option<Vec<u8>>>,
     /// what `getprop ro.product.cpu.abi` says (default arm64-v8a)
@@ -220,6 +222,10 @@ fn serve_service(dev: &Arc<Device>, svc: &str, mut s: TcpStream) {
                 );
             }
         }
+    } else if cmd.starts_with("/data/local/tmp/adb2-agent-") && cmd.contains("echo rc=$?") {
+        // the post-mortem run of the file: the shell's exit status of the crashed agent
+        let rc = dev.crash_rc.lock().unwrap().unwrap_or(0);
+        writeln!(s, "rc={rc}").unwrap();
     } else if cmd.starts_with("find ") {
         // stale-part sweep: the fake keeps no timestamps, so it only records the request
     } else if cmd.starts_with("head -c ") {
@@ -259,6 +265,9 @@ fn serve_service(dev: &Arc<Device>, svc: &str, mut s: TcpStream) {
         if *dev.uid0.lock().unwrap() {
             s.write_all(b"ROOT\n").unwrap();
             return;
+        }
+        if dev.crash_rc.lock().unwrap().is_some() {
+            return; // the process died before writing anything: the stream just ends
         }
         let agent_path = cmd
             .split("exec ")
@@ -574,6 +583,27 @@ fn shell_error_text_instead_of_an_agent_is_reported_as_text() {
         "{m}"
     );
     assert!(!m.contains("BadLength"), "{m}");
+}
+
+#[test]
+fn an_agent_killed_by_a_signal_at_start_is_named_in_the_error() {
+    let f = start();
+    *f.dev.crash_rc.lock().unwrap() = Some(139);
+    let e = AgentSession::open(&Server::new(f.addr), &sel(), &bin_for, dl())
+        .err()
+        .unwrap();
+    let m = e.to_string();
+    assert!(m.contains("agent exited with signal 11 at start"), "{m}");
+}
+
+#[test]
+fn an_agent_that_closes_the_stream_but_runs_fine_keeps_the_plain_error() {
+    let f = start();
+    *f.dev.raw_start.lock().unwrap() = Some(Vec::new());
+    let e = AgentSession::open(&Server::new(f.addr), &sel(), &bin_for, dl())
+        .err()
+        .unwrap();
+    assert_eq!(e.to_string(), "agent protocol: agent closed the stream");
 }
 
 #[test]

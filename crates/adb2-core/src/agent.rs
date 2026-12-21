@@ -200,6 +200,28 @@ pub fn agent_cmd(path: &str) -> String {
     format!("if [ \"$(id -u 2>/dev/null || echo 0)\" = 0 ]; then echo ROOT; else exec {path}; fi")
 }
 
+/// Run `path` once more, stdin at EOF, and say how it ended when that was a crash or an exec
+/// failure: `exited with signal N` (shell status 128+N) or `could not be executed (status N)`.
+/// `None` when it ran fine or the question could not be asked.
+fn crash_status(server: &Server, sel: &Selector, path: &str, deadline: Deadline) -> Option<String> {
+    let out = exec_capture(
+        server,
+        sel,
+        &format!("{path} --help </dev/null >/dev/null 2>&1; echo rc=$?"),
+        None,
+        deadline,
+    )
+    .ok()?;
+    let rc: u32 = String::from_utf8_lossy(&out)
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("rc=")?.parse().ok())?;
+    match rc {
+        128..=255 => Some(format!("exited with signal {}", rc - 128)),
+        126 | 127 => Some(format!("could not be executed (status {rc})")),
+        _ => None,
+    }
+}
+
 /// Is `path` on the device exactly `bin`, mode 755, owned by the user adbd runs `exec:` as? One
 /// round trip: `id -un`, `id -u`, a tools probe, then `sha256sum` and `stat`.
 ///
@@ -499,6 +521,15 @@ impl AgentSession {
         let hello = match s.recv() {
             Err(AgentError::Timeout) if hello_budget.is_some() && deadline.remaining().is_ok() => {
                 return Err(AgentError::Protocol("no HELLO from the agent file".into()));
+            }
+            // The stream ended before HELLO: the process died. In the final (checked) start, ask
+            // the shell how, so "agent closed the stream" becomes e.g. "exited with signal 11"
+            // (a 4 KB-aligned agent on a 16 KB page-size kernel). The fast path skips this.
+            Err(AgentError::Protocol(m)) if hello_budget.is_none() && m.contains("closed") => {
+                return Err(match crash_status(server, sel, path, deadline) {
+                    Some(why) => AgentError::Protocol(format!("agent {why} at start")),
+                    None => AgentError::Protocol(m),
+                });
             }
             r => r?,
         };

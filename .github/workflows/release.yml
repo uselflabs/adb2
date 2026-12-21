@@ -43,9 +43,13 @@ jobs:
           grep -q "^Pkg.Revision = $NDK_VERSION" "$ndk/source.properties"
           ANDROID_NDK_HOME="$ndk" tools/setup-ndk.sh
       - name: Build agents
+        env: { NDK_VERSION: "28.2.13676358" }
         run: |
           cargo build --release --locked -p adb2-agent --target aarch64-linux-android
           cargo build --release --locked -p adb2-agent --target x86_64-linux-android
+          # a 4 KB-aligned agent segfaults at start on a 16 KB page-size device (#104): refuse to ship one
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION" tools/check-agent-align.sh \
+            target/aarch64-linux-android/release/adb2-agent target/x86_64-linux-android/release/adb2-agent
           mkdir agents
           for t in aarch64-linux-android x86_64-linux-android; do
             cp "target/$t/release/adb2-agent" "agents/adb2-agent-$t"
