@@ -401,12 +401,14 @@ else:
     verdict("helper `other` frees the slot: auto falls back to a stock run that succeeds", False)
 release()
 
-say("== three parallel `ui release` at once, 10 rounds: every one is released, none an error")
+say("== three parallel `ui release` at once, 10 rounds: none is an error, and each round's helper is released")
 tally = {}
+rounds_released = 0
 for _ in range(10):
     a2("--via", "agent", "ui", "dump")
     ps = [subprocess.Popen([adb2, "-s", serial, "--json", "ui", "release"], stdout=subprocess.PIPE,
                            stderr=subprocess.DEVNULL, env=env) for _ in range(3)]
+    got = 0
     for q in ps:
         o = q.communicate()[0]
         try:
@@ -415,8 +417,13 @@ for _ in range(10):
         except ValueError:
             key = ("unparsable", o[:60])
         tally[key] = tally.get(key, 0) + 1
-say("  (ok, released, status) x count:", tally)
-verdict("30 parallel releases: all ok and released, 0 failures", tally == {(True, True, 0): 30})
+        got += key == (True, True, 0)
+    # a release that arrives after another one already ended the helper finds no socket: it is
+    # `released:false` (none was running), still ok. Failing (status 14, ok:false) is the bug.
+    rounds_released += got >= 1 and not helpers_running()
+say("  (ok, released, status) x count:", tally, "| rounds with a released:true and no helper left:", rounds_released)
+verdict("30 parallel releases: every one ok (status 0), each round released its helper",
+        set(tally) <= {(True, True, 0), (True, False, 0)} and rounds_released == 10)
 
 if timed:
     def stats(xs):
