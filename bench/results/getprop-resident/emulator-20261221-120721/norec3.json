@@ -1,0 +1,1022 @@
+{
+  "schema_version": 2,
+  "metadata": {
+    "hyperfine_version": "2.0.0",
+    "start_time": "2026-12-21T05:10:15Z",
+    "platform": {
+      "os": "Darwin",
+      "architecture": "arm64"
+    }
+  },
+  "primary_metric": "time_wall_clock",
+  "results": [
+    {
+      "command": "adb -s SERIAL shell getprop ro.build.id",
+      "name": "stock",
+      "measurements": [
+        {
+          "time_wall_clock": {
+            "value": 0.019505,
+            "unit": "second"
+          },
+          "time_cpu": {
+            "value": 0.011788,
+            "unit": "second"
+          },
+          "time_user": {
+            "value": 0.007366999999999999,
+            "unit": "second"
+          },
+          "time_system": {
+            "value": 0.004421,
+            "unit": "second"
+          },
+          "memory_peak_resident": {
+            "value": 10584064.0,
+            "unit": "byte"
+          },
+          "cpu_cycles": {
+            "value": 39352231
+          },
+          "instructions": {
+            "value": 127681108
+          },
+          "exit_code": 0
+        },
+        {
+          "time_wall_clock": {
+            "value": 0.019643875,
+            "unit": "second"
+          },
+          "time_cpu": {
+            "value": 0.01227,
+            "unit": "second"
+          },
+          "time_user": {
+            "value": 0.007817,
+            "unit": "second"
+          },
+          "time_system": {
+            "value": 0.0044529999999999995,
+            "unit": "second"
+          },
+          "memory_peak_resident": {
+            "value": 10584064.0,
+            "unit": "byte"
+          },
+          "cpu_cycles": {
+            "value": 39335842
+          },
+          "instructions": {
+            "value": 127803262
+          },
+          "exit_code": 0
+        },
+        {
+          "time_wall_clock": {
+            "value": 0.018643958000000002,
+            "unit": "second"
+          },
+          "time_cpu": {
+            "value": 0.011243,
+            "unit": "second"
+          },
+          "time_user": {
+            "value": 0.0074329999999999995,
+            "unit": "second"
+          },
+          "time_system": {
+            "value": 0.00381,
+            "unit": "second"
+          },
+          "memory_peak_resident": {
+            "value": 10584064.0,
+            "unit": "byte"
+          },
+          "cpu_cycles": {
+            "value": 37478396
+          },
+          "instructions": {
+            "value": 127925034
+          },
+          "exit_code": 0
+        },
+        {
+          "time_wall_clock": {
+            "value": 0.019185292,
+            "unit": "second"
+          },
+          "time_cpu": {
+            "value": 0.011724,
+            "unit": "second"
+          },
+          "time_user": {
+            "value": 0.007646,
+            "unit": "second"
+          },
+          "time_system": {
+            "value": 0.004078,
+            "unit": "second"
+          },
+          "memory_peak_resident": {
+            "value": 10584064.0,
+            "unit": "byte"
+          },
+          "cpu_cycles": {
+            "value": 38556540
+          },
+          "instructions": {
+            "value": 127900124
+          },
+          "exit_code": 0
+        },
+        {
+          "time_wall_clock": {
+            "value": 0.018056833,
+            "unit": "second"
+          },
+          "time_cpu": {
+            "value": 0.011227999999999998,
+            "unit": "second"
+          },
+          "time_user": {
+            "value": 0.0073939999999999995,
+            "unit": "second"
+          },
+          "time_system": {
+            "value": 0.0038339999999999997,
+            "unit": "second"
+          },
+          "memory_peak_resident": {
+            "value": 10584064.0,
+            "unit": "byte"
+          },
+          "cpu_cycles": {
+            "value": 37617915
+          },
+          "instructions": {
+            "value": 127539820
+          },
+          "exit_code": 0
+        },
+        {
+          "time_wall_clock": {
+            "value": 0.018535875,
+            "unit": "second"
+          },
+          "time_cpu": {
+            "value": 0.011368,
+            "unit": "second"
+          },
+          "time_user": {
+            "value": 0.007574999999999999,
+            "unit": "second"
+          },
+          "time_system": {
+            "value": 0.003793,
+            "unit": "second"
+          },
+          "memory_peak_resident": {
+            "value": 10584064.0,
+            "unit": "byte"
+          },
+          "cpu_cycles": {
+            "value": 37406802
+          },
+          "instructions": {
+            "value": 127911677
+          },
+          "exit_code": 0
+        },
+        {
+          "time_wall_clock": {
+            "value": 0.017760583,
+            "unit": "second"
+          },
+          "time_cpu": {
+            "value": 0.011576,
+            "unit": "second"
+          },
+          "time_user": {
+            "value": 0.007431999999999999,
+            "unit": "second"
+          },
+          "time_system": {
+            "value": 0.004144,
+            "unit": "second"
+          },
+          "memory_peak_resident": {
+            "value": 10584064.0,
+            "unit": "byte"
+          },
+          "cpu_cycles": {
+            "value": 37110508
+          },
+          "instructions": {
+            "value": 128065564
+          },
+          "exit_code": 0
+        },
+        {
+          "time_wall_clock": {
+            "value": 0.019147667,
+            "unit": "second"
+          },
+          "time_cpu": {
+            "value": 0.011581999999999999,
+            "unit": "second"
+          },
+          "time_user": {
+            "value": 0.0076,
+            "unit": "second"
+          },
+          "time_system": {
+            "value": 0.003981999999999999,
+            "unit": "second"
+          },
+          "memory_peak_resident": {
+            "value": 10584064.0,
+            "unit": "byte"
+          },
+          "cpu_cycles": {
+            "value": 38360106
+          },
+          "instructions": {
+            "value": 127965328
+          },
+          "exit_code": 0
+        },
+        {
+          "time_wall_clock": {
+            "value": 0.018571875,
+            "unit": "second"
+          },
+          "time_cpu": {
+            "value": 0.011432,
+            "unit": "second"
+          },
+          "time_user": {
+            "value": 0.007586,
+            "unit": "second"
+          },
+          "time_system": {
+            "value": 0.003846,
+            "unit": "second"
+          },
+          "memory_peak_resident": {
+            "value": 10584064.0,
+            "unit": "byte"
+          },
+          "cpu_cycles": {
+            "value": 38004341
+          },
+          "instructions": {
+            "value": 127863755
+          },
+          "exit_code": 0
+        },
+        {
+          "time_wall_clock": {
+            "value": 0.01782925,
+            "unit": "second"
+          },
+          "time_cpu": {
+            "value": 0.010998999999999998,
+            "unit": "second"
+          },
+          "time_user": {
+            "value": 0.0074199999999999995,
+            "unit": "second"
+          },
+          "time_system": {
+            "value": 0.0035789999999999997,
+            "unit": "second"
+          },
+          "memory_peak_resident": {
+            "value": 10584064.0,
+            "unit": "byte"
+          },
+          "cpu_cycles": {
+            "value": 36544788
+          },
+          "instructions": {
+            "value": 127797273
+          },
+          "exit_code": 0
+        },
+        {
+          "time_wall_clock": {
+            "value": 0.019937709,
+            "unit": "second"
+          },
+          "time_cpu": {
+            "value": 0.012223999999999999,
+            "unit": "second"
+          },
+          "time_user": {
+            "value": 0.0077529999999999995,
+            "unit": "second"
+          },
+          "time_system": {
+            "value": 0.004471,
+            "unit": "second"
+          },
+          "memory_peak_resident": {
+            "value": 10584064.0,
+            "unit": "byte"
+          },
+          "cpu_cycles": {
+            "value": 41195980
+          },
+          "instructions": {
+            "value": 127961312
+          },
+          "exit_code": 0
+        },
+        {
+          "time_wall_clock": {
+            "value": 0.019360167,
+            "unit": "second"
+          },
+          "time_cpu": {
+            "value": 0.012194,
+            "unit": "second"
+          },
+          "time_user": {
+            "value": 0.008088,
+            "unit": "second"
+          },
+          "time_system": {
+            "value": 0.004105999999999999,
+            "unit": "second"
+          },
+          "memory_peak_resident": {
+            "value": 10584064.0,
+            "unit": "byte"
+          },
+          "cpu_cycles": {
+            "value": 40938101
+          },
+          "instructions": {
+            "value": 127857606
+          },
+          "exit_code": 0
+        },
+        {
+          "time_wall_clock": {
+            "value": 0.018376792,
+            "unit": "second"
+          },
+          "time_cpu": {
+            "value": 0.011493,
+            "unit": "second"
+          },
+          "time_user": {
+            "value": 0.007584,
+            "unit": "second"
+          },
+          "time_system": {
+            "value": 0.003909,
+            "unit": "second"
+          },
+          "memory_peak_resident": {
+            "value": 10584064.0,
+            "unit": "byte"
+          },
+          "cpu_cycles": {
+            "value": 38118937
+          },
+          "instructions": {
+            "value": 127920764
+          },
+          "exit_code": 0
+        },
+        {
+          "time_wall_clock": {
+            "value": 0.019665417,
+            "unit": "second"
+          },
+          "time_cpu": {
+            "value": 0.012507999999999998,
+            "unit": "second"
+          },
+          "time_user": {
+            "value": 0.007643,
+            "unit": "second"
+          },
+          "time_system": {
+            "value": 0.0048649999999999995,
+            "unit": "second"
+          },
+          "memory_peak_resident": {
+            "value": 10584064.0,
+            "unit": "byte"
+          },
+          "cpu_cycles": {
+            "value": 40904463
+          },
+          "instructions": {
+            "value": 127871855
+          },
+          "exit_code": 0
+        },
+        {
+          "time_wall_clock": {
+            "value": 0.018675542,
+            "unit": "second"
+          },
+          "time_cpu": {
+            "value": 0.011328,
+            "unit": "second"
+          },
+          "time_user": {
+            "value": 0.007607999999999999,
+            "unit": "second"
+          },
+          "time_system": {
+            "value": 0.0037199999999999998,
+            "unit": "second"
+          },
+          "memory_peak_resident": {
+            "value": 10584064.0,
+            "unit": "byte"
+          },
+          "cpu_cycles": {
+            "value": 37534174
+          },
+          "instructions": {
+            "value": 127848058
+          },
+          "exit_code": 0
+        }
+      ],
+      "summary": {
+        "cpu_cycles": {
+          "count": 15,
+          "mean": 38563941.6,
+          "stddev": 1475382.1518932353,
+          "median": 38118937.0,
+          "min": 36544788.0,
+          "max": 41195980.0
+        },
+        "instructions": {
+          "count": 15,
+          "mean": 127860836.0,
+          "stddev": 124722.76600181242,
+          "median": 127871855.0,
+          "min": 127539820.0,
+          "max": 128065564.0
+        },
+        "memory_peak_resident": {
+          "unit": "byte",
+          "count": 15,
+          "mean": 10584064.0,
+          "stddev": 0.0,
+          "median": 10584064.0,
+          "min": 10584064.0,
+          "max": 10584064.0
+        },
+        "time_cpu": {
+          "unit": "second",
+          "count": 15,
+          "mean": 0.0116638,
+          "stddev": 0.0004472658525498486,
+          "median": 0.011576,
+          "min": 0.010998999999999998,
+          "max": 0.012507999999999998
+        },
+        "time_system": {
+          "unit": "second",
+          "count": 15,
+          "mean": 0.0040674000000000005,
+          "stddev": 0.0003501935791203813,
+          "median": 0.003981999999999999,
+          "min": 0.0035789999999999997,
+          "max": 0.0048649999999999995
+        },
+        "time_user": {
+          "unit": "second",
+          "count": 15,
+          "mean": 0.007596399999999999,
+          "stddev": 0.00018875373222421708,
+          "median": 0.007586,
+          "min": 0.007366999999999999,
+          "max": 0.008088
+        },
+        "time_wall_clock": {
+          "unit": "second",
+          "count": 15,
+          "mean": 0.018859722333333336,
+          "stddev": 0.0006916787932309196,
+          "median": 0.018675542,
+          "min": 0.017760583,
+          "max": 0.019937709
+        }
+      }
+    },
+    {
+      "command": "/private/tmp/claude-501/s/604833653555/scratchpad/gp/dist/adb2 -s SERIAL agent getprop ro.build.id",
+      "name": "cold_norecord",
+      "measurements": [
+        {
+          "time_wall_clock": {
+            "value": 0.0215885,
+            "unit": "second"
+          },
+          "time_cpu": {
+            "value": 0.013225,
+            "unit": "second"
+          },
+          "time_user": {
+            "value": 0.008636,
+            "unit": "second"
+          },
+          "time_system": {
+            "value": 0.004589,
+            "unit": "second"
+          },
+          "memory_peak_resident": {
+            "value": 10584064.0,
+            "unit": "byte"
+          },
+          "cpu_cycles": {
+            "value": 43807436
+          },
+          "instructions": {
+            "value": 145941869
+          },
+          "exit_code": 0
+        },
+        {
+          "time_wall_clock": {
+            "value": 0.022384333000000003,
+            "unit": "second"
+          },
+          "time_cpu": {
+            "value": 0.014699999999999998,
+            "unit": "second"
+          },
+          "time_user": {
+            "value": 0.009172999999999999,
+            "unit": "second"
+          },
+          "time_system": {
+            "value": 0.005527,
+            "unit": "second"
+          },
+          "memory_peak_resident": {
+            "value": 10584064.0,
+            "unit": "byte"
+          },
+          "cpu_cycles": {
+            "value": 48168206
+          },
+          "instructions": {
+            "value": 146290753
+          },
+          "exit_code": 0
+        },
+        {
+          "time_wall_clock": {
+            "value": 0.022101458,
+            "unit": "second"
+          },
+          "time_cpu": {
+            "value": 0.01415,
+            "unit": "second"
+          },
+          "time_user": {
+            "value": 0.00903,
+            "unit": "second"
+          },
+          "time_system": {
+            "value": 0.0051199999999999996,
+            "unit": "second"
+          },
+          "memory_peak_resident": {
+            "value": 10584064.0,
+            "unit": "byte"
+          },
+          "cpu_cycles": {
+            "value": 47693592
+          },
+          "instructions": {
+            "value": 146167585
+          },
+          "exit_code": 0
+        },
+        {
+          "time_wall_clock": {
+            "value": 0.021276208,
+            "unit": "second"
+          },
+          "time_cpu": {
+            "value": 0.013599,
+            "unit": "second"
+          },
+          "time_user": {
+            "value": 0.008757,
+            "unit": "second"
+          },
+          "time_system": {
+            "value": 0.004842,
+            "unit": "second"
+          },
+          "memory_peak_resident": {
+            "value": 10584064.0,
+            "unit": "byte"
+          },
+          "cpu_cycles": {
+            "value": 44771291
+          },
+          "instructions": {
+            "value": 146218181
+          },
+          "exit_code": 0
+        },
+        {
+          "time_wall_clock": {
+            "value": 0.02164075,
+            "unit": "second"
+          },
+          "time_cpu": {
+            "value": 0.014106,
+            "unit": "second"
+          },
+          "time_user": {
+            "value": 0.008973,
+            "unit": "second"
+          },
+          "time_system": {
+            "value": 0.0051329999999999995,
+            "unit": "second"
+          },
+          "memory_peak_resident": {
+            "value": 10584064.0,
+            "unit": "byte"
+          },
+          "cpu_cycles": {
+            "value": 45969291
+          },
+          "instructions": {
+            "value": 146303268
+          },
+          "exit_code": 0
+        },
+        {
+          "time_wall_clock": {
+            "value": 0.020628458000000002,
+            "unit": "second"
+          },
+          "time_cpu": {
+            "value": 0.013475999999999998,
+            "unit": "second"
+          },
+          "time_user": {
+            "value": 0.008655999999999999,
+            "unit": "second"
+          },
+          "time_system": {
+            "value": 0.00482,
+            "unit": "second"
+          },
+          "memory_peak_resident": {
+            "value": 10584064.0,
+            "unit": "byte"
+          },
+          "cpu_cycles": {
+            "value": 45536135
+          },
+          "instructions": {
+            "value": 146251734
+          },
+          "exit_code": 0
+        },
+        {
+          "time_wall_clock": {
+            "value": 0.021830625000000003,
+            "unit": "second"
+          },
+          "time_cpu": {
+            "value": 0.014235,
+            "unit": "second"
+          },
+          "time_user": {
+            "value": 0.008874,
+            "unit": "second"
+          },
+          "time_system": {
+            "value": 0.0053609999999999994,
+            "unit": "second"
+          },
+          "memory_peak_resident": {
+            "value": 10584064.0,
+            "unit": "byte"
+          },
+          "cpu_cycles": {
+            "value": 45693803
+          },
+          "instructions": {
+            "value": 146327184
+          },
+          "exit_code": 0
+        },
+        {
+          "time_wall_clock": {
+            "value": 0.022030083000000002,
+            "unit": "second"
+          },
+          "time_cpu": {
+            "value": 0.014485999999999999,
+            "unit": "second"
+          },
+          "time_user": {
+            "value": 0.00866,
+            "unit": "second"
+          },
+          "time_system": {
+            "value": 0.005826,
+            "unit": "second"
+          },
+          "memory_peak_resident": {
+            "value": 10584064.0,
+            "unit": "byte"
+          },
+          "cpu_cycles": {
+            "value": 47898878
+          },
+          "instructions": {
+            "value": 146274885
+          },
+          "exit_code": 0
+        },
+        {
+          "time_wall_clock": {
+            "value": 0.022092208000000002,
+            "unit": "second"
+          },
+          "time_cpu": {
+            "value": 0.014345999999999998,
+            "unit": "second"
+          },
+          "time_user": {
+            "value": 0.009132999999999999,
+            "unit": "second"
+          },
+          "time_system": {
+            "value": 0.005213,
+            "unit": "second"
+          },
+          "memory_peak_resident": {
+            "value": 10584064.0,
+            "unit": "byte"
+          },
+          "cpu_cycles": {
+            "value": 47378511
+          },
+          "instructions": {
+            "value": 146470819
+          },
+          "exit_code": 0
+        },
+        {
+          "time_wall_clock": {
+            "value": 0.020432500000000003,
+            "unit": "second"
+          },
+          "time_cpu": {
+            "value": 0.013342,
+            "unit": "second"
+          },
+          "time_user": {
+            "value": 0.008595,
+            "unit": "second"
+          },
+          "time_system": {
+            "value": 0.0047469999999999995,
+            "unit": "second"
+          },
+          "memory_peak_resident": {
+            "value": 10584064.0,
+            "unit": "byte"
+          },
+          "cpu_cycles": {
+            "value": 44458911
+          },
+          "instructions": {
+            "value": 146565657
+          },
+          "exit_code": 0
+        },
+        {
+          "time_wall_clock": {
+            "value": 0.021918709,
+            "unit": "second"
+          },
+          "time_cpu": {
+            "value": 0.013111000000000001,
+            "unit": "second"
+          },
+          "time_user": {
+            "value": 0.008635,
+            "unit": "second"
+          },
+          "time_system": {
+            "value": 0.004476,
+            "unit": "second"
+          },
+          "memory_peak_resident": {
+            "value": 10584064.0,
+            "unit": "byte"
+          },
+          "cpu_cycles": {
+            "value": 43434964
+          },
+          "instructions": {
+            "value": 146220359
+          },
+          "exit_code": 0
+        },
+        {
+          "time_wall_clock": {
+            "value": 0.022325667,
+            "unit": "second"
+          },
+          "time_cpu": {
+            "value": 0.014296999999999999,
+            "unit": "second"
+          },
+          "time_user": {
+            "value": 0.008957999999999999,
+            "unit": "second"
+          },
+          "time_system": {
+            "value": 0.005339,
+            "unit": "second"
+          },
+          "memory_peak_resident": {
+            "value": 10584064.0,
+            "unit": "byte"
+          },
+          "cpu_cycles": {
+            "value": 48241173
+          },
+          "instructions": {
+            "value": 146393841
+          },
+          "exit_code": 0
+        },
+        {
+          "time_wall_clock": {
+            "value": 0.020497834000000003,
+            "unit": "second"
+          },
+          "time_cpu": {
+            "value": 0.013651,
+            "unit": "second"
+          },
+          "time_user": {
+            "value": 0.008551,
+            "unit": "second"
+          },
+          "time_system": {
+            "value": 0.0050999999999999995,
+            "unit": "second"
+          },
+          "memory_peak_resident": {
+            "value": 10584064.0,
+            "unit": "byte"
+          },
+          "cpu_cycles": {
+            "value": 45812606
+          },
+          "instructions": {
+            "value": 146472539
+          },
+          "exit_code": 0
+        },
+        {
+          "time_wall_clock": {
+            "value": 0.021408083,
+            "unit": "second"
+          },
+          "time_cpu": {
+            "value": 0.013902999999999999,
+            "unit": "second"
+          },
+          "time_user": {
+            "value": 0.008768999999999999,
+            "unit": "second"
+          },
+          "time_system": {
+            "value": 0.005134,
+            "unit": "second"
+          },
+          "memory_peak_resident": {
+            "value": 10584064.0,
+            "unit": "byte"
+          },
+          "cpu_cycles": {
+            "value": 46888660
+          },
+          "instructions": {
+            "value": 146306353
+          },
+          "exit_code": 0
+        },
+        {
+          "time_wall_clock": {
+            "value": 0.021804417000000003,
+            "unit": "second"
+          },
+          "time_cpu": {
+            "value": 0.014152999999999999,
+            "unit": "second"
+          },
+          "time_user": {
+            "value": 0.008916,
+            "unit": "second"
+          },
+          "time_system": {
+            "value": 0.0052369999999999995,
+            "unit": "second"
+          },
+          "memory_peak_resident": {
+            "value": 10584064.0,
+            "unit": "byte"
+          },
+          "cpu_cycles": {
+            "value": 46986585
+          },
+          "instructions": {
+            "value": 146279033
+          },
+          "exit_code": 0
+        }
+      ],
+      "summary": {
+        "cpu_cycles": {
+          "count": 15,
+          "mean": 46182669.46666667,
+          "stddev": 1580624.1286010076,
+          "median": 45969291.0,
+          "min": 43434964.0,
+          "max": 48241173.0
+        },
+        "instructions": {
+          "count": 15,
+          "mean": 146298937.33333334,
+          "stddev": 146730.0141419445,
+          "median": 146290753.0,
+          "min": 145941869.0,
+          "max": 146565657.0
+        },
+        "memory_peak_resident": {
+          "unit": "byte",
+          "count": 15,
+          "mean": 10584064.0,
+          "stddev": 0.0,
+          "median": 10584064.0,
+          "min": 10584064.0,
+          "max": 10584064.0
+        },
+        "time_cpu": {
+          "unit": "second",
+          "count": 15,
+          "mean": 0.013918666666666668,
+          "stddev": 0.0004882740253275031,
+          "median": 0.014106,
+          "min": 0.013111000000000001,
+          "max": 0.014699999999999998
+        },
+        "time_system": {
+          "unit": "second",
+          "count": 15,
+          "mean": 0.005097599999999999,
+          "stddev": 0.0003574526542075187,
+          "median": 0.0051329999999999995,
+          "min": 0.004476,
+          "max": 0.005826
+        },
+        "time_user": {
+          "unit": "second",
+          "count": 15,
+          "mean": 0.008821066666666665,
+          "stddev": 0.000202021733861436,
+          "median": 0.008768999999999999,
+          "min": 0.008551,
+          "max": 0.009172999999999999
+        },
+        "time_wall_clock": {
+          "unit": "second",
+          "count": 15,
+          "mean": 0.021597322200000005,
+          "stddev": 0.0006370747518188334,
+          "median": 0.021804417000000003,
+          "min": 0.020432500000000003,
+          "max": 0.022384333000000003
+        }
+      }
+    }
+  ]
+}

@@ -471,7 +471,8 @@ fn auto_without_any_record_runs_stock_silently_and_starts_nothing() {
         &stock,
     ));
     assert_eq!(j["via"], "stock-adb", "{j}");
-    assert!(j["fallback_reason"].is_string(), "{j}");
+    let why = j["fallback_reason"].as_str().unwrap_or("");
+    assert!(why.contains("no resident agent recorded"), "{j}");
     assert_eq!(j["values"]["ro.a"], "stock-ro.a", "{j}");
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(before, n(), "a one-shot in auto mode starts no daemon");
@@ -496,4 +497,11 @@ fn auto_without_a_serial_is_stock() {
     let stock = stock_stub("ar5");
     let o = adb2_stock(&["agent", "getprop", "ro.a"], &h, &stock);
     assert_eq!(String::from_utf8_lossy(&o.stdout), "stock-ro.a\n", "{o:?}");
+    let j = json(&adb2_stock(
+        &["--json", "agent", "getprop", "ro.a"],
+        &h,
+        &stock,
+    ));
+    let why = j["fallback_reason"].as_str().unwrap_or("");
+    assert!(why.contains("needs a device chosen with -s"), "{j}");
 }

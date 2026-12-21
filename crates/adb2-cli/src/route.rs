@@ -182,8 +182,8 @@ pub static TABLE: &[Entry] = &[
         route: Route::Resident,
         via: &[Via::Agent, Via::Stock],
         evidence: Some(Evidence {
-            emulator: &["bench/results/resident-agent/emulator-20261221-052713"],
-            usb: &["bench/results/resident-agent/usb-a04-20261221-071755"],
+            emulator: &["bench/results/getprop-resident/emulator-20261221-120721"],
+            usb: &["bench/results/getprop-resident/usb-a32-20261221-121347"],
         }),
         meta: false,
         adb2_only: true,

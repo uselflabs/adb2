@@ -30,7 +30,7 @@ pub struct Mode {
     /// Run the stock recipe, not the native path.
     pub force_stock: bool,
     /// `fallback_reason` of the envelope when stock served a command whose default is not stock.
-    pub reason: Option<&'static str>,
+    pub reason: Option<std::borrow::Cow<'static, str>>,
     /// `--via native`: no hand-over to stock, a failed native attempt is an error.
     pub strict_native: bool,
 }
@@ -38,7 +38,7 @@ pub struct Mode {
 struct Out {
     op: String,
     via: Option<&'static str>,
-    fallback_reason: Option<&'static str>,
+    fallback_reason: Option<std::borrow::Cow<'static, str>>,
     serial: Option<String>,
     /// From `-t`, or the id the server reported.
     transport_id: Option<u64>,
@@ -55,7 +55,7 @@ impl Out {
         if let Some(via) = self.via {
             s.push_str(&format!(",\"via\":{}", json::string(via)));
         }
-        if let Some(why) = self.fallback_reason {
+        if let Some(why) = &self.fallback_reason {
             s.push_str(&format!(",\"fallback_reason\":{}", json::string(why)));
         }
         if let Some(serial) = &self.serial {
@@ -555,7 +555,7 @@ fn passthrough(
     let out = Out {
         op,
         via: Some("stock-adb"),
-        fallback_reason: mode.reason,
+        fallback_reason: mode.reason.clone(),
         serial,
         transport_id,
         started,
@@ -650,7 +650,7 @@ fn passthrough(
     let out = Out {
         op,
         via: Some("stock-adb"),
-        fallback_reason: mode.reason,
+        fallback_reason: mode.reason.clone(),
         serial,
         transport_id,
         started,

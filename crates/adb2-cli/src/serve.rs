@@ -684,22 +684,25 @@ fn agent_getprop_call(s: &Settings, names: &[String]) -> Result<GetpropOk, Getpr
 }
 
 /// `agent getprop` in `--via auto`: a connect to the resident daemon recorded for `-s SERIAL`, and
-/// nothing else. `Ok(None)` is a miss with nothing sent that could run anything (no serial, no
+/// nothing else. `Ok(Err(why))` is a miss with nothing sent that could run anything (no serial, no
 /// record, the daemon gone or not the recorded one, any transport trouble): the caller runs the
 /// stock recipe. A hit prints the same output as `--via agent` (values, or the JSON envelope).
 /// Only an exhausted `--timeout` ends the call here, as a timeout, because stock would get no time
 /// either. No daemon is started: a one-shot never pays for a session (ADR-0004 §4).
-pub fn resident_hit(sp: &crate::opts::Split, started: Instant) -> Result<Option<ExitCode>, Usage> {
+pub fn resident_hit(
+    sp: &crate::opts::Split,
+    started: Instant,
+) -> Result<Result<ExitCode, String>, Usage> {
     let word = sp.word().unwrap_or("agent");
     let owned = utf8_args(sp, word)?;
     let strs: Vec<&str> = owned.iter().map(String::as_str).collect();
     let p = parse(&strs, word)?;
     let names = getprop_names(&p.positional)?;
     let Ok(server) = p.g.server else {
-        return Ok(None);
+        return Ok(Err("this server option has no resident route".into()));
     };
     if crate::resident::Resident::for_oneshot() == crate::resident::Resident::Off {
-        return Ok(None);
+        return Ok(Err("ADB2_RESIDENT=off".into()));
     }
     let s = Settings {
         server,
@@ -713,13 +716,13 @@ pub fn resident_hit(sp: &crate::opts::Split, started: Instant) -> Result<Option<
     };
     let r = match direct_resident(&s, &names) {
         Ok(vals) => Ok(getprop_ok(&names, &rpc::values_json(&vals, "agent"))),
-        Err(Direct::Miss(_)) => return Ok(None),
+        Err(Direct::Miss(why)) => return Ok(Err(why)),
         Err(Direct::Timeout) => Err(GetpropErr {
             kind: crate::json::Kind::Timeout,
             message: s.budget.map_or_else(|| "timeout".into(), |b| b.message()),
         }),
     };
-    Ok(Some(if sp.json {
+    Ok(Ok(if sp.json {
         crate::json_run::agent_getprop(&p.selector, started, r)
     } else {
         print_getprop(&s, r)

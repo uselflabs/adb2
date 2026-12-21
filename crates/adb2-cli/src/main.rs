@@ -52,17 +52,17 @@ fn main() -> ExitCode {
         route::Decision::Reject(msg) => return usage_exit(&split, &msg),
         d @ (route::Decision::Stock { .. } | route::Decision::Resident) => {
             let reason = match d {
-                route::Decision::Stock { reason } => reason,
+                route::Decision::Stock { reason } => reason.map(std::borrow::Cow::Borrowed),
                 _ => {
                     // the default route of a one-shot: a resident daemon if one answers
                     match serve::resident_hit(&split, started) {
-                        Ok(Some(code)) => return code,
-                        Ok(None) => {}
+                        Ok(Ok(code)) => return code,
+                        // the miss cause, named in the envelope
+                        Ok(Err(why)) => Some(std::borrow::Cow::Owned(format!(
+                            "no resident agent answered ({why}); ran the stock recipe (`adb2 agent up` starts one)"
+                        ))),
                         Err(serve::Usage(msg)) => return usage_exit(&split, &msg),
                     }
-                    Some(
-                        "no resident agent answered; ran the stock recipe (`adb2 agent up` starts one, --via agent uses the agent now)",
-                    )
                 }
             };
             mode.force_stock = true;
