@@ -287,7 +287,7 @@ pub static TABLE: &[Entry] = &[
     },
     Entry {
         name: "screenshot",
-        summary: "PNG of the screen, pixel-identical to screencap -p, device-side fast encode; stock recipe if not covered. --json needs -o",
+        summary: "PNG of the screen, encoded on the device; stock if not covered",
         args: "[-o FILE]",
         route: Route::Native,
         via: &[Via::Native, Via::Stock],
