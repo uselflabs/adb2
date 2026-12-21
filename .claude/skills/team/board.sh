@@ -2,8 +2,8 @@
 # Print the team board for the GitHub repo of the current directory, one JSON line per open issue:
 #   {n, title, state, team, owner, stage, since, last, pr, evidence, ask, assignable, wip}
 #   team: the issue has board lines. owner: the earliest live CLAIM in comment order. stage: the newest
-#   STATUS's stage word. assignable: no owner, and ready, or a team ticket in review that is not review-ready
-#   (sent back or orphaned). wip: a team ticket a worker holds or the lead has yet to merge.
+#   STATUS's stage word. assignable: no owner, and ready, or a team ticket (board lines) that is backlog, or in
+#   review but not review-ready (sent back, orphaned or reclaimed, label or not). wip: a team ticket a worker holds or the lead has yet to merge.
 # Usage: board.sh [--active | --assignable] [--ready LABEL] [--from ISSUES.json --prs PRS.json]
 #   default ready label: ready-for-agent. --from/--prs read GraphQL issue nodes and PR rows from files
 #   instead of GitHub (board_test.sh uses them).
@@ -81,6 +81,7 @@ jq -sc --arg ready "$READY" --argjson prs "$prs" --argjson active "$ACTIVE" '
         evidence: ($status.l // "" | capture("\\| evidence: (?<e>.*)$").e // null),
         ask: (if ($labels | index("needs-founder")) then ($ask.l // null) else null end),
         assignable: ($owner == null and ($state == "ready"
+                     or ($team and $state == "backlog")
                      or ($team and $state == "review" and $stage != "review-ready"))),
         wip: ($team and ($state == "doing" or $state == "review" or $state == "blocked")
               and ($owner != null or $stage == "review-ready")) } ]

@@ -55,6 +55,7 @@ expect 7 ready null "a board word on a later line or mid-sentence is not a board
 expect 8 blocked null "open blocker"
 expect 9 doing worker-1 "CRLF stripped"
 expect 10 backlog null "released by its owner, no ready label"
+field 10 assignable true "a released team ticket without the ready label is still assignable"
 expect 11 ready null "prose starting with CLAIM is not a claim"
 expect 16 ready null "a CLAIM with trailing prose is not a claim"
 expect 12 doing worker-2 "two live claims at the same second: the earlier comment owns"
@@ -77,13 +78,13 @@ case "$ask" in "ASK which?"*) echo "ok   #4 ask text carried";; *) echo "FAIL #4
 last9=$(jq -r 'select(.n == 9) | .last' <<<"$out")
 [ "$last9" = "CLAIM worker-1 branch=a worktree=/x" ] && echo "ok   #9 last has no CR" || { echo "FAIL #9 last='$last9'"; fail=1; }
 active=$("$here/board.sh" --active --from "$tmp/issues.json" --prs "$tmp/prs.json" | tail -1)
-[ "$active" = '{"counts":{"backlog":2,"blocked":2,"doing":5,"ready":6,"review":4},"wip":8,"assignable":7}' ] && echo "ok   --active counts" || { echo "FAIL --active $active"; fail=1; }
+[ "$active" = '{"counts":{"backlog":2,"blocked":2,"doing":5,"ready":6,"review":4},"wip":8,"assignable":8}' ] && echo "ok   --active counts" || { echo "FAIL --active $active"; fail=1; }
 todo=$("$here/board.sh" --ready todo --from "$tmp/issues.json" --prs "$tmp/prs.json" | jq -r 'select(.n == 17) | .state')
 [ "$todo" = ready ] && echo "ok   --ready LABEL takes effect" || { echo "FAIL --ready todo gave '$todo'"; fail=1; }
 rows=$("$here/board.sh" --active --from "$tmp/issues.json" --prs "$tmp/prs.json" | jq -sc '[.[] | .n // empty] | sort')
-[ "$rows" = '[1,2,3,4,5,8,9,12,13,14,15,18,19]' ] && echo "ok   --active rows" || { echo "FAIL --active rows $rows"; fail=1; }
+[ "$rows" = '[1,2,3,4,5,8,9,10,12,13,14,15,18,19]' ] && echo "ok   --active rows" || { echo "FAIL --active rows $rows"; fail=1; }
 next=$("$here/board.sh" --assignable --from "$tmp/issues.json" --prs "$tmp/prs.json" | jq -sc '[.[].n]')
-[ "$next" = '[13,14,19,6,7,11,16]' ] && echo "ok   --assignable: team tickets first, then by number" || { echo "FAIL --assignable $next"; fail=1; }
+[ "$next" = '[10,13,14,19,6,7,11,16]' ] && echo "ok   --assignable: team tickets first, then by number" || { echo "FAIL --assignable $next"; fail=1; }
 "$here/board.sh" --ready >/dev/null 2>&1 && rc=0 || rc=$?
 [ "$rc" = 2 ] && echo "ok   --ready without a value exits 2" || { echo "FAIL --ready without a value rc=$rc"; fail=1; }
 exit $fail
