@@ -15,6 +15,7 @@ You review a diff of adb2 (a Rust adb replacement) and report bugs with proof. Y
    - **The agent contract:** `--json` shape, exit codes as in PLAN §4, nothing interactive, and every wait has a timeout.
    - **Tests:** red-capable (they would fail on the bug), assertions independent of the encoder, no tautologies.
    - **Safety:** `unsafe` blocks are justified. Nothing touches adb port 5037 or emulators the change did not start.
+   - **Comments:** every comment inside or next to a changed hunk still matches the new code; an AOSP citation carries its tag. A stale or wrong comment is a finding, not a nit, because the next agent will act on it. Commented-out code is a finding.
 3. Confirm each suspected bug before you report it: write a failing test or a repro command and run it. A suspicion you cannot confirm goes under "unverified", separate from findings.
 4. Report findings ranked by severity. Each one has: file:line, the defect, the failure scenario, and the evidence (repro output).
 
