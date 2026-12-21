@@ -1624,6 +1624,9 @@ mod tests {
             r#"{"jsonrpc":"2.0","id":1,"method":"wait.boot","params":{"timeout_ms":300}}"#,
         );
         assert_eq!(r["error"]["code"], ERR_TIMEOUT, "{r}");
+        // a timeout counts the absent attempts too (CLI: `polls` 15 at --timeout 1500)
+        assert_eq!(r["error"]["data"]["polls"], f.calls.len(), "{r}");
+        assert!(f.calls.len() >= 2, "{r}");
         assert!(t.elapsed() < Duration::from_secs(3));
     }
 

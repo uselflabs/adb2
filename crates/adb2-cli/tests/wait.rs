@@ -279,8 +279,15 @@ fn under_the_name_adb_the_hand_off_hint_does_not_mention_the_agent() {
         .stdin(Stdio::null())
         .output()
         .unwrap();
-    let out = String::from_utf8_lossy(&o.stdout).into_owned();
-    assert!(!out.contains("--via agent"), "{out}");
+    // `wait` has no row of its own under this name: it is the `*` stock hand-off, with no
+    // `fallback_reason` (stock is that row's own route)
+    let v = env_json(&o);
+    assert_eq!(
+        (v["op"].clone(), v["via"].clone(), v["status"].clone()),
+        (json!("wait"), json!("stock-adb"), json!(20)),
+        "{v}"
+    );
+    assert!(v.get("fallback_reason").is_none(), "{v}");
     assert_eq!(calls(&t), vec!["wait|boot".to_owned()]);
 }
 

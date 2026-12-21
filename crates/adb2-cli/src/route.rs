@@ -339,6 +339,8 @@ fn entry(name: &str) -> &'static Entry {
 
 /// The row for a command line (the word after the global options, and the arguments after it).
 /// `help` has a row only for its `--json` form: plain `adb2 help` is stock's.
+/// `wait` has no arm: under the name `adb` it is a stock command like any other (`*` row), and
+/// under `adb2` `helpers::try_run` handles it before this is asked.
 pub fn entry_for(word: Option<&str>, rest: &[String], json: bool) -> &'static Entry {
     match word {
         Some("agent") => match rest.first().map(String::as_str) {
