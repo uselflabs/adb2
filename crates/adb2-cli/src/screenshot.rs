@@ -20,18 +20,31 @@ use crate::json::{self, Kind};
 use crate::opts::{self, Plan, Split};
 use crate::route::Via;
 use adb2_core::agent::AgentError;
+use adb2_core::agent::resident::StateDir;
 use adb2_core::screenshot::{self, Shot, ShotError};
 use adb2_core::transport::{Error, Server};
 use std::ffi::{OsStr, OsString};
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// The whole run when `--timeout` is not given: connect, a cold agent push, capture, encode.
 const DEFAULT_BUDGET_MS: u64 = 30_000;
 
 /// Stock's PNG, captured: a screenshot is a few MB (`screencap -p` of a 1080x2424 photo is 1.3 MB).
+/// How long a cold call waits for the agent install after stock has delivered the shot. A push
+/// that is already in its last moments (the agent is ~1 MB; the emulator and fast USB finish it
+/// while stock is still encoding) completes inside this; anything slower would cost the caller
+/// more than the next call saves, so it is abandoned. The cold call costs at most stock + this.
+const INSTALL_GRACE: Duration = Duration::from_millis(200);
+
+/// How long an agent that failed to execute (126/127) is skipped before the warm probe is tried
+/// again. Not keyed by boot id: reading it is a device round trip, the very cost the skip saves,
+/// and a reboot does not make a `noexec` mount or a wrong loader work. Same length as
+/// `UNSUPPORTED_BACKOFF`, the resident agent's backoff for devices it cannot use.
+const NOEXEC_BACKOFF: Duration = Duration::from_secs(600);
+
 const STOCK_CAP: usize = 64 * 1024 * 1024;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -256,6 +269,9 @@ struct Failed {
     /// A command's exit code, when one ran and ended non-zero (status 20).
     exit_code: Option<i32>,
     via: &'static str,
+    /// Stock adb could not be started at all (not found, recursion guard), as opposed to running
+    /// and failing.
+    stock_unavailable: bool,
 }
 
 impl Failed {
@@ -265,6 +281,7 @@ impl Failed {
             message,
             exit_code: None,
             via,
+            stock_unavailable: false,
         }
     }
 
@@ -277,11 +294,37 @@ impl Failed {
     }
 }
 
+/// How the background agent install ended.
+enum Install {
+    /// Installed and run once; whether a push was needed.
+    Done(bool),
+    /// On the device but the shell cannot run it.
+    ExecFailed(String),
+    Failed(String),
+}
+
+/// The device the warm probe is skipped for after an exec failure: server, selector and the agent
+/// file names (content-addressed, so a new agent build is probed again).
+fn noexec_key(n: &opts::NativeShell) -> String {
+    let files: Vec<String> = screenshot::load_bins(&agent_file)
+        .iter()
+        .map(|b| adb2_core::agent::remote_path(b))
+        .collect();
+    format!(
+        "screenshot-noexec|{:?}|{:?}|{}",
+        n.server,
+        n.selector,
+        files.join(",")
+    )
+}
+
 /// What the native attempt left to decide.
 enum Native {
     /// The agent is not on the device (or not usable): this shot goes to stock while it is installed.
     NeedsAgent(String),
     Done(Done),
+    /// The agent file is on the device but cannot be executed: stock takes the shot, no install.
+    ExecFailed(String),
     /// Nothing usable came out of it; stock may take over, with this as the `fallback_reason`.
     Decline(String),
     Fail(Failed),
@@ -302,6 +345,23 @@ impl Run<'_> {
                 Native::Done(d) => (Ok(d), None),
                 Native::Fail(f) => (Err(f), None),
                 Native::NeedsAgent(why) => self.cold(&why),
+                Native::ExecFailed(why) if via == Via::Native => (
+                    Err(Failed::new(
+                        Kind::Server,
+                        format!("--via native: {why}; not handed to stock"),
+                        "native",
+                    )),
+                    None,
+                ),
+                Native::ExecFailed(why) => (
+                    self.stock().map(|mut d| {
+                        d.installed = Some(false);
+                        d
+                    }),
+                    Some(format!(
+                        "agent-exec-failed: {why}; ran stock `exec-out screencap -p`"
+                    )),
+                ),
                 Native::Decline(why) if via == Via::Native => (
                     Err(Failed::new(
                         Kind::Server,
@@ -346,6 +406,15 @@ impl Run<'_> {
             Err(why) => return Native::Decline(why),
         };
         let server = Server::new(n.server).with_deadline(self.budget.deadline());
+        let key = noexec_key(&n);
+        if self.split.via != Via::Native
+            && StateDir::from_env().is_some_and(|d| d.flagged_within(&key, NOEXEC_BACKOFF))
+        {
+            return Native::ExecFailed(
+                "the agent could not be executed on an earlier call; not probed again for 10 minutes"
+                    .into(),
+            );
+        }
         let r = if self.split.via == Via::Native {
             // may not use stock: install the agent first when it is missing, then shoot
             screenshot::capture_png(&server, &n.selector, &agent_file, self.budget.deadline())
@@ -380,16 +449,24 @@ impl Run<'_> {
                     format!(": {}", stderr.trim())
                 }
             )),
+            Err(e @ ShotError::AgentExec { .. }) => {
+                if let Some(d) = StateDir::from_env() {
+                    d.flag(&key);
+                }
+                Native::ExecFailed(e.to_string())
+            }
             Err(e) => self.classify(e),
         }
     }
 
     /// The agent is missing: stock takes this shot (never slower than stock) while a second
-    /// connection installs the agent, so the next call is warm. The command ends when both are
-    /// done. That is deliberate: a process that left early would cut the push off, and the next
-    /// call would be cold again; the cost is `max(stock shot, push)`, not their sum. The install
-    /// is bounded by the run's budget minus a short reserve in which an unfinished push's
-    /// temporary file is removed, so nothing outlives `--timeout`.
+    /// connection installs the agent, so the next call is warm. Once stock has delivered, the
+    /// install gets [`INSTALL_GRACE`] more; if it is still running, it is abandoned (the process
+    /// exit closes its connection) and this process's temporary files are removed, so a cold call
+    /// costs at most stock + [`INSTALL_GRACE`], never up to `--timeout`. The one case that waits
+    /// longer: stock cannot run at all, so the install is the only way to a shot. It is then
+    /// bounded by the run's budget minus a short reserve, kept for the cleanup of a push the
+    /// deadline cut off and for nothing else.
     fn cold(&self, why: &str) -> (Result<Done, Failed>, Option<String>) {
         let Ok(n) = self.device() else {
             return (
@@ -397,29 +474,80 @@ impl Run<'_> {
                 Some(format!("native route declined ({why}); ran stock")),
             );
         };
-        let reserve = std::time::Duration::from_millis(300)
+        let reserve = Duration::from_millis(300)
             .min(self.budget.end().saturating_duration_since(Instant::now()) / 4);
         let install_by = adb2_core::transport::Deadline::at(self.budget.end() - reserve);
         let (addr, sel, end) = (n.server, n.selector.clone(), self.budget.deadline());
-        let installer = std::thread::spawn(move || {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let key = noexec_key(&n);
+        std::thread::spawn(move || {
             let srv = Server::new(addr);
             let r = screenshot::install_agent(&srv, &sel, &agent_file, install_by);
-            if r.is_err() {
-                screenshot::remove_own_parts(&srv, &sel, end);
-            }
-            r.map(|(_, pushed)| pushed).map_err(|e| e.to_string())
+            let out = match r {
+                Ok((path, pushed)) => {
+                    match screenshot::verify_agent_runs(&srv, &sel, &path, install_by) {
+                        Ok(()) => Install::Done(pushed),
+                        Err(e @ ShotError::AgentExec { .. }) => Install::ExecFailed(e.to_string()),
+                        Err(e) => Install::Failed(e.to_string()),
+                    }
+                }
+                Err(e) => {
+                    screenshot::remove_own_parts(&srv, &sel, end);
+                    Install::Failed(e.to_string())
+                }
+            };
+            let _ = tx.send(out);
         });
         let shot = self.stock();
-        let installed = installer
-            .join()
-            .unwrap_or_else(|_| Err("the install thread panicked".into()));
+        let stock_down = shot.as_ref().is_err_and(|f| f.stock_unavailable);
+        let waited = if stock_down {
+            rx.recv().ok()
+        } else {
+            rx.recv_timeout(INSTALL_GRACE).ok()
+        };
         let mut reason =
             format!("agent-installing: {why}; this shot by stock `exec-out screencap -p`");
-        if let Err(e) = &installed {
-            reason.push_str(&format!("; agent install failed: {e}"));
+        let mut installed = false;
+        let mut pushed = false;
+        match waited {
+            Some(Install::Done(p)) => (installed, pushed) = (true, p),
+            Some(Install::ExecFailed(e)) => {
+                if let Some(d) = StateDir::from_env() {
+                    d.flag(&key);
+                }
+                reason =
+                    format!("agent-exec-failed: {e}; this shot by stock `exec-out screencap -p`");
+            }
+            Some(Install::Failed(e)) => reason.push_str(&format!("; agent install failed: {e}")),
+            None if stock_down => reason.push_str("; the install thread ended without an answer"),
+            None => {
+                let by = Instant::now() + Duration::from_secs(1);
+                let by = by.min(self.budget.end());
+                screenshot::remove_own_parts(
+                    &Server::new(addr),
+                    &n.selector,
+                    adb2_core::transport::Deadline::at(by),
+                );
+                reason.push_str(&format!(
+                    "; agent install abandoned: not finished {} ms after the stock shot",
+                    INSTALL_GRACE.as_millis()
+                ));
+            }
+        }
+        if stock_down
+            && installed
+            && let Native::Done(mut d) = self.native()
+        {
+            d.pushed = Some(pushed);
+            return (
+                Ok(d),
+                Some(format!(
+                    "agent-installing: {why}; stock adb could not run, so the shot was taken natively after the install"
+                )),
+            );
         }
         let shot = shot.map(|mut d| {
-            d.installed = Some(installed.is_ok());
+            d.installed = Some(installed);
             d
         });
         (shot, Some(reason))
@@ -453,7 +581,11 @@ impl Run<'_> {
         argv.extend(["exec-out".into(), "screencap".into(), "-p".into()]);
         argv.extend(self.args.extra.iter().cloned());
         let c = crate::passthrough::run_captured(&argv, STOCK_CAP, Some(self.budget.end()))
-            .map_err(|m| fail(Kind::StockAdb, m))?;
+            .map_err(|m| {
+                let mut f = fail(Kind::StockAdb, m);
+                f.stock_unavailable = true;
+                f
+            })?;
         if c.timed_out {
             return Err(fail(Kind::Timeout, self.budget.message()));
         }
@@ -631,8 +763,10 @@ fn check_target(path: &Path) -> Result<(), String> {
 /// (as with every rename-based writer). `/dev/null` is written directly.
 ///
 /// Every open is non-blocking and close-on-exec, and what was opened is checked with `fstat` on
-/// the descriptor itself, which is then the one written: the earlier [`check_target`] is not
-/// trusted, so a target swapped for a FIFO in between fails at once instead of hanging.
+/// the descriptor itself: the earlier [`check_target`] is not trusted, so a target swapped for a
+/// FIFO in between fails at once instead of hanging. That checked descriptor is the one written
+/// only for `/dev/null`; a regular file's bytes go to the `O_EXCL` temporary file's descriptor
+/// (itself `fstat`-checked) and reach the target by the rename.
 #[cfg(unix)]
 fn write_output(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let target = resolve(path)?;

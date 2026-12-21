@@ -353,7 +353,7 @@ Default route and `via`: native; the stock recipe, with `fallback_reason`, when 
   only reads the device, so stock may run after a failed attempt. `--via stock` runs it directly. `--via agent` is a usage error.
 - **Output**: `-o FILE`. Only a regular file or `/dev/null` can be a target; any other device (a tty can block a write), a pipe,
   socket, directory or block device is a usage error before any device work, and again if the target changes between that check and the
-  write (every open is non-blocking and checked with `fstat` on the descriptor that is written, so a swap fails at once, never hangs).
+  write (every open is non-blocking and checked with `fstat` on its descriptor, so a swap fails at once, never hangs; that checked descriptor is the one written only for `/dev/null`, a regular file is written to the `O_EXCL` temporary file and renamed).
   A regular file, existing or new, also through a symlink or a dangling one (written at the path the link points to), is replaced through
   a new file with a short random name (`.adb2-XXXXXXXX`, `O_EXCL|O_NOFOLLOW`) in the same directory and a rename. The replacement keeps the
   old file's permission bits and is a new inode, so hard links to the old file are not updated. A failure (a directory where the temporary
@@ -367,9 +367,13 @@ Default route and `via`: native; the stock recipe, with `fallback_reason`, when 
   content-addressed file, and a root-adbd guard) and runs `screencap | agent encode png-fast`; the ABI is not queried and nothing is hashed
   on the device (the file name is the content hash and was verified when it was pushed). When the agent is missing or not that file,
   the default route takes this shot with stock `exec-out screencap -p` while a second connection installs the agent, so the next call is
-  warm; the command ends when both are done (the push is bounded by `--timeout`, minus a short reserve in which an unfinished push's
-  temporary file is removed). `--json`: `via: "stock-adb"`, `fallback_reason` starting `agent-installing`, and `agent_installed`
-  (true/false; a failed install is named in `fallback_reason`). `--via native` never uses stock: with no agent it installs first, then
+  warm. Once stock has delivered, the install gets 200 ms more; a push still running is abandoned (its connection closes with the
+  process) and this process's temporary files are removed, so a cold call costs at most stock + 200 ms, never up to `--timeout`.
+  `--json`: `via: "stock-adb"`, `fallback_reason` starting `agent-installing` (naming an abandoned or failed install), and
+  `agent_installed` (true only after the pushed agent was run once and started). If stock cannot be started at all, the call waits for
+  the install inside `--timeout` and captures natively (`via: "native"`). An agent that is on the device but cannot be executed
+  (exit 126/127) is not "missing": `fallback_reason` starts `agent-exec-failed`, `agent_installed` is false, and later calls skip the
+  warm probe for that server, device and agent file for 10 minutes and go straight to stock. `--via native` never uses stock: with no agent it installs first, then
   captures natively, which can be slower than stock once. Success envelope: the usual fields plus
   `path`, `bytes`, `width`, `height`, `format: "png"`, and on the native route `encoder: "png-fast"`, `agent_pushed`.
 - **Failures** (JSON): `usage` 2; device selection errors typed as for `shell` (10-13); `timeout` 30 (`--timeout`, else a 30 s default for the

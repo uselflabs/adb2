@@ -356,6 +356,28 @@ impl StateDir {
             .is_some_and(|age| age < window)
     }
 
+    fn flag_path(&self, key: &str) -> PathBuf {
+        self.0
+            .join(format!("flag-{}", &hex(&sha256(key.as_bytes()))[..16]))
+    }
+
+    /// Remember `key` (any string a caller derives from a device and a fact about it) until
+    /// [`flagged_within`](Self::flagged_within) stops reporting it. Best effort: no state dir, no flag.
+    pub fn flag(&self, key: &str) {
+        if self.create_dir().is_ok() {
+            let _ = std::fs::write(self.flag_path(key), b"");
+        }
+    }
+
+    /// Whether [`flag`](Self::flag) was called for `key` less than `window` ago.
+    pub fn flagged_within(&self, key: &str, window: Duration) -> bool {
+        std::fs::metadata(self.flag_path(key))
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age < window)
+    }
+
     fn lock_path(&self, serial: &str) -> PathBuf {
         self.0.join(format!(
             "dev-{}.lock",

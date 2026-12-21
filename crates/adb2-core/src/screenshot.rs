@@ -73,6 +73,9 @@ pub enum ShotError {
     /// The agent is not on the device, is not the file that was deployed (size, owner), or cannot
     /// be executed: nothing was captured. `install_agent`, then try again, or use stock.
     AgentMissing { exit: u8, stderr: String },
+    /// The agent file is on the device with the right size and owner, but the shell could not run
+    /// it (126/127: `noexec` mount, wrong loader). Installing it again cannot help.
+    AgentExec { exit: u8, stderr: String },
     /// The shell ran, but the pipeline did not end 0: `screencap` failed or was cut short, the
     /// frame is of a format the encoder is not verified for, or the agent cannot execute.
     Encoder { exit: Option<u8>, stderr: String },
@@ -92,6 +95,11 @@ impl std::fmt::Display for ShotError {
                     stderr.trim()
                 )
             }
+            ShotError::AgentExec { exit, stderr } => write!(
+                f,
+                "the agent is on the device but cannot be executed (exit {exit}): {}",
+                stderr.trim()
+            ),
             ShotError::Encoder { exit, stderr } => {
                 match exit {
                     Some(c) => write!(f, "screencap | encoder exited {c}")?,
@@ -131,6 +139,37 @@ pub fn install_agent(
         .and_then(bin_for)
         .ok_or_else(|| AgentError::NoBinary(abi.clone()))?;
     deploy(server, sel, &bin, deadline)
+}
+
+/// Run the installed agent once (`encode png-fast` on an empty stdin, which it rejects with its
+/// own non-zero status): proves the shell can execute it, which the hash check of [`deploy`]
+/// cannot. [`ShotError::AgentExec`] when it cannot.
+pub fn verify_agent_runs(
+    server: &Server,
+    sel: &Selector,
+    path: &str,
+    deadline: Deadline,
+) -> Result<(), ShotError> {
+    let c = capture(
+        server,
+        sel,
+        &format!("{path} encode png-fast </dev/null"),
+        None,
+        deadline,
+        PushRoute::ShellV2,
+    )
+    .map_err(ShotError::Agent)?;
+    match c.exit {
+        Some(exit @ (126 | 127)) => Err(ShotError::AgentExec {
+            exit,
+            stderr: String::from_utf8_lossy(&c.stderr).into_owned(),
+        }),
+        Some(_) => Ok(()),
+        None => Err(ShotError::Encoder {
+            exit: None,
+            stderr: String::from_utf8_lossy(&c.stderr).into_owned(),
+        }),
+    }
 }
 
 /// After an install that did not finish (the run's deadline, a lost connection): remove the
@@ -180,9 +219,8 @@ pub fn capture_warm(
     let stderr = String::from_utf8_lossy(&c.stderr).into_owned();
     match c.exit {
         Some(0) => {}
-        Some(e @ (EXIT_MISSING | 126 | 127)) => {
-            return Err(ShotError::AgentMissing { exit: e, stderr });
-        }
+        Some(exit @ (126 | 127)) => return Err(ShotError::AgentExec { exit, stderr }),
+        Some(exit @ EXIT_MISSING) => return Err(ShotError::AgentMissing { exit, stderr }),
         Some(EXIT_ROOT) => {
             return Err(ShotError::Agent(AgentError::Unsupported(
                 "adbd runs as root".into(),

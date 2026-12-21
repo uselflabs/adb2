@@ -70,8 +70,17 @@ fn agent_dir(t: &Path) -> PathBuf {
 }
 
 fn adb2(t: &Path, port: Option<u16>, args: &[&str]) -> Output {
+    adb2_with(t, port, true, args)
+}
+
+/// `stock: false` leaves the hermetic "no stock adb anywhere" in place: spawning stock fails.
+fn adb2_with(t: &Path, port: Option<u16>, stock: bool, args: &[&str]) -> Output {
     let mut c = Command::new(env!("CARGO_BIN_EXE_adb2"));
-    c.hermetic().path_stock().env("PATH", t);
+    c.hermetic().env("PATH", t);
+    if stock {
+        c.path_stock();
+    }
+    c.env("ADB2_STATE_DIR", t.join("state"));
     c.env("ADB2_AGENT_DIR", agent_dir(t));
     if let Some(p) = port {
         c.args(["-P", &p.to_string()]);
@@ -600,4 +609,189 @@ fn a_cold_shot_still_comes_when_the_agent_cannot_be_installed() {
         "{v}"
     );
     assert!(out.exists());
+}
+
+fn part_files(f: &shot_device::Fake) -> Vec<String> {
+    let mut v: Vec<String> = f
+        .dev
+        .fs
+        .lock()
+        .unwrap()
+        .keys()
+        .filter(|k| k.contains(".part."))
+        .cloned()
+        .collect();
+    v.sort();
+    v
+}
+
+fn agent_present(f: &shot_device::Fake) -> bool {
+    f.dev
+        .fs
+        .lock()
+        .unwrap()
+        .contains_key(&adb2_core::agent::remote_path(shot_device::BIN))
+}
+
+/// A push that stalls on a slow link must not hold the shot stock already delivered: the call
+/// ends at stock plus the grace, the stalled push is abandoned and its temporary file removed.
+#[test]
+fn a_stalled_cold_push_is_abandoned_after_the_grace_and_leaves_no_part_file() {
+    let t = tempdir("cold-stall");
+    let f = cold_fake();
+    *f.dev.push_delay_ms.lock().unwrap() = 8000;
+    stock_stub(&t.0, &stock_png());
+    let out = t.0.join("shot.png");
+    let started = std::time::Instant::now();
+    let o = adb2(
+        &t.0,
+        Some(f.addr.port()),
+        &[
+            "--timeout",
+            "20000",
+            "--json",
+            "screenshot",
+            "-o",
+            out.to_str().unwrap(),
+        ],
+    );
+    let took = started.elapsed();
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
+    assert!(took < std::time::Duration::from_millis(3000), "{took:?}");
+    let v = json(&o);
+    assert_eq!(v["via"], "stock-adb");
+    assert_eq!(v["agent_installed"], false, "{v}");
+    assert!(
+        v["fallback_reason"].as_str().unwrap().contains("abandoned"),
+        "{v}"
+    );
+    assert_eq!(part_files(&f), Vec::<String>::new());
+    assert!(!agent_present(&f));
+}
+
+/// No stock to hand the shot to, and a push that cannot finish inside `--timeout`: the call ends
+/// at the timeout (the install stops early enough to clean up inside the budget).
+#[test]
+fn a_push_cut_by_the_timeout_still_has_time_to_remove_its_part_file() {
+    let t = tempdir("cold-reserve");
+    let f = cold_fake();
+    *f.dev.push_delay_ms.lock().unwrap() = 20_000;
+    let out = t.0.join("shot.png");
+    let started = std::time::Instant::now();
+    let o = adb2_with(
+        &t.0,
+        Some(f.addr.port()),
+        false,
+        &[
+            "--timeout",
+            "3000",
+            "--json",
+            "screenshot",
+            "-o",
+            out.to_str().unwrap(),
+        ],
+    );
+    let took = started.elapsed();
+    assert_ne!(o.status.code(), Some(0));
+    assert!(took < std::time::Duration::from_millis(4500), "{took:?}");
+    assert_eq!(part_files(&f), Vec::<String>::new());
+    assert!(!out.exists());
+}
+
+/// Stock cannot even start (no stock adb): the default route waits for the install inside the
+/// budget and takes the shot natively instead of failing.
+#[test]
+fn without_a_stock_adb_a_cold_default_shot_installs_then_captures_natively() {
+    let t = tempdir("cold-nostock");
+    let f = cold_fake();
+    let out = t.0.join("shot.png");
+    let o = adb2_with(
+        &t.0,
+        Some(f.addr.port()),
+        false,
+        &["--json", "screenshot", "-o", out.to_str().unwrap()],
+    );
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
+    let v = json(&o);
+    assert_eq!(v["via"], "native", "{v}");
+    assert_eq!(v["agent_pushed"], true);
+    assert!(agent_present(&f));
+    let (w, h, _) = decode(&std::fs::read(&out).unwrap());
+    assert_eq!((w, h), (2, 2));
+    assert_eq!(part_files(&f), Vec::<String>::new());
+}
+
+/// The agent file is there (size and owner right) but cannot be executed: that is not "missing".
+/// No install loop, an honest reason, and the next call goes straight to stock.
+#[test]
+fn an_agent_that_cannot_execute_is_reported_and_not_probed_again() {
+    let t = tempdir("noexec");
+    let f = fake_with_frame();
+    *f.dev.noexec.lock().unwrap() = true;
+    stock_stub(&t.0, &stock_png());
+    let out = t.0.join("shot.png");
+    let run = || {
+        adb2(
+            &t.0,
+            Some(f.addr.port()),
+            &["--json", "screenshot", "-o", out.to_str().unwrap()],
+        )
+    };
+    let v = json(&run());
+    assert_eq!(v["via"], "stock-adb", "{v}");
+    assert!(
+        v["fallback_reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("agent-exec-failed"),
+        "{v}"
+    );
+    assert_eq!(v["agent_installed"], false);
+    let services = shot_device::device_services(&f.dev);
+    assert_eq!(services.len(), 1, "{services:?}");
+    let v = json(&run());
+    assert_eq!(v["via"], "stock-adb");
+    assert!(
+        v["fallback_reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("agent-exec-failed"),
+        "{v}"
+    );
+    assert_eq!(shot_device::device_services(&f.dev), services);
+    assert_eq!(stock_calls(&t.0).len(), 2);
+}
+
+/// `agent_installed` means the agent was run once after the push and started.
+#[test]
+fn an_install_whose_agent_does_not_run_is_not_reported_as_installed() {
+    let t = tempdir("noexec-cold");
+    let f = cold_fake();
+    *f.dev.noexec.lock().unwrap() = true;
+    stock_stub(&t.0, &stock_png());
+    let out = t.0.join("shot.png");
+    let v = json(&adb2(
+        &t.0,
+        Some(f.addr.port()),
+        &["--json", "screenshot", "-o", out.to_str().unwrap()],
+    ));
+    assert_eq!(v["via"], "stock-adb", "{v}");
+    assert_eq!(v["agent_installed"], false, "{v}");
+    assert!(
+        v["fallback_reason"]
+            .as_str()
+            .unwrap()
+            .contains("agent-exec-failed"),
+        "{v}"
+    );
 }

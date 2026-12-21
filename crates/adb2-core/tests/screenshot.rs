@@ -100,14 +100,12 @@ fn a_format_the_encoder_is_not_verified_for_is_exit_3() {
 }
 
 #[test]
-fn an_agent_that_cannot_run_is_an_encoder_error_with_the_shells_words() {
+fn an_agent_that_cannot_run_is_an_exec_error_with_the_shells_words() {
     let f = start();
     *f.dev.raw.lock().unwrap() = frame_2x2();
     *f.dev.force_exit.lock().unwrap() = Some(126);
     match capture_png(&Server::new(f.addr), &sel(), &bin_for, dl()) {
-        Err(ShotError::Encoder {
-            exit: Some(126), ..
-        }) => {}
+        Err(ShotError::AgentExec { exit: 126, .. }) => {}
         other => panic!("{other:?}"),
     }
 }
@@ -209,13 +207,13 @@ fn a_root_adbd_is_refused_by_the_command_itself() {
 }
 
 #[test]
-fn a_command_that_cannot_be_executed_counts_as_a_miss() {
+fn a_command_that_cannot_be_executed_is_not_a_miss() {
     let f = start();
     preinstall(&f.dev);
     *f.dev.force_exit.lock().unwrap() = Some(126);
     assert!(matches!(
         capture_warm(&Server::new(f.addr), &sel(), &bins(), dl()),
-        Err(ShotError::AgentMissing { exit: 126, .. })
+        Err(ShotError::AgentExec { exit: 126, .. })
     ));
 }
 

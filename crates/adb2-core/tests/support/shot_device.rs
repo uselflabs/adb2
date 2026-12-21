@@ -28,6 +28,10 @@ pub struct Device {
     pub force_exit: Mutex<Option<u8>>,
     /// Paths whose owner is not the shell user (`[ -O path ]` is false).
     pub foreign: Mutex<Vec<String>>,
+    /// The push stalls this long (ms) after its temporary file exists, as a slow USB link would.
+    pub push_delay_ms: Mutex<u64>,
+    /// The agent file is there but the kernel refuses to run it (126), as on a `noexec` mount.
+    pub noexec: Mutex<bool>,
 }
 
 fn sha_hex(b: &[u8]) -> String {
@@ -75,12 +79,42 @@ fn serve_v2(dev: &Arc<Device>, cmd: &str, mut s: TcpStream) {
     }
     if let Some(rest) = cmd.strip_prefix("head -c ") {
         // head -c N > PART && chmod 755 PART && mv PART PATH || { rm -f PART; exit 1; }
-        let dest = rest.split(" mv ").nth(1).unwrap().split_whitespace().nth(1);
-        dev.fs
-            .lock()
+        let part = rest
+            .split("> ")
+            .nth(1)
             .unwrap()
-            .insert(dest.unwrap().to_string(), data);
+            .split_whitespace()
+            .next()
+            .unwrap();
+        let dest = rest
+            .split(" mv ")
+            .nth(1)
+            .unwrap()
+            .split_whitespace()
+            .nth(1)
+            .unwrap();
+        // `head` creates the file when it starts, before any byte arrives
+        dev.fs.lock().unwrap().insert(part.to_string(), Vec::new());
+        let ms = *dev.push_delay_ms.lock().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+        // `mv` fails when something removed the temporary file meanwhile
+        let mut fs = dev.fs.lock().unwrap();
+        if fs.remove(part).is_none() {
+            drop(fs);
+            return finish_v2(&mut s, b"", b"mv: no such file\n", 1);
+        }
+        fs.insert(dest.to_string(), data);
+        drop(fs);
         return finish_v2(&mut s, b"", b"", 0);
+    }
+    if cmd.ends_with(" encode png-fast </dev/null") {
+        let code = if *dev.noexec.lock().unwrap() {
+            126
+        } else {
+            let (mut out, mut e) = (Vec::new(), Vec::new());
+            pngenc::run(&mut [].as_slice(), &mut out, &mut e) as u8
+        };
+        return finish_v2(&mut s, b"", b"", code);
     }
     // The warm command (`adb2_core::screenshot::warm_command`): root guard, then per candidate
     // `[ -O P ] && [ -x P ] && [ "$(stat -c %s P 2>/dev/null)" = N ]` and the pipeline.
@@ -107,6 +141,11 @@ fn serve_v2(dev: &Arc<Device>, cmd: &str, mut s: TcpStream) {
             let ok = fs.get(path).is_some_and(|d| d.len() == size)
                 && !dev.foreign.lock().unwrap().iter().any(|f| f == path);
             drop(fs);
+            if ok && *dev.noexec.lock().unwrap() {
+                err.extend(b"sh: permission denied\n");
+                code = 126;
+                break;
+            }
             if ok {
                 let mut e = Vec::new();
                 code = pngenc::run(&mut raw.as_slice(), &mut out, &mut e) as u8;
@@ -145,6 +184,14 @@ fn serve_exec(dev: &Arc<Device>, cmd: &str, mut s: TcpStream) {
         if let Some(d) = dev.fs.lock().unwrap().get(path) {
             write!(s, "{}  {path}\n755 shell\n", sha_hex(d)).unwrap();
         }
+    } else if let Some(pat) = cmd.strip_prefix("rm -f ") {
+        // `rm -f /data/local/tmp/adb2-agent-*.part.<pid>.*`
+        let (pre, rest) = pat.split_once('*').unwrap();
+        let mid = rest.rsplit_once('*').unwrap().0;
+        dev.fs
+            .lock()
+            .unwrap()
+            .retain(|k, _| !(k.starts_with(pre) && k.contains(mid)));
     }
     // the stale-part sweep (`find ...`) prints nothing
 }
