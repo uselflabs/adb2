@@ -636,6 +636,8 @@ fn an_explicit_limit_is_refused_before_every_early_route() {
         &["-s", SERIAL, "agent", "status"],
         &["-s", SERIAL, "agent", "getprop", "ro.x"],
         &["-s", SERIAL, "agent", "up"],
+        &["-s", SERIAL, "ui", "dump"],
+        &["-s", SERIAL, "ui", "release"],
         &["serve", "--stdio"],
         &["devices"],
         &["version"],

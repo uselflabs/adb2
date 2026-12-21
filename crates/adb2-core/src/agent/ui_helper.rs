@@ -175,7 +175,11 @@ impl UiSession {
         let (hello, est) = loop {
             let n = match io.read(&mut buf) {
                 Ok(0) if sent => return Err(miss(Miss::BadProof)),
-                Ok(0) => return Err(miss(Miss::Other("the helper refused the connection".into()))),
+                Ok(0) => {
+                    return Err(miss(Miss::Other(
+                        "the helper refused the connection".into(),
+                    )));
+                }
                 Ok(n) => n,
                 Err(e) if is_timeout(&e) => {
                     return Err(if deadline.remaining().is_err() {
@@ -249,7 +253,9 @@ impl UiSession {
         self.io.write_all(&buf).map_err(AgentError::from)?;
         let f = self.recv()?;
         if f.id != id {
-            return Err(AgentError::Protocol(format!("response id {} for request {id}", f.id)).into());
+            return Err(
+                AgentError::Protocol(format!("response id {} for request {id}", f.id)).into(),
+            );
         }
         match f.kind {
             STATUS_OK => Ok(f.payload),
@@ -525,9 +531,9 @@ pub fn open(
                     "the running helper is from another adb2 version".into(),
                 )));
             }
-            stale
-                .release(deadline)
-                .map_err(|e| OpenError::Miss(Miss::Other(format!("releasing the old helper: {e}"))))?;
+            stale.release(deadline).map_err(|e| {
+                OpenError::Miss(Miss::Other(format!("releasing the old helper: {e}")))
+            })?;
         }
         Err(ConnectError::Miss(Miss::NoSocket(_))) if start_ok => {}
         Err(ConnectError::Miss(Miss::NoSocket(_))) => return Err(OpenError::NoHelper),

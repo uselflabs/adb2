@@ -1,0 +1,274 @@
+//! `adb2 ui dump` / `ui release` through the binary, without a device: the stock route against a
+//! stand-in `adb` that answers the recipe from bytes captured on an Android 17 emulator
+//! (`adb2-core/tests/fixtures/ui/stock-dump`), and the argument rules. The helper route is
+//! covered against a fake adbd in `adb2-core/tests/ui_helper.rs` and on a real device (PR notes).
+#![cfg(unix)]
+
+#[path = "support/envelope.rs"]
+mod envelope;
+#[path = "support/hermetic.rs"]
+mod hermetic;
+
+use hermetic::Hermetic;
+use serde_json::Value;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+const SENTINEL: &str = "@@ui-test-sentinel@@";
+
+struct Tmp(PathBuf);
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+impl std::ops::Deref for Tmp {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+fn tempdir(name: &str) -> Tmp {
+    let d = std::env::temp_dir().join(format!("adb2-ui-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    Tmp(d)
+}
+
+fn fx(name: &str, file: &str) -> Vec<u8> {
+    std::fs::read(format!(
+        "{}/../adb2-core/tests/fixtures/ui/stock-dump/{name}/{file}",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap()
+}
+
+/// What the device prints for the recipe script (`adb2_core::helper::script` framing).
+fn recipe_output(dump_out: &[u8], dump_rc: i32, xml: &[u8], xml_rc: i32) -> Vec<u8> {
+    let mut o = Vec::new();
+    o.extend(format!("{SENTINEL} B dump\n").bytes());
+    o.extend(dump_out);
+    o.extend(format!("\n{SENTINEL} E dump {dump_rc}\n{SENTINEL} B xml\n").bytes());
+    o.extend(xml);
+    o.extend(format!("\n{SENTINEL} E xml {xml_rc}\n").bytes());
+    o
+}
+
+/// A stock `adb` that logs argv and prints `answer` for the recipe.
+fn stock_stub(dir: &Path, answer: &[u8]) {
+    std::fs::write(dir.join("answer"), answer).unwrap();
+    let body = format!(
+        "#!/bin/sh\nPATH=/usr/bin:/bin\nIFS='|'; echo \"$*\" >> '{log}'\nunset IFS\ncat '{ans}'\n",
+        log = dir.join("calls.log").display(),
+        ans = dir.join("answer").display()
+    );
+    let p = dir.join("adb");
+    std::fs::write(&p, body).unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn adb2(args: &[&str], stock_dir: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_adb2"))
+        .hermetic()
+        .args(args)
+        .path_stock()
+        .env("PATH", stock_dir)
+        .env("ADB2_TEST_SENTINEL", SENTINEL)
+        // no helper route: nothing here talks to a device
+        .env("ADB2_RESIDENT", "off")
+        .env("ADB2_STATE_DIR", stock_dir.join("state"))
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
+}
+
+fn envelope_of(o: &Output) -> Value {
+    envelope::assert_no_duplicate_keys(&o.stdout, "ui envelope");
+    serde_json::from_slice(&o.stdout).unwrap_or_else(|e| {
+        panic!(
+            "not one JSON object: {e}: {}",
+            String::from_utf8_lossy(&o.stdout)
+        )
+    })
+}
+
+fn stderr(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
+
+#[test]
+fn ui_dump_via_stock_prints_exactly_the_files_bytes() {
+    let t = tempdir("a");
+    let xml = fx("shell-file", "file.xml");
+    stock_stub(&t, &recipe_output(&fx("shell-file", "stdout"), 0, &xml, 0));
+    let o = adb2(&["-s", "emu-1", "--via", "stock", "ui", "dump"], &t);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert_eq!(
+        o.stdout, xml,
+        "plain output is the dump's bytes and nothing else"
+    );
+    assert!(o.stderr.is_empty());
+    // one stock call, the globals kept, `-n`, and the recipe as one argument
+    let log = std::fs::read_to_string(t.join("calls.log")).unwrap();
+    let args: Vec<&str> = log.trim_end().split('|').collect();
+    assert_eq!(&args[..4], ["-s", "emu-1", "shell", "-n"]);
+    assert!(args[4].contains("uiautomator dump /data/local/tmp/adb2-ui-$$.xml"));
+    // the recipe is a multi-line script in one argument: one call is one line that starts with the globals
+    assert_eq!(
+        log.lines()
+            .filter(|l| l.starts_with("-s|emu-1|shell|"))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn ui_dump_json_envelope_carries_the_xml_and_the_route() {
+    let t = tempdir("b");
+    let xml = fx("shell-file", "file.xml");
+    stock_stub(&t, &recipe_output(&fx("shell-file", "stdout"), 0, &xml, 0));
+    let o = adb2(
+        &["-s", "emu-1", "--via", "stock", "--json", "ui", "dump"],
+        &t,
+    );
+    let v = envelope_of(&o);
+    assert_eq!(v["op"], "ui dump");
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["via"], "stock-adb");
+    assert_eq!(v["fallback_reason"], "--via stock");
+    assert_eq!(v["serial"], "emu-1");
+    assert_eq!(v["idle_ms"], 1000);
+    assert_eq!(v["bytes"], xml.len());
+    assert_eq!(v["xml"].as_str().unwrap().as_bytes(), xml.as_slice());
+    assert_eq!(v["status"], 0);
+}
+
+#[test]
+fn stocks_idle_error_is_a_typed_failure_and_never_a_stale_tree() {
+    let t = tempdir("c");
+    // captured from stock: rc 0 and the error on stderr; the recipe merges it into its section,
+    // and its own `cat` of the removed file fails
+    stock_stub(&t, &recipe_output(&fx("idle-error", "stderr"), 0, b"", 1));
+    let o = adb2(
+        &["-s", "emu-1", "--via", "stock", "--json", "ui", "dump"],
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(20));
+    let v = envelope_of(&o);
+    assert_eq!(v["ok"], false);
+    assert_eq!(v["error"]["kind"], "ui_not_idle");
+    assert!(v.get("xml").is_none());
+    // plain mode: nothing on stdout, one stderr line, a failing status
+    let o = adb2(&["-s", "emu-1", "--via", "stock", "ui", "dump"], &t);
+    assert!(o.stdout.is_empty());
+    assert_eq!(o.status.code(), Some(1));
+    assert!(
+        stderr(&o).contains("could not get idle state"),
+        "{}",
+        stderr(&o)
+    );
+}
+
+#[test]
+fn a_killed_uiautomator_is_reported_as_the_slot_being_held() {
+    let t = tempdir("d");
+    stock_stub(&t, &recipe_output(b"", 137, b"", 1));
+    let o = adb2(
+        &["-s", "emu-1", "--via", "stock", "--json", "ui", "dump"],
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(20));
+    assert_eq!(envelope_of(&o)["error"]["kind"], "ui_slot_busy");
+}
+
+#[test]
+fn auto_without_a_usable_helper_runs_the_recipe_and_says_why() {
+    let t = tempdir("e");
+    let xml = fx("shell-file", "file.xml");
+    stock_stub(&t, &recipe_output(&fx("shell-file", "stdout"), 0, &xml, 0));
+    // ADB2_RESIDENT=off is the helper being unavailable
+    let o = adb2(&["-s", "emu-1", "--json", "ui", "dump"], &t);
+    let v = envelope_of(&o);
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["via"], "stock-adb");
+    assert_eq!(
+        v["fallback_reason"],
+        "ADB2_RESIDENT=off; ran the stock recipe"
+    );
+    assert_eq!(v["xml"].as_str().unwrap().as_bytes(), xml.as_slice());
+}
+
+#[test]
+fn a_non_default_idle_is_never_silently_given_to_stock() {
+    let t = tempdir("f");
+    stock_stub(&t, b"unused");
+    // auto: the helper is unavailable and stock cannot wait for 0 ms: an error, not a changed meaning
+    let o = adb2(&["-s", "emu-1", "--json", "ui", "dump", "--idle", "0"], &t);
+    assert_eq!(o.status.code(), Some(14));
+    let v = envelope_of(&o);
+    assert_eq!(v["error"]["kind"], "ui_unavailable");
+    assert!(v["error"]["message"].as_str().unwrap().contains("--idle 0"));
+    // --via stock refuses it up front
+    let o = adb2(
+        &["-s", "emu-1", "--via", "stock", "ui", "dump", "--idle", "0"],
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(2));
+    assert!(
+        stderr(&o).contains("cannot honour --idle 0"),
+        "{}",
+        stderr(&o)
+    );
+    assert!(!t.join("calls.log").exists(), "stock never ran");
+}
+
+#[test]
+fn via_agent_does_not_fall_back_to_stock() {
+    let t = tempdir("g");
+    stock_stub(&t, b"unused");
+    let o = adb2(
+        &["-s", "emu-1", "--via", "agent", "--json", "ui", "dump"],
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(14));
+    assert_eq!(envelope_of(&o)["error"]["kind"], "ui_unavailable");
+    assert!(!t.join("calls.log").exists(), "stock never ran");
+}
+
+#[test]
+fn argument_errors_are_usage_and_run_nothing() {
+    let t = tempdir("h");
+    stock_stub(&t, b"unused");
+    for args in [
+        &["ui"][..],
+        &["ui", "nope"],
+        &["ui", "dump", "--idle"],
+        &["ui", "dump", "--idle", "x"],
+        &["ui", "dump", "--ttl", "0"],
+        &["ui", "dump", "extra"],
+        &["ui", "release", "--idle", "5"],
+        &["--via", "native", "ui", "dump"],
+    ] {
+        let o = adb2(args, &t);
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {}", stderr(&o));
+        assert!(stderr(&o).starts_with("adb2: "), "{args:?}: {}", stderr(&o));
+    }
+    assert!(!t.join("calls.log").exists(), "nothing reached stock");
+}
+
+#[test]
+fn release_with_no_state_means_no_helper_and_succeeds_quietly() {
+    let t = tempdir("i");
+    stock_stub(&t, b"unused");
+    // no secret has ever been made in this state dir, so no helper of ours can exist
+    let o = adb2(&["-s", "emu-1", "ui", "release"], &t);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert!(o.stdout.is_empty());
+    let o = adb2(&["-s", "emu-1", "--json", "ui", "release"], &t);
+    let v = envelope_of(&o);
+    assert_eq!(
+        (v["ok"].clone(), v["released"].clone()),
+        (true.into(), false.into())
+    );
+}

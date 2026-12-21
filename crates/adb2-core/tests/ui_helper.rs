@@ -19,7 +19,8 @@ const SECRET: [u8; 32] = [
     26, 27, 28, 29, 30, 31,
 ];
 const JAR_SHA: [u8; 32] = [0xcc; 32];
-const XML: &[u8] = b"<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation=\"0\"/>";
+const XML: &[u8] =
+    b"<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation=\"0\"/>";
 
 #[derive(Clone, Copy)]
 enum Mode {
@@ -32,11 +33,13 @@ enum Mode {
     OtherJar,
 }
 
+type Ops = Arc<Mutex<Vec<(u8, Vec<u8>)>>>;
+
 struct Fake {
     addr: SocketAddr,
     log: Arc<Mutex<Vec<String>>>,
     /// op codes the helper received, in order
-    ops: Arc<Mutex<Vec<(u8, Vec<u8>)>>>,
+    ops: Ops,
 }
 
 fn read_req(s: &mut TcpStream) -> Option<String> {
@@ -59,7 +62,9 @@ fn fake(mode: Mode) -> Fake {
             let Ok(mut s) = s else { return };
             let (log, ops) = (log2.clone(), ops2.clone());
             std::thread::spawn(move || {
-                let Some(first) = read_req(&mut s) else { return };
+                let Some(first) = read_req(&mut s) else {
+                    return;
+                };
                 log.lock().unwrap().push(first.clone());
                 if first.starts_with("host:tport:") {
                     s.write_all(b"OKAY\x01\0\0\0\0\0\0\0").unwrap();
@@ -129,7 +134,12 @@ fn helper(mode: Mode, s: &mut TcpStream, ops: &Mutex<Vec<(u8, Vec<u8>)>>) {
             let mut out = Vec::new();
             match (f.kind, parse_dump_payload(&f.payload)) {
                 (OP_UI_DUMP, Some(1)) => chan
-                    .seal(STATUS_ERR, f.id, b"no_root\nthe active window has no root node", &mut out)
+                    .seal(
+                        STATUS_ERR,
+                        f.id,
+                        b"no_root\nthe active window has no root node",
+                        &mut out,
+                    )
                     .unwrap(),
                 (OP_UI_DUMP, Some(2)) => chan
                     .seal(STATUS_ERR, f.id, b"not_idle\nno idle state", &mut out)
@@ -160,7 +170,10 @@ fn dl() -> Deadline {
 fn the_socket_name_comes_from_the_secret_alone() {
     // python3 hmac, bench/probes/resident-agent/vectors.py (ui_name)
     assert_eq!(ui_helper::socket_name(&SECRET), "adb2-ui-80500c4669547a7b");
-    assert_ne!(ui_helper::socket_name(&[9; 32]), ui_helper::socket_name(&SECRET));
+    assert_ne!(
+        ui_helper::socket_name(&[9; 32]),
+        ui_helper::socket_name(&SECRET)
+    );
 }
 
 #[test]
