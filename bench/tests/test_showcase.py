@@ -496,6 +496,13 @@ class StockDrift(Base):
         self.assertIn("host loaded (loadavg 7.01)", r["caveats"])  # the farther stock run, not the nearest one
         self.assertIn("host loaded (loadavg 7.01)", self.md())
 
+    def test_noisy_from_the_farther_stock_run(self):
+        run_dir(self.root, "stock-adb", "a", date="2026-12-20T10:00:00Z", sd=0.5, medians={"d_screencap": 100.0})
+        run_dir(self.root, "stock-adb", "b", date="2026-12-20T10:20:00Z", medians={"d_screencap": 105.0})
+        run_dir(self.root, "adb2", "c", **{**A2, "date": "2026-12-20T10:25:00Z"}, medians={"d_screencap": 50.0})
+        r = self.row(self.build(), "d_screencap")
+        self.assertIn(showcase.NOISY, r["caveats"])  # only run a (farther) is noisy
+
     def test_equal_ends_collapse_to_one_number(self):
         r = self.two_stock(100.0, 100.4, 50.0)
         self.assertEqual(r["ratio_text"], "2.00–2.01×")
