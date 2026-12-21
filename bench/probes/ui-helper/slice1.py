@@ -155,7 +155,7 @@ for i in range(20):
 say(f"  failures: {len(fails)}/20", fails[:3])
 release()
 
-say("== lazy slot: a started helper holds no UiAutomation until the first dump; the ui TTL frees it")
+say("== the ui TTL frees the slot while the helper process stays up")
 def stock_rc():
     p, _ = run(A + ["shell", "uiautomator dump /sdcard/slice1.xml >/dev/null 2>&1; echo $?"])
     return p.stdout.decode().strip()

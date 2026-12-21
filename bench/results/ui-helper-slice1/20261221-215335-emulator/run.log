@@ -1,0 +1,36 @@
+load1 13.11474609375 serial emulator-5576
+== differential: stock-before / helper / stock-after on each screen (cmp)
+  settings: helper 29326 B, IDENTICAL to stock before and after (attempt 1)
+  network: helper 26549 B, IDENTICAL to stock before and after (attempt 1)
+  apps: helper 27635 B, IDENTICAL to stock before and after (attempt 1)
+  display: helper 26549 B, IDENTICAL to stock before and after (attempt 1)
+== across transitions: the helper stays up while the screen changes; its warm dump is bracketed by stock dumps
+  -> network: warm helper dump 51 ms (warm), 26549 B; stock 26549 B, stock twice stable=True: IDENTICAL
+  -> apps: warm helper dump 78 ms (warm), 27635 B; stock 27635 B, stock twice stable=True: IDENTICAL
+  -> display: warm helper dump 30 ms (warm), 26549 B; stock 26549 B, stock twice stable=True: IDENTICAL
+  -> home: warm helper dump 583 ms (warm), 37433 B; stock 37433 B, stock twice stable=True: IDENTICAL
+  -> settings-again: warm helper dump 332 ms (warm), 29326 B; stock 29326 B, stock twice stable=True: IDENTICAL
+  differential verdict: ALL IDENTICAL
+== release frees the slot
+  release rc=0 (11 ms incl. process); stock dump issued right after: 'UI hierchary dumped to: /sdcard/slice1.xml\nrc=0'; helpers left: []
+  while a helper holds the slot, stock gives: rc=137
+== release then dump, 20 times (a dump right after a release must start a fresh helper)
+  failures: 0/20 []
+== lazy slot: a started helper holds no UiAutomation until the first dump; the ui TTL frees it
+  after dump, helper pids: ['9878'] | stock dump rc while it holds the slot: 137
+  at 5 s, helper pids: ['9878'] | stock rc: 137
+  at ~10 s (past the 8 s ui TTL): stock dump rc 0 in 2042 ms; helper process still up (own, longer TTL): ['9878']
+  the helper serves again afterwards: rc=0, 29326 B, 1056 ms
+  after `ui release`: helper pids [] | stock rc: 0
+== idle CPU of a resident helper
+  pid 9988: 0 and 0 clock ticks (10 ms each) in two idle 5 s windows
+== timings, host round trip, ms; load1 at start 7.55126953125
+  warm one-shot `ui dump` (new process, --idle 1000): median 19.3 min 11.7 max 43.3 (n=30)
+  warm one-shot `ui dump --idle 0`: median 17.0 min 9.1 max 23.5 (n=30)
+  serve ui.dump: first 16.1 ms, rest median 7.0 min 3.2 max 14.3 (n=59)
+  load1 now 7.55126953125
+  cold, jar on device: `ui dump` (starts helper): median 1308.1 min 1233.4 max 1562.5 (n=5)
+  cold, jar on device: stock recipe (interleaved): median 2065.6 min 2011.6 max 2164.1 (n=5)
+  cold, jar absent (push + start + dump): median 1351.4 min 1333.8 max 1421.7 (n=3)
+  load1 at end 8.02783203125
+== cleanup: helpers left on device: []
