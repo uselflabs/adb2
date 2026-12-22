@@ -354,6 +354,20 @@ pub static TABLE: &[Entry] = &[
         changes_device: true,
     },
     Entry {
+        name: "ui type",
+        summary: "type printable ASCII into the focused node; the text is not echoed",
+        args: "[--idle MS] [--ttl SECS] [--] TEXT",
+        route: Route::Stock,
+        via: &[Via::Agent, Via::Stock],
+        evidence: None,
+        meta: false,
+        adb2_only: true,
+        exit: &[0, 2, 10, 11, 12, 13, 14, 20, 30],
+        examples: &["adb2 -s emulator-5554 ui type 'hello world'"],
+        stock: "adb shell 'uiautomator dump F; cat F', check focus, then adb shell input text '...'",
+        changes_device: true,
+    },
+    Entry {
         name: "ui release",
         summary: "release this host's UI helper (frees its UiAutomation slot)",
         args: "",
@@ -452,6 +466,7 @@ pub fn entry_for(word: Option<&str>, rest: &[String], json: bool) -> &'static En
             Some("find") => entry("ui find"),
             Some("release") => entry("ui release"),
             Some("tap") => entry("ui tap"),
+            Some("type") => entry("ui type"),
             _ => entry("*"),
         },
         Some("settings") => match rest.first().map(String::as_str) {

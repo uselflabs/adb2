@@ -402,3 +402,121 @@ fn a_stream_cut_or_stalled_after_the_input_request_is_one_request_that_may_have_
         assert_eq!(shells.lock().unwrap().len(), 1, "{name}");
     }
 }
+
+// ---- ui type ----
+
+/// A marker that must appear only in the `input` command, never in anything adb2 prints or logs.
+const SECRET: &str = "s3cret-Zq9";
+
+/// Everything adb2 wrote apart from the device request: stdout, stderr and its own logs.
+fn printed(o: &Output, dir: &Path) -> String {
+    let mut s = String::from_utf8_lossy(&o.stdout).into_owned();
+    s.push_str(&String::from_utf8_lossy(&o.stderr));
+    for log in ["via.log", "phase.log"] {
+        s.push_str(&std::fs::read_to_string(dir.join(log)).unwrap_or_default());
+    }
+    s
+}
+
+#[test]
+fn type_writes_one_request_and_never_echoes_the_text() {
+    let t = tempdir("ty1");
+    stock_stub(&t, SCREEN, &ok_input());
+    let o = adb2(&["-s", "emu-1", "--json", "ui", "type", SECRET], &t);
+    let v = envelope_of(&o);
+    assert_eq!(o.status.code(), Some(0), "{v}");
+    assert_eq!(v["op"], "ui type");
+    assert_eq!(v["length"], SECRET.len());
+    assert_eq!(v["target"]["resource_id"], "p:id/field");
+    assert_eq!(v["effect"], "not_checked");
+    assert!(!printed(&o, &t).contains(SECRET), "{}", printed(&o, &t));
+    let calls = input_calls(&t);
+    assert_eq!(calls.len(), 1);
+    assert!(calls[0].contains("input text 's3cret-Zq9'"), "{calls:?}");
+    let o = adb2(&["-s", "emu-1", "ui", "type", SECRET], &t);
+    assert_eq!(o.status.code(), Some(0));
+    assert!(o.stdout.is_empty() && o.stderr.is_empty(), "{o:?}");
+}
+
+#[test]
+fn a_literal_percent_s_and_a_leading_dash_are_typed_not_rewritten() {
+    let t = tempdir("ty2");
+    stock_stub(&t, SCREEN, &ok_input());
+    for args in [&["a%sb"][..], &["--", "--help"], &["-x"]] {
+        let mut a = vec!["-s", "emu-1", "ui", "type"];
+        a.extend(args);
+        let o = adb2(&a, &t);
+        assert_eq!(o.status.code(), Some(0), "{args:?}: {o:?}");
+    }
+    let calls = input_calls(&t);
+    assert!(calls[0].contains("input text 'a%' && input text 'sb'"), "{calls:?}");
+    assert!(calls[1].contains("input text '--help'"), "{calls:?}");
+    assert!(calls[2].contains("input text '-x'"), "{calls:?}");
+}
+
+#[test]
+fn type_refusals_send_nothing_and_say_nothing_of_the_text() {
+    let t = tempdir("ty3");
+    stock_stub(&t, SCREEN, &ok_input());
+    let long = SECRET.repeat(60);
+    let bad = format!("{SECRET}\u{e9}");
+    for text in [bad.as_str(), long.as_str()] {
+        let o = adb2(&["-s", "emu-1", "--json", "ui", "type", text], &t);
+        let v = envelope_of(&o);
+        assert_eq!(o.status.code(), Some(2), "{v}");
+        assert_eq!(v["error"]["kind"], "ui_text_unsupported");
+        assert_eq!(v["may_have_run"], false);
+        assert!(!printed(&o, &t).contains(SECRET));
+        let o = adb2(&["-s", "emu-1", "ui", "type", text], &t);
+        assert_eq!(o.status.code(), Some(2));
+        assert!(!printed(&o, &t).contains(SECRET));
+    }
+    // checked before the device is contacted: not even the dump ran
+    assert!(!t.join("calls.log").exists());
+    for args in [
+        &["ui", "type"][..],
+        &["ui", "type", ""],
+        &["ui", "type", "one", SECRET],
+        &["ui", "type", "--nope", SECRET],
+        &["ui", "type", "--text", SECRET],
+    ] {
+        let mut a = vec!["-s", "emu-1", "--json"];
+        a.extend(args);
+        let o = adb2(&a, &t);
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {o:?}");
+        assert!(!printed(&o, &t).contains(SECRET), "{args:?}: {}", printed(&o, &t));
+    }
+    assert!(!t.join("calls.log").exists());
+
+    // no node has input focus
+    stock_stub(&t, &SCREEN.replace("focused=\"true\"", "focused=\"false\""), &ok_input());
+    let o = adb2(&["-s", "emu-1", "--json", "ui", "type", SECRET], &t);
+    let v = envelope_of(&o);
+    assert_eq!(o.status.code(), Some(20), "{v}");
+    assert_eq!(v["error"]["kind"], "ui_no_focus");
+    assert_eq!(v["may_have_run"], false);
+    assert!(!printed(&o, &t).contains(SECRET));
+    assert_eq!(input_calls(&t), Vec::<String>::new());
+}
+
+#[test]
+fn a_failed_type_does_not_repeat_what_the_device_printed() {
+    let t = tempdir("ty4");
+    stock_stub(&t, SCREEN, &section("input", &format!("bad: {SECRET}"), 255));
+    for args in [&["--json"][..], &[]] {
+        let mut a = vec!["-s", "emu-1"];
+        a.extend(args);
+        a.extend(["ui", "type", SECRET]);
+        let o = adb2(&a, &t);
+        assert_ne!(o.status.code(), Some(0));
+        assert!(!printed(&o, &t).contains(SECRET), "{}", printed(&o, &t));
+    }
+    // a cut stream, over adb2's own shell
+    let t = tempdir("ty5");
+    let (port, shells) = device(Shell::Cut, SCREEN, t.join("state"));
+    let o = on_device(port, &t, &["-s", "emu-1", "--json", "--via", "agent", "ui", "type", SECRET]);
+    let v = envelope_of(&o);
+    assert_eq!(v["may_have_run"], true, "{v}");
+    assert_eq!(shells.lock().unwrap().len(), 1);
+    assert!(!printed(&o, &t).contains(SECRET));
+}

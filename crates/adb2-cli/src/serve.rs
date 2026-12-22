@@ -1001,6 +1001,11 @@ fn after_word(rest: &[&str]) -> Result<(Vec<String>, Option<Selector>), String> 
             }
             "-d" => set(Selector::Usb, &mut sel)?,
             "-e" => set(Selector::Local, &mut sel)?,
+            // `ui type -- -d`: what follows is data, not a device option
+            "--" => {
+                positional.push("--".to_owned());
+                positional.extend(it.by_ref().map(|a| (*a).to_owned()));
+            }
             other => positional.push(other.to_owned()),
         }
     }

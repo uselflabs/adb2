@@ -520,7 +520,7 @@ pub(crate) struct Args {
 }
 
 fn parse(split: &Split, rest: &[String]) -> Result<Args, String> {
-    let usage = "usage: ui dump [--idle MS] [--ttl SECS]  |  ui find (--text T | --id ID | --desc D) [--contains] [--idle MS] [--ttl SECS]  |  ui tap (--text T | --id ID | --desc D) [--contains] [--idle MS] [--ttl SECS]  |  ui release   (--via auto|agent|stock and --json are global options, also accepted here)";
+    let usage = "usage: ui dump [--idle MS] [--ttl SECS]  |  ui find (--text T | --id ID | --desc D) [--contains] [--idle MS] [--ttl SECS]  |  ui tap (--text T | --id ID | --desc D) [--contains] [--idle MS] [--ttl SECS]  |  ui type [--idle MS] [--ttl SECS] [--] TEXT  |  ui release   (--via auto|agent|stock and --json are global options, also accepted here)";
     let mut it = rest.iter();
     let sub = it.next().map(String::as_str);
     let mut idle: Option<u32> = None;
@@ -530,8 +530,19 @@ fn parse(split: &Split, rest: &[String]) -> Result<Args, String> {
     let mut local_via = None;
     let mut by: Option<(Field, String)> = None;
     let mut contains = false;
+    let typing = sub == Some("type");
+    let mut text: Vec<String> = Vec::new();
     let mut it = it.peekable();
     while let Some(a) = it.next() {
+        // the text may be a password: nothing about `ui type`'s own words is ever echoed
+        if typing && a == "--" {
+            text.extend(it.by_ref().cloned());
+            break;
+        }
+        if typing && !a.starts_with("--") {
+            text.push(a.clone());
+            continue;
+        }
         let (name, inline) = match a.split_once('=') {
             Some((n, v)) if n.starts_with("--") => (n, Some(v.to_owned())),
             _ => (a.as_str(), None),
@@ -561,14 +572,14 @@ fn parse(split: &Split, rest: &[String]) -> Result<Args, String> {
                 }
             }
             "--contains" if matches!(sub, Some("find" | "tap")) => contains = true,
-            "--idle" if matches!(sub, Some("dump" | "find" | "tap")) => {
+            "--idle" if matches!(sub, Some("dump" | "find" | "tap" | "type")) => {
                 let v = val("a number of milliseconds")?;
                 idle = Some(
                     v.parse()
                         .map_err(|_| format!("--idle: '{v}' is not a number"))?,
                 );
             }
-            "--ttl" if matches!(sub, Some("dump" | "find" | "tap")) => {
+            "--ttl" if matches!(sub, Some("dump" | "find" | "tap" | "type")) => {
                 let v = val("a number of seconds")?;
                 v.parse::<u64>()
                     .map_err(|_| format!("--ttl: '{v}' is not a number"))?;
@@ -577,6 +588,9 @@ fn parse(split: &Split, rest: &[String]) -> Result<Args, String> {
             "--via" => {
                 let v = val("auto, agent or stock")?;
                 local_via = Some(Via::parse(&v)?);
+            }
+            _ if typing => {
+                return Err(format!("ui type: unknown option (put TEXT after `--`). {usage}"));
             }
             _ => return Err(format!("unexpected '{a}'. {usage}")),
         }
@@ -593,7 +607,7 @@ fn parse(split: &Split, rest: &[String]) -> Result<Args, String> {
         );
     }
     let mut default_reason = None;
-    if let Some(w @ "tap") = sub
+    if let Some(w @ ("tap" | "type")) = sub
         && let (v, Some(why)) = crate::uiact::resolve(via, w)
     {
         via = v;
@@ -612,6 +626,17 @@ fn parse(split: &Split, rest: &[String]) -> Result<Args, String> {
             let (idle_ms, ttl) = act_wait(idle, ttl, via)?;
             Sub::Act {
                 action: Action::Tap(query),
+                idle_ms,
+                ttl,
+            }
+        }
+        Some("type") => {
+            let Ok([text]) = <[String; 1]>::try_from(text) else {
+                return Err(format!("ui type takes exactly one TEXT (quote it). {usage}"));
+            };
+            let (idle_ms, ttl) = act_wait(idle, ttl, via)?;
+            Sub::Act {
+                action: Action::Type(text),
                 idle_ms,
                 ttl,
             }
@@ -702,7 +727,7 @@ pub fn try_run(
         Ok(a) => a,
         Err(m) => {
             let op = match positional.first().map(String::as_str) {
-                Some(w @ ("dump" | "find" | "release" | "tap")) => format!("ui {w}"),
+                Some(w @ ("dump" | "find" | "release" | "tap" | "type")) => format!("ui {w}"),
                 _ => "ui".to_owned(),
             };
             return Some(usage_op(split, &op, &m));

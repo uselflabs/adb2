@@ -19,12 +19,16 @@ use adb2_core::uifind::{self, Node, Query};
 pub enum Action {
     /// Tap the one node the query matches.
     Tap(Query),
+    /// Type into the node that has input focus. The text may be a password: it goes into the
+    /// device command and nowhere else (no envelope, message or log).
+    Type(String),
 }
 
 impl Action {
     pub fn op(&self) -> &'static str {
         match self {
             Action::Tap(_) => "ui tap",
+            Action::Type(_) => "ui type",
         }
     }
 }
@@ -79,6 +83,22 @@ pub fn sequence<R, E>(
     read: impl FnOnce() -> Result<(R, Vec<u8>), E>,
     act: impl FnOnce(&str) -> Result<Vec<u8>, ActErr>,
 ) -> Result<Done<R>, E> {
+    // text that cannot be typed is refused before the device is contacted at all
+    let typed = match action {
+        Action::Type(text) => match uiact::type_script(text) {
+            Ok(s) => Some(s),
+            Err(r) => {
+                return Ok(Done {
+                    read: None,
+                    target: None,
+                    matches: Vec::new(),
+                    acted: false,
+                    result: Err(ActErr::refused(text_refusal(r))),
+                });
+            }
+        },
+        Action::Tap(_) => None,
+    };
     let (how, xml) = read()?;
     let mut done = Done {
         read: Some(how),
@@ -101,6 +121,19 @@ pub fn sequence<R, E>(
                     Err(r) => Err(tap_refusal(q, &r)),
                 }
             }
+        },
+        Action::Type(_) => match uifind::nodes(&xml) {
+            Err(e) => Err(Fail::new("ui_unavailable", e.to_string())),
+            Ok(n) => match uiact::focused(&n) {
+                Some(n) => {
+                    done.target = Some(n.clone());
+                    Ok(typed.expect("built above for Type"))
+                }
+                None => Err(Fail::new(
+                    "ui_no_focus",
+                    "no node has input focus (tap a field first)",
+                )),
+            },
         },
     };
     done.result = command.map_err(ActErr::refused).and_then(|command| {
@@ -136,11 +169,27 @@ fn judge(action: &Action, sentinel: &str, out: &[u8]) -> Result<(), ActErr> {
                 .find(|l| !l.trim().is_empty())
                 .unwrap_or("")
         ),
+        // what it printed may quote the text
+        Action::Type(_) => String::new(),
     };
     Err(ActErr::sent(Fail::new(
         "ui_input_failed",
         format!("`input` exited {}{said}", s.code),
     )))
+}
+
+fn text_refusal(r: TextRefusal) -> Fail {
+    match r {
+        TextRefusal::Empty => Fail::new("usage", "ui type: TEXT is empty"),
+        TextRefusal::Unsupported => Fail::new(
+            "ui_text_unsupported",
+            "ui type takes printable ASCII only (space to ~)",
+        ),
+        TextRefusal::TooLong => Fail::new(
+            "ui_text_unsupported",
+            format!("ui type takes at most {} characters", uiact::MAX_TEXT),
+        ),
+    }
 }
 
 fn tap_refusal(q: &Query, r: &TapRefusal) -> Fail {
@@ -375,6 +424,17 @@ pub fn detail_json<R>(action: &Action, done: &Done<R>) -> String {
             }
             s
         }
+        Action::Type(text) => match &done.target {
+            Some(n) => {
+                let node = matches_json(std::slice::from_ref(n));
+                format!(
+                    ",\"length\":{},\"target\":{}",
+                    text.len(),
+                    &node[1..node.len() - 1]
+                )
+            }
+            None => format!(",\"length\":{}", text.len()),
+        },
     }
 }
 
