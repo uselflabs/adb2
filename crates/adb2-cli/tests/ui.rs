@@ -429,6 +429,8 @@ enum Helper {
     EmptyDump,
     /// an older adb2's helper (another jar): every request answers OK, op byte recorded
     OtherJar,
+    /// review r2: OK with a dump file cut between two tags
+    CutDump,
 }
 
 type Payloads = std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>;
@@ -576,6 +578,13 @@ fn helper_server_logged(mode: Helper, state: PathBuf) -> (u16, Payloads) {
                         if matches!(mode, Helper::Ok) {
                             log.lock().unwrap().push(f.payload.clone());
                             chan.seal(STATUS_OK, f.id, &ok_dump(), &mut out).unwrap();
+                        } else if matches!(mode, Helper::CutDump) {
+                            let mut v = 120_000u32.to_le_bytes().to_vec();
+                            let xml = fx("shell-file", "file.xml");
+                            let cut_at =
+                                2048 + xml[2048..].iter().position(|&b| b == b'>').unwrap() + 1;
+                            v.extend_from_slice(&xml[..cut_at]);
+                            chan.seal(STATUS_OK, f.id, &v, &mut out).unwrap();
                         } else if matches!(mode, Helper::EmptyDump) {
                             chan.seal(STATUS_OK, f.id, &120_000u32.to_le_bytes(), &mut out)
                                 .unwrap();
@@ -1321,7 +1330,9 @@ fn a_find_that_hits_a_stock_failure_keeps_the_dumps_typed_error() {
 
 #[test]
 fn a_cut_dump_is_unavailable_on_find_and_on_dump_never_no_match() {
-    // the dumper logs a failed write and `uiautomator` still exits 0 (AccessibilityNodeInfoDumper),
+    // the dumper logs a failed write and `uiautomator` still exits 0
+    // (`cmds/uiautomator/library/core-src/com/android/uiautomator/core/AccessibilityNodeInfoDumper.java:99-103`,
+    // android-17.0.0_r2),
     // so the recipe can hand over a file cut between two tags
     let xml = fx("shell-file", "file.xml");
     let cut_at = 2048 + xml[2048..].iter().position(|&b| b == b'>').unwrap() + 1;
@@ -1413,4 +1424,42 @@ fn a_node_with_inverted_visible_bounds_has_the_floor_centre() {
     let out = String::from_utf8_lossy(&o.stdout).into_owned();
     assert_eq!(out.split('\t').nth(1), Some("416 2366"), "{out:?}");
     assert_eq!(out.split('\t').nth(2), Some("221,2372,612,2361"));
+}
+
+#[test]
+fn a_cut_dump_from_the_helper_is_unavailable_on_dump_as_on_stock() {
+    // the helper calls the same `dumpWindowToFile` and reads the file back
+    // (`android/ui-helper/src/dev/adb2/ui/UiHelper.java`), so a write the dumper swallowed
+    // (`AccessibilityNodeInfoDumper.java:99-103`, android-17.0.0_r2) reaches its length-framed
+    // reply cut; the stock route refuses that file
+    let xml = fx("shell-file", "file.xml");
+    let cut_at = 2048 + xml[2048..].iter().position(|&b| b == b'>').unwrap() + 1;
+    let t = tempdir("cut-helper");
+    stock_stub(
+        &t,
+        &recipe_output(&fx("shell-file", "stdout"), 0, &xml[..cut_at], 0),
+    );
+    let port = helper_server(Helper::CutDump, t.join("state"));
+    for args in [
+        &["--via", "agent", "ui", "dump"][..],
+        &["ui", "dump"][..],
+        &["--via", "agent", "ui", "find", "--text", "Gmail"][..],
+    ] {
+        let mut a = vec!["-s", "emu-1", "--json"];
+        a.extend_from_slice(args);
+        let o = adb2_on(port, &a, &t);
+        let v = envelope_of(&o);
+        assert_eq!(o.status.code(), Some(14), "{args:?}: {v}");
+        assert_eq!(v["error"]["kind"], "ui_unavailable", "{args:?}: {v}");
+        assert!(v.get("xml").is_none(), "{args:?}: {v}");
+    }
+    let r = serve_on(
+        port,
+        &t,
+        concat!(
+            r#"{"jsonrpc":"2.0","id":1,"method":"ui.dump","params":{"serial":"emu-1","via":"agent"}}"#,
+            "\n"
+        ),
+    );
+    assert_eq!(r[0]["error"]["data"]["kind"], "ui_unavailable", "{r:?}");
 }

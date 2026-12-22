@@ -354,6 +354,13 @@ impl UiSession {
             )
             .into());
         }
+        // the helper's reply is length-framed but its file is not: a cut write arrives whole-looking
+        if op == OP_UI_DUMP && !crate::uidump::is_whole(body) {
+            return Err(AgentError::Protocol(
+                "UI helper: the dump is a cut file (no closing </hierarchy>)".into(),
+            )
+            .into());
+        }
         self.slot_ttl_ms = Some(ttl);
         Ok(body.to_vec())
     }

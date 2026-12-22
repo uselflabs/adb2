@@ -16,6 +16,11 @@ import json, os, re, shutil, subprocess, sys, tempfile, time, xml.etree.ElementT
 
 PORT = os.environ["PORT"]
 SERIAL = os.environ["SERIAL"]
+try:
+    _port = int(PORT)  # as stock reads it (ParseInt): 05037 is 5037
+except ValueError:
+    sys.exit("PORT must be a number")
+assert 1 <= _port <= 65535 and _port != 5037, "refusing port 5037"
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 ADB = os.environ.get("ADB", "adb")
 ADB2 = os.environ.get("ADB2", os.path.join(ROOT, "target/release/adb2"))
@@ -173,7 +178,9 @@ screens = [
     ("sound", ["am", "start", "-W", "-a", "android.settings.SOUND_SETTINGS"]),
     ("apps", ["am", "start", "-W", "-a", "android.settings.APPLICATION_SETTINGS"]),
 ]
-say(f"adb2: {run([ADB2, '--version']).stdout.decode().strip()}  device: <serial>  port: {PORT}")
+# `--version` is stock's (passed through); `--adb2-version` is the build under test
+_sha = subprocess.run(["git", "-C", ROOT, "rev-parse", "HEAD"], capture_output=True).stdout.decode().strip()
+say(f"adb2 build: {run([ADB2, '--adb2-version']).stdout.decode().strip()}  git: {_sha}  device: <serial>  port: {PORT}")
 seen_screens = set()
 total = 0
 for name, cmd in screens:

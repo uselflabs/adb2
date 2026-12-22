@@ -47,6 +47,17 @@ pub fn recipe_script(sentinel: &str) -> String {
 
 pub const SECTION_NAMES: [&str; 2] = ["dump", "xml"];
 
+/// A dump cut short is not the tree. The dumper logs a failed write and `uiautomator` still exits 0
+/// (`frameworks/base/cmds/uiautomator/library/core-src/com/android/uiautomator/core/AccessibilityNodeInfoDumper.java:99-103`,
+/// android-17.0.0_r2), on the stock recipe and in the helper (which reads the same file back), so
+/// both routes ask this. Whole means it ends with the closing `</hierarchy>`, or it is a
+/// self-closed hierarchy with no node (a tail of `/>` after nodes is just a cut between two of them).
+pub fn is_whole(xml: &[u8]) -> bool {
+    let tail = xml.trim_ascii_end();
+    let empty_hierarchy = tail.ends_with(b"/>") && !tail.windows(5).any(|w| w == b"<node");
+    tail.ends_with(b"</hierarchy>") || empty_hierarchy
+}
+
 /// The dump's bytes (the file, exactly), or why there is none.
 pub fn parse_recipe(sections: &[Section]) -> Result<Vec<u8>, RecipeError> {
     let [dump, xml] = sections else {
@@ -82,12 +93,7 @@ pub fn parse_recipe(sections: &[Section]) -> Result<Vec<u8>, RecipeError> {
             said.trim()
         )));
     }
-    // A dump cut short (the dumper logs a failed write and exits 0, `AccessibilityNodeInfoDumper`)
-    // is not the tree: whole means it ends with the closing `</hierarchy>`, or it is a self-closed hierarchy
-    // with no node (a tail of `/>` after nodes is just a cut between two of them).
-    let tail = xml.stdout.trim_ascii_end();
-    let empty_hierarchy = tail.ends_with(b"/>") && !tail.windows(5).any(|w| w == b"<node");
-    if !(tail.ends_with(b"</hierarchy>") || empty_hierarchy) {
+    if !is_whole(&xml.stdout) {
         return Err(RecipeError::Failed(
             "uiautomator dump wrote a cut file (no closing </hierarchy>)".into(),
         ));

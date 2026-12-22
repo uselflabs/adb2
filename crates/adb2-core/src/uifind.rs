@@ -122,7 +122,8 @@ pub fn find(xml: &[u8], q: &Query) -> Result<Vec<Node>, ParseError> {
 ///
 /// The document must be whole: balanced `<node>`/`</node>` inside one `<hierarchy>` that is closed
 /// (or self-closed) with only whitespace after it. A dump cut short is an error, never fewer
-/// nodes: the dumper logs a failed write and still exits 0 (`AccessibilityNodeInfoDumper.java`),
+/// nodes: the dumper logs a failed write and still exits 0 (`AccessibilityNodeInfoDumper.java:99-103`
+/// in frameworks/base `cmds/uiautomator/library/core-src/com/android/uiautomator/core/`, android-17.0.0_r2),
 /// so a partial file reaches this parser, and "no such node" would be a false answer.
 pub fn nodes(xml: &[u8]) -> Result<Vec<Node>, ParseError> {
     let doc = String::from_utf8_lossy(xml);
@@ -363,7 +364,9 @@ mod tests {
     }
 
     // a dump of two windows, from the stock format (attribute order and spelling as written by
-    // AccessibilityNodeInfoDumper); `&amp;`, `&lt;`, `&quot;` and `&#10;` are how it escapes
+    // AccessibilityNodeInfoDumper). Hand-made: the real dumper switches to `'` quoting for a value
+    // holding `"` and writes no `&quot;` (see the module doc); this one keeps `&quot;` and `&#10;`
+    // to pin that the decoder still reads every XML escape a future dumper might use.
     const TWO: &[u8] = b"<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation=\"1\"><node index=\"0\" text=\"\" resource-id=\"\" class=\"android.widget.FrameLayout\" package=\"p.one\" content-desc=\"\" checkable=\"false\" checked=\"false\" clickable=\"false\" enabled=\"true\" focusable=\"false\" focused=\"false\" scrollable=\"false\" long-clickable=\"false\" password=\"false\" selected=\"false\" bounds=\"[0,0][1080,2424]\" drawing-order=\"0\" hint=\"\"><node index=\"0\" text=\"A &amp; B &lt;c&gt; &quot;d&quot;&#10;e\" resource-id=\"p.one:id/t\" class=\"android.widget.TextView\" package=\"p.one\" content-desc=\"desc &gt; x\" checkable=\"false\" checked=\"false\" clickable=\"true\" enabled=\"false\" focusable=\"true\" focused=\"true\" scrollable=\"false\" long-clickable=\"false\" password=\"false\" selected=\"false\" bounds=\"[10,21][31,40]\" drawing-order=\"1\" hint=\"\" /><node index=\"1\" text=\"x\" resource-id=\"\" class=\"android.widget.Button\" package=\"p.one\" content-desc=\"\" checkable=\"false\" checked=\"false\" clickable=\"true\" enabled=\"true\" focusable=\"true\" focused=\"false\" scrollable=\"false\" long-clickable=\"false\" password=\"false\" selected=\"false\" bounds=\"[-5,0][5,3]\" drawing-order=\"2\" hint=\"\" /></node><node index=\"1\" text=\"x\" resource-id=\"\" class=\"android.widget.FrameLayout\" package=\"p.two\" content-desc=\"\" checkable=\"false\" checked=\"false\" clickable=\"false\" enabled=\"true\" focusable=\"false\" focused=\"false\" scrollable=\"false\" long-clickable=\"false\" password=\"false\" selected=\"false\" bounds=\"[0,0][10,10]\" drawing-order=\"0\" hint=\"\" /></hierarchy>";
 
     #[test]

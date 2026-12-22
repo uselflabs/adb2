@@ -21,7 +21,8 @@ ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
 ADB2=${ADB2:-target/release/adb2}
 ADB=${ADB:-adb}
-TAG=${TAG:-emulator}
+# no default: a phone run that forgot TAG would record the screen text as an emulator's
+: "${TAG:?set TAG=emulator-<n> or a-phone-name; only emulator* records the screen text}"
 RUNS=${RUNS:-30}
 OUT=bench/results/ui-find/$(date +%Y%m%d-%H%M%S)-$TAG
 mkdir -p "$OUT"/{stock1,adb2,stock2,cmds}
@@ -33,6 +34,25 @@ F=/data/local/tmp/adb2-bench-ui-$$.xml
 # (hash = the first 8 hex digits of sha256(secret), `ui_helper::device_dir`). Only that dir is removed:
 # the device may be shared with other sessions' helpers.
 own_dir() { [ -s "$STATE/secret" ] && echo "/data/local/tmp/adb2-ui-$(shasum -a 256 "$STATE/secret" | cut -c1-8)"; }
+# hyperfine records the command line it ran, which holds the serial and the find text. Runs from the EXIT
+# trap so that every way out (verify failure, load gate, a signal) leaves redacted files. Literal
+# replacement in python: the find text is arbitrary screen text, no sed metacharacters to escape.
+redact() {
+  [ -d "$OUT" ] || return 0
+  python3 -I - "$OUT" "$SERIAL" "${FIND_TEXT:-}" <<'PY'
+import os, sys
+out, serial, text = sys.argv[1:4]
+for d, _, names in os.walk(out):
+    for n in names:
+        p = os.path.join(d, n)
+        raw = open(p, "rb").read()
+        new = raw.replace(serial.encode(), b"<serial>")
+        if text and n != "env.txt":
+            new = new.replace(text.encode(), b"<find-text>")
+        if new != raw:
+            open(p, "wb").write(new)
+PY
+}
 cleanup() {
   "$ADB2" -s "$SERIAL" ui release >/dev/null 2>&1
   "$ADB" -s "$SERIAL" shell "rm -f $F" >/dev/null 2>&1
@@ -41,6 +61,7 @@ cleanup() {
     "$ADB" -s "$SERIAL" shell "rm -rf $d" >/dev/null 2>&1; echo "removed device dir $d" >> "$OUT/cleanup.txt"
   fi
   rm -rf "$STATE"
+  redact
 }
 trap cleanup EXIT
 if pgrep -x rustc >/dev/null; then echo "rustc is running: timings would be polluted" >&2; exit 3; fi
@@ -190,11 +211,6 @@ echo "== helper idle CPU and TTL exit"
 "$A2" -s "$SERIAL" ui release >/dev/null 2>&1
 stock_block stock2
 
-# hyperfine records the command line it ran, which holds the serial: redact it before anything is saved
-# (BSD and GNU sed differ on -i, so rewrite through a temp file)
-for f in "$OUT"/stock1/*.json "$OUT"/adb2/*.json "$OUT"/stock2/*.json "$OUT"/hyperfine.log; do
-  [ -f "$f" ] && sed "s/$SERIAL/<serial>/g" "$f" > "$f.red" && mv "$f.red" "$f"
-done
 {
   echo "# ui-find bench ($TAG, $TRANSPORT)"; echo
   echo "drift gate (stock1 vs stock2, 15%):"; echo '```'
