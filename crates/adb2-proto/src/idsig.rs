@@ -3,8 +3,8 @@
 //! Layout (little-endian, `client/incremental_utils.cpp:140-159`, android-17.0.0_r2): `version`
 //! i32, `hashingInfo` (i32 length + bytes), `signingInfo` (same), tree size i32, tree.
 //! `hashingInfo` is algorithm i32, log2 block size u8, then salt and root hash, each i32 length +
-//! bytes. The root is over SHA-256 of each 4 KiB block (salt first, last block zero-padded), then
-//! over those digests in blocks, until one digest is left: the root.
+//! bytes. The root is over SHA-256 of each 4 KiB block (last one zero-padded), then over those
+//! digests in blocks, until one digest is left: the root.
 //!
 //! The stored tree is those digest levels, each zero-padded to whole blocks, the level under the
 //! root first and the digests of the data last: the root is the digest of the tree's first page
@@ -31,8 +31,7 @@ pub enum IdsigError {
 }
 
 #[derive(Debug)]
-pub struct Header<'a> {
-    pub salt: &'a [u8],
+pub struct Header {
     pub root: [u8; 32],
     pub tree_size: u32,
     /// Offset of the tree: the file is this long plus `tree_size`.
@@ -66,9 +65,13 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Accepts version 2, SHA-256, 4 KiB blocks, a 32-byte root and any salt. `b` may be a prefix of
+/// Accepts version 2, SHA-256, 4 KiB blocks, a 32-byte root and no salt. `b` may be a prefix of
 /// the file, as long as it reaches the tree size.
-pub fn parse_header(b: &[u8]) -> Result<Header<'_>, IdsigError> {
+///
+/// A salt is "used exactly as in fs-verity" (`core/java/android/os/incremental/V4Signature.java:54`,
+/// frameworks/base, android-17.0.0_r2), which pads it before hashing. `apksigner`'s files have
+/// none, so a salted one is refused rather than hashed by a rule nothing here can check.
+pub fn parse_header(b: &[u8]) -> Result<Header, IdsigError> {
     let mut r = Reader { b, at: 0 };
     if r.i32()? != 2 {
         return Err(IdsigError::Unsupported("version"));
@@ -87,7 +90,9 @@ pub fn parse_header(b: &[u8]) -> Result<Header<'_>, IdsigError> {
     if 1usize.checked_shl(h.take(1)?[0].into()) != Some(BLOCK) {
         return Err(IdsigError::Unsupported("block size"));
     }
-    let salt = h.field()?;
+    if !h.field()?.is_empty() {
+        return Err(IdsigError::Unsupported("salt"));
+    }
     let root = h
         .field()?
         .try_into()
@@ -96,7 +101,6 @@ pub fn parse_header(b: &[u8]) -> Result<Header<'_>, IdsigError> {
         return Err(IdsigError::Unsupported("hashingInfo length"));
     }
     Ok(Header {
-        salt,
         root,
         tree_size,
         header_len: r.at,
@@ -115,9 +119,9 @@ pub fn tree_size_for_file(len: u64) -> u64 {
     blocks.saturating_mul(BLOCK as u64)
 }
 
-fn hash_block(salted: &Sha256, block: &[u8]) -> [u8; 32] {
+fn hash_block(block: &[u8]) -> [u8; 32] {
     const ZEROS: [u8; BLOCK] = [0; BLOCK];
-    let mut h = salted.clone();
+    let mut h = Sha256::new();
     h.update(block);
     h.update(&ZEROS[block.len()..]);
     h.finalize().into()
@@ -133,21 +137,15 @@ pub struct Tree {
 
 /// The hash tree of data fed in chunks of any size. Holds one digest per block (32 bytes per
 /// 4 KiB), never the data.
+#[derive(Default)]
 pub struct TreeHasher {
-    salted: Sha256,
     partial: Vec<u8>,
     digests: Vec<u8>,
 }
 
 impl TreeHasher {
-    pub fn new(salt: &[u8]) -> Self {
-        let mut salted = Sha256::new();
-        salted.update(salt);
-        TreeHasher {
-            salted,
-            partial: Vec::with_capacity(BLOCK),
-            digests: Vec::new(),
-        }
+    pub fn new() -> Self {
+        Self::default()
     }
 
     pub fn update(&mut self, mut chunk: &[u8]) {
@@ -156,7 +154,7 @@ impl TreeHasher {
             self.partial.extend_from_slice(&chunk[..n]);
             chunk = &chunk[n..];
             if self.partial.len() == BLOCK {
-                self.digests.extend(hash_block(&self.salted, &self.partial));
+                self.digests.extend(hash_block(&self.partial));
                 self.partial.clear();
             }
         }
@@ -165,16 +163,13 @@ impl TreeHasher {
     /// `None` when nothing was fed: an empty file has no tree.
     pub fn finish(mut self) -> Option<Tree> {
         if !self.partial.is_empty() {
-            self.digests.extend(hash_block(&self.salted, &self.partial));
+            self.digests.extend(hash_block(&self.partial));
         }
         let mut level = self.digests;
         let mut levels = Vec::new();
         while level.len() > 32 {
             level.resize(level.len().next_multiple_of(BLOCK), 0);
-            let above = level
-                .chunks(BLOCK)
-                .flat_map(|b| hash_block(&self.salted, b))
-                .collect();
+            let above = level.chunks(BLOCK).flat_map(hash_block).collect();
             levels.push(std::mem::replace(&mut level, above));
         }
         let root: [u8; 32] = level.try_into().ok()?;

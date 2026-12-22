@@ -39,12 +39,15 @@ The two stock arms differ by 1% (install) and 5% (total). `adb inc-server` had e
 | `--fastdeploy` | 8578 ms |
 | `--incremental` | 3663 ms |
 
-**Where stock's time goes** (device log of the same launch run; the log is not committed because it names other apps on the phone):
-writing the APK into the session 4.3 s; Play Protect's pre-install check about 1.4 s, against under 0.1 s for incremental;
-PackageManager's install step 1.2-1.5 s. Dexopt is skipped on both routes ("Skip dexopt").
+**Where stock's time goes** (same launch run): writing the APK into the session 4.3 s (the `phases` arm); Play Protect's
+pre-install check about 1.4 s, against under 0.1 s for incremental; PackageManager's install step 1.2-1.5 s, and 1.6-1.9 s for
+incremental, slightly longer than stock's [M]. Dexopt is skipped on both routes ("Skip dexopt"). The check and install-step
+times per row are in `20261222-a04-usb2-launch/timeline.json`, taken from the device log, which is not committed because it
+names other apps on the phone.
 
-**Emulator** (`20261222-emulator-split`, `20261222-emulator-launch`): stock takes 0.5-0.6 s and no route beats it beyond noise.
-The host was loaded, so this shows no win but does not rank the routes.
+**Emulator** [M]: stock's two arms have medians of 618 and 531 ms in `20261222-emulator-split`, and its counted rows in
+`20261222-emulator-launch` took 1027 and 911 ms. No route beats stock beyond noise. The host was loaded, so this shows no win
+but does not rank the routes.
 
 ## 2. Approaches
 
@@ -95,16 +98,20 @@ Holds for every way of enabling incremental. Reference: `bench/probes/install-fa
 
 - **Layout** (`client/incremental_utils.cpp:140-159` [C]): `version` i32, `hashingInfo` (i32 length + bytes), `signingInfo` (same), tree size
   i32, tree. All little-endian. `hashingInfo` holds algorithm i32, log2 block size u8, salt and root hash (each i32 length + bytes).
-- **Check:** SHA-256 over the APK in 4 KiB blocks (last one zero-padded, salt first if any), hash the digests level by level the
+- **Check:** SHA-256 over the APK in 4 KiB blocks (last one zero-padded), hash the digests level by level the
   same way until one is left, compare with the root hash. The reference checks only that. adb2 also requires the stored
   tree to equal the computed one, because stock sends it as is (`client/incremental_server.cpp:165-170`, `:361-394`) [C].
   Layout: `bench/probes/install-fast/idsig_tree.py`.
-- **Accept** only version 2, SHA-256, 4 KiB blocks and a 32-byte root. Anything else counts as "no `.idsig`".
+- **Accept** only version 2, SHA-256, 4 KiB blocks, an empty salt (fs-verity pads a salt, `V4Signature.java:54`, and
+  `apksigner` writes none) and a 32-byte root. Anything else counts as "no `.idsig`".
 - **Result on real Gradle files:** 7 of 7 cases as expected. Own signature matches (2 builds). Rejected: the other build's
   signature with an equal tree size (stock's size check accepts it), the same APK with one bit flipped, a truncated file, an unknown
   version, a missing file.
-- **Not covered:** who signed. The device checks that. An APK rewritten between the check and the install is also not covered; adb2 should
-  hash and serve the same open file.
+- **Not covered:** who signed. The device checks that.
+- **A rewrite after the check:** stock gets a link to the APK's path, not the open file that was hashed. adb2 compares the
+  file's size and times (and on Unix its inode) before and after hashing, when staging, and again just before starting stock. A
+  rewrite after that last check is not seen, including while stock's `inc-server` is still reading; the device verifies the blocks
+  it gets against the root.
 - **Placement:** the parser and tree hashing are sans-IO, so they belong in `adb2-proto` (it already has `sha2`), with the reference cases as tests.
 - **Cost:** one full read and hash of the APK per install. Not measured in Rust; the bench below has to include it.
 

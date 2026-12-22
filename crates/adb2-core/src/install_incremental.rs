@@ -23,14 +23,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use adb2_proto::idsig::{self, Tree, TreeHasher};
+use adb2_proto::idsig::{self, TreeHasher};
 
-/// Bounds on the search in Gradle's folder, which holds `<flavor>/<buildType>/`.
-const MAX_DEPTH: usize = 3;
+/// Bounds on the search in Gradle's folder. An app's APK is at most two folders down,
+/// `<flavors, combined into one name>/<buildType>/`; only test APKs, which Flutter does not copy,
+/// are a third (`VariantPathHelper.getDirectorySegments`, Android Gradle plugin 8.11.1).
+const MAX_DEPTH: usize = 2;
 const MAX_ENTRIES: usize = 256;
 const MAX_CANDIDATES: usize = 16;
-/// Each distinct salt is one more hash of the whole APK.
-const MAX_SALTS: usize = 4;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Reason {
@@ -41,7 +41,7 @@ pub enum Reason {
     /// The APK is empty or not a regular file.
     NotAFile,
     NoSignature,
-    /// Signatures were found in Gradle's folder, none for these bytes.
+    /// Signatures were found in Gradle's folder, none of those tried is for these bytes.
     NoMatch,
     ApkChanged,
     Io(String),
@@ -109,7 +109,6 @@ pub struct Checked {
 struct Candidate {
     path: PathBuf,
     bytes: Vec<u8>,
-    salt: Vec<u8>,
     root: [u8; 32],
     /// Where the tree starts in `bytes`.
     tree_at: usize,
@@ -132,11 +131,10 @@ fn candidate(path: PathBuf, apk_len: u64) -> io::Result<Option<Candidate>> {
     if u64::from(h.tree_size) != tree || (h.header_len as u64 + tree) != bytes.len() as u64 {
         return Ok(None);
     }
-    let (salt, root, tree_at) = (h.salt.to_vec(), h.root, h.header_len);
+    let (root, tree_at) = (h.root, h.header_len);
     Ok(Some(Candidate {
         path,
         bytes,
-        salt,
         root,
         tree_at,
     }))
@@ -145,15 +143,10 @@ fn candidate(path: PathBuf, apk_len: u64) -> io::Result<Option<Candidate>> {
 /// The first candidate whose root and tree are the APK's, reading the APK once however many there
 /// are.
 fn matching(apk: &mut File, len: u64, found: Vec<Candidate>) -> Result<Option<Candidate>, Reason> {
-    let mut hashers: Vec<(&[u8], TreeHasher)> = Vec::new();
-    for c in &found {
-        if hashers.len() < MAX_SALTS && hashers.iter().all(|(s, _)| *s != c.salt) {
-            hashers.push((&c.salt, TreeHasher::new(&c.salt)));
-        }
-    }
-    if hashers.is_empty() {
+    if found.is_empty() {
         return Ok(None);
     }
+    let mut hasher = TreeHasher::new();
     let mut buf = vec![0; 256 * 1024];
     let mut read = 0;
     loop {
@@ -168,22 +161,15 @@ fn matching(apk: &mut File, len: u64, found: Vec<Candidate>) -> Result<Option<Ca
         if read > len {
             return Err(Reason::ApkChanged);
         }
-        hashers.iter_mut().for_each(|(_, h)| h.update(&buf[..n]));
+        hasher.update(&buf[..n]);
     }
     if read != len {
         return Err(Reason::ApkChanged);
     }
-    let trees: Vec<(Vec<u8>, Option<Tree>)> = hashers
-        .into_iter()
-        .map(|(salt, h)| (salt.to_vec(), h.finish()))
-        .collect();
-    Ok(found.into_iter().find(|c| {
-        trees.iter().any(|(salt, tree)| {
-            *salt == c.salt
-                && tree
-                    .as_ref()
-                    .is_some_and(|t| t.root == c.root && t.tree == c.bytes[c.tree_at..])
-        })
+    Ok(hasher.finish().and_then(|t| {
+        found
+            .into_iter()
+            .find(|c| t.root == c.root && t.tree == c.bytes[c.tree_at..])
     }))
 }
 
@@ -217,7 +203,6 @@ fn idsig_files(dir: PathBuf) -> Vec<PathBuf> {
         }
     }
     found.sort();
-    found.truncate(MAX_CANDIDATES);
     found
 }
 
@@ -252,9 +237,11 @@ pub fn lookup(apk: &Path) -> Result<Checked, Reason> {
         if paths.is_empty() {
             return Err(Reason::NoSignature);
         }
+        // The limit counts files that could be this APK's, so others do not use it up.
         let found = paths
             .into_iter()
             .filter_map(|p| candidate(p, len).ok().flatten())
+            .take(MAX_CANDIDATES)
             .collect();
         let c = matching(&mut file, len, found)?.ok_or(Reason::NoMatch)?;
         Signature::Gradle {

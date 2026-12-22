@@ -1,7 +1,9 @@
-use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
+#[cfg(unix)]
+use std::time::Duration;
 
 // `adb2-core/src/lib.rs` is being changed by PR #181, so until that merges the module is compiled
 // into this test alone. Then: `pub mod install_incremental;` there, and a plain `use` here.
@@ -141,6 +143,9 @@ fn flipped(b: &[u8], at: usize) -> Vec<u8> {
     b
 }
 
+/// Where `tiny.apk.idsig` has its root hash.
+const ROOT_AT: usize = 0x15;
+
 /// Same size as [`APK`], one bit off: what stock's size check cannot tell apart.
 fn other_build() -> Vec<u8> {
     flipped(APK, 100)
@@ -195,6 +200,9 @@ fn a_signature_beside_that_cannot_be_proven_is_a_mismatch() {
     let tree_at = IDSIG.len() - 4096;
     let damaged_digest = flipped(IDSIG, tree_at);
     let damaged_padding = flipped(IDSIG, IDSIG.len() - 1);
+    // The tree is the APK's in both; only what the header says is wrong.
+    let wrong_root = flipped(IDSIG, ROOT_AT);
+    let wrong_tree_size = flipped(IDSIG, tree_at - 4);
     for (what, apk, idsig) in [
         ("another build", other_build(), IDSIG),
         ("version 3", APK.to_vec(), &version3[..]),
@@ -203,6 +211,12 @@ fn a_signature_beside_that_cannot_be_proven_is_a_mismatch() {
         ("empty", APK.to_vec(), b""),
         ("a damaged tree digest", APK.to_vec(), &damaged_digest[..]),
         ("damaged tree padding", APK.to_vec(), &damaged_padding[..]),
+        ("a wrong root", APK.to_vec(), &wrong_root[..]),
+        (
+            "another stated tree size",
+            APK.to_vec(),
+            &wrong_tree_size[..],
+        ),
     ] {
         let t = Tmp::new();
         // A good one in Gradle's folder does not hide the bad one stock would read.
@@ -241,43 +255,6 @@ fn only_a_matching_signature_is_taken_from_gradles_folder() {
     assert_eq!(signature(&apk), Err(Reason::NoMatch));
 }
 
-fn unhex(s: &str) -> Vec<u8> {
-    (0..s.len() / 2)
-        .map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap())
-        .collect()
-}
-
-/// Version, hashingInfo (SHA-256, 4 KiB, salt, root), empty signingInfo, one page of tree.
-fn made_idsig(salt: &[u8], root: &str, digests: &str) -> Vec<u8> {
-    let root = unhex(root);
-    let le = |n: usize| (n as u32).to_le_bytes();
-    let hashing = [&le(1)[..], &[12], &le(salt.len()), salt, &le(32), &root].concat();
-    let mut out = [&le(2)[..], &le(hashing.len()), &hashing, &le(0), &le(4096)].concat();
-    let mut tree = unhex(digests);
-    tree.resize(4096, 0);
-    out.extend(tree);
-    out
-}
-
-/// Each candidate's salt gives another root. Root and tree are for 4097 bytes of `i % 251` with
-/// the salt `salt`, from `bench/probes/install-fast/idsig_tree.py vectors`.
-#[test]
-fn candidates_with_different_salts() {
-    const ROOT: &str = "7fa0fe8b1fe728bcf48a9b4bbdc866c71b78021ba579d0ba9f0e5a8c580f01f8";
-    const DIGESTS: &str = "bee332fde39b2e0757eee0f2877f917ee6311838b60b9ac917e75fd9b49fd8e4\
-                           018e13f61ea83f4df7ab74c1deef7ec7f47cd71b68a31f47f3590b12d64bc782";
-    let t = Tmp::new();
-    let data: Vec<u8> = (0..4097).map(|i| (i % 251) as u8).collect();
-    let apk = t.put(FLUTTER, &data);
-    t.put(
-        "outputs/apk/a/stale.apk.idsig",
-        &made_idsig(b"", ROOT, DIGESTS),
-    );
-    let bytes = made_idsig(b"salt", ROOT, DIGESTS);
-    let path = t.put("outputs/apk/b/app.apk.idsig", &bytes);
-    assert_eq!(signature(&apk), Ok(Signature::Gradle { path, bytes }));
-}
-
 #[test]
 fn a_damaged_tree_in_gradles_folder_is_passed_over() {
     let t = Tmp::new();
@@ -297,35 +274,22 @@ fn a_damaged_tree_in_gradles_folder_is_passed_over() {
     );
 }
 
-/// The first 16 files by path are tried, whatever they hold.
+/// Files that cannot be this APK's do not count towards the 16 that are tried, by path.
 #[test]
-fn the_search_tries_a_bounded_number_of_files() {
+fn the_search_tries_a_bounded_number_of_signatures() {
     let t = Tmp::new();
     let apk = t.put(FLUTTER, APK);
+    for i in 0..20 {
+        t.put(&format!("outputs/apk/junk{i:02}.idsig"), b"junk");
+    }
+    // Another build's: the header and the size fit, the root does not.
+    let other = flipped(IDSIG, ROOT_AT);
     for i in 0..15 {
-        t.put(&format!("outputs/apk/{i:02}.idsig"), b"junk");
+        t.put(&format!("outputs/apk/other{i:02}.idsig"), &other);
     }
     t.put("outputs/apk/z.idsig", IDSIG);
     assert!(matches!(signature(&apk), Ok(Signature::Gradle { .. })));
-    t.put("outputs/apk/15.idsig", b"junk");
-    assert_eq!(signature(&apk), Err(Reason::NoMatch));
-}
-
-/// The first 4 salts by path are hashed. The fixture's own salt is empty.
-#[test]
-fn the_search_hashes_a_bounded_number_of_salts() {
-    let t = Tmp::new();
-    let apk = t.put(FLUTTER, APK);
-    let zero = "00".repeat(32);
-    for salt in ["1", "2", "3"] {
-        t.put(
-            &format!("outputs/apk/{salt}.idsig"),
-            &made_idsig(salt.as_bytes(), &zero, ""),
-        );
-    }
-    t.put("outputs/apk/z.idsig", IDSIG);
-    assert!(matches!(signature(&apk), Ok(Signature::Gradle { .. })));
-    t.put("outputs/apk/4.idsig", &made_idsig(b"4", &zero, ""));
+    t.put("outputs/apk/other15.idsig", &other);
     assert_eq!(signature(&apk), Err(Reason::NoMatch));
 }
 
@@ -355,7 +319,7 @@ fn the_gradle_search_is_for_the_flutter_layout_only_and_bounded() {
     }
     let t = Tmp::new();
     let apk = t.put(FLUTTER, APK);
-    t.put("outputs/apk/a/b/c/d/app.apk.idsig", IDSIG);
+    t.put("outputs/apk/a/b/c/app.apk.idsig", IDSIG);
     assert_eq!(signature(&apk), Err(Reason::NoSignature));
 }
 
@@ -431,26 +395,89 @@ fn an_apk_rewritten_after_the_check_is_refused() {
     assert_eq!(stage(&checked).err(), Some(Reason::ApkChanged));
 }
 
-/// nextest runs each test in its own process, so a folder with this pid that appears here is from
-/// this call. Only new ones count: a killed run may have left some, and pids come round again.
+/// `stage` makes its folder in the process's temporary directory, which the other tests here use
+/// at the same time, so this looks for a leftover in a process with a directory of its own.
 #[test]
 fn a_refused_staging_leaves_no_folder() {
+    const CHILD: &str = "ADB2_TEST_LEAK";
+    if std::env::var_os(CHILD).is_some() {
+        let t = Tmp::new();
+        let apk = t.put("a.apk", APK);
+        t.put("a.apk.idsig", IDSIG);
+        let checked = lookup(&apk).unwrap();
+        fs::remove_file(&apk).unwrap();
+        assert!(matches!(stage(&checked), Err(Reason::Io(_))));
+        let left: Vec<_> = fs::read_dir(std::env::temp_dir())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .filter(|n| n.to_string_lossy().starts_with("adb2-inc-"))
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
+        println!("looked for a leftover");
+        return;
+    }
+    let tmp = Tmp::new();
+    // guard: no-adb (runs this test binary again, for this one test)
+    let out = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "a_refused_staging_leaves_no_folder",
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        // `temp_dir` reads the first on Unix, the others on Windows.
+        .envs(["TMPDIR", "TMP", "TEMP"].map(|k| (k, &tmp.0)))
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && text.contains("looked for a leftover"),
+        "{text}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn a_dangling_link_beside_the_apk_is_a_mismatch() {
+    let t = Tmp::new();
+    let apk = t.put("a.apk", APK);
+    std::os::unix::fs::symlink(t.0.join("gone"), t.0.join("a.apk.idsig")).unwrap();
+    assert_eq!(signature(&apk), Ok(Signature::BesideMismatch));
+}
+
+/// Opening a fifo waits for a writer that never comes, so the lookup gets a time limit.
+#[test]
+#[cfg(unix)]
+fn a_fifo_for_a_signature_is_not_opened() {
+    use std::os::unix::ffi::OsStrExt;
+    let t = Tmp::new();
+    let apk = t.put("a.apk", APK);
+    let fifo = std::ffi::CString::new(t.0.join("a.apk.idsig").as_os_str().as_bytes()).unwrap();
+    // SAFETY: a NUL-terminated path that lives across the call.
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+    let (send, done) = std::sync::mpsc::channel();
+    std::thread::spawn(move || send.send(signature(&apk)));
+    let got = done
+        .recv_timeout(Duration::from_secs(10))
+        .expect("lookup is stuck on the fifo");
+    assert_eq!(got, Ok(Signature::BesideMismatch));
+}
+
+/// Same file, size and modification time: only the change time tells.
+#[test]
+#[cfg(unix)]
+fn an_apk_rewritten_in_place_with_its_time_restored_is_refused() {
     let t = Tmp::new();
     let apk = t.put("a.apk", APK);
     t.put("a.apk.idsig", IDSIG);
     let checked = lookup(&apk).unwrap();
-    fs::remove_file(&apk).unwrap();
-    let prefix = format!("adb2-inc-{}-", std::process::id());
-    let folders = || -> HashSet<_> {
-        fs::read_dir(std::env::temp_dir())
-            .unwrap()
-            .flatten()
-            .map(|e| e.file_name())
-            .filter(|n| n.to_string_lossy().starts_with(&prefix))
-            .collect()
-    };
-    let before = folders();
-    assert!(matches!(stage(&checked), Err(Reason::Io(_))));
-    let left: Vec<_> = folders().difference(&before).cloned().collect();
-    assert!(left.is_empty(), "{left:?}");
+    let time = fs::metadata(&apk).unwrap().modified().unwrap();
+    // Linux moves the change time once per clock tick.
+    std::thread::sleep(Duration::from_millis(50));
+    fs::write(&apk, other_build()).unwrap();
+    let f = fs::File::options().write(true).open(&apk).unwrap();
+    f.set_modified(time).unwrap();
+    drop(f);
+    assert_eq!(stage(&checked).err(), Some(Reason::ApkChanged));
 }
