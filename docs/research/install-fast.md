@@ -9,7 +9,7 @@ sha1 (`flutter_tools/lib/src/android/android_device.dart`, `_installApp`, `isLat
 > **Warning: a connection lost late in an incremental update deletes the app and its data.** Android does this, not adb, so it
 > applies to every incremental route: `adb install --incremental`, plain stock `adb install` with an `.idsig` beside the APK (the
 > Gradle-only route of §3), and any adb2 route built on them. Seen on the A04 with Android 14, the only version tested; one cut also
-> restarted the phone's Android system. Streamed installs cut the same way kept the app and its data (5 of 5). Details in §4.
+> restarted the phone's Android system. Streamed installs whose client was killed kept the app and its data (5 of 5). Details in §4.
 
 **Fastest route, with that risk.** Install incrementally, using the `.idsig` that Gradle can already write. On the A04 over USB 2.0, with a 165 MB
 Flutter debug APK, the install call drops from 8.4 s to 3.5 s (**2.4x**), and install plus first Dart frame from
@@ -79,27 +79,34 @@ but does not rank the routes.
 
 ### Losing the connection deletes the app
 
-A04, Android 14, stock 37.0.0, updates of a 150 MB debug APK that take about 3.5 s
+A04, Android 14, stock 37.0.0, updates of a 165 MB debug APK (cable run: 150 MB) that take about 3.5 s
 (`bench/results/install-fast/20261222-a04-usb2-cut/cut.json`, functional runs, one phone) [M]:
 
 | cut during an incremental update | app and data |
 |---|---|
-| cable pulled by hand as the phone committed the install | deleted |
-| stock alone: client and `inc-server` killed at 0.8, 1.4, 1.8, 2.2 s | old build and data kept (4 of 4) |
+| cable pulled by hand (through adb2, #189 build) as the phone committed the install | deleted |
+| stock alone: client and `inc-server` killed at 0.8 s | old build and data kept (1 of 1) |
+| the same at 1.4, 1.8, 2.2 s | not valid: the phone was still busy with the previous cut and received no data |
 | the same at 2.35, 2.6, 3.0 s | deleted (3 of 3); at 2.35 s `system_server` also crashed and restarted |
-| only `inc-server` killed at 2.7 s | stock streams instead and prints `Success`, exit 0, **but the data is gone** (1 of 1) |
-| Ctrl-C (SIGINT to the process group) at 2.8, 3.2 s | deleted (2 of 2) |
+| only `inc-server` killed at 2.7 s (through adb2) | stock streams instead and prints `Success`, exit 0, **but the data is gone** (1 of 1) |
+| Ctrl-C (SIGINT to the process group) at 2.8, 3.2 s (through adb2) | deleted (2 of 2) |
 | control: streamed install, client killed at 2, 4, 5.5, 7, 8 s | app and data kept (5 of 5) |
 
-- **Window:** from about 2.3 s to at least 3.0 s of 3.5 s here. The end was not measured, and a slower link makes it longer [E].
+- Five more runs through adb2 kept the data because the sender stayed alive: `--timeout` (2), SIGINT to adb2 only (2), screen off (1).
+- **Window:** deletions were seen for cuts from 2.35 s to 3.2 s. The start is unknown: 0.8 s was safe once, and nothing between 0.8
+  and 2.35 s was really tested. The log and the source together suggest it opens by about 1.5 s at the latest [E]. **Do not count on
+  any moment of an update being safe.**
+- **It can happen after the phone has marked the install as done** (0.5 s after, in the 3.2 s run). Do not unplug before the command
+  has returned. A few seconds more is safer [E]: `inc-server` can outlive the client (`client/incremental.cpp:394-396`) [C].
 - **Cause** [C]: when the data loader reports `DATA_LOADER_UNRECOVERABLE` after the session is ready,
   `PackageInstallerSession.onSystemDataLoaderUnrecoverable()` calls `deletePackageX` for all users (`android14-release`,
   `PackageInstallerSession.java:2283-2297`, `:4242-4249`). The phone's log shows that status (9), then the deletion.
-- **Other versions:** the same method is in the AOSP release branches of Android 12, 13, 15 and 16 [C]; Android 11 has a
-  `deletePackageX` call that was not traced. None of these was tested.
+- **Other versions:** the same method is in the AOSP release branches of Android 12, 13, 15 and 16 and in
+  `android-17.0.0_r2` [C]. Android 11 gets to `deletePackageX` through `onStorageUnhealthy()` (`android11-release`, `:1582-1596`,
+  `:2776-2783`) [C]. None of these was tested.
 - **Not tested:** a late adb server restart and a phone reboot. Both cut the same connection.
 - **To avoid it:** keep no `.idsig` beside the APK, or pass `--no-incremental`, or set `ADB_INSTALL_DEFAULT_INCREMENTAL=0` on the
-  host. The device setting `enable_adb_incremental_install_default` is no protection: on an API 37 emulator stock still went
+  host (an explicit `--incremental` overrides it). From the source, not cut-tested: `client/adb_install.cpp:378-419`, `:438` [C]. The device setting `enable_adb_incremental_install_default` is no protection: on an API 37 emulator stock still went
   incremental with it set to `0` (not a saved run).
 
 ### Other risks
@@ -115,7 +122,7 @@ A04, Android 14, stock 37.0.0, updates of a 150 MB debug APK that take about 3.5
 | no `.idsig`, or one that does not match | stock, before any byte is sent | to test |
 | no `android.software.incremental_delivery` | stock, before any byte is sent | to test; A04 has v1, the emulator v2 [M] |
 | the device refuses the session, or the app is a system app | stock's own default falls back to streaming | to test |
-| the cable drops mid-stream | report, never retry | tested on the A04: exit 1, but **a late cut deletes the app and its data** (above) |
+| the cable drops mid-stream | adb2 reports and does not retry; stock itself tries a streamed install first | tested on the A04: exit 1, but **a late cut deletes the app and its data** (above) |
 | non-debuggable app | dexopt is skipped on incremental too (`DexOptHelper.java:380`), so first runs may be slower | to measure, or limit to debuggable apps |
 
 ## 5. Open
