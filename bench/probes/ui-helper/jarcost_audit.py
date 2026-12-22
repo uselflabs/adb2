@@ -1,69 +1,63 @@
 #!/usr/bin/env python3
-"""Audit of #169, AGREE condition 1: is a COLD `ui dump` slower with the new helper jar (native
-libraries inside) than with origin/main's? Tries to falsify "it does not regress".
+"""Audit of #169, AGREE condition 1: is `ui dump` slower with the new helper jar (native libraries
+inside) than with origin/main's? Tries to falsify "it does not regress".
 
-  python3 -I bench/probes/ui-helper/jarcost_audit.py --old target/jarcost/adb2-old --new target/jarcost/adb2-new \
-      [--emulator emulator-5560 --emulator-port 5130] [--phone-model SM-A045F --phone-lease-granted] \
-      [--present 24] [--missing 24]
+  python3 -I bench/probes/ui-helper/jarcost_audit.py --old BIN --old-commit SHA --new BIN --new-commit SHA \
+      [--phone-model SM-A045F --phone-lease-granted] [--emulator emulator-5560 --emulator-port 5130] \
+      [--present 100] [--missing 0] [--warm-calls 10]
 
-OLD and NEW are release binaries of one CLI source that differ only in the embedded jar; the run
-refuses to start unless each holds exactly the jar it is named for. Devices run one after the other.
-The phone is found by its model on server 5146, so its serial is in no command and no file. No adb
-server is started or stopped: a missing one is an error.
+OLD is the release build of the main commit the branch has merged, NEW the branch's own: they differ
+in more than the jar. The run refuses to start unless OLD's commit is the merge base of NEW and
+origin/main, each binary names its commit in --adb2-version (and is not dirty), and each holds
+exactly the jar committed there. Devices run one after the other. The phone is found by its model on
+server 5146, so its serial is in no command and no file. No adb server is started or stopped.
 
 One round is one case (jar present, or missing) on one device: old and new back to back, the order
-alternating within the case. Before each timed call, untimed: `ui release`, wait until no helper
-process is left, set and check the jar's state, settle 1 s. The timed call is a fresh
+alternating within the case. Before each timed cold call, untimed: `ui release`, wait until no helper
+process is left, set and check the jar's state, settle 1 s. The cold call is a fresh
 `adb2 --json --via agent ui dump`. It counts only with `helper: started` and one dump request, and
-only if this binary's jar is on the device afterwards. A round is kept or dropped whole.
-"present" is a page-cache-warm jar on both arms: dropping the cache needs root.
+only if this binary's jar is on the device afterwards. Then WARM fresh processes of the same command
+against that helper, each `helper: warm`; their median is the arm's warm value of the round. A round
+is kept or dropped whole. "present" is a page-cache-warm jar on both arms: dropping it needs root.
 
-RULES, fixed before any data was taken
-  threshold  20 ms. It is about 1.6% of a cold dump on the emulator (1.24 s) and 0.8% on the A04
-             (2.5 s), and less than one 50 ms poll step of the start script, which quantises
-             each sample; a user cannot notice less, and more is a real cost per start. The same
-             step means that a device cost under 50 ms reaches the wall time only as an average over
-             many calls: device-hash.txt holds the unquantised hash times.
+RULES, final on #169 before any data of this run
   estimate   Hodges-Lehmann of the paired differences new - old, with the 90% signed-rank interval
-             [lo, hi] (5% on each side). No sample is removed as an outlier. The plain median of the
-             differences, their quartiles and both arms' medians are printed next to it.
-  verdict    REGRESSES      lo > 0 and estimate >= 20
-             NO REGRESSION  hi < 20 (a slowdown below the threshold is still stated when lo > 0)
-             INCONCLUSIVE   anything else. Not a pass.
-  metric     `total`, the wall time of the call. If it is INCONCLUSIVE, `start` decides (spawn to the
-             dump request being sent: the part in which the jar is hashed, pushed and loaded),
-             provided the interval of `tail` (the rest: UiAutomation connect, idle wait, dump) holds 0.
-  invalid    stock drift over 15% (max/min - 1 of the block medians), an arm with sd > 25% of its
-             mean, more than 10% of the rounds lost to a failed arm, or too few rounds.
-  merge      As agreed with worker-3 on #169 before any timed data: "present" decides, on every
-             device, with the 20 ms rule. "missing" is a one-time cost per jar version and device: it
-             is judged by the same three-way rule with 100 ms in place of 20, and its 20 ms reading
-             is printed as information. INCONCLUSIVE is not a pass in either.
-  prior      The A04 with the jar missing is the case most likely to fail: 856,804 more bytes at the
-             33 MB/s of a 100 MiB push (PLAN 1.1) are 26 ms [E] before any hashing.
+             (5% on each side). No sample is removed as an outlier.
+  cold       jar present, TOTAL wall time: PASS only if the interval's upper end is below +20 ms.
+  warm       same rounds: PASS only if the upper end is below +2 ms.
+  otherwise  FAIL, whatever the estimate. The start phase (spawn to the dump request being sent) and
+             the tail are published and decide nothing. "missing", if run, is judged at 100 ms.
+  gates      INVALID on: stock drift over 15% (max/min - 1 of the block medians), an arm with sd over
+             25% of its mean, failed arms in more than 10% of the rounds, any wanted round missing.
+  no peeking No old/new timing is printed or written before the gates have been evaluated for the
+             whole run: progress lines carry counts, stock and load only, and an interrupted run
+             leaves no timings. An INVALID run shows no estimates. Only an INVALID run may be repeated.
+The run 20261222-122019 used an earlier version of this file (c98c8d0): other rules, one warm call.
 Load: a round with load1 >= 8 or a running rustc at its start or end is discarded and counted. The
 run waits for a quiet host for at most 45 minutes in all, then gives up (exit 3).
 """
 import argparse, atexit, hashlib, json, os, re, shutil, signal, socket, statistics, subprocess, sys, tempfile, time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
-OLD_JAR = "7bebe315e16394f2545a8f1f8fa1c6d73edbee131bc860d2017cdb89321b34fe"  # origin/main 0e99b2d
-NEW_JAR = "e4605f20c2f3b84600785f7829c1e528c819d3e7f41f794c81d4c91e28185891"  # 43f75b0
+ASSET = "crates/adb2-cli/assets/adb2-ui.jar"
 THRESHOLD_MS, MAX_LOAD, MAX_DRIFT = 20.0, 8.0, 0.15
 LIMIT = {"present": THRESHOLD_MS, "missing": 100.0}
+WARM_LIMIT_MS = 2.0
 Z90 = 1.6449  # 5% on each side
 
 p = argparse.ArgumentParser()
 p.add_argument("--old", required=True)
 p.add_argument("--new", required=True)
-p.add_argument("--old-jar", default=os.path.join(ROOT, "target/jarcost/old.jar"))
-p.add_argument("--new-jar", default=os.path.join(ROOT, "target/jarcost/new.jar"))
+p.add_argument("--old-commit")
+p.add_argument("--new-commit")
+p.add_argument("--dry-jars", nargs=2, help="with --dry: the fake binaries' jars")
+p.add_argument("--warm-calls", type=int, default=10)
 p.add_argument("--emulator")
 p.add_argument("--emulator-port", type=int, default=5130)
 p.add_argument("--phone-model")
 p.add_argument("--phone-lease-granted", action="store_true")
-p.add_argument("--present", type=int, default=24)
-p.add_argument("--missing", type=int, default=24)
+p.add_argument("--present", type=int, default=100)
+p.add_argument("--missing", type=int, default=0)
 p.add_argument("--stock-blocks", type=int, default=4)
 p.add_argument("--max-wait", type=float, default=45 * 60)
 p.add_argument("--settle", type=float, default=1.0)
@@ -186,12 +180,8 @@ def hodges_lehmann(d):
     return statistics.median(w), w[k], w[len(w) - 1 - k]
 
 
-def judge(est, lo, hi, limit=THRESHOLD_MS):
-    if lo > 0 and est >= limit:
-        return "REGRESSES"
-    if hi < limit:
-        return "NO REGRESSION"
-    return "INCONCLUSIVE"
+def judge(hi, limit):
+    return "PASS" if hi < limit else "FAIL"
 
 
 class Device:
@@ -280,13 +270,16 @@ class Device:
         if len(sent) != 1:
             raise Void(f"{arm} {case}: {len(sent)} dump requests in one call", arm=True)
         start = (sent[0] - t0) / 1e6
-        # not part of the verdict: the CLI hashes its embedded jar on every call, warm ones too
-        w, warm, _ = self.a2(arm, "--json", "--via", "agent", "ui", "dump")
-        if b'"helper":"warm"' not in w.stdout:
-            warm = float("nan")
+        ws = []
+        for _ in range(o.warm_calls):
+            w, ms, _ = self.a2(arm, "--json", "--via", "agent", "ui", "dump")
+            if w.returncode != 0 or b'"helper":"warm"' not in w.stdout or b"</hierarchy>" not in w.stdout:
+                raise Void(f"{arm} {case}: a warm call was not served by the running helper", arm=True)
+            ws.append(ms)
+        warm = statistics.median(ws)
         if mine not in self.jars():
             raise Void(f"{arm} {case}: its jar is not on the device after the call", arm=True)
-        return dict(total=total, start=start, tail=total - start, warm=warm, bytes=len(xml))
+        return dict(total=total, start=start, tail=total - start, warm=warm, bytes=len(xml), warms=ws)
 
     def stock_block(self, name):
         self.screen(wake=True)
@@ -342,8 +335,8 @@ class Device:
                  f"uptime-s: {up:.0f}", f"git: {git('rev-parse', 'HEAD')}",
                  f"runner-sha256: {sha_file(os.path.abspath(__file__))}",
                  f"stock-sha256: {sha_file(shutil.which(o.adb) or o.adb)}",
-                 *(f"{a}: binary {sha_file(BIN[a])} ({os.path.getsize(BIN[a])} bytes), jar {SHA[a]}" for a in ("old", "new")),
-                 f"rounds wanted: present {o.present}, missing {o.missing}; settle {o.settle} s",
+                 *(f"{a}: commit {COMMIT[a]}, binary {sha_file(BIN[a])} ({os.path.getsize(BIN[a])} bytes), jar {SHA[a]}" for a in ("old", "new")),
+                 f"rounds wanted: present {o.present}, missing {o.missing}; warm calls {o.warm_calls}; settle {o.settle} s",
                  f"loadavg: {os.getloadavg()}", f"battery: {' '.join(self.sh('dumpsys battery | grep -E temperature').split())}"]
         with open(os.path.join(self.out, "env.txt"), "w") as f:
             f.write(redact("\n".join(lines)) + "\n")
@@ -378,9 +371,8 @@ class Device:
         todo = [c for _, c in plan]
         blocks = {round(i * n / (o.stock_blocks - 1)) for i in range(o.stock_blocks)}
         done, lost, discards, turn = 0, 0, 0, {"present": 0, "missing": 0}
-        tsv = open(os.path.join(self.out, "rounds.tsv"), "w")
-        tsv.write("case\tround\tfirst\tload1_start\tload1_end\t" + "\t".join(
-            f"{a}_{m}" for a in ("old", "new") for m in ("total", "start", "tail", "warm", "bytes")) + "\n")
+        self.tsv = ["case\tround\tfirst\tload1_start\tload1_end\t" + "\t".join(
+            f"{a}_{m}" for a in ("old", "new") for m in ("total", "start", "tail", "warm", "bytes", "warms"))]
         while todo or done in blocks:
             stock_turn = done in blocks
             case = None if stock_turn else todo[0]
@@ -416,15 +408,11 @@ class Device:
             todo.pop(0)
             done += 1
             self.rows.append((case, r["old"], r["new"]))
-            tsv.write(f"{case}\t{turn[case]}\t{first}\t{l0:.2f}\t{l1:.2f}\t" + "\t".join(
-                f"{r[a][m]:.2f}" for a in ("old", "new") for m in ("total", "start", "tail", "warm", "bytes")) + "\n")
-            tsv.flush()
-            say(f"   {done}/{n} {case} {first} first: old {r['old']['total']:.0f} new {r['new']['total']:.0f} "
-                f"diff {r['new']['total'] - r['old']['total']:+.0f} (start {r['new']['start'] - r['old']['start']:+.0f}) ms, load1 {l0:.1f}/{l1:.1f}")
+            cell = lambda v: ",".join(f"{x:.2f}" for x in v) if isinstance(v, list) else f"{v:.2f}"
+            self.tsv.append(f"{case}\t{turn[case]}\t{first}\t{l0:.2f}\t{l1:.2f}\t" + "\t".join(
+                cell(r[a][m]) for a in ("old", "new") for m in ("total", "start", "tail", "warm", "bytes", "warms")))
+            say(f"   {done}/{n} {case}, {first} first, kept; load1 {l0:.1f}/{l1:.1f}")
             turn[case] += 1
-        tsv.close()
-        if self.rows:
-            self.hash_cost()
 
     def report(self):
         L, verdicts = [f"## {self.tag} ({self.transport})", ""], {}
@@ -445,41 +433,44 @@ class Device:
         by_load = sum(1 for v in self.voids if v[1].startswith("load"))
         L += [f"Rounds kept {len(self.rows)}, discarded for load {by_load}, dropped otherwise {len(self.voids) - by_load}.", ""]
         L += [f"- {c}: {w}" for c, w, _ in self.voids] + ([""] if self.voids else [])
+        cases = [(c, w) for c, w in (("present", o.present), ("missing", o.missing)) if w]
+        for case, want in cases:
+            rows = [(a, b) for c, a, b in self.rows if c == case]
+            if len(rows) != want or want < 5:
+                bad.append(f"{len(rows)} of {want} '{case}' rounds" + (" (5 is the least)" if want < 5 else ""))
+                continue
+            for arm, xs in zip(("old", "new"), zip(*rows)):
+                for m in ("total", "warm"):
+                    v = [x[m] for x in xs]
+                    if statistics.stdev(v) > 0.25 * statistics.mean(v):
+                        bad.append(f"sd of {arm} {case} {m} over 25% of its mean")
+        gates = "INVALID: " + "; ".join(bad) if bad else "all pass"
+        say(f"== {self.tag} gates, evaluated before any old/new timing is shown: {gates}")
+        with open(os.path.join(self.out, "gates.txt"), "w") as f:
+            f.write(redact(gates) + "\n")
+        with open(os.path.join(self.out, "rounds.tsv"), "w") as f:
+            f.write("\n".join(self.tsv) + "\n")
+        if self.rows:
+            self.hash_cost()
+        L += [f"Gates: {gates}", ""]
+        if bad:
+            return L + [f"**{self.tag}: INVALID, no estimates shown**", ""], {"all": "INVALID"}
         L += ["| case | metric | n | old median ms | new median ms | HL new-old ms | 90% interval | median diff | quartiles of diff | sd of diff | says |",
               "|---|---|---:|---:|---:|---:|---|---:|---|---:|---|"]
-        for case, want in (("present", o.present), ("missing", o.missing)):
+        for case, _ in cases:
             rows = [(a, b) for c, a, b in self.rows if c == case]
-            if len(rows) < max(5, 0.8 * want):
-                verdicts[case] = f"INVALID ({len(rows)} of {want} rounds)"
-                continue
-            res, noise = {}, []
-            for m in ("total", "start", "tail", "warm"):
-                pr = [(a[m], b[m]) for a, b in rows if a[m] == a[m] and b[m] == b[m]]
-                if len(pr) < 5:
-                    continue
-                d = [b - a for a, b in pr]
-                est, lo, hi = res[m] = hodges_lehmann(d)
+            for m in ("total", "warm", "start", "tail"):
+                d = [b[m] - a[m] for a, b in rows]
+                est, lo, hi = hodges_lehmann(d)
                 q = statistics.quantiles(d, n=4)
-                if m == "total":
-                    noise = [n for n, x in zip(("old", "new"), zip(*pr)) if statistics.stdev(x) > 0.25 * statistics.mean(x)]
-                L.append(f"| {case} | {m} | {len(d)} | {statistics.median(a for a, _ in pr):.1f} | {statistics.median(b for _, b in pr):.1f} "
-                         f"| {est:+.1f} | [{lo:+.1f}, {hi:+.1f}] | {statistics.median(d):+.1f} | {q[0]:+.1f} .. {q[2]:+.1f} "
-                         f"| {statistics.stdev(d):.1f} | {judge(est, lo, hi) if m in ('total', 'start') else 'not judged'} |")
-
-            def rule(limit):
-                by, v = "total", judge(*res["total"], limit)
-                if v == "INCONCLUSIVE" and res["tail"][1] <= 0 <= res["tail"][2]:
-                    by, v = "start", judge(*res["start"], limit)
-                est, lo, hi = res[by]
-                t = f"{v} at {limit:.0f} ms (by {by}: {est:+.1f} ms, 90% [{lo:+.1f}, {hi:+.1f}])"
-                return t + (", measurably slower but below the threshold" if v == "NO REGRESSION" and lo > 0 else "")
-
-            text = rule(LIMIT[case])
-            if case == "missing":
-                text += f"; for information {rule(THRESHOLD_MS)}"
-            why = bad + [f"sd over 25% of the mean ({a})" for a in noise]
-            verdicts[case] = f"INVALID ({'; '.join(why)}); would read {text}" if why else text
-        L += [""] + [f"**{self.tag}, jar {c}: {v}**" for c, v in verdicts.items()] + [""]
+                limit = LIMIT[case] if m == "total" else WARM_LIMIT_MS if m == "warm" and case == "present" else None
+                says = "decides nothing" if limit is None else f"{judge(hi, limit)} (upper end {hi:+.2f}, limit +{limit:.0f} ms)"
+                if limit is not None:
+                    verdicts[f"{case} {'cold' if m == 'total' else 'warm'}"] = says
+                L.append(f"| {case} | {m} | {len(d)} | {statistics.median(a[m] for a, _ in rows):.1f} | {statistics.median(b[m] for _, b in rows):.1f} "
+                         f"| {est:+.2f} | [{lo:+.2f}, {hi:+.2f}] | {statistics.median(d):+.2f} | {q[0]:+.2f} .. {q[2]:+.2f} "
+                         f"| {statistics.stdev(d):.1f} | {says} |")
+        L += [""] + [f"**{self.tag}, {c}: {v}**" for c, v in verdicts.items()] + [""]
         return L, verdicts
 
     def cleanup(self):
@@ -497,10 +488,32 @@ def sha_file(path):
 
 
 BIN = {"old": os.path.abspath(o.old), "new": os.path.abspath(o.new)}
-SHA = {"old": sha_file(o.old_jar), "new": sha_file(o.new_jar)}
-if not o.dry and (SHA["old"], SHA["new"]) != (OLD_JAR, NEW_JAR):
-    sys.exit("the jar files are not origin/main's and 43f75b0's")
-jar_bytes = {a: open(p_, "rb").read() for a, p_ in (("old", o.old_jar), ("new", o.new_jar))}
+if o.dry:
+    COMMIT = {"old": "dry", "new": "dry"}
+    jar_bytes = {a: open(f, "rb").read() for a, f in zip(("old", "new"), o.dry_jars)}
+else:
+    if not (o.old_commit and o.new_commit):
+        sys.exit("name --old-commit and --new-commit")
+
+    def git(*a):
+        r = subprocess.run(["git", "-C", ROOT, *a], capture_output=True)
+        if r.returncode:
+            sys.exit(f"git {a[0]} failed: {r.stderr.decode().strip()}")
+        return r.stdout
+
+    COMMIT = {a: git("rev-parse", "--verify", c + "^{commit}").decode().strip()
+              for a, c in (("old", o.old_commit), ("new", o.new_commit))}
+    if git("merge-base", COMMIT["new"], "origin/main").decode().strip() != COMMIT["old"]:
+        sys.exit("--old-commit is not the main commit that --new-commit has merged")
+    jar_bytes = {a: git("show", f"{COMMIT[a]}:{ASSET}") for a in COMMIT}
+    for a in BIN:
+        v = subprocess.run([BIN[a], "--adb2-version"], capture_output=True).stdout.decode().strip()
+        g = re.search(r"-g([0-9a-f]{7,40})\b(-dirty)?", v)
+        if not g or g[2] or not COMMIT[a].startswith(g[1]):
+            sys.exit(f"the {a} binary says '{v}', not a clean build of {COMMIT[a][:10]}")
+SHA = {a: hashlib.sha256(jar_bytes[a]).hexdigest() for a in jar_bytes}
+if SHA["old"] == SHA["new"]:
+    sys.exit("both commits have the same jar: nothing to compare")
 for a in BIN:
     b = open(BIN[a], "rb").read()
     if [b.count(jar_bytes["old"]), b.count(jar_bytes["new"])] != ([1, 0] if a == "old" else [0, 1]):
@@ -544,10 +557,10 @@ if o.phone_model:
     devices.append(Device("phone", m[0], 5146, "USB 2.0"))
 
 say(f"jarcost audit{' (DRY RUN, fake devices)' if o.dry else ''}: old jar {SHA['old'][:12]}, new jar {SHA['new'][:12]}, "
-    f"limits: present 20 ms (decides), missing 100 ms, {o.present} present + {o.missing} missing rounds per device")
-summary = [f"# Cold `ui dump`, old jar against new jar (#169){' -- DRY RUN, FAKE DATA' if o.dry else ''}", "",
+    f"limits: cold {THRESHOLD_MS:.0f} ms, warm {WARM_LIMIT_MS:.0f} ms; {o.present} present + {o.missing} missing rounds per device")
+summary = [f"# `ui dump`, old jar against new jar (#169){' -- DRY RUN, FAKE DATA' if o.dry else ''}", "",
            "Rules, threshold and metrics: the header of `bench/probes/ui-helper/jarcost_audit.py`, written before the data.",
-           "Rule agreed on #169 before any timed data: jar present decides at 20 ms on every device; jar missing blocks at 100 ms.", ""]
+           "Pass only if the upper end of the 90% interval is below the limit: cold (jar present, total) +20 ms, warm +2 ms.", ""]
 allv = []
 for d in devices:
     t = time.time()
@@ -565,13 +578,13 @@ for d in devices:
     with open(os.path.join(OUT, "SUMMARY.md"), "w") as f:
         f.write(redact("\n".join(summary)) + "\n")
     say(f"== {d.tag} took {time.time() - t:.0f} s")
-if all(v.startswith("NO REGRESSION") for v in allv):
-    final = "CONFIRMED on the devices run: every cell is below its limit (present 20 ms, missing 100 ms)"
-elif any(v.startswith("REGRESSES") for v in allv):
-    final = "NOT REPRODUCED: at least one cell reaches its limit"
+if any(v == "INVALID" for v in allv):
+    final = "INVALID run: may be repeated"
+elif all(v.startswith("PASS") for v in allv):
+    final = "CONFIRMED within the limits on the devices run"
 else:
-    final = "NOT SHOWN: a cell is inconclusive or invalid"
-summary += [f"**Claim \"cold `ui dump` does not regress\": {final}**"]
+    final = "NOT CONFIRMED: at least one upper end reaches its limit"
+summary += [f"**Claim \"`ui dump` does not regress\": {final}**"]
 with open(os.path.join(OUT, "SUMMARY.md"), "w") as f:
     f.write(redact("\n".join(summary)) + "\n")
 print(redact("\n".join(summary)))
