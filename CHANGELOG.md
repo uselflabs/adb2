@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- New: `adb2 screenshot` captures through the resident helper once one is up (`via: "agent"`, API 34+, unix hosts), and `adb2 --via agent screenshot` is the explicit form. **Behaviour change:** after a plain shot adb2 may start that helper in the background; it stays on the device until idle for 300 s. This is an exception to ADR-0004 rule 4, decided by the founder on #169; `ADB2_NO_BACKGROUND=1` opts out. Contract: `docs/agents/cli-contract.md`.
 - Docs: warning that a connection lost late in an incremental update makes Android delete the app and its data, also with plain stock adb when an `.idsig` lies beside the APK. Seen on Android 14, the only version tested (#69, #191).
 - New: `adb2 ui find (--text T | --id ID | --desc D) [--contains] [--idle MS] [--ttl SECS] [--via auto|agent|stock] [--json]` and serve `ui.find`: the matching nodes of the `uiautomator dump` hierarchy with their bounds and centre. No match is status 20 `ui_no_match` (plain exit 1; serve `-32000` with `data.kind` `ui_no_match`). Contract: `docs/agents/cli-contract.md` (#73 slice 3, #181).
 - Fix: a cut UI dump (no closing `</hierarchy>`) is `ui_unavailable` (status 14) on `ui dump` and `ui find`, on both routes; `ui find` also refuses a dump with unbalanced `<node>` tags. The `uiautomator dump` passthrough forms keep behaving as stock does (#181).

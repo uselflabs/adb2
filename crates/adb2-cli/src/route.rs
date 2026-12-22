@@ -287,10 +287,10 @@ pub static TABLE: &[Entry] = &[
     },
     Entry {
         name: "screenshot",
-        summary: "PNG of the screen, encoded on the device; stock if not covered",
+        summary: "PNG of the screen, encoded on the device (a resident capture helper when one is up); stock if not covered",
         args: "[-o FILE]",
         route: Route::Native,
-        via: &[Via::Native, Via::Stock],
+        via: &[Via::Agent, Via::Native, Via::Stock],
         evidence: Some(Evidence {
             emulator: &["bench/results/screenshot-fast/20261221-220102-emu"],
             usb: &[

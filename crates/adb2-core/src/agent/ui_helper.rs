@@ -22,7 +22,7 @@ use adb2_proto::ui::{
 /// How long the handshake may take on a helper that is up and idle.
 const HANDSHAKE_BUDGET: Duration = Duration::from_millis(300);
 /// After a start the helper may still be finishing its own setup when the first client arrives.
-const FRESH_HANDSHAKE: Duration = Duration::from_secs(3);
+pub(super) const FRESH_HANDSHAKE: Duration = Duration::from_secs(3);
 /// Longest the device-side start script waits for the helper's first line (the JVM coming up: ~0.3 s; UiAutomation connects later, on the first request).
 const START_WAIT: Duration = Duration::from_secs(10);
 
@@ -129,10 +129,10 @@ impl From<AgentError> for CallError {
 
 /// An authenticated connection to the helper.
 pub struct UiSession {
-    io: RawSession,
-    chan: Channel,
+    pub(super) io: RawSession,
+    pub(super) chan: Channel,
     ready: std::collections::VecDeque<Frame>,
-    next_id: u32,
+    pub(super) next_id: u32,
     jar_sha: [u8; 32],
     slot_ttl_ms: Option<u32>,
 }
@@ -162,7 +162,7 @@ impl UiSession {
         Self::connect_within(server, sel, secret, deadline, HANDSHAKE_BUDGET)
     }
 
-    fn connect_within(
+    pub(super) fn connect_within(
         server: &Server,
         sel: &Selector,
         secret: &[u8; 32],
@@ -297,7 +297,7 @@ impl UiSession {
         &self.jar_sha
     }
 
-    fn recv(&mut self) -> Result<Frame, AgentError> {
+    pub(super) fn recv(&mut self) -> Result<Frame, AgentError> {
         let mut buf = [0u8; 64 * 1024];
         loop {
             if let Some(f) = self.ready.pop_front() {
@@ -724,7 +724,7 @@ pub fn open(
 /// The retries after a start. Only repetition is evidence of a squatter here: a silent close of a
 /// failed proof looks the same as an exit, so a helper we just started that keeps closing on us is
 /// not ours (another host's secret, or a squatter on the name).
-fn connect_started(
+pub(super) fn connect_started(
     pause: Duration,
     mut attempt: impl FnMut() -> Result<UiSession, ConnectError>,
 ) -> Result<(UiSession, Origin), OpenError> {

@@ -338,7 +338,7 @@ Default route and `via`: native; the stock recipe, with `fallback_reason`, when 
 
 `adb2 [-s SERIAL] [--json] screenshot [-o FILE|-]` writes one PNG, pixel-identical to `adb exec-out screencap -p`
 (stock's PNG bytes differ from run to run, so exactness is a pixel comparison, `bench/probes/screen-ui/rawenc/src/bin/pixcmp.rs`).
-- **Native route** (default, `--via native`): one `shell,v2` call (no PTY) running `screencap | <agent> encode png-fast`.
+- **Native route** (`--via native`, and the default when no capture helper is known, below): one `shell,v2` call (no PTY) running `screencap | <agent> encode png-fast`.
   The agent (`adb2-agent-<triple>` in the agent folder) is pushed once and verified like `serve`'s. Header of the raw frame:
   `w, h, format, dataspace`, four little-endian u32 (`frameworks/base/cmds/screencap/screencap.cpp:246-255`, android-17.0.0_r2).
   The encoder accepts only RGBA_8888, dataspace word 1 (sRGB), every alpha 255, a 16-byte header and exactly `w*h*4` pixel bytes
@@ -349,7 +349,36 @@ Default route and `via`: native; the stock recipe, with `fallback_reason`, when 
 - **Fallback** (default route, never with `--via native`): the stock recipe `exec-out screencap -p`, with `fallback_reason`,
   when the device lacks `shell_v2`, no agent exists for the ABI, adbd runs as root, the global arguments have no native path, the
   encoder exited non-zero, or `screenshot` got arguments other than `-o` (they go to `screencap -p` as written: `-d <id>`). A screenshot
-  only reads the device, so stock may run after a failed attempt. `--via stock` runs it directly. `--via agent` is a usage error.
+  only reads the device, so stock may run after a failed attempt. `--via stock` runs it directly.
+- **Capture helper (#169), an exception to ADR-0004 rule 4.** Rule 4 has been read here as "a one-shot only connects, it never
+  starts a daemon". The founder decided on 2026-12-22 (#169) that a plain `screenshot` may start the resident UI helper (`ui dump`'s
+  process, #73) in the background, so that later shots are captured inside it (`via: "agent"`, the same pixels). API 34+ and a unix
+  host only.
+  - **The default route** asks a helper only when the host has a record that a capture worked in one with this adb2's jar: one
+    `localabstract:` connection and one op, nothing started, pushed, replaced or released. With no record nothing is sent about the
+    helper. The attempt gets at most 3 s, and no more than half of what is left of `--timeout`. Anything but a whole PNG falls back to
+    the routes above in the same call, and `fallback_reason` starts `helper capture not used (<cause>)`: a helper error code
+    (`unsupported`, `too_large`, `capture_failed`, `no_library`, `bad_library`, `bad_request`, `other`), a helper that is gone or
+    of another version, one at its connection limit, or one that gave no answer (then not asked again for 30 s). The record expires
+    290 s after the last shot it served, just under the helper's own 300 s.
+  - **Starting it.** After a successful default-route shot without extra arguments and without a record, the detached process above
+    (`screenshot --install-agent-background --start-helper`) installs the agent, waits until no shot has run for 1.5 s (9 s at most),
+    connects to a live helper or starts one (pushing the jar and, when asked, the capture library), takes one shot that it throws
+    away (never stored or logged) and only then writes the record. A helper of another adb2 version is left alone. After a failure
+    the next try is 10 minutes later at the earliest (24 h for a device below API 34). It prints nothing and cannot change the
+    caller's output or status.
+  - **What this means for a run of shots.** The first shot takes the routes above. So does every shot that begins before the helper has
+    proven itself: with shots far apart, only the first; in a back-to-back loop, all shots of about the first 9 s and of the start
+    that follows. The same happens again after each idle stop.
+  - **What stays on the device:** the helper process until it has been idle for 300 s, and its directory
+    `/data/local/tmp/adb2-ui-<hash>/` (jar, secret, capture library). A capture takes no UiAutomation slot.
+  - **Stopping and opting out:** `adb2 ui release` ends the helper (the next plain shot starts it again). `ADB2_NO_BACKGROUND=1` or
+    `ADB2_RESIDENT=connect` never starts it, but a recorded live one is still used; `ADB2_RESIDENT=off` neither starts nor uses it.
+    `--via stock`, `--via native` and `exec-out screencap -p` never touch it. Nothing is started without a writable state directory.
+  - **`--via agent`** is the explicit form: it uses the helper, starting it (and, like `ui dump`, replacing one of another version)
+    and pushing the library inside the call; it never falls back. Errors: device selection typed as above, `timeout` 30, anything
+    else `server` 14. Screencap arguments with it are a usage error.
+  - Timing of this route against stock: not measured yet (#169).
 - **Output**: `-o FILE`. Only a regular file or `/dev/null` can be a target; any other device (a tty can block a write), a pipe,
   socket, directory or block device is a usage error before any device work, and again if the target changes between that check and the
   write (every open is non-blocking and checked with `fstat` on its descriptor, so a swap fails at once, never hangs; that checked descriptor is the one written only for `/dev/null`, a regular file is written to the `O_EXCL` temporary file and renamed).
@@ -395,7 +424,7 @@ Default route and `via`: native; the stock recipe, with `fallback_reason`, when 
   `screencap`'s own error, is in `error.message`); `server` 14 for `--via native` when the native route could not produce a PNG; stock's own
   failure `20` with `exit_code`. Plain: `adb2: <message>` on stderr, exit 1 (124 on timeout, 2 usage).
 - Plain-mode `exec-out screencap -p` keeps stock's bytes (this contract's plain-mode rule), so it is not rerouted; use `screenshot`.
-Covered by `crates/adb2-cli/tests/screenshot.rs`, `crates/adb2-core/tests/screenshot.rs`, `crates/adb2-agent/src/pngenc.rs`.
+Covered by `crates/adb2-cli/tests/screenshot.rs`, `crates/adb2-cli/tests/screenshot_helper.rs`, `crates/adb2-core/tests/screenshot.rs`, `crates/adb2-agent/src/pngenc.rs`.
 
 ## `wait boot` and `wait log` (issue #35, adb2-only, read-only)
 

@@ -43,21 +43,23 @@ fn watch_git() {
     }
 }
 
-/// The UI helper jar to embed and its SHA-256, as a Rust array for `include!` (`ui::JAR`). Both
-/// come from one read: cargo does not rerun this for a jar put back with an older mtime (`cp -p`),
-/// while rustc may still read the file again, so embedding the asset itself could mix the two.
-fn ui_jar_digest() {
-    println!("cargo:rerun-if-changed=assets/adb2-ui.jar");
+/// A file to embed (the UI helper jar, the capture libraries) and its SHA-256, as a Rust array for
+/// `include!`. Both come from one read: cargo does not rerun this for a file put back with an older
+/// mtime (`cp -p`), while rustc may still read it again, so embedding the asset itself could mix
+/// the two.
+fn embed(name: &str, digest_name: &str) {
+    println!("cargo:rerun-if-changed=assets/{name}");
     let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
-    let jar = std::fs::read("assets/adb2-ui.jar").expect("read assets/adb2-ui.jar");
-    std::fs::write(out.join("adb2-ui.jar"), &jar).expect("write the jar copy");
-    let digest: [u8; 32] = Sha256::digest(jar).into();
-    std::fs::write(out.join("ui_jar_sha256.rs"), format!("{digest:?}"))
-        .expect("write the jar digest");
+    let bytes = std::fs::read(Path::new("assets").join(name)).expect("read the asset");
+    std::fs::write(out.join(name), &bytes).expect("write the asset copy");
+    let digest: [u8; 32] = Sha256::digest(bytes).into();
+    std::fs::write(out.join(digest_name), format!("{digest:?}")).expect("write the digest");
 }
 
 fn main() {
-    ui_jar_digest();
+    embed("adb2-ui.jar", "ui_jar_sha256.rs");
+    embed("libadb2shot-arm64-v8a.so", "shot_arm64_sha256.rs");
+    embed("libadb2shot-x86_64.so", "shot_x86_64_sha256.rs");
     println!("cargo:rerun-if-env-changed=ADB2_GIT_DESCRIBE");
     println!("cargo:rerun-if-changed=src");
     let describe = std::env::var("ADB2_GIT_DESCRIBE")

@@ -373,7 +373,11 @@ fn json_mode_needs_a_file_and_asks_nothing_of_the_device() {
     assert_eq!(json(&o)["error"]["kind"], "usage");
     let o = adb2(&t.0, None, &["--json", "screenshot", "-o"]);
     assert_eq!(o.status.code(), Some(2));
-    let o = adb2(&t.0, None, &["--via", "agent", "screenshot", "-o", "x"]);
+    let o = adb2(
+        &t.0,
+        None,
+        &["--via", "agent", "screenshot", "-o", "x", "-d", "1"],
+    );
     assert_eq!(o.status.code(), Some(2));
 }
 
