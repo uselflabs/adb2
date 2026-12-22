@@ -1318,3 +1318,99 @@ fn a_find_that_hits_a_stock_failure_keeps_the_dumps_typed_error() {
     assert_eq!(o.status.code(), Some(20));
     assert_eq!(envelope_of(&o)["error"]["kind"], "ui_not_idle");
 }
+
+#[test]
+fn a_cut_dump_is_unavailable_on_find_and_on_dump_never_no_match() {
+    // the dumper logs a failed write and `uiautomator` still exits 0 (AccessibilityNodeInfoDumper),
+    // so the recipe can hand over a file cut between two tags
+    let xml = fx("shell-file", "file.xml");
+    let cut_at = 2048 + xml[2048..].iter().position(|&b| b == b'>').unwrap() + 1;
+    let t = tempdir("find-cut");
+    stock_stub(
+        &t,
+        &recipe_output(&fx("shell-file", "stdout"), 0, &xml[..cut_at], 0),
+    );
+    let o = adb2(
+        &[
+            "--json", "-s", "emu-1", "--via", "stock", "ui", "find", "--text", "Gmail",
+        ],
+        &t,
+    );
+    assert_eq!(
+        o.status.code(),
+        Some(14),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
+    let v = envelope_of(&o);
+    assert_eq!(v["error"]["kind"], "ui_unavailable");
+    assert!(v.get("matches").is_none(), "{v}");
+    // plain mode: an error line, not the no-match line
+    let o = adb2(
+        &[
+            "-s", "emu-1", "--via", "stock", "ui", "find", "--text", "Gmail",
+        ],
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(1));
+    assert!(stderr(&o).contains("cut"), "{}", stderr(&o));
+    assert!(!stderr(&o).contains("no node has"), "{}", stderr(&o));
+    // `ui dump` on the same recipe output: the same error, not the cut bytes
+    let o = adb2(
+        &["--json", "-s", "emu-1", "--via", "stock", "ui", "dump"],
+        &t,
+    );
+    assert_eq!(envelope_of(&o)["error"]["kind"], "ui_unavailable");
+    // an empty file
+    let t2 = tempdir("find-empty");
+    stock_stub(&t2, &recipe_output(&fx("shell-file", "stdout"), 0, b"", 0));
+    let o = adb2(
+        &[
+            "--json", "-s", "emu-1", "--via", "stock", "ui", "find", "--text", "Gmail",
+        ],
+        &t2,
+    );
+    assert_eq!(envelope_of(&o)["error"]["kind"], "ui_unavailable");
+}
+
+#[test]
+fn a_stray_closing_node_is_not_two_nodes_with_one_path() {
+    let t = tempdir("find-stray");
+    let xml = b"<?xml version='1.0' ?><hierarchy rotation=\"0\"><node text=\"a\" bounds=\"[0,0][1,1]\" /></node><node text=\"a\" bounds=\"[0,0][1,1]\" /></hierarchy>";
+    stock_stub(&t, &recipe_output(b"", 0, xml, 0));
+    let o = adb2(
+        &[
+            "--json", "-s", "emu-1", "--via", "stock", "ui", "find", "--text", "a",
+        ],
+        &t,
+    );
+    assert_eq!(envelope_of(&o)["error"]["kind"], "ui_unavailable");
+}
+
+#[test]
+fn a_node_with_inverted_visible_bounds_has_the_floor_centre() {
+    // `[221,2372][612,2361]`: the visible bounds of a node clipped at the screen edge, in real dumps
+    let xml = std::fs::read(format!(
+        "{}/../adb2-core/tests/fixtures/ui/find/settings.xml",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    let t = tempdir("find-inverted");
+    stock_stub(&t, &recipe_output(b"", 0, &xml, 0));
+    let o = adb2(
+        &[
+            "-s",
+            "emu-1",
+            "--via",
+            "stock",
+            "ui",
+            "find",
+            "--text",
+            "45% used - 4.40 GB free",
+        ],
+        &t,
+    );
+    let out = String::from_utf8_lossy(&o.stdout).into_owned();
+    assert_eq!(out.split('\t').nth(1), Some("416 2366"), "{out:?}");
+    assert_eq!(out.split('\t').nth(2), Some("221,2372,612,2361"));
+}

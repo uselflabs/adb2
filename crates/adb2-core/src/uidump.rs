@@ -82,5 +82,15 @@ pub fn parse_recipe(sections: &[Section]) -> Result<Vec<u8>, RecipeError> {
             said.trim()
         )));
     }
+    // A dump cut short (the dumper logs a failed write and exits 0, `AccessibilityNodeInfoDumper`)
+    // is not the tree: whole means it ends with the closing `</hierarchy>`, or it is a self-closed hierarchy
+    // with no node (a tail of `/>` after nodes is just a cut between two of them).
+    let tail = xml.stdout.trim_ascii_end();
+    let empty_hierarchy = tail.ends_with(b"/>") && !tail.windows(5).any(|w| w == b"<node");
+    if !(tail.ends_with(b"</hierarchy>") || empty_hierarchy) {
+        return Err(RecipeError::Failed(
+            "uiautomator dump wrote a cut file (no closing </hierarchy>)".into(),
+        ));
+    }
     Ok(xml.stdout.clone())
 }
