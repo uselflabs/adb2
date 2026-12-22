@@ -6,7 +6,12 @@ AOSP citations are android-17.0.0_r2. The A04 runs Android 14, so its behaviour 
 **Question.** Flutter runs `adb install -t -r app-debug.apk` for every changed build and already skips an unchanged APK by
 sha1 (`flutter_tools/lib/src/android/android_device.dart`, `_installApp`, `isLatestBuildInstalled`) [C]. How can that be faster?
 
-**Answer.** Install incrementally, using the `.idsig` that Gradle can already write. On the A04 over USB 2.0, with a 165 MB
+> **Warning: a connection lost late in an incremental update deletes the app and its data.** Android does this, not adb, so it
+> applies to every incremental route: `adb install --incremental`, plain stock `adb install` with an `.idsig` beside the APK (the
+> Gradle-only route of §3), and any adb2 route built on them. Seen on the A04 with Android 14, the only version tested; one cut also
+> restarted the phone's Android system. Streamed installs cut the same way kept the app and its data (5 of 5). Details in §4.
+
+**Fastest route, with that risk.** Install incrementally, using the `.idsig` that Gradle can already write. On the A04 over USB 2.0, with a 165 MB
 Flutter debug APK, the install call drops from 8.4 s to 3.5 s (**2.4x**), and install plus first Dart frame from
 19.0-20.0 s to 14.1 s (**1.35-1.42x**) [M]. The first launch is not slower, so the cost is removed and not moved.
 Skipping stock's extra round trip and sending only the changed bytes are both dropped: neither attacks the real cost.
@@ -68,11 +73,38 @@ but does not rank the routes.
 - Flutter copies only the APK, byte-identical, to `build/app/outputs/flutter-apk/` and installs that copy. Stock looks for
   `<apk>.idsig` beside it (`client/incremental.cpp:203`), finds none, and streams.
 - So there are two ways to use it, **and the first needs no adb2**: a Gradle step that copies the `.idsig` beside the APK makes
-  stock itself go incremental. Otherwise adb2 looks in the Gradle folder. The first is the baseline adb2 has to be honest about.
+  stock itself go incremental. **It carries the data-loss risk of §4 too.** Otherwise adb2 looks in the Gradle folder. The first is the baseline adb2 has to be honest about.
 
 ## 4. Safety and fallback
 
-- **A stale `.idsig` is the main risk.** Stock checks only that the tree size fits the file size (`validate_signature`,
+### Losing the connection deletes the app
+
+A04, Android 14, stock 37.0.0, updates of a 150 MB debug APK that take about 3.5 s
+(`bench/results/install-fast/20261222-a04-usb2-cut/cut.json`, functional runs, one phone) [M]:
+
+| cut during an incremental update | app and data |
+|---|---|
+| cable pulled by hand as the phone committed the install | deleted |
+| stock alone: client and `inc-server` killed at 0.8, 1.4, 1.8, 2.2 s | old build and data kept (4 of 4) |
+| the same at 2.35, 2.6, 3.0 s | deleted (3 of 3); at 2.35 s `system_server` also crashed and restarted |
+| only `inc-server` killed at 2.7 s | stock streams instead and prints `Success`, exit 0, **but the data is gone** (1 of 1) |
+| Ctrl-C (SIGINT to the process group) at 2.8, 3.2 s | deleted (2 of 2) |
+| control: streamed install, client killed at 2, 4, 5.5, 7, 8 s | app and data kept (5 of 5) |
+
+- **Window:** from about 2.3 s to at least 3.0 s of 3.5 s here. The end was not measured, and a slower link makes it longer [E].
+- **Cause** [C]: when the data loader reports `DATA_LOADER_UNRECOVERABLE` after the session is ready,
+  `PackageInstallerSession.onSystemDataLoaderUnrecoverable()` calls `deletePackageX` for all users (`android14-release`,
+  `PackageInstallerSession.java:2283-2297`, `:4242-4249`). The phone's log shows that status (9), then the deletion.
+- **Other versions:** the same method is in the AOSP release branches of Android 12, 13, 15 and 16 [C]; Android 11 has a
+  `deletePackageX` call that was not traced. None of these was tested.
+- **Not tested:** a late adb server restart and a phone reboot. Both cut the same connection.
+- **To avoid it:** keep no `.idsig` beside the APK, or pass `--no-incremental`, or set `ADB_INSTALL_DEFAULT_INCREMENTAL=0` on the
+  host. The device setting `enable_adb_incremental_install_default` is no protection: on an API 37 emulator stock still went
+  incremental with it set to `0` (not a saved run).
+
+### Other risks
+
+- **A stale `.idsig` is easy to miss.** Stock checks only that the tree size fits the file size (`validate_signature`,
   `client/incremental.cpp:140-157`), so a signature from another build of the same size passes. adb2 must hash the APK and compare the
   root hash before using a file it found elsewhere. Cost not measured.
 - **Play Protect does less.** Its log says the pre-install scan is skipped for incremental installs, and AOSP notifies the
@@ -83,11 +115,12 @@ but does not rank the routes.
 | no `.idsig`, or one that does not match | stock, before any byte is sent | to test |
 | no `android.software.incremental_delivery` | stock, before any byte is sent | to test; A04 has v1, the emulator v2 [M] |
 | the device refuses the session, or the app is a system app | stock's own default falls back to streaming | to test |
-| the cable drops mid-stream | report, never retry | to test |
+| the cable drops mid-stream | report, never retry | tested on the A04: exit 1, but **a late cut deletes the app and its data** (above) |
 | non-debuggable app | dexopt is skipped on incremental too (`DexOptHelper.java:380`), so first runs may be slower | to measure, or limit to debuggable apps |
 
 ## 5. Open
 
+- Whether the data-loss risk rules the route out is a founder decision, pending on #69.
 - n is 3 on one phone. The claim needs an `adb-bench` run with more rounds, and the A32 (the consumer's phone) is untested.
 - What `enableV4Signing` adds to a build is not measured.
 - WSL2 host: not tested.

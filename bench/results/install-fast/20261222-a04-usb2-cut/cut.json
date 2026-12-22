@@ -1,0 +1,170 @@
+{
+ "purpose": "What happens to the app when an incremental update is cut. Functional, not timed.",
+ "device": "Galaxy A04 (SM-A045F), Android 14, USB 2.0",
+ "stock": "adb 37.0.0",
+ "apks": "two debug builds of a throwaway Flutter app, about 150 MB, .idsig beside the APK (cable run: adb2 used Gradle's .idsig)",
+ "uncut_update_s": "about 3.5",
+ "check": "3-4 s after the cut (cable run: after replugging): pm path, sha256 of base.apk, a marker file in the app's data",
+ "left_out": "11 kills that came after the install had ended; 1 run in which --timeout 3600 did not run out; 2 rows whose setup install failed because system_server was restarting",
+ "incremental": [
+  {
+   "cut": "cable pulled by hand",
+   "run_by": "adb2 cae9b89 (stock as its child)",
+   "at_s": null,
+   "app_after": "deleted",
+   "data_after": "deleted",
+   "exit": 1,
+   "returned_s": 6.3,
+   "note": "moment of the pull not recorded; device log: loader status 9 at 13:21:26.68, deletePackageX at 13:21:27.6"
+  },
+  {
+   "cut": "stock client and inc-server killed (SIGKILL)",
+   "run_by": "stock alone",
+   "at_s": 0.8,
+   "app_after": "old build",
+   "data_after": "kept"
+  },
+  {
+   "cut": "stock client and inc-server killed (SIGKILL)",
+   "run_by": "stock alone",
+   "at_s": 1.4,
+   "app_after": "old build",
+   "data_after": "kept"
+  },
+  {
+   "cut": "stock client and inc-server killed (SIGKILL)",
+   "run_by": "stock alone",
+   "at_s": 1.8,
+   "app_after": "old build",
+   "data_after": "kept"
+  },
+  {
+   "cut": "stock client and inc-server killed (SIGKILL)",
+   "run_by": "stock alone",
+   "at_s": 2.2,
+   "app_after": "old build",
+   "data_after": "kept"
+  },
+  {
+   "cut": "stock client and inc-server killed (SIGKILL)",
+   "run_by": "stock alone",
+   "at_s": 2.35,
+   "app_after": "deleted",
+   "data_after": "deleted",
+   "note": "system_server crashed (NullPointerException in AppsFilterBase.getVisibilityAllowList) and restarted"
+  },
+  {
+   "cut": "stock client and inc-server killed (SIGKILL)",
+   "run_by": "stock alone",
+   "at_s": 2.6,
+   "app_after": "deleted",
+   "data_after": "deleted"
+  },
+  {
+   "cut": "stock client and inc-server killed (SIGKILL)",
+   "run_by": "stock alone",
+   "at_s": 3.0,
+   "app_after": "deleted",
+   "data_after": "deleted"
+  },
+  {
+   "cut": "only inc-server killed (SIGKILL)",
+   "run_by": "adb2 cae9b89 (stock as its child)",
+   "at_s": 2.7,
+   "app_after": "new build",
+   "data_after": "deleted",
+   "exit": 0,
+   "returned_s": 11.0,
+   "note": "stock fell back to a streamed install and printed Success"
+  },
+  {
+   "cut": "SIGINT to the whole process group (Ctrl-C)",
+   "run_by": "adb2 cae9b89 (stock as its child)",
+   "at_s": 2.8,
+   "app_after": "deleted",
+   "data_after": "deleted"
+  },
+  {
+   "cut": "SIGINT to the whole process group (Ctrl-C)",
+   "run_by": "adb2 cae9b89 (stock as its child)",
+   "at_s": 3.2,
+   "app_after": "deleted",
+   "data_after": "deleted"
+  },
+  {
+   "cut": "SIGINT to adb2 only; inc-server not signalled",
+   "run_by": "adb2 cae9b89 (stock as its child)",
+   "at_s": 2.7,
+   "app_after": "new build",
+   "data_after": "kept"
+  },
+  {
+   "cut": "SIGINT to adb2 only; inc-server not signalled",
+   "run_by": "adb2 cae9b89 (stock as its child)",
+   "at_s": 3.1,
+   "app_after": "new build",
+   "data_after": "kept"
+  },
+  {
+   "cut": "adb2 --timeout",
+   "run_by": "adb2 cae9b89 (stock as its child)",
+   "at_s": 2.8,
+   "app_after": "new build",
+   "data_after": "kept",
+   "exit": 124
+  },
+  {
+   "cut": "adb2 --timeout",
+   "run_by": "adb2 cae9b89 (stock as its child)",
+   "at_s": 3.2,
+   "app_after": "new build",
+   "data_after": "kept",
+   "exit": 124
+  },
+  {
+   "cut": "screen turned off, nothing killed",
+   "run_by": "adb2 cae9b89 (stock as its child)",
+   "at_s": 1.5,
+   "app_after": "new build",
+   "data_after": "kept",
+   "exit": 0
+  }
+ ],
+ "control_streamed": [
+  {
+   "cut": "stock client killed (SIGKILL)",
+   "run_by": "stock alone, streamed install",
+   "at_s": 2,
+   "app_after": "old build",
+   "data_after": "kept"
+  },
+  {
+   "cut": "stock client killed (SIGKILL)",
+   "run_by": "stock alone, streamed install",
+   "at_s": 4,
+   "app_after": "old build",
+   "data_after": "kept"
+  },
+  {
+   "cut": "stock client killed (SIGKILL)",
+   "run_by": "stock alone, streamed install",
+   "at_s": 5.5,
+   "app_after": "new build",
+   "data_after": "kept"
+  },
+  {
+   "cut": "stock client killed (SIGKILL)",
+   "run_by": "stock alone, streamed install",
+   "at_s": 7,
+   "app_after": "new build",
+   "data_after": "kept"
+  },
+  {
+   "cut": "stock client killed (SIGKILL)",
+   "run_by": "stock alone, streamed install",
+   "at_s": 8,
+   "app_after": "new build",
+   "data_after": "kept"
+  }
+ ]
+}
