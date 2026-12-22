@@ -88,3 +88,31 @@ The host was loaded, so this shows no win but does not rank the routes.
 - n is 3 on one phone. The claim needs an `adb-bench` run with more rounds, and the A32 (the consumer's phone) is untested.
 - What `enableV4Signing` adds to a build is not measured.
 - WSL2 host: not tested.
+
+## 6. Design: does this `.idsig` belong to this APK?
+
+Holds for every way of enabling incremental. Reference: `bench/probes/install-fast/idsig_check.py`.
+
+- **Layout** (`client/incremental_utils.cpp:140-159` [C]): `version` i32, `hashingInfo` (i32 length + bytes), `signingInfo` (same), tree size
+  i32, tree. All little-endian. `hashingInfo` holds algorithm i32, log2 block size u8, salt and root hash (each i32 length + bytes).
+- **Check:** SHA-256 over the APK in 4 KiB blocks (last one zero-padded, salt first if any), hash the digests level by level the
+  same way until one is left, compare with the root hash. The tree stored in the file is not trusted.
+- **Accept** only version 2, SHA-256, 4 KiB blocks and a 32-byte root. Anything else counts as "no `.idsig`".
+- **Result on real Gradle files:** 7 of 7 cases as expected. Own signature matches (2 builds). Rejected: the other build's
+  signature with an equal tree size (stock's size check accepts it), the same APK with one bit flipped, a truncated file, an unknown
+  version, a missing file.
+- **Not covered:** who signed. The device checks that. An APK rewritten between the check and the install is also not covered; adb2 should
+  hash and serve the same open file.
+- **Placement:** the parser and tree hashing are sans-IO, so they belong in `adb2-proto` (it already has `sha2`), with the reference cases as tests.
+- **Cost:** one full read and hash of the APK per install. Not measured in Rust; the bench below has to include it.
+
+## 7. Plan: the run that can back a claim
+
+`launch.py` on the A04, release builds, same session. About 15 min of lease [E] (about 25 s per install, launch and check).
+
+- **Arms:** stock, incremental, second stock; adb2's route is added once it exists. 10 rounds, order rotating.
+- **Before:** `/data` >= 1.5 GB free, load1 < 8, no other emulator or audit running, battery and temperature recorded.
+- **Counts only if:** both stock arms agree within 15% on every median, stddev is at most 25% of the mean, and at least 8 of 10
+  rows per arm are counted. Otherwise rerun; no picking of rounds.
+- **Report:** install call and install-to-first-frame separately, with the USB 2.0 label. Lead with the second: it is what a test run waits for.
+- **Then:** the A32 when it is plugged in, and the fallback cases of §4 on the emulator and the A04.
