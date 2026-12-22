@@ -5,7 +5,8 @@ package dev.adb2.ui;
  * decides when UiAutomation (the system's single slot) is given back; the process clock moves for
  * every op and decides when the process ends. The capture service ({@link Shot}) therefore
  * keeps the process alive but can never keep the slot held.
- * Not thread-safe: callers hold the helper's lock. Times are System.nanoTime() values.
+ * Not thread-safe: {@link Lifetime} owns the helper's instance and calls it under its monitor.
+ * Times are System.nanoTime() values.
  */
 public final class Idle {
     private int inflight;

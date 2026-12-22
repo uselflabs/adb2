@@ -42,7 +42,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * only slot (stock `uiautomator dump` and Appium fail while we hold it); `--proc-ttl` (default 300)
  * ends the process. A dump that fails as `other` disconnects UiAutomation before it answers, so
  * the stock recipe can take the slot. `release` disconnects UiAutomation and, unless a capture is
- * in flight ({@link #otherServicesActive}), ends the process. A foreign owner of the
+ * in flight ({@link Lifetime#exitForRelease}), ends the process. A foreign owner of the
  * slot is answered as `already_registered` and left alone; the next request tries again.
  * `dump_file` (0x22, ticket #73 slice 2) writes the dump to a client-named absolute path through the
  * same dumper, so `uiautomator dump <path>` can be served byte- and file-identically.
@@ -72,18 +72,21 @@ public final class UiHelper {
     static UiAutomation ua;
     static Method dumpToFile;
 
-    /** Guards `idle`, `exiting` and every use of {@link #ua}. */
+    /**
+     * Guards the UiAutomation state (`ua`, `wrapper`, the dump, disconnect, `undisposedQueues`,
+     * `reconnectable`) and the two TTLs. A dump holds it for up to 10 s, so a capture never takes
+     * it: the exit flag, the clocks and the capture count are {@link #life}'s, under its own monitor.
+     * Lock order: this, then `life`.
+     */
     static final Object lock = new Object();
-    static final Idle idle = new Idle(System.nanoTime());
+    static final Lifetime life = new Lifetime(lock, System.nanoTime());
     /** Main-looper queues whose native half (an eventfd and an epoll fd) could not be disposed. */
     static int undisposedQueues;
     /** Undisposed queues after which the process ends with its slot instead of reconnecting. */
     static final int MAX_UNDISPOSED = 32;
-    static boolean exiting;
     static boolean firstDumpDone;
     static boolean reconnectable = true;
     static final AtomicInteger conns = new AtomicInteger();
-    static final ShotRules.Gate shots = new ShotRules.Gate(lock);
 
     public static void main(String[] args) throws Exception {
         String secretPath = null, name = null;
@@ -125,7 +128,7 @@ public final class UiHelper {
             try {
                 s = server.accept();
             } catch (IOException e) {
-                if (exiting) {
+                if (life.exiting()) {
                     // the listener was closed for a release or TTL exit: wait for System.exit
                     try {
                         Thread.sleep(Long.MAX_VALUE);
@@ -371,17 +374,14 @@ public final class UiHelper {
         }
     }
 
-    /** Whole-process exit: slot freed and listener closed first. Callers hold {@link #lock}. */
+    /**
+     * Whole-process exit: slot freed and listener closed first. Callers hold {@link #lock} and have
+     * had {@link #life} decide the exit, so no request or capture starts from here on.
+     */
     static void shutdown() {
-        exiting = true;
         disconnectUi();
         closeListener();
         System.exit(0);
-    }
-
-    /** True while a capture is in flight. Callers hold {@link #lock}. */
-    static boolean otherServicesActive() {
-        return shots.active();
     }
 
     static void watchdog() {
@@ -389,18 +389,16 @@ public final class UiHelper {
             long waitMs = 500;
             synchronized (lock) {
                 long now = System.nanoTime();
-                long uiIdle = idle.uiIdleMs(now);
-                long procIdle = idle.procIdleMs(now);
+                long uiIdle = life.uiIdleMs(now);
                 // the ui clock decides the slot, the process clock the process: see Idle
                 if (ua != null && uiIdle >= ttlMs) disconnectUi();
-                // no way back in (or too many leaked queues): end the process with its slot; the
-                // next client starts a new one. Asked after every kind of disconnect (TTL, a failed
-                // dump), not only this one: a helper whose dumps keep failing never reaches the TTL
-                if (Idle.recycleDue(ua != null, reconnectable, undisposedQueues, MAX_UNDISPOSED, procIdle < 0)
-                        && !otherServicesActive()) {
+                // no way back in (or too many leaked queues), or idle past the process TTL: end the
+                // process; the next client starts a new one. Asked after every kind of disconnect
+                // (TTL, a failed dump): a helper whose dumps keep failing never reaches the ui TTL
+                if (life.exitIfDue(now, procTtlMs, ua != null, reconnectable, undisposedQueues, MAX_UNDISPOSED)) {
                     shutdown();
                 }
-                if (procIdle >= procTtlMs && !otherServicesActive()) shutdown();
+                long procIdle = life.procIdleMs(now);
                 if (procIdle >= 0) waitMs = Math.max(20, procTtlMs - procIdle);
                 if (ua != null && uiIdle >= 0) waitMs = Math.min(waitMs, Math.max(20, ttlMs - uiIdle));
             }
@@ -470,10 +468,7 @@ public final class UiHelper {
      */
     static boolean handle(Session sess, Session.Frame f, OutputStream out) throws Exception {
         final boolean ui = f.kind >= 0x20 && f.kind <= 0x2f;
-        synchronized (lock) {
-            if (exiting) return true;
-            idle.begin(ui);
-        }
+        if (!life.begin(ui)) return true;
         boolean exit = false;
         try {
             if (ui) {
@@ -484,9 +479,7 @@ public final class UiHelper {
                 send(sess, out, STATUS_BAD_REQUEST, f.id, err("bad_request", "unknown op " + f.kind));
             }
         } finally {
-            synchronized (lock) {
-                idle.end(ui, System.nanoTime());
-            }
+            life.end(ui, System.nanoTime());
             // a release whose reply could not be written still ends the process: the listener is
             // already closed, so a process left running would be deaf
             if (exit) System.exit(0);
@@ -503,7 +496,7 @@ public final class UiHelper {
             send(sess, out, STATUS_BAD_REQUEST, f.id, err("bad_request", "shot takes no payload"));
             return;
         }
-        boolean ran = shots.run(() -> exiting, () -> {
+        boolean ran = life.capture(() -> {
             try {
                 byte[] png;
                 try {
@@ -564,6 +557,8 @@ public final class UiHelper {
             byte[] xml;
             try {
                 xml = dump(idleMs, target);
+            } catch (ExitingException e) {
+                throw e; // closes the connection unanswered, as a request arriving after the exit
             } catch (TimeoutException e) {
                 send(sess, out, STATUS_ERR, f.id, err("not_idle", "no idle state within " + idleMs + " ms (10 s limit)"));
                 return false;
@@ -603,12 +598,10 @@ public final class UiHelper {
                 // slot freed, and (when the process ends) the listener closed, BEFORE the OK goes
                 // out: a client that sees the OK and connects again must find "closed" and start a
                 // new helper, not a dying one that still accepts
+                if (life.exiting()) throw new ExitingException();
                 disconnectUi();
-                end = !otherServicesActive();
-                if (end) {
-                    exiting = true;
-                    closeListener();
-                }
+                end = life.exitForRelease();
+                if (end) closeListener();
             }
             try {
                 send(sess, out, STATUS_OK, f.id, new byte[0]);
@@ -619,6 +612,13 @@ public final class UiHelper {
         }
         send(sess, out, STATUS_BAD_REQUEST, f.id, err("bad_request", "unknown op " + f.kind));
         return false;
+    }
+
+    /**
+     * A ui op that got {@link #lock} after the exit was decided: it must neither reconnect
+     * UiAutomation nor answer while another thread is ending the process.
+     */
+    static final class ExitingException extends Exception {
     }
 
     static final class NotServableException extends Exception {
@@ -640,6 +640,7 @@ public final class UiHelper {
      */
     static byte[] dump(long idleMs, File target) throws Exception {
         synchronized (lock) {
+            if (life.exiting()) throw new ExitingException();
             ensureConnected();
             if (idleMs > 0) ua.waitForIdle(idleMs, 10_000); // throws TimeoutException, as DumpCommand's idle wait
             AccessibilityNodeInfo root = ua.getRootInActiveWindow();

@@ -3,6 +3,7 @@
 // (bench/probes/resident-agent/vectors.py). Run: android/ui-helper/build.sh test
 import java.io.File;
 import dev.adb2.ui.Idle;
+import dev.adb2.ui.Lifetime;
 import dev.adb2.ui.Session;
 import dev.adb2.ui.ShotRules;
 
@@ -188,7 +189,7 @@ public class SelfTest {
         System.out.println("all ok");
     }
 
-    /** The capture op (crates/adb2-proto/src/shot.rs): its request rule and its lifetime rule. */
+    /** The capture op (crates/adb2-proto/src/shot.rs): its request rule, and the helper's lifetime rules. */
     static void shot() throws Exception {
         eq("shot op", "30", Integer.toHexString(ShotRules.OP_SHOT));
         Session s = new Session(unhex(SECRET), unhex(NS), unhex(HELLO));
@@ -202,61 +203,145 @@ public class SelfTest {
         eq("fits", "true", "" + ShotRules.fits(ShotRules.MAX_PNG));
         eq("one byte more does not", "false", "" + ShotRules.fits(ShotRules.MAX_PNG + 1));
 
-        final Object lock = new Object();
-        final ShotRules.Gate gate = new ShotRules.Gate(lock);
-        final boolean[] exiting = {false};
-        final String[] seen = {""};
-        eq("idle gate", "false", "" + gate.active());
-        boolean ran = gate.run(() -> exiting[0], () -> seen[0] = gate.active() + " " + Thread.holdsLock(lock));
-        eq("runs", "true", "" + ran);
-        eq("marked during the capture, lock not held", "true false", seen[0]);
-        eq("cleared after", "false", "" + gate.active());
+        lifetimeWithAStuckDump();
+        lifetimeAgainstAnExit();
+    }
+
+    /** Runs `body` on its own thread; false when it has not finished within `ms`. */
+    static boolean finishes(long ms, Runnable body) throws InterruptedException {
+        Thread t = new Thread(body);
+        t.setDaemon(true);
+        t.start();
+        t.join(ms);
+        return !t.isAlive();
+    }
+
+    /** A thread holding the UiAutomation lock, as a dump does in waitForIdle, until `done`. */
+    static Thread stuckDump(Object uiLock, java.util.concurrent.CountDownLatch done) throws InterruptedException {
+        java.util.concurrent.CountDownLatch held = new java.util.concurrent.CountDownLatch(1);
+        Thread t = new Thread(() -> {
+            synchronized (uiLock) {
+                held.countDown();
+                await(done);
+            }
+        });
+        t.setDaemon(true);
+        t.start();
+        held.await();
+        return t;
+    }
+
+    static void await(java.util.concurrent.CountDownLatch l) {
         try {
-            gate.run(() -> exiting[0], () -> {
+            l.await();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    static void lifetimeWithAStuckDump() throws Exception {
+        final Object uiLock = new Object();
+        final Lifetime life = new Lifetime(uiLock, 0);
+        java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        Thread dump = stuckDump(uiLock, done);
+        final String[] seen = {"not run"};
+        boolean finished = finishes(2_000, () -> {
+            life.begin(false);
+            life.capture(() -> seen[0] = life.capturing() + " " + Thread.holdsLock(life));
+            life.end(false, 1_000_000L);
+        });
+        eq("a capture begins, runs and ends while a dump is stuck", "true", "" + finished);
+        eq("counted while it runs, no monitor held", "true false", seen[0]);
+        done.countDown();
+        dump.join(5_000);
+        eq("cleared after", "false", "" + life.capturing());
+        try {
+            life.capture(() -> {
                 throw new IllegalStateException("capture failed");
             });
             eq("a throwing capture propagates", "thrown", "returned");
         } catch (IllegalStateException e) {
             eq("a throwing capture propagates", "thrown", "thrown");
         }
-        eq("cleared after a throw", "false", "" + gate.active());
-        exiting[0] = true;
-        seen[0] = "not run";
-        eq("refused when exiting", "false", "" + gate.run(() -> exiting[0], () -> seen[0] = "ran"));
-        eq("and nothing ran", "not run", seen[0]);
-        eq("and nothing is marked", "false", "" + gate.active());
-        exiting[0] = false;
-        // the exit flag is read under the lock: a release holding it cannot be overtaken
-        final Thread[] capture = new Thread[1];
-        synchronized (lock) {
-            capture[0] = new Thread(() -> gate.run(() -> exiting[0], () -> seen[0] = "ran"));
-            capture[0].start();
-            Thread.sleep(200);
-            eq("waits for the lock holder", "not run", seen[0]);
-            exiting[0] = true; // what a release does before it lets go
-        }
-        capture[0].join(5_000);
-        eq("then sees exiting", "not run", seen[0]);
-        exiting[0] = false;
-        // two captures: one ending leaves the other marked
-        final java.util.concurrent.CountDownLatch in = new java.util.concurrent.CountDownLatch(1);
-        final java.util.concurrent.CountDownLatch out = new java.util.concurrent.CountDownLatch(1);
-        Thread slow = new Thread(() -> gate.run(() -> false, () -> {
+        eq("cleared after a throw", "false", "" + life.capturing());
+    }
+
+    static void lifetimeAgainstAnExit() throws Exception {
+        final long ms = 1_000_000L;
+        final Object uiLock = new Object();
+        // a release that waits behind a dump, with a capture starting meanwhile
+        final Lifetime life = new Lifetime(uiLock, 0);
+        java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        Thread dump = stuckDump(uiLock, done);
+        final boolean[] released = {false};
+        Thread release = new Thread(() -> released[0] = life.exitForRelease());
+        release.setDaemon(true);
+        release.start();
+        java.util.concurrent.CountDownLatch in = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch out = new java.util.concurrent.CountDownLatch(1);
+        Thread capture = new Thread(() -> life.capture(() -> {
             in.countDown();
-            try {
-                out.await();
-            } catch (InterruptedException ignored) {
-                // test only
-            }
+            await(out);
         }));
-        slow.start();
-        in.await();
-        gate.run(() -> false, () -> {
-        });
-        eq("still active while one capture runs", "true", "" + gate.active());
+        capture.setDaemon(true);
+        capture.start();
+        eq("the capture starts before the exit is decided", "true",
+                "" + in.await(2, java.util.concurrent.TimeUnit.SECONDS));
+        done.countDown();
+        release.join(5_000);
+        eq("so the release does not exit", "false false", released[0] + " " + life.exiting());
+        eq("nor does the watchdog", "false", "" + life.exitIfDue(10_000 * ms, 1_000, false, true, 0, 32));
         out.countDown();
-        slow.join(5_000);
-        eq("idle once the last one ends", "false", "" + gate.active());
+        capture.join(5_000);
+        dump.join(5_000);
+
+        // the process TTL and the recycle rule
+        eq("not before the TTL", "false", "" + life.exitIfDue(999 * ms, 1_000, false, true, 0, 32));
+        life.begin(true);
+        eq("not while a request runs", "false", "" + life.exitIfDue(10_000 * ms, 1_000, false, false, 0, 32));
+        life.end(true, 10_000 * ms);
+        eq("a UiAutomation that cannot reconnect ends it at once", "true",
+                "" + life.exitIfDue(10_000 * ms, 1_000, false, false, 0, 32));
+        final String[] ran = {"not run"};
+        eq("no capture after the decision", "false", "" + life.capture(() -> ran[0] = "ran"));
+        eq("and nothing ran", "not run", ran[0]);
+        eq("no request either", "false", "" + life.begin(false));
+        final Lifetime idleOne = new Lifetime(uiLock, 0);
+        eq("the TTL exit", "true", "" + idleOne.exitIfDue(1_000 * ms, 1_000, false, true, 0, 32));
+        final Lifetime released2 = new Lifetime(uiLock, 0);
+        eq("an idle release exits", "true", "" + released2.exitForRelease());
+        eq("no capture after a release", "false", "" + released2.capture(() -> ran[0] = "ran"));
+
+        // both exits racing a capture, many times: a capture that runs never sees the decision
+        int overtaken = 0;
+        for (int i = 0; i < 4_000; i++) {
+            final Lifetime l = new Lifetime(uiLock, 0);
+            final boolean byTtl = i % 2 == 0;
+            final java.util.concurrent.CyclicBarrier go = new java.util.concurrent.CyclicBarrier(2);
+            final boolean[] bad = {false};
+            Thread c = new Thread(() -> {
+                meet(go);
+                l.capture(() -> {
+                    Thread.yield();
+                    bad[0] = l.exiting();
+                });
+            });
+            c.start();
+            meet(go);
+            if (byTtl) l.exitIfDue(10_000 * ms, 1_000, false, true, 0, 32);
+            else l.exitForRelease();
+            c.join(5_000);
+            if (bad[0]) overtaken++;
+        }
+        eq("exits racing a capture that was overtaken", "0", "" + overtaken);
+    }
+
+    static void meet(java.util.concurrent.CyclicBarrier b) {
+        try {
+            b.await();
+        } catch (InterruptedException | java.util.concurrent.BrokenBarrierException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     static String describe(Session.Frame f) {
