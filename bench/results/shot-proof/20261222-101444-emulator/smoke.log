@@ -1,0 +1,16 @@
+crates/adb2-cli/assets/adb2-ui.jar: 1 file pushed, 0 skipped. 259.9 MB/s (862352 bytes in 0.003s)
+adb2-ui listening adb2-ui-7242da716e67f275 6c731d390c2ea1059
+status 0 428487 bytes 277.8 ms
+shot 1 rc=0
+shot1.png: PNG image data, 1080 x 2424, 8-bit/color RGBA, non-interlaced
+status 0 428487 bytes 23.8 ms
+shot 2 rc=0
+shot2.png: PNG image data, 1080 x 2424, 8-bit/color RGBA, non-interlaced
+--- logcat: process starts and failures
+  473   473 I adbd    : adbd service requested 'shell,v2,TERM=xterm-256color,raw:CLASSPATH=/data/local/tmp/adb2-smoke-169/h.jar:/system/framework/uiautomator.jar app_process /system/bin dev.adb2.ui.UiH
+ 6718  6718 D AndroidRuntime: Calling main entry dev.adb2.ui.UiHelper
+ 6718  6737 D nativeloader: Load /data/local/tmp/adb2-smoke-169/h.jar!/lib/arm64-v8a/libadb2shot.so using isolated ns clns-1 (caller=/data/local/tmp/adb2-smoke-169/h.jar): ok
+ 6738  6738 D AndroidRuntime: Calling main entry dev.adb2.ui.ShotProbe
+ 6738  6738 D nativeloader: Load /system/lib64/libandroid_servers.so using ns default for caller /system/framework/services.jar!classes2.dex in same partition (is_bridged=0): ok
+ 6718  6737 D nativeloader: Load /system/lib64/libandroid_servers.so using ns default for caller /system/framework/services.jar!classes2.dex in same partition (is_bridged=0): ok
+release status 0

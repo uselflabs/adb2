@@ -1,0 +1,16 @@
+mode smoke serial <serial> HEAD 43f75b0e9322b44be395056f3909009c435b9344
+PASS shot 1 is a PNG status 0, 431739 B 1080x2424
+PASS shot 2 is a PNG status 0, 431739 B 1080x2424
+PASS the library is mapped executable from inside the jar 
+  token route: DisplayControl
+  logcat:   473   473 I adbd    : adbd service requested 'shell,v2,TERM=xterm-256color,raw:CLASSPATH=/data/local/tmp/adb2-shotproof-b7a8f9cf/h.jar:/system/framework/uiautomator.jar app_process /system/bin dev.adb2.ui.UiHelper --lis
+  logcat: 19542 19542 W app_process: ClassLoaderContext classpath size mismatch. expected=0, found=1 (PCL[]{PCL[/system/framework/android.test.runner.jar*805256125]{PCL[/system/framework/android.test.base.jar*736588042]#PCL[/system
+  logcat: 19542 19542 D AndroidRuntime: Calling main entry dev.adb2.ui.UiHelper
+  logcat: 19542 19554 D nativeloader: Load /data/local/tmp/adb2-shotproof-b7a8f9cf/h.jar!/lib/arm64-v8a/libadb2shot.so using isolated ns clns-1 (caller=/data/local/tmp/adb2-shotproof-b7a8f9cf/h.jar): ok
+  logcat: 19555 19555 W app_process: ClassLoaderContext classpath size mismatch. expected=0, found=1 (PCL[]{PCL[/system/framework/android.test.runner.jar*805256125]{PCL[/system/framework/android.test.base.jar*736588042]#PCL[/system
+  logcat: 19555 19555 D AndroidRuntime: Calling main entry dev.adb2.ui.ShotProbe
+  logcat: 19555 19555 W app_process: ClassLoaderContext classpath size mismatch. expected=1, found=0 (PCL[/system/framework/com.android.location.provider.jar*1154147141] | PCL[];PCL[/data/local/tmp/adb2-shotproof-b7a8f9cf/h.jar*336
+  logcat: 19555 19555 D nativeloader: Load /system/lib64/libandroid_servers.so using ns default for caller /system/framework/services.jar!classes2.dex in same partition (is_bridged=0): ok
+  logcat: 19542 19554 W app_process: ClassLoaderContext classpath size mismatch. expected=1, found=0 (PCL[/system/framework/com.android.location.provider.jar*1154147141] | PCL[];PCL[/data/local/tmp/adb2-shotproof-b7a8f9cf/h.jar*336
+  logcat: 19542 19554 D nativeloader: Load /system/lib64/libandroid_servers.so using ns default for caller /system/framework/services.jar!classes2.dex in same partition (is_bridged=0): ok
+VERDICT PASS

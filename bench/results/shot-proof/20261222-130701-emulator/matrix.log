@@ -1,0 +1,44 @@
+mode matrix serial <serial> HEAD 1de44db96baae2a05d04ce39db3c56488dc9c81e
+== pixcmp against stock (stock/stock bracket and 1-pixel negative control in exact.sh)
+-- home (exact.sh rc 0)
+rep	candidate	stock_before_vs_after	candidate_vs_stock_before
+1	candidate	{"w":1080,"h":2424,"identical":false,"diff_pixels":244545,"max_channel_diff":251}	{"w":1080,"h":2424,"identical":false,"diff_pixels":244545,"max_channel_diff":251}	{"bbox_x0_y0_x1_y1": [74, 281, 1031, 2293], "diff_pixels": 244545, "max_channel_diff": 251}
+2	candidate	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}	
+3	candidate	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}	
+negative-control	1px+-1	{"w":1080,"h":2424,"identical":false,"diff_pixels":1,"max_channel_diff":1}
+status 0 1880546 bytes 120.4 ms
+status 0 1880378 bytes 78.0 ms
+status 0 1880378 bytes 80.2 ms
+
+PASS home: every round ran 
+PASS home: identical in every valid rep 2 valid of 3
+PASS home: the oracle sees one pixel 
+-- settings (exact.sh rc 0)
+rep	candidate	stock_before_vs_after	candidate_vs_stock_before
+1	candidate	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}	
+2	candidate	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}	
+3	candidate	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}	
+negative-control	1px+-1	{"w":1080,"h":2424,"identical":false,"diff_pixels":1,"max_channel_diff":1}
+status 0 391135 bytes 42.7 ms
+status 0 391135 bytes 41.8 ms
+status 0 391135 bytes 30.2 ms
+
+PASS settings: every round ran 
+PASS settings: identical in every valid rep 3 valid of 3
+PASS settings: the oracle sees one pixel 
+-- landscape (exact.sh rc 0)
+rep	candidate	stock_before_vs_after	candidate_vs_stock_before
+1	candidate	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}	
+2	candidate	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}	
+3	candidate	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}	
+negative-control	1px+-1	{"w":2424,"h":1080,"identical":false,"diff_pixels":1,"max_channel_diff":1}
+status 0 199453 bytes 23.9 ms
+status 0 199453 bytes 27.7 ms
+status 0 199453 bytes 40.4 ms
+
+PASS landscape: every round ran 
+PASS landscape: identical in every valid rep 3 valid of 3
+PASS landscape: the frames are wider than tall 
+PASS landscape: the oracle sees one pixel 
+PASS rotation settings are as before before {'user_rotation': '0', 'accelerometer_rotation': '1'} after {'user_rotation': '0', 'accelerometer_rotation': '1'}
+VERDICT PASS
