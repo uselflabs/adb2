@@ -35,7 +35,7 @@ Setup of the LeziBook machine: adb (platform-tools 37) runs **inside** WSL2 Linu
 
 ## Faster install of a changed Flutter debug APK (opt-in)
 
-An incremental install sends the APK in blocks as the device asks for them. Stock does it by itself when `<apk>.idsig` sits beside the APK; Gradle can write that file, but leaves it in another folder than the APK Flutter installs. In one exploratory run (A04, USB 2.0, n=3, not a published claim) it cut the install of a 165 MB debug APK from about 8.4 s to 3.5 s: [install-fast.md](../research/install-fast.md). adb2's own route has not been run on a device yet.
+An incremental install sends the APK in blocks as the device asks for them. Stock does it by itself when `<apk>.idsig` sits beside the APK; Gradle can write that file, but leaves it in another folder than the APK Flutter installs. What was measured with stock's own incremental mode, on one phone with n=3 and so not a published claim, is in [install-fast.md](../research/install-fast.md). adb2's own route has not been run on a device yet.
 
 First, once per project, in `android/app/build.gradle.kts`:
 
