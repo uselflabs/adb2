@@ -9,7 +9,6 @@ import java.lang.reflect.Method;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
@@ -21,7 +20,11 @@ import java.util.concurrent.TimeoutException;
  * helper's lock is never taken here.
  */
 final class Shot {
-    /** Above the platform's own waits (the listener's, and {@link #PROBE_MS} on the first call). */
+    /**
+     * Above {@link #PROBE_MS} on the first call plus the listener's own wait on an ordinary build
+     * (4 s times Build.HW_TIMEOUT_MULTIPLIER, ScreenCaptureInternal.java). A capture that outlasts
+     * it fails; the next is taken once the worker is free.
+     */
     private static final long TIMEOUT_MS = 15_000;
     private static final long PROBE_MS = 8_000;
 
@@ -30,8 +33,12 @@ final class Shot {
         t.setDaemon(true);
         return t;
     });
-    /** A capture that outlived {@link #TIMEOUT_MS} still occupies the worker: none can follow it. */
-    private static volatile boolean stuck;
+    private static final ShotRules.Bounded bounded = new ShotRules.Bounded(worker);
+    /**
+     * Loaded once: ART refuses to open libandroid_servers for a second class loader. A failed
+     * probe or load is kept too, so it costs one process per helper and not one per shot.
+     */
+    private static final ShotRules.Once<Class<?>> displayControl = new ShotRules.Once<>();
     private static boolean loaded;
     private static IBinder token;
 
@@ -52,12 +59,14 @@ final class Shot {
      * counts time spent behind another one.
      */
     static synchronized byte[] png() throws Failure {
-        if (stuck) throw new Failure("capture_failed", "an earlier capture never returned");
-        Future<byte[]> f = worker.submit(Shot::capture);
+        if (!ShotRules.supportsSdk(Build.VERSION.SDK_INT)) {
+            throw new Failure("unsupported", "capture needs API 34, this is " + Build.VERSION.SDK_INT);
+        }
         try {
-            return f.get(TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            return bounded.call(Shot::capture, TIMEOUT_MS);
+        } catch (ShotRules.Busy e) {
+            throw new Failure("capture_failed", "an earlier capture is still running");
         } catch (TimeoutException e) {
-            stuck = true;
             throw new Failure("capture_failed", "no frame within " + TIMEOUT_MS + " ms");
         } catch (InterruptedException e) {
             throw new Failure("capture_failed", "interrupted");
@@ -69,6 +78,8 @@ final class Shot {
             boolean unsupported = c instanceof UnsupportedOperationException
                     || c instanceof ReflectiveOperationException || c instanceof LinkageError;
             throw new Failure(unsupported ? "unsupported" : "capture_failed", c.toString());
+        } catch (Exception e) {
+            throw new Failure("capture_failed", e.toString());
         }
     }
 
@@ -94,7 +105,8 @@ final class Shot {
                 buffer.close();
             }
         } finally {
-            // the display may have changed (a fold, a hotplug): look the token up again
+            // the display may have changed (a fold, a hotplug): look the token up again, with the
+            // DisplayControl class that is already loaded
             if (!ok) token = null;
         }
     }
@@ -165,8 +177,10 @@ final class Shot {
             ids = sc.getMethod("getPhysicalDisplayIds");
             byId = sc.getMethod("getPhysicalDisplayToken", long.class);
         } catch (NoSuchMethodException e) {
-            probeDisplayControl();
-            return displayControlToken();
+            return tokenFrom(displayControl.get(() -> {
+                probeDisplayControl();
+                return loadDisplayControl();
+            }));
         }
         return only((long[]) ids.invoke(null), byId);
     }
@@ -200,7 +214,17 @@ final class Shot {
         }
     }
 
+    /** The whole route, for {@link ShotProbe} to try in its own process. */
     static IBinder displayControlToken() throws Exception {
+        return tokenFrom(loadDisplayControl());
+    }
+
+    private static IBinder tokenFrom(Class<?> dc) throws Exception {
+        return only((long[]) dc.getMethod("getPhysicalDisplayIds").invoke(null),
+                dc.getMethod("getPhysicalDisplayToken", long.class));
+    }
+
+    private static Class<?> loadDisplayControl() throws Exception {
         ClassLoader cl = (ClassLoader) Class.forName("com.android.internal.os.ClassLoaderFactory")
                 .getMethod("createClassLoader", String.class, String.class, String.class,
                         ClassLoader.class, int.class, boolean.class, String.class)
@@ -210,7 +234,6 @@ final class Shot {
         Method load = Runtime.class.getDeclaredMethod("loadLibrary0", Class.class, String.class);
         load.setAccessible(true);
         load.invoke(Runtime.getRuntime(), dc, "android_servers");
-        return only((long[]) dc.getMethod("getPhysicalDisplayIds").invoke(null),
-                dc.getMethod("getPhysicalDisplayToken", long.class));
+        return dc;
     }
 }

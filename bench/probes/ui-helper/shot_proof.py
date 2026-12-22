@@ -4,12 +4,17 @@
   export ANDROID_ADB_SERVER_PORT=51xx ADB_USB=0     (jarcost on a USB phone: port 5146, ADB_USB unset)
   python3 -I bench/probes/ui-helper/shot_proof.py invariants SERIAL JAR OUTDIR
   python3 -I bench/probes/ui-helper/shot_proof.py matrix     SERIAL JAR OUTDIR [REPS]
+  python3 -I bench/probes/ui-helper/shot_proof.py faults     SERIAL JAR OUTDIR
   python3 -I bench/probes/ui-helper/shot_proof.py jarcost    SERIAL ADB2_OLD ADB2_NEW OUTDIR [ROUNDS]
 
 JAR is crates/adb2-cli/assets/adb2-ui.jar. invariants and matrix start the helper themselves (the
 command line of adb2_core::agent::ui_helper, with short TTLs) and speak to it through client.py.
 matrix needs the pixcmp of bench/probes/screen-ui/rawenc (cargo build --release there); it rotates
 the display, so run it on a private emulator only.
+faults builds a proof-only jar from the sources (JDK 17, build-tools and platform as build.sh) with
+JAR's libraries, in which flag files on the device make a capture fail in ways a device does not
+produce on demand: a refused dataspace, a capture longer than the helper's limit, a failing token
+probe, a reply over the frame limit, a 15 MB reply for clients that stop reading.
 jarcost times a cold `ui dump` with the old and the new jar, rotating their order, with the jar on
 the device and with it removed. The jar is embedded in adb2, so it takes two binaries: build
 ADB2_NEW, then put origin/main's jar in place (git show origin/main:crates/adb2-cli/assets/adb2-ui.jar),
@@ -17,11 +22,11 @@ build ADB2_OLD with another CARGO_TARGET_DIR, and `git checkout` the asset back.
 It also runs over USB on the phones of server 5146; the other modes refuse that server. The serial
 and the home directory are replaced in everything printed and saved.
 """
-import atexit, hashlib, hmac, json, os, shutil, statistics, subprocess, sys, tempfile, threading, time, zipfile
+import atexit, hashlib, hmac, json, os, shutil, statistics, struct, subprocess, sys, tempfile, threading, time, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from client import Conn  # noqa: E402
+from client import Conn, readn  # noqa: E402
 
 PNG = b"\x89PNG\r\n\x1a\n"
 port_env = os.environ.get("ANDROID_ADB_SERVER_PORT", "")
@@ -232,6 +237,163 @@ def shot_during_dump(jar):
     h.stop()
 
 
+FAULT = "/data/local/tmp/adb2-fault-"
+
+
+def fault_jar(jar):
+    """The sources with the faults injected, built as build.sh builds them, around JAR's libraries."""
+    repo = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
+    sdk = os.environ.get("ANDROID_HOME") or os.path.expanduser("~/Library/Android/sdk")
+    plat = os.path.join(sdk, "platforms/android-37.0/android.jar")
+    work = os.path.join(tmp, "fault")
+    shutil.copytree(os.path.join(repo, "android/ui-helper/src"), os.path.join(work, "src"))
+    src = os.path.join(work, "src/dev/adb2/ui")
+
+    def inject(name, after, code):
+        path = os.path.join(src, name)
+        with open(path) as f:
+            text = f.read()
+        assert text.count(after) == 1, (name, after)
+        with open(path, "w") as f:
+            f.write(text.replace(after, after + code))
+
+    def on(flag):
+        return f'new java.io.File("{FAULT}{flag}").exists()'
+
+    inject("Shot.java", "private static byte[] capture() throws Exception {\n",
+           f"if ({on('slow')}) Thread.sleep(17_000);\n"
+           f"if ({on('toolarge')}) return new byte[ShotRules.MAX_PNG + 1];\n"
+           f"if ({on('big')}) return new byte[15 << 20];\n")
+    inject("Shot.java", "private static int dataspaceWord(Object shot) throws Exception {\n",
+           f"if ({on('refuse')}) return 0;\n")
+    inject("ShotProbe.java", "public static void main(String[] args) {\n",
+           f"if ({on('probe')}) System.exit(137);\n")
+    classes = os.path.join(work, "classes")
+    subprocess.run(["javac", "--release", "11", "-g:none", "-nowarn", "-cp", plat, "-d", classes]
+                   + sorted(os.path.join(src, n) for n in os.listdir(src)), check=True, capture_output=True)
+    built = [os.path.join(d, n) for d, _, names in os.walk(classes) for n in names]
+    subprocess.run([os.path.join(sdk, "build-tools/37.0.0/d8"), "--release", "--min-api", "30", "--lib", plat,
+                    "--output", work] + sorted(built), check=True, capture_output=True)
+    with zipfile.ZipFile(jar) as z:
+        for name in z.namelist():
+            if name.startswith("lib/"):
+                z.extract(name, work)
+    out = os.path.join(tmp, "fault.jar")
+    subprocess.run([sys.executable, "-I", os.path.join(repo, "android/ui-helper/mkjar.py"), work, out], check=True)
+    return out
+
+
+def flag(name, on):
+    sh(f"touch {FAULT}{name}" if on else f"rm -f {FAULT}{name}")
+
+
+def faults(jar):
+    bad = fault_jar(jar)
+    names = ("refuse", "slow", "toolarge", "big", "probe")
+    atexit.register(lambda: sh("rm -f " + " ".join(FAULT + n for n in names)))
+    for n in names:
+        flag(n, False)
+
+    say("== a refused frame: typed unsupported, and the next shot works (invariant 3)")
+    h = Helper(bad)
+    c = h.conn()
+    st, p = shot(c, 1)
+    verdict("a shot works first", st == 0 and p.startswith(PNG), describe(st, p))
+    flag("refuse", True)
+    st, p = shot(c, 2)
+    verdict("a non-sRGB frame is unsupported", st == 1 and p.startswith(b"unsupported\n"), describe(st, p))
+    flag("refuse", False)
+    st, p = shot(c, 3)
+    verdict("the shot after a refused frame works", st == 0 and p.startswith(PNG), describe(st, p))
+
+    say("== a reply over the frame limit (invariant 6)")
+    flag("toolarge", True)
+    st, p = shot(c, 4)
+    verdict("it is a typed too_large on a live connection", st == 1 and p.startswith(b"too_large\n"), describe(st, p))
+    flag("toolarge", False)
+    st, p = shot(c, 5)
+    verdict("the next shot on that connection works", st == 0 and p.startswith(PNG), describe(st, p))
+
+    say("== a capture over the helper's limit: fails, and captures work again once it returns")
+    flag("slow", True)
+    t0 = time.time()
+    st, p = shot(c, 6)
+    verdict("it is capture_failed", st == 1 and p.startswith(b"capture_failed\n"), f"{time.time() - t0:.0f} s " + describe(st, p))
+    flag("slow", False)
+    time.sleep(5)  # the 17 s capture has ended by now
+    st, p = shot(c, 7)
+    verdict("a later shot works", st == 0 and p.startswith(PNG), describe(st, p))
+    h.stop()
+
+    say("== a token probe that dies: typed, remembered, and the helper lives (invariant 4)")
+    flag("probe", True)
+    adb("logcat", "-c")
+    h = Helper(bad)
+    c = h.conn()
+    answers = [shot(c, i) for i in range(1, 5)]
+    verdict("every shot is unsupported", all(st == 1 and p.startswith(b"unsupported\n") for st, p in answers), describe(*answers[-1]))
+    n = adb("logcat", "-d").stdout.count(b"Calling main entry dev.adb2.ui.ShotProbe")
+    verdict("one probe process for four shots", n == 1, f"{n} probe processes")
+    st, p = h.conn().call(0x20, (1000).to_bytes(4, "little"))
+    verdict("the helper lives and dumps", h.alive() and st == 0 and b"<hierarchy" in p, str(st))
+    flag("probe", False)
+    h.stop()
+
+    say("== a slow but live reader is not cut off")
+    flag("big", True)
+    h = Helper(bad)
+    c = h.conn()
+    for i in range(1, 4):
+        send_only(c, i)
+    got = []
+    try:
+        for i in range(3):
+            time.sleep(10)
+            got.append(read_reply(c))
+    except Exception as e:  # noqa: BLE001 (a cut connection is the failure looked for)
+        say("  read failed:", type(e).__name__, e)
+    verdict("three 15 MB replies arrive whole with 10 s pauses between reads",
+            len(got) == 3 and all(st == 0 and n == 15 << 20 for st, n in got), str(got))
+    h.stop()
+
+    say("== a client that stops reading does not keep the helper alive past the stall limit")
+    h = Helper(bad)
+    c, r = h.conn(), h.conn()
+    for i in range(1, 9):
+        send_only(c, i)  # 120 MB of replies: more than any buffer on the way holds
+    # ShotRules.SEND_STALL_MS is 20 s and a partly sent write waits it twice; the rest is margin
+    t0 = time.time()
+    statuses = set()
+    time.sleep(3)
+    try:
+        while h.alive() and time.time() - t0 < 75:
+            statuses.add(r.call(0x21)[0])
+            time.sleep(3)
+    except (OSError, AssertionError):
+        time.sleep(2)  # the process ended under the request
+    verdict("releases end the process once the stalled write is given up", not h.alive() and statuses <= {0},
+            f"after {time.time() - t0:.0f} s, statuses {sorted(statuses)}, alive {h.alive()}")
+    flag("big", False)
+    h.stop()
+
+
+def send_only(c, rid):
+    """One shot request, without reading its reply."""
+    f = struct.pack("<IBI", 5, 0x30, rid)
+    c.s.sendall(f + hmac.new(c.k1, struct.pack("<Q", c.sc) + f, hashlib.sha256).digest())
+    c.sc += 1
+
+
+def read_reply(c):
+    """(status, payload length) of the next reply, its MAC checked."""
+    head = readn(c.s, 4)
+    body = readn(c.s, struct.unpack("<I", head)[0])
+    tag = readn(c.s, 32)
+    assert hmac.compare_digest(tag, hmac.new(c.k2, struct.pack("<Q", c.rc) + head + body, hashlib.sha256).digest()), "mac"
+    c.rc += 1
+    return body[0], len(body) - 5
+
+
 def matrix(jar, reps):
     say("== pixcmp against stock (stock/stock bracket and 1-pixel negative control in exact.sh)")
     h = Helper(jar)
@@ -271,13 +433,24 @@ def jarcost(old, new, rounds):
         p = subprocess.run([b, "-s", serial, *args], capture_output=True, env=env, timeout=60)
         return p, (time.perf_counter() - t) * 1000
 
+    def dump(b):
+        """(ok, ms, detail) of one `ui dump` that only the helper may serve."""
+        p, ms = a2(b, "--json", "--via", "agent", "ui", "dump")
+        try:
+            v = json.loads(p.stdout)
+        except ValueError:
+            v = {}
+        ok = p.returncode == 0 and v.get("ok") is True and v.get("helper") == "started"
+        return ok, ms, f"rc={p.returncode} helper={v.get('helper')} " + p.stderr.decode(errors="replace")[:200]
+
     def device_dir():
         with open(os.path.join(state, "secret"), "rb") as f:
             return "/data/local/tmp/adb2-ui-" + hashlib.sha256(f.read()).hexdigest()[:8]
 
     for b in (old, new):
-        p, _ = a2(b, "ui", "dump")
-        verdict(f"{'old' if b == old else 'new'} adb2 dumps", p.returncode == 0, p.stderr.decode(errors="replace")[:200])
+        a2(b, "ui", "release")
+        ok, _, detail = dump(b)
+        verdict(f"{'old' if b == old else 'new'} adb2 dumps through a helper it started", ok, "" if ok else detail)
         a2(b, "ui", "release")
     atexit.register(lambda: sh(f"rm -rf {device_dir()}"))
     times = {}
@@ -290,12 +463,12 @@ def jarcost(old, new, rounds):
                     sh(f"rm -f {device_dir()}/*.jar")
                 else:
                     # make sure this binary's jar is there, then stop the helper again
-                    a2(b, "ui", "dump")
+                    dump(b)
                     a2(b, "ui", "release")
                 time.sleep(1)
-                p, ms = a2(b, "ui", "dump")
-                if p.returncode != 0:
-                    verdict(f"{case} {label} round {i}", False, p.stderr.decode(errors="replace")[:200])
+                ok, ms, detail = dump(b)
+                if not ok:
+                    verdict(f"{case} {label} round {i} was served by a started helper", False, detail)
                     continue
                 times.setdefault((case, label), []).append(ms)
                 say(f"{case}\t{i}\t{label}\t{ms:.0f}\t{os.getloadavg()[0]:.1f}")
@@ -308,6 +481,8 @@ say("mode", mode, "serial", serial, "HEAD",
     subprocess.run(["git", "-C", HERE, "rev-parse", "HEAD"], capture_output=True).stdout.decode().strip())
 if mode == "invariants":
     invariants(rest[0])
+elif mode == "faults":
+    faults(rest[0])
 elif mode == "matrix":
     matrix(rest[0], int(rest[2]) if len(rest) > 2 else 3)
 elif mode == "jarcost":

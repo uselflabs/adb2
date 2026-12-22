@@ -23,6 +23,7 @@ def readn(s, n):
 class Conn:
     def __init__(self, port, secret):
         self.s = socket.create_connection(("127.0.0.1", port))
+        self.s.settimeout(60)  # a hung helper must not hang the probe
         g = readn(self.s, 22)
         assert g[:4] == b"A2AL", g
         ns = g[6:]

@@ -205,6 +205,70 @@ public class SelfTest {
 
         lifetimeWithAStuckDump();
         lifetimeAgainstAnExit();
+        captureFailures();
+    }
+
+    /** What a failed, slow or unread capture leaves behind (#185 review, findings 2 to 6). */
+    static void captureFailures() throws Exception {
+        eq("no capture route below API 34", "false false true true", ShotRules.supportsSdk(30) + " "
+                + ShotRules.supportsSdk(33) + " " + ShotRules.supportsSdk(34) + " " + ShotRules.supportsSdk(37));
+
+        // DisplayControl is loaded once: a second class loader could not open its library again
+        final int[] loads = {0};
+        ShotRules.Once<String> once = new ShotRules.Once<>();
+        java.util.concurrent.Callable<String> load = () -> "class" + ++loads[0];
+        eq("loaded once, then kept", "class1 class1 1", once.get(load) + " " + once.get(load) + " " + loads[0]);
+        ShotRules.Once<String> dead = new ShotRules.Once<>();
+        final int[] probes = {0};
+        String seen = "";
+        for (int i = 0; i < 4; i++) {
+            try {
+                dead.get(() -> {
+                    throw new IllegalStateException("probe " + ++probes[0]);
+                });
+            } catch (IllegalStateException e) {
+                seen += e.getMessage() + ";";
+            }
+        }
+        eq("a failed load is remembered", "1 probe 1;probe 1;probe 1;probe 1;", probes[0] + " " + seen);
+
+        java.util.concurrent.ExecutorService worker = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+            Thread t = new Thread(r);
+            t.setDaemon(true);
+            return t;
+        });
+        ShotRules.Bounded bounded = new ShotRules.Bounded(worker);
+        final java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        eq("a task that outlives the limit", "TimeoutException", outcome(bounded, () -> {
+            await(release);
+            return "late";
+        }, 100));
+        eq("nothing queues behind it", "Busy", outcome(bounded, () -> "queued", 1_000));
+        release.countDown();
+        Thread.sleep(200);
+        eq("and the worker serves again once it returns", "ok", outcome(bounded, () -> "ok", 1_000));
+
+        // the send timeout covers the reply and only the reply: reads wait without limit
+        final StringBuilder order = new StringBuilder();
+        ShotRules.withSendTimeout(ms -> order.append(ms).append(' '), 15_000, () -> order.append("send "));
+        eq("timeout around the send", "15000 send 0 ", order.toString());
+        order.setLength(0);
+        try {
+            ShotRules.withSendTimeout(ms -> order.append(ms).append(' '), 15_000, () -> {
+                throw new java.io.IOException("stalled");
+            });
+        } catch (java.io.IOException e) {
+            order.append(e.getMessage());
+        }
+        eq("restored when the send fails", "15000 0 stalled", order.toString());
+    }
+
+    static String outcome(ShotRules.Bounded b, java.util.concurrent.Callable<String> task, long ms) {
+        try {
+            return b.call(task, ms);
+        } catch (Exception e) {
+            return e.getClass().getSimpleName();
+        }
     }
 
     /** Runs `body` on its own thread; false when it has not finished within `ms`. */

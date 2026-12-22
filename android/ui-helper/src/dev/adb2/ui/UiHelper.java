@@ -444,8 +444,11 @@ public final class UiHelper {
             } catch (IOException eof) {
                 return;
             }
-            boolean release = handle(sess, f, out);
-            if (release) return;
+            if (f.kind == ShotRules.OP_SHOT) {
+                ShotRules.withSendTimeout(s::setSoTimeout, ShotRules.SEND_STALL_MS, () -> handle(sess, f, out));
+            } else if (handle(sess, f, out)) {
+                return;
+            }
         }
     }
 
