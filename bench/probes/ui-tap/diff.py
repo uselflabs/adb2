@@ -69,7 +69,10 @@ def adb2(args, stdin_serial=True):
 
 def release():
     # stock `uiautomator dump` is killed while our helper holds the slot
-    adb2(["ui", "release"])
+    rc, out, err = adb2(["--json", "ui", "release"])
+    if rc != 0:
+        # the stock dump that follows would be killed: say why
+        say(f"  info  ui release failed rc={rc} {out.decode()[:200]} {err.decode()[:200]}")
 
 
 KEEP = ("class", "resource-id", "text", "checked", "enabled", "focused", "bounds")
