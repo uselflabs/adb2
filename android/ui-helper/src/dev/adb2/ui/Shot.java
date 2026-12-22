@@ -86,9 +86,7 @@ final class Shot {
             Throwable c = UiHelper.root(e.getCause());
             if (c instanceof Failure) throw (Failure) c;
             if (c instanceof ShotRules.Temporary) throw new Failure("capture_failed", c.getMessage());
-            boolean unsupported = c instanceof UnsupportedOperationException
-                    || c instanceof ReflectiveOperationException || c instanceof LinkageError;
-            throw new Failure(unsupported ? "unsupported" : "capture_failed", c.toString());
+            throw new Failure(ShotRules.permanent(c) ? "unsupported" : "capture_failed", c.toString());
         } catch (Exception e) {
             throw new Failure("capture_failed", e.toString());
         }

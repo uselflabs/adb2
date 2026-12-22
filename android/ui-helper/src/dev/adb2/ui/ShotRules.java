@@ -1,6 +1,7 @@
 package dev.adb2.ui;
 
 import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
@@ -41,6 +42,38 @@ public final class ShotRules {
         return rc == 137;
     }
 
+    public static final int PROBE_PERMANENT_EXIT = 3;
+
+    /**
+     * Whether something that passes on its own is anywhere behind {@code t}: ART reports an error
+     * inside a reflective call, a class load or a static initialiser wrapped around it.
+     */
+    public static boolean temporary(Throwable t) {
+        for (; t != null; t = t.getCause()) {
+            if (t instanceof Temporary || t instanceof OutOfMemoryError || t instanceof IOException
+                    || t instanceof InterruptedException) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Proven to fail again: a class, method or library that is not there, or one the platform
+     * refuses. Only this may be answered `unsupported`, which the host remembers.
+     */
+    public static boolean permanent(Throwable t) {
+        if (temporary(t)) return false;
+        while ((t instanceof InvocationTargetException || t instanceof ExceptionInInitializerError)
+                && t.getCause() != null) {
+            t = t.getCause();
+        }
+        return t instanceof UnsupportedOperationException || t instanceof ReflectiveOperationException
+                || t instanceof LinkageError;
+    }
+
+    public static int probeExit(Throwable t) {
+        return 1;
+    }
+
     public static final long PROBE_RETRY_NANOS = 60_000_000_000L;
 
     /** A failure that says nothing about the next try. */
@@ -52,8 +85,8 @@ public final class ShotRules {
 
     /**
      * Loads once and keeps the outcome. A permanent failure is kept for the life of the process; a
-     * temporary one ({@link Temporary}, out of memory, an I/O error such as a process that could not
-     * start) is repeated to callers only until the pause has passed.
+     * temporary one ({@link #temporary}: {@link Temporary}, out of memory, an I/O error such as a
+     * process that could not start, however it is wrapped) is repeated to callers only until the pause has passed.
      */
     public static final class Once<T> {
         private final LongSupplier nanos;
@@ -72,7 +105,7 @@ public final class ShotRules {
         }
 
         public synchronized T get(Callable<T> loader) throws Exception {
-            if (failed != null && isTemporary(failed) && nanos.getAsLong() - failedAt >= pause) failed = null;
+            if (failed != null && temporary(failed) && nanos.getAsLong() - failedAt >= pause) failed = null;
             if (failed == null && value == null) {
                 try {
                     value = loader.call();
@@ -84,11 +117,6 @@ public final class ShotRules {
             if (failed instanceof Error) throw (Error) failed;
             if (failed != null) throw (Exception) failed;
             return value;
-        }
-
-        private static boolean isTemporary(Throwable t) {
-            return t instanceof Temporary || t instanceof OutOfMemoryError || t instanceof IOException
-                    || t instanceof InterruptedException;
         }
     }
 

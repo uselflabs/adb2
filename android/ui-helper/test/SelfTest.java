@@ -249,6 +249,8 @@ public class SelfTest {
                 + (shot.split("loaded = true", -1).length - 1));
         has("the helper gives Shot its directory", helper, "Shot\\.dir = new File\\(secretPath\\)\\.getParentFile\\(\\);");
         has("the probe does not judge the display count", source(srcDir, "ShotProbe.java"), "Shot\\.probeRoute\\(\\);");
+        has("a capture answers unsupported only for a proven permanent failure", shot,
+                "throw new Failure\\(ShotRules\\.permanent\\(c\\) \\? \"unsupported\" : \"capture_failed\", c\\.toString\\(\\)\\);");
     }
 
     /** What the helper accepts before it loads the capture library from its own directory. */
@@ -313,12 +315,18 @@ public class SelfTest {
         eq("a probe killed by SIGKILL is temporary, other exits are not", "true false false false",
                 ShotRules.temporaryExit(137) + " " + ShotRules.temporaryExit(1) + " "
                         + ShotRules.temporaryExit(134) + " " + ShotRules.temporaryExit(139));
+        probeVerdicts();
         final long[] now = {0};
         eq("temporary: once, held through the pause, then tried again",
                 "1:late 1:late 2:class 2:class", retries(now, new ShotRules.Temporary("late")));
         eq("out of memory is temporary", "1:oom 1:oom 2:class 2:class", retries(now, new OutOfMemoryError("oom")));
         eq("a probe that could not start is temporary", "1:fork 1:fork 2:class 2:class",
                 retries(now, new java.io.IOException("fork")));
+        // ART reports an error inside a reflective call, or a class load, wrapped around it
+        eq("out of memory inside a reflective call is temporary", "1:null 1:null 2:class 2:class",
+                retries(now, new java.lang.reflect.InvocationTargetException(new OutOfMemoryError("oom"))));
+        eq("so is one a class load was failed by", "1:cnf 1:cnf 2:class 2:class",
+                retries(now, new ClassNotFoundException("cnf", new OutOfMemoryError("oom"))));
         eq("permanent: never tried again", "1:gone 1:gone 1:gone 1:gone", retries(now, new NoSuchMethodException("gone")));
 
         java.util.concurrent.ExecutorService worker = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
@@ -350,6 +358,26 @@ public class SelfTest {
             order.append(e.getMessage());
         }
         eq("restored when the send fails", "15000 0 stalled", order.toString());
+    }
+
+    /** Which failures of the token route are proven to come back: the APIs are not there. */
+    static void probeVerdicts() {
+        Throwable oom = new OutOfMemoryError("oom");
+        eq("a missing class, method or library, or a refusal by the platform, is permanent",
+                "true true true true true",
+                ShotRules.permanent(new ClassNotFoundException("x")) + " "
+                        + ShotRules.permanent(new NoSuchMethodException("x")) + " "
+                        + ShotRules.permanent(new UnsatisfiedLinkError("x")) + " "
+                        + ShotRules.permanent(new UnsupportedOperationException("x")) + " "
+                        + ShotRules.permanent(new java.lang.reflect.InvocationTargetException(new NoClassDefFoundError("x"))));
+        eq("anything that can pass is not, however it is wrapped", "false false false false false false false",
+                ShotRules.permanent(oom) + " "
+                        + ShotRules.permanent(new java.lang.reflect.InvocationTargetException(oom)) + " "
+                        + ShotRules.permanent(new ClassNotFoundException("x", oom)) + " "
+                        + ShotRules.permanent(new NoClassDefFoundError("x").initCause(new java.io.IOException())) + " "
+                        + ShotRules.permanent(new java.lang.reflect.InvocationTargetException(new RuntimeException("dead"))) + " "
+                        + ShotRules.permanent(new ExceptionInInitializerError(new RuntimeException("dead"))) + " "
+                        + ShotRules.permanent(new IllegalStateException("x")));
     }
 
     /** Gets at 0, 59, 60 and 120 from a loader that fails the first time only, as "calls:answer". */
