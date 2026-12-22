@@ -146,20 +146,9 @@ fi
 
 if [ -n "${VERIFY_ONLY:-}" ]; then cat "$OUT/verify.txt"; exit 0; fi
 # --- gates ---
+alive=0; kill -0 "$SMP" 2>/dev/null && alive=1
 kill "$SMP" 2>/dev/null
-bad=$(python3 -I - "$OUT/marks.txt" "$OUT/load.samples" <<'PY'
-import sys
-marks = [l.split() for l in open(sys.argv[1])]
-samples = [l.split() for l in open(sys.argv[2])]
-spans = {}
-for t, d, c, edge in marks:
-    spans.setdefault((d, c), {})[edge] = int(t)
-for (d, c), s in spans.items():
-    hit = [x for x in samples if len(x) == 3 and s["start"] <= int(x[0]) <= s["end"] and (float(x[1]) >= 8 or int(x[2]) > 0)]
-    if hit:
-        print(f"{d}/{c}: {len(hit)} samples with load1 >= 8 or a build (max load1 {max(float(x[1]) for x in hit)})")
-PY
-)
+bad=$(python3 -I bench/probes/ui-tap/gate.py "$OUT/marks.txt" "$OUT/load.samples" "$alive") || bad="the load gate could not run: $bad"
 {
   echo "# ui-tap bench ($TAG)"; echo
   status=VALID

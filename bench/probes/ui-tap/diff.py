@@ -9,7 +9,10 @@ resource-id); no screen text is kept. For every case the
 screen is reset, the action is done by the stock recipe (`uiautomator dump`, parse by
 xml.etree, `adb shell input ...`) and then by adb2 on each route, and the screen afterwards (a stock
 dump reduced to the attributes below) must be `cmp`-equal to the stock recipe's. Each case also has
-to change the screen, so a no-op cannot pass. FORCE_FAIL=1 damages one adb2 result: the run must
+to change the screen, and every reset and clear is read back before the action: one that did not
+take fails the case, so a no-op cannot pass on what an earlier arm left. The find-then-act cases run
+adb2 `ui find` and then `ui tap` / `ui type` with no release between them: the helper still holds
+the UiAutomation slot when the action reads the screen. FORCE_FAIL=1 damages one adb2 result: the run must
 report DIFFS>0 (the counter counts). Needs a private server (ADB_USB=0); never port 5037.
 """
 import hashlib
@@ -125,6 +128,17 @@ def reset_tap(reset):
     screen.tap(screen.find(screen.dump(), **reset)[0])
 
 
+def found(args):
+    """`ui find` through adb2's helper, which then holds the slot."""
+    rc, out, err = adb2(["--json", "ui", "find"] + args)
+    env = json.loads(out)
+    return rc == 0 and env.get("via") == "agent"
+
+
+def tapped_ok(env, node):
+    return env.get("tapped") == list(screen.center(node))
+
+
 say("# ui tap: state after the tap, stock recipe against adb2")
 TAPS = [
     ("radio-by-id", {"resource_id": screen.OFF}, ["--id", screen.AUTO], {"resource_id": screen.AUTO}),
@@ -137,20 +151,40 @@ TAPS = [
 for label, reset, sel, selector in TAPS:
     reset_tap(reset)
     before = state()
+    checked = screen.find(screen.dump(), **reset)[0].get("checked") == "true"
+    verdict(f"{label} reset selects the control to start from", checked)
     node = screen.find(screen.dump(), **selector)[0]
     screen.tap(node)
     ref = state()
-    verdict(f"{label} stock recipe changes the screen", ref != before)
+    changed = ref != before
+    verdict(f"{label} stock recipe changes the screen", changed)
     for route, via in ROUTES.items():
         reset_tap(reset)
-        release()
+        if state() != before:
+            verdict(f"{label} [{route}]", False, "the reset did not take")
+            continue
         rc, out, err = adb2(["--json"] + via + ["ui", "tap"] + sel)
         env = json.loads(out)
         got = state()
         if force:
             got, force = got.replace(b"true", b"false", 1), False
-        ok = cmp(f"{label}-{route}", ref, got) and rc == 0 and env["tapped"] == list(screen.center(node))
+        # against a reference that changed nothing, doing nothing would compare equal
+        ok = cmp(f"{label}-{route}", ref, got) and changed and rc == 0 and tapped_ok(env, node)
         verdict(f"{label} [{route}]", ok, f"via={env.get('via')} act_via={env.get('act_via')} tapped={env.get('tapped')} {err.decode()[:100]}")
+    reset_tap(reset)
+    took = state() == before
+    held = found(sel)
+    # the proof that the slot really is held here: stock's own read is killed, and nothing is sent
+    rc, out, _ = adb2(["--json", "--via", "stock", "ui", "tap"] + sel)
+    busy = json.loads(out)
+    busy_ok = rc == 20 and busy.get("error", {}).get("kind") == "ui_slot_busy" and busy.get("may_have_run") is False
+    verdict(f"{label} [find, then --via stock: ui_slot_busy, nothing sent]", took and held and busy_ok)
+    rc, out, err = adb2(["--json", "ui", "tap"] + sel)
+    env = json.loads(out)
+    got = state()
+    ok = took and held and changed and cmp(f"{label}-find-then-tap", ref, got) and rc == 0 and tapped_ok(env, node) \
+        and env.get("via") == "agent" and env.get("act_via") == "stock-adb"
+    verdict(f"{label} [find, then tap]", ok, f"via={env.get('via')} act_via={env.get('act_via')} {err.decode()[:100]}")
 
 say("# ui type: field content after typing")
 if EMULATOR:
@@ -159,8 +193,22 @@ screen.tap(screen.find(screen.dump(), resource_id=screen.FIELD)[0])
 
 
 def clear():
+    """Empty the field and read it back."""
     release()
     screen.sh("input keycombination 113 29; input keyevent 67")
+    return field() == ""
+
+
+def typed(name, label, want, route, args):
+    """One adb2 `ui type` into a field read back as empty."""
+    if not clear():
+        verdict(f"{label} [{route}]", False, "the field was not cleared")
+        return
+    rc, out, err = adb2(["--json", "--timeout", "120000"] + args)
+    env = json.loads(out)
+    got = field()
+    ok = cmp(name, want.encode(), got.encode()) and rc == 0
+    verdict(f"{label} [{route}]", ok, f"typed {len(got)} via={env.get('via')} act_via={env.get('act_via')} {err.decode()[:100]}")
 
 
 def field():
@@ -180,29 +228,35 @@ cases_text = {
     "percent": "100% 50%% %", "all-95": full,
 }
 for label, text in cases_text.items():
-    clear()
+    cleared = clear()
     screen.sh("input text " + quote(text))
     ref = field()
-    verdict(f"{label} stock types the text as asked", ref == text)
+    verdict(f"{label} stock types the text as asked", cleared and ref == text)
     for route, via in ROUTES.items():
-        clear()
-        rc, out, err = adb2(["--json"] + via + ["ui", "type", "--", text])
-        env = json.loads(out)
-        got = field()
-        ok = cmp(f"type-{label}-{route}", ref.encode(), got.encode()) and rc == 0
-        verdict(f"{label} [{route}]", ok, f"via={env.get('via')} act_via={env.get('act_via')} {err.decode()[:100]}")
+        # `text`, not what stock got: a stock arm that typed nothing must not set the bar
+        typed(f"type-{label}-{route}", label, text, route, via + ["ui", "type", "--", text])
+
+say("# ui type after ui find, the helper not released between them")
+for label in ("words", "quotes"):
+    text = cases_text[label]
+    cleared = clear()
+    held = found(["--id", screen.FIELD])
+    rc, out, err = adb2(["--json", "ui", "type", "--", text])
+    env = json.loads(out)
+    got = field()
+    ok = cleared and held and cmp(f"type-{label}-find-then-type", text.encode(), got.encode()) and rc == 0 \
+        and env.get("via") == "agent" and env.get("act_via") == "stock-adb"
+    verdict(f"{label} [find, then type]", ok, f"via={env.get('via')} act_via={env.get('act_via')} {err.decode()[:100]}")
 
 say("# where one stock `input text` call does not type the text as asked: adb2 against the request")
 for label, text in [("percent-s", "a%sb %%s %s%s"), ("long-500", ("abcdefghij" * 50))]:
-    clear()
+    if not clear():
+        verdict(f"{label} stock arm", False, "the field was not cleared")
     screen.sh("input text " + quote(text), timeout=200)
     stock_got = field()
     say(f"  info  {label}: one stock call typed {len(stock_got)} of {len(text)} chars, equal to the request: {stock_got == text}")
     for route, via in ROUTES.items():
-        clear()
-        rc, out, err = adb2(["--json", "--timeout", "120000"] + via + ["ui", "type", text])
-        got = field()
-        verdict(f"{label} [{route}]", cmp(f"type-{label}-{route}", text.encode(), got.encode()) and rc == 0, f"typed {len(got)}")
+        typed(f"type-{label}-{route}", label, text, route, via + ["ui", "type", text])
 
 clear()
 release()
