@@ -1,0 +1,4 @@
+# A04 find differential: counts only [M]
+Run by worker-3 on the A04 (USB, server 5146) at f9d791d with `bench/probes/ui-find/diff.py`, OUT outside the repo (the saved dumps hold screen text, so none is committed).
+Result: 70 comparisons, DIFFS=0. The number of screens was not reported.
+A first run had 2 DIFFs, both because the Apps screen was still loading: the stock dump before and after differed (before != after on both routes), so neither bracket matched. The rerun on a settled screen had none.

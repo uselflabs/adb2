@@ -669,6 +669,45 @@ fn dispatch_inner(
             }
             Ok(Value::Object(o))
         }
+        "ui.find" => {
+            let req =
+                crate::ui::FindReq::from_params(params).map_err(|m| rerr(ERR_INVALID_PARAMS, m))?;
+            let r = ops.ui_dump(serial, &req.dump, dl).map_err(ui_err)?;
+            let found = adb2_core::uifind::find(&r.xml, &req.query).map_err(|e| {
+                ui_err(crate::ui::OpFail::Typed(crate::ui::Fail::new(
+                    "ui_unavailable",
+                    e.to_string(),
+                )))
+            })?;
+            if found.is_empty() {
+                let f = crate::ui::no_match(&req.query);
+                return Err(RpcErr {
+                    code: ERR_DEVICE,
+                    msg: f.message,
+                    data: Some(serde_json::json!({"kind": f.kind, "count": 0, "matches": []})),
+                });
+            }
+            let mut o = serde_json::Map::new();
+            o.insert("count".into(), Value::from(found.len()));
+            o.insert(
+                "matches".into(),
+                serde_json::from_str(&crate::ui::matches_json(&found)).expect("our own JSON"),
+            );
+            o.insert(
+                "query".into(),
+                serde_json::json!({"by": req.query.field.name(), "value": req.query.value,
+                    "contains": req.query.contains}),
+            );
+            o.insert("idle_ms".into(), Value::from(req.dump.idle_ms));
+            o.insert("via".into(), Value::from(r.via));
+            if let Some(h) = r.helper {
+                o.insert("helper".into(), Value::from(h));
+            }
+            if let Some(why) = r.fallback_reason {
+                o.insert("fallback_reason".into(), Value::from(why));
+            }
+            Ok(Value::Object(o))
+        }
         "ui.release" => {
             let released = ops.ui_release(serial, dl).map_err(ui_err)?;
             Ok(serde_json::json!({"released": released, "via": "agent"}))
@@ -1503,6 +1542,7 @@ mod tests {
     struct UiOps {
         seen: Vec<String>,
         fail: Option<crate::ui::Fail>,
+        xml: Option<Vec<u8>>,
     }
 
     impl Ops for UiOps {
@@ -1582,7 +1622,10 @@ mod tests {
                 return Err(crate::ui::OpFail::Typed(f));
             }
             Ok(crate::ui::DumpReply {
-                xml: b"<?xml version='1.0'?><hierarchy/>".to_vec(),
+                xml: self
+                    .xml
+                    .clone()
+                    .unwrap_or_else(|| b"<?xml version='1.0'?><hierarchy/>".to_vec()),
                 via: "agent",
                 helper: Some("warm"),
                 fallback_reason: None,
@@ -1658,6 +1701,77 @@ mod tests {
         assert_eq!(r["error"]["code"], ERR_DEVICE);
         assert_eq!(r["error"]["data"]["kind"], "ui_not_idle");
         assert_eq!(r["error"]["message"], "no idle state within 1000 ms");
+    }
+
+    const FIND_XML: &[u8] = b"<hierarchy><node index=\"0\" text=\"Gmail\" resource-id=\"\" class=\"android.widget.TextView\" package=\"p\" content-desc=\"Gmail\" clickable=\"true\" enabled=\"true\" focused=\"false\" bounds=\"[305,1581][521,1834]\" /><node index=\"1\" text=\"Gmail\" class=\"c\" package=\"p\" bounds=\"[0,0][4,4]\" /></hierarchy>";
+
+    #[test]
+    fn ui_find_answers_with_the_matches_and_the_dumps_route() {
+        let mut o = UiOps {
+            xml: Some(FIND_XML.to_vec()),
+            ..Default::default()
+        };
+        let r = ui_call(
+            &mut o,
+            r#"{"jsonrpc":"2.0","id":1,"method":"ui.find","params":{"serial":"emu-1","text":"Gmail","idle_ms":0,"via":"agent"}}"#,
+        );
+        let res = &r["result"];
+        assert_eq!(res["count"], 2, "{r}");
+        assert_eq!(res["via"], "agent");
+        assert_eq!(res["helper"], "warm");
+        assert_eq!(
+            res["query"],
+            serde_json::json!({"by": "text", "value": "Gmail", "contains": false})
+        );
+        assert!(res.get("xml").is_none());
+        assert_eq!(res["matches"][0]["center"], serde_json::json!([413, 1707]));
+        assert_eq!(res["matches"][0]["path"], serde_json::json!([0]));
+        assert_eq!(res["matches"][1]["path"], serde_json::json!([1]));
+        assert_eq!(o.seen, ["dump Some(\"emu-1\") idle=0 via=Agent ttl=None"]);
+        // contains, and the other two fields
+        let r = ui_call(
+            &mut o,
+            r#"{"jsonrpc":"2.0","id":2,"method":"ui.find","params":{"desc":"mai","contains":true}}"#,
+        );
+        assert_eq!(r["result"]["count"], 1, "{r}");
+        assert_eq!(r["result"]["query"]["by"], "desc");
+        assert_eq!(r["result"]["query"]["contains"], true);
+    }
+
+    #[test]
+    fn ui_find_with_no_match_is_the_typed_no_match_error() {
+        let mut o = UiOps {
+            xml: Some(FIND_XML.to_vec()),
+            ..Default::default()
+        };
+        let r = ui_call(
+            &mut o,
+            r#"{"jsonrpc":"2.0","id":1,"method":"ui.find","params":{"id":"nope"}}"#,
+        );
+        assert_eq!(r["error"]["code"], ERR_DEVICE, "{r}");
+        assert_eq!(r["error"]["data"]["kind"], "ui_no_match");
+        assert_eq!(r["error"]["data"]["count"], 0);
+    }
+
+    #[test]
+    fn ui_find_needs_exactly_one_selector_before_touching_the_device() {
+        let mut o = UiOps::default();
+        for p in [
+            r#"{}"#,
+            r#"{"text":"a","id":"b"}"#,
+            r#"{"text":""}"#,
+            r#"{"text":5}"#,
+            r#"{"text":"a","contains":"yes"}"#,
+            r#"{"text":"a","via":"native"}"#,
+            r#"{"text":"a","via":"stock","idle_ms":0}"#,
+        ] {
+            let r = ui_call(
+                &mut o,
+                &format!(r#"{{"jsonrpc":"2.0","id":1,"method":"ui.find","params":{p}}}"#),
+            );
+            assert_eq!(r["error"]["code"], ERR_INVALID_PARAMS, "{p}: {r}");
+        }
+        assert!(o.seen.is_empty());
     }
 
     #[test]

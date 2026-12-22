@@ -419,7 +419,9 @@ impl Conn {
 impl Server {
     /// Connect and switch the connection to the selected device (`host:tport:..`).
     fn switch(&self, sel: &Selector) -> Result<(Conn, Option<u64>), Error> {
+        crate::phase::mark("tcp_start");
         let mut c = Conn::connect(self.addr, self.deadline)?;
+        crate::phase::mark("tcp_connected");
         let (service, reads_id) = smart::switch_service(sel);
         c.send_request(&service)?;
         let mut d = TportDecoder::new(reads_id);
@@ -429,6 +431,7 @@ impl Server {
                 return Err(Error::Fail(m));
             }
         };
+        crate::phase::mark("tport_okay");
         Ok((c, transport_id))
     }
 
@@ -459,6 +462,7 @@ impl Server {
         let started = |e: Error| Error::ServiceRequested(Box::new(e));
         c.send_request(service).map_err(started)?;
         c.expect_okay().map_err(started)?;
+        crate::phase::mark("service_okay");
         Ok(RawSession {
             stream: c.stream,
             pending: c.pending,

@@ -30,7 +30,7 @@ impl std::fmt::Display for RecipeError {
             }
             RecipeError::SlotBusy(c) => write!(
                 f,
-                "uiautomator was killed (exit {c}): another client holds the UiAutomation slot"
+                "uiautomator was killed (exit {c}): another client holds the UiAutomation slot (adb2's own UI helper does too while it is live: `adb2 ui release` frees it)"
             ),
             RecipeError::Failed(m) => write!(f, "{m}"),
         }
@@ -46,6 +46,17 @@ pub fn recipe_script(sentinel: &str) -> String {
 }
 
 pub const SECTION_NAMES: [&str; 2] = ["dump", "xml"];
+
+/// A dump cut short is not the tree. The dumper logs a failed write and `uiautomator` still exits 0
+/// (`frameworks/base/cmds/uiautomator/library/core-src/com/android/uiautomator/core/AccessibilityNodeInfoDumper.java:99-103`,
+/// android-17.0.0_r2), on the stock recipe and in the helper (which reads the same file back), so
+/// both routes ask this. Whole means it ends with the closing `</hierarchy>`, or it is a
+/// self-closed hierarchy with no node (a tail of `/>` after nodes is just a cut between two of them).
+pub fn is_whole(xml: &[u8]) -> bool {
+    let tail = xml.trim_ascii_end();
+    let empty_hierarchy = tail.ends_with(b"/>") && !tail.windows(5).any(|w| w == b"<node");
+    tail.ends_with(b"</hierarchy>") || empty_hierarchy
+}
 
 /// The dump's bytes (the file, exactly), or why there is none.
 pub fn parse_recipe(sections: &[Section]) -> Result<Vec<u8>, RecipeError> {
@@ -81,6 +92,11 @@ pub fn parse_recipe(sections: &[Section]) -> Result<Vec<u8>, RecipeError> {
             xml.code,
             said.trim()
         )));
+    }
+    if !is_whole(&xml.stdout) {
+        return Err(RecipeError::Failed(
+            "uiautomator dump wrote a cut file (no closing </hierarchy>)".into(),
+        ));
     }
     Ok(xml.stdout.clone())
 }

@@ -5,8 +5,17 @@
 
 /// `Some(reason)` when `word rest...` must be refused.
 pub fn refusal(word: &str, rest: &[String]) -> Option<&'static str> {
+    refusal_with(
+        word,
+        rest,
+        std::io::IsTerminal::is_terminal(&std::io::stdin()),
+    )
+}
+
+/// [`refusal`] with stdin's terminal-ness given: it decides whether `shell -xTt` is a local error.
+pub fn refusal_with(word: &str, rest: &[String], stdin_tty: bool) -> Option<&'static str> {
     match word {
-        "shell" => shell_is_interactive(rest).then_some("an interactive shell"),
+        "shell" => shell_is_interactive(rest, stdin_tty).then_some("an interactive shell"),
         "logcat" | "lolcat" | "longcat" => {
             (!logcat_is_bounded(rest)).then_some("a logcat that follows the log")
         }
@@ -35,8 +44,11 @@ pub fn refusal(word: &str, rest: &[String]) -> Option<&'static str> {
 /// the command; an empty one is the interactive form (commandline.cpp:755, and `shell ''` gives
 /// adbd an empty command, which it answers with a login shell, shell_service.cpp:387-389).
 /// An option getopt rejects makes stock print its usage and exit, which is not unbounded.
-fn shell_is_interactive(rest: &[String]) -> bool {
-    matches!(shell_scan(rest), Some(ShellOpts { empty: true, .. }))
+fn shell_is_interactive(rest: &[String], stdin_tty: bool) -> bool {
+    matches!(
+        shell_scan(rest, stdin_tty),
+        Some(ShellOpts { empty: true, .. })
+    )
 }
 
 /// An argument as text whose BYTE length is the raw one: each byte of invalid UTF-8 becomes one
@@ -57,8 +69,8 @@ pub fn byte_exact(a: &std::ffi::OsStr) -> String {
 /// What stock's `adb shell <rest>` does with its own arguments.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Session {
-    /// getopt, the `-e` check or `-x` followed by `-T` fails: stock exits locally and nothing
-    /// reaches the device.
+    /// getopt, the `-e` check or the `-x` pty check fails (`-x` then `-T`, or `-x` then a single
+    /// `-t` with no terminal on stdin): stock exits locally and nothing reaches the device.
     Rejected,
     /// No command and stdin left open: a login shell, or whatever arrives on stdin.
     Stdin,
@@ -67,8 +79,13 @@ pub enum Session {
 }
 
 pub fn shell_session(rest: &[&str]) -> Session {
+    shell_session_with(rest, std::io::IsTerminal::is_terminal(&std::io::stdin()))
+}
+
+/// [`shell_session`] with stdin's terminal-ness given, for tests and for callers that know it.
+pub fn shell_session_with(rest: &[&str], stdin_tty: bool) -> Session {
     let owned: Vec<String> = rest.iter().map(|a| (*a).to_owned()).collect();
-    match shell_scan(&owned) {
+    match shell_scan(&owned, stdin_tty) {
         None => Session::Rejected,
         Some(ShellOpts {
             empty: true,
@@ -91,17 +108,18 @@ enum Pty {
 
 struct ShellOpts {
     pty: Pty,
-    /// `-n` closed stdin (`close_stdin`, :739), so it is no terminal any more.
+    /// `-n` closed stdin (`close_stdin`, :730), so it is no terminal any more.
     stdin_closed: bool,
     /// No command words: the interactive form.
     empty: bool,
 }
 
 /// Parse a `shell` argument list the way stock does, `None` when stock exits locally: getopt
-/// rejects an option, the `-e` value is bad, or `-x` is followed by `-T`.
+/// rejects an option, the `-e` value is bad, or `-x` ends in raw mode (`-xT`, or `-xTt` while
+/// `stdin_tty` is false: the pty check reads stdin, so the answer depends on it).
 /// `-t` is cumulative (`Yes`, then `Definitely`), `-T` sets `No`, `-x` sets `Definitely`; the last
 /// one wins; the device is assumed to speak the shell protocol (a modern adbd).
-fn shell_scan(rest: &[String]) -> Option<ShellOpts> {
+fn shell_scan(rest: &[String], stdin_tty: bool) -> Option<ShellOpts> {
     let mut i = 0;
     let (mut pty, mut stdin_closed, mut x_seen) = (Pty::Auto, false, false);
     while let Some(a) = rest.get(i) {
@@ -151,8 +169,11 @@ fn shell_scan(rest: &[String]) -> Option<ShellOpts> {
     }
     // `-x` turns off the shell protocol, and without it there is no raw mode (`client/commandline.cpp:782`,
     // android-17.0.0_r2): a later `-T` ends in "error: -x only supports allocating a pty", rc 1
-    // (`:783-788`, same tag). `-Tx` is fine, because `-x` undoes the `-T`.
-    if x_seen && pty == Pty::No {
+    // (`:783-788`, same tag). `-Tx` is fine, because `-x` undoes the `-T`. A single `-t` after
+    // `-xT` is the same unless stdin is a terminal (`:767-775`: it stays a pty only then; `-n`
+    // closed stdin first, `:730`), so `-xTt` depends on stdin; `-xTtt` never does.
+    let no_terminal = !stdin_tty || stdin_closed;
+    if x_seen && (pty == Pty::No || (pty == Pty::Yes && no_terminal)) {
         return None;
     }
     Some(ShellOpts {
@@ -168,7 +189,7 @@ fn shell_scan(rest: &[String]) -> Option<ShellOpts> {
 /// if stdin is a terminal; with none of them, a pty only for a terminal and no command. `-n` closes
 /// stdin first, so then there is no terminal.
 pub fn shell_puts_tty_raw(rest: &[String], stdin_tty: bool) -> bool {
-    let Some(o) = shell_scan(rest) else {
+    let Some(o) = shell_scan(rest, stdin_tty) else {
         return false;
     };
     let tty = stdin_tty && !o.stdin_closed;
@@ -192,7 +213,7 @@ pub fn env_timeout_exempt(word: &str, rest: &[String], stdin_tty: bool) -> bool 
     match word {
         "shell" => shell_puts_tty_raw(rest, stdin_tty),
         w if w.starts_with("wait-for-") => false,
-        _ => refusal(word, rest).is_some(),
+        _ => refusal_with(word, rest, stdin_tty).is_some(),
     }
 }
 
@@ -289,6 +310,34 @@ mod tests {
     }
 
     #[test]
+    fn x_then_t_after_big_t_is_rejected_when_stdin_is_not_a_terminal() {
+        // `-x` makes the shell protocol unavailable; a single `-t` does not force a pty without a
+        // terminal on stdin, so stock falls to raw mode and exits "-x only supports allocating a
+        // pty", rc 1 (`client/commandline.cpp:767-775` and `:783-788`, android-17.0.0_r2)
+        for args in [&["-xTt"][..], &["-x", "-T", "-t"], &["-xT", "-t"]] {
+            assert_eq!(
+                shell_session_with(args, false),
+                Session::Rejected,
+                "{args:?}"
+            );
+            assert_eq!(shell_session_with(args, true), Session::Stdin, "{args:?}");
+            let owned = r(args);
+            assert!(refusal_with("shell", &owned, true).is_some(), "{args:?}");
+            assert!(refusal_with("shell", &owned, false).is_none(), "{args:?}");
+        }
+        // two `-t` force the pty either way; `-n` closes stdin, so it is no terminal
+        assert_eq!(shell_session_with(&["-xTtt"], false), Session::Stdin);
+        assert_eq!(shell_session_with(&["-xTt", "-n"], true), Session::Rejected);
+        assert_eq!(shell_session_with(&["-nxTt"], true), Session::Rejected);
+        // `-x` alone and `-xt` are a pty ("Definitely"), and `-Tx` undoes the `-T`
+        assert_eq!(shell_session_with(&["-x"], false), Session::Stdin);
+        assert_eq!(shell_session_with(&["-xt"], false), Session::Stdin);
+        assert_eq!(shell_session_with(&["-Txt"], false), Session::Stdin);
+        // `-xT` is rejected whatever stdin is
+        assert_eq!(shell_session_with(&["-xT"], true), Session::Rejected);
+    }
+
+    #[test]
     fn x_then_big_t_is_rejected_locally_and_the_other_order_is_not() {
         // `-x` turns off the shell protocol, and without it there is no raw mode
         // (`client/commandline.cpp:782-788`, android-17.0.0_r2)
@@ -316,7 +365,7 @@ mod tests {
         assert!(env_timeout_exempt("shell", &r(&["-tt", "top"]), true));
         assert!(
             !env_timeout_exempt("shell", &r(&["-nt", "top"]), true),
-            "-n closes stdin, a single -t then finds no terminal (commandline.cpp:739, :752)"
+            "-n closes stdin, a single -t then finds no terminal (commandline.cpp:730, :767-775)"
         );
         assert!(env_timeout_exempt("shell", &r(&["-x", "top"]), true));
         assert!(!env_timeout_exempt("shell", &r(&["-tT", "top"]), true));
