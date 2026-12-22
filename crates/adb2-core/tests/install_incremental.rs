@@ -2,10 +2,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Instant;
 #[cfg(unix)]
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use adb2_core::install_incremental::{Reason, Signature, eligible, lookup, stage};
+use adb2_core::install_incremental::{Reason, Signature, eligible, lookup, lookup_until, stage};
 
 fn run(args: &[&str]) -> Result<usize, Reason> {
     eligible(args)
@@ -83,10 +84,7 @@ fn only_install_with_one_apk_last() {
     assert_eq!(run(&["install"]), Err(Reason::NotOneApkLast));
     assert_eq!(run(&["install", "-r"]), Err(Reason::NotOneApkLast));
     assert_eq!(run(&["install", "a.apex"]), Err(Reason::NotOneApkLast));
-    assert_eq!(
-        run(&["install", "a.apk", "-r"]),
-        Err(Reason::Flag("-r".into()))
-    );
+    assert_eq!(run(&["install", "a.apk", "-r"]), Err(Reason::NotOneApkLast));
     assert_eq!(
         run(&["install", "a.apk", "b.apk"]),
         Err(Reason::NotOneApkLast)
@@ -516,4 +514,42 @@ fn a_rewrite_right_after_the_lookup_is_never_missed() {
             "round {i}"
         );
     }
+}
+
+/// An APK with no signature of its size pays neither the wait nor the hash, so a deadline that has
+/// already passed changes nothing.
+#[test]
+fn without_a_signature_of_the_right_size_there_is_nothing_to_wait_for() {
+    let now = Some(Instant::now());
+    let t = Tmp::new();
+    let apk = t.put("a.apk", APK);
+    assert_eq!(lookup_until(&apk, now).err(), Some(Reason::NoSignature));
+    t.put("a.apk.idsig", &IDSIG[..IDSIG.len() - 1]);
+    let got = lookup_until(&apk, now).map(|c| c.signature);
+    assert_eq!(got, Ok(Signature::BesideMismatch));
+    let apk = t.put(FLUTTER, APK);
+    t.put("outputs/apk/debug/app-debug.apk.idsig", b"short");
+    assert_eq!(lookup_until(&apk, now).err(), Some(Reason::NoMatch));
+}
+
+#[test]
+#[cfg(unix)]
+fn a_deadline_covers_the_wait() {
+    let t = Tmp::new();
+    let apk = t.put("a.apk", APK);
+    t.put("a.apk.idsig", IDSIG);
+    // just written, so a wait of up to 100 ms is due, which does not fit
+    let got = lookup_until(&apk, Some(Instant::now() + Duration::from_millis(1)));
+    assert_eq!(got.err(), Some(Reason::NoTime));
+}
+
+#[test]
+fn a_deadline_covers_the_hashing() {
+    let t = Tmp::new();
+    let apk = t.put("a.apk", APK);
+    t.put("a.apk.idsig", IDSIG);
+    // old enough that no wait is due
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    let got = lookup_until(&apk, Some(Instant::now()));
+    assert_eq!(got.err(), Some(Reason::NoTime));
 }

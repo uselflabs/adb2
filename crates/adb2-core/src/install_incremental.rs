@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(unix)]
 use std::time::Duration;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use adb2_proto::idsig::{self, TreeHasher};
 
@@ -61,6 +61,8 @@ pub enum Reason {
     ApkChanged,
     /// Its change time is ahead of this host's clock (a file system with a clock of its own).
     ClockAhead,
+    /// The caller's deadline does not cover the wait or the hashing.
+    NoTime,
     Io(String),
 }
 
@@ -70,6 +72,10 @@ impl fmt::Display for Reason {
         let text = match self {
             Reason::NotInstall => "not an install".into(),
             Reason::NotOneApkLast => "it needs exactly one .apk, as the last argument".into(),
+            // every prefix of it from `--incr` on is the same request (`client/adb_install.cpp`)
+            Reason::Flag(flag) if flag.len() >= 6 && "--incremental".starts_with(flag.as_str()) => {
+                "--incremental was asked for, so it is left to stock".into()
+            }
             Reason::Flag(flag) => format!("option {flag} is not covered"),
             Reason::FlagValue(flag) => format!("the value of {flag} is missing or not covered"),
             Reason::NotAFile => "the APK is empty or not a file".into(),
@@ -79,6 +85,7 @@ impl fmt::Display for Reason {
             Reason::NoMatch => "no .idsig of Gradle's matches the APK".into(),
             Reason::ApkChanged => "the APK changed while it was checked".into(),
             Reason::ClockAhead => "the APK's change time is ahead of this computer's clock".into(),
+            Reason::NoTime => "the time limit leaves too little time to check the signature".into(),
             Reason::Io(e) => format!("cannot read or stage it: {e}"),
         };
         for c in text.chars() {
@@ -187,14 +194,19 @@ fn candidate(path: PathBuf, apk_len: u64) -> io::Result<Option<Candidate>> {
 
 /// The first candidate whose root and tree are the APK's, reading the APK once however many there
 /// are.
-fn matching(apk: &mut File, len: u64, found: Vec<Candidate>) -> Result<Option<Candidate>, Reason> {
-    if found.is_empty() {
-        return Ok(None);
-    }
+fn matching(
+    apk: &mut File,
+    len: u64,
+    found: Vec<Candidate>,
+    until: Option<Instant>,
+) -> Result<Option<Candidate>, Reason> {
     let mut hasher = TreeHasher::new();
     let mut buf = vec![0; 256 * 1024];
     let mut read = 0;
     loop {
+        if until.is_some_and(|u| Instant::now() >= u) {
+            return Err(Reason::NoTime);
+        }
         let n = match apk.read(&mut buf) {
             Ok(0) => break,
             Ok(n) => n,
@@ -258,87 +270,120 @@ fn beside(apk: &Path) -> PathBuf {
 }
 
 /// How long to wait before a file changed at `changed` (since 1970) can be stamped at `now`.
+/// [`Reason::NoTime`] when that wait does not fit into the time `left`.
 #[cfg(unix)]
-fn settle_wait(changed: Duration, now: Duration) -> Result<Option<Duration>, Reason> {
+fn settle_wait(
+    changed: Duration,
+    now: Duration,
+    left: Option<Duration>,
+) -> Result<Option<Duration>, Reason> {
     let settle = if changed.subsec_nanos() == 0 {
         SETTLE_WHOLE_SECONDS
     } else {
         SETTLE
     };
-    match (changed + settle).checked_sub(now) {
-        None | Some(Duration::ZERO) => Ok(None),
-        // Never wait on somebody else's clock for longer than this.
-        Some(wait) if wait > 2 * settle => Err(Reason::ClockAhead),
-        Some(wait) => Ok(Some(wait)),
+    // Ahead of this clock: somebody else's, which says nothing about its next step.
+    let age = now.checked_sub(changed).ok_or(Reason::ClockAhead)?;
+    let wait = settle.checked_sub(age).filter(|wait| !wait.is_zero());
+    match (wait, left) {
+        (Some(wait), Some(left)) if wait >= left => Err(Reason::NoTime),
+        _ => Ok(wait),
     }
 }
 
 /// The metadata of `file`, once its change time is old enough for [`Stamp`] to rely on.
-fn settled(file: &File) -> Result<fs::Metadata, Reason> {
+fn settled(file: &File, until: Option<Instant>) -> Result<fs::Metadata, Reason> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        let wait = |m: &fs::Metadata| {
+        let wait = |m: &fs::Metadata, left: Option<Duration>| {
             // Before 1970 counts as long ago.
             let changed = u64::try_from(m.ctime())
                 .map_or(Duration::ZERO, |s| Duration::new(s, m.ctime_nsec() as u32));
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default();
-            settle_wait(changed, now)
+            settle_wait(changed, now, left)
         };
         let meta = file.metadata()?;
-        let Some(pause) = wait(&meta)? else {
+        let left = until.map(|u| u.saturating_duration_since(Instant::now()));
+        let Some(pause) = wait(&meta, left)? else {
             return Ok(meta);
         };
         std::thread::sleep(pause);
         let meta = file.metadata()?;
-        match wait(&meta)? {
+        match wait(&meta, None)? {
             None => Ok(meta),
             // Written to again meanwhile.
             Some(_) => Err(Reason::ApkChanged),
         }
     }
     #[cfg(not(unix))]
-    Ok(file.metadata()?)
+    {
+        let _ = until;
+        Ok(file.metadata()?)
+    }
 }
 
 /// Finds the signature of `apk` and proves it: beside the APK, else in Gradle's folder.
 pub fn lookup(apk: &Path) -> Result<Checked, Reason> {
+    lookup_until(apk, None)
+}
+
+/// [`lookup`], giving up with [`Reason::NoTime`] rather than waiting or hashing past `until`.
+pub fn lookup_until(apk: &Path, until: Option<Instant>) -> Result<Checked, Reason> {
     let apk = std::path::absolute(apk)?;
     let meta = fs::metadata(&apk)?;
     if !meta.is_file() || meta.len() == 0 {
         return Err(Reason::NotAFile);
     }
-    let mut file = File::open(&apk)?;
-    let meta = settled(&file)?;
-    let stamp = Stamp::of(&meta);
     let len = meta.len();
 
+    // Signatures of the right size first: without one there is nothing to wait for or to hash.
     let beside = beside(&apk);
-    let signature = if fs::symlink_metadata(&beside).is_ok() {
+    let is_beside = fs::symlink_metadata(&beside).is_ok();
+    let found: Vec<Candidate> = if is_beside {
         // Unreadable counts as unproven: it is there, and stock would open it.
-        let found = candidate(beside, len).ok().flatten();
-        match matching(&mut file, len, found.into_iter().collect())? {
-            Some(c) => Signature::Beside(c.bytes),
-            None => Signature::BesideMismatch,
-        }
+        candidate(beside, len).ok().flatten().into_iter().collect()
     } else {
         let paths = gradle_dir(&apk).map(idsig_files).unwrap_or_default();
         if paths.is_empty() {
             return Err(Reason::NoSignature);
         }
         // The limit counts files that could be this APK's, so others do not use it up.
-        let found = paths
+        paths
             .into_iter()
             .filter_map(|p| candidate(p, len).ok().flatten())
             .take(MAX_CANDIDATES)
-            .collect();
-        let c = matching(&mut file, len, found)?.ok_or(Reason::NoMatch)?;
-        Signature::Gradle {
+            .collect()
+    };
+    if found.is_empty() {
+        if !is_beside {
+            return Err(Reason::NoMatch);
+        }
+        // Nothing was proven, so the stamp only has to name the file that gets staged.
+        return Ok(Checked {
+            signature: Signature::BesideMismatch,
+            apk,
+            stamp: Stamp::of(&meta),
+        });
+    }
+
+    let mut file = File::open(&apk)?;
+    let meta = settled(&file, until)?;
+    if meta.len() != len {
+        return Err(Reason::ApkChanged);
+    }
+    let stamp = Stamp::of(&meta);
+    let proven = matching(&mut file, len, found, until)?;
+    let signature = match proven {
+        Some(c) if is_beside => Signature::Beside(c.bytes),
+        Some(c) => Signature::Gradle {
             path: c.path,
             bytes: c.bytes,
-        }
+        },
+        None if is_beside => Signature::BesideMismatch,
+        None => return Err(Reason::NoMatch),
     };
     // Both: the open file was not written to, and the path still names it.
     stamp.check(&file.metadata()?)?;
@@ -470,11 +515,7 @@ pub fn eligible<S: AsRef<OsStr>>(args: &[S]) -> Result<usize, Reason> {
     while let Some((i, arg)) = args.next() {
         if apk.is_some() {
             // Anything after the APK: stock streams only the last argument (`:165`).
-            return Err(if arg.as_encoded_bytes().starts_with(b"-") {
-                Reason::Flag(arg.to_string_lossy().into_owned())
-            } else {
-                Reason::NotOneApkLast
-            });
+            return Err(Reason::NotOneApkLast);
         }
         if SWITCHES.iter().any(|f| arg == *f) {
             continue;
@@ -504,15 +545,36 @@ mod tests {
     #[test]
     fn a_change_time_is_waited_out_only_as_far_as_it_makes_sense() {
         let at = Duration::from_millis;
-        assert_eq!(settle_wait(at(5_001), at(5_001)), Ok(Some(at(100))));
-        assert_eq!(settle_wait(at(5_001), at(5_071)), Ok(Some(at(30))));
-        assert_eq!(settle_wait(at(5_001), at(5_101)), Ok(None));
-        assert_eq!(settle_wait(at(5_001), at(9_000)), Ok(None));
+        assert_eq!(settle_wait(at(5_001), at(5_001), None), Ok(Some(at(100))));
+        assert_eq!(settle_wait(at(5_001), at(5_071), None), Ok(Some(at(30))));
+        assert_eq!(settle_wait(at(5_001), at(5_101), None), Ok(None));
+        assert_eq!(settle_wait(at(5_001), at(9_000), None), Ok(None));
+        // a wait that does not fit into the time left is not started
+        let left = |ms| Some(at(ms));
+        assert_eq!(
+            settle_wait(at(5_001), at(5_001), left(100)),
+            Err(Reason::NoTime)
+        );
+        assert_eq!(
+            settle_wait(at(5_001), at(5_001), left(101)),
+            Ok(Some(at(100)))
+        );
+        assert_eq!(settle_wait(at(5_001), at(5_101), left(0)), Ok(None));
         // whole seconds: the file system may not keep more
-        assert_eq!(settle_wait(at(5_000), at(5_101)), Ok(Some(at(1_999))));
-        assert_eq!(settle_wait(at(5_000), at(7_100)), Ok(None));
-        // another clock, ahead of ours
-        assert_eq!(settle_wait(at(5_201), at(5_100)), Err(Reason::ClockAhead));
-        assert_eq!(settle_wait(at(9_000), at(1_000)), Err(Reason::ClockAhead));
+        assert_eq!(settle_wait(at(5_000), at(5_101), None), Ok(Some(at(1_999))));
+        assert_eq!(settle_wait(at(5_000), at(7_100), None), Ok(None));
+        // another clock, ahead of ours by however little: never waited for
+        assert_eq!(
+            settle_wait(at(5_101), at(5_100), None),
+            Err(Reason::ClockAhead)
+        );
+        assert_eq!(
+            settle_wait(at(7_000), at(5_001), None),
+            Err(Reason::ClockAhead)
+        );
+        assert_eq!(
+            settle_wait(at(9_000), at(1_000), None),
+            Err(Reason::ClockAhead)
+        );
     }
 }

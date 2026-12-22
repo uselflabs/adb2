@@ -35,7 +35,7 @@ Setup of the LeziBook machine: adb (platform-tools 37) runs **inside** WSL2 Linu
 
 ## Faster install of a changed Flutter debug APK (opt-in)
 
-An incremental install sends the APK in blocks as the device asks for them. Stock does it by itself when `<apk>.idsig` sits beside the APK; Gradle can write that file, but leaves it in another folder than the APK Flutter installs. What was measured with stock's own incremental mode, on one phone with n=3 and so not a published claim, is in [install-fast.md](../research/install-fast.md). adb2's own route has not been run on a device yet.
+An incremental install sends the APK in blocks as the device asks for them. Stock does it by itself when `<apk>.idsig` sits beside the APK; Gradle can write that file, but leaves it in another folder than the APK Flutter installs. What was measured with stock's own incremental mode, on one phone with n=3 and so not a published claim, is in [install-fast.md](../research/install-fast.md). adb2's own route has been tried on an emulator only, not on a phone.
 
 First, once per project, in `android/app/build.gradle.kts`:
 
@@ -55,6 +55,7 @@ It checks that the `.idsig` really belongs to the APK (stock does not), then han
 # Flutter runs <sdk>/cmdline-tools/adb if it is there, else <sdk>/platform-tools/adb (Flutter 3.47.7).
 # A link there puts adb2 in front without touching the real adb.
 sdk=$HOME/Library/Android/sdk            # Linux: $HOME/Android/Sdk
+mkdir -p "$sdk/cmdline-tools"
 ln -s "$(command -v adb2)" "$sdk/cmdline-tools/adb"
 export ADB2_STOCK_ADB="$sdk/platform-tools/adb"
 export ADB2_INSTALL_INCREMENTAL=1        # exactly 1; set it where `flutter run` / `flutter test` runs
@@ -63,8 +64,8 @@ export ADB2_INSTALL_INCREMENTAL=1        # exactly 1; set it where `flutter run`
 Every adb call Flutter makes then goes through adb2, not only `install`. IDEs need the two variables in their own environment.
 
 - **Covers:** `install` of one APK with `-r`, `-t`, `-d`, `-g` and the like, from `outputs/flutter-apk/` or with its `.idsig` beside it. Splits, AAB and `install-multiple` are not covered.
-- **When it cannot:** stock runs as usual and adb2 prints `adb2: incremental install not used: <reason>` on stderr.
-- **Turn it off:** unset `ADB2_INSTALL_INCREMENTAL`; to remove adb2 from Flutter's path, delete the link.
+- **When it cannot:** stock runs on your own arguments and adb2 prints `adb2: no .idsig added or verified: <reason>` on stderr. Stock may still use an `.idsig` that is beside the APK.
+- **Turn it off:** unset `ADB2_INSTALL_INCREMENTAL`; to remove adb2 from Flutter's path, delete the link. To stop stock's incremental mode altogether, also on the Gradle-only route, set `ADB_INSTALL_DEFAULT_INCREMENTAL=0`.
 - Details and limits: [cli-contract.md](cli-contract.md) "`ADB2_INSTALL_INCREMENTAL`".
 
 ### Without adb2: a Gradle step only

@@ -527,6 +527,86 @@ fn plain_passthrough_sigterm_to_adb2_reaches_stock() {
     assert_eq!(o.status.signal(), Some(15), "{:?}", o.status);
 }
 
+// ---- captured runs: what stock leaves behind holding a pipe (#189) ---------------------------
+
+/// Stock's `inc-server` keeps stderr after `adb install` has returned.
+#[cfg(unix)]
+#[test]
+fn json_does_not_wait_for_a_process_stock_left_holding_the_pipes() {
+    let t = tempdir("holder");
+    for keep in [">/dev/null", ""] {
+        stock(
+            &t,
+            &format!("sleep 6 {keep} & echo Success; echo note >&2; exit 0"),
+        );
+        for args in [
+            &["--json", "install", "x"][..],
+            &["--json", "--timeout", "20000", "install", "x"],
+        ] {
+            let (o, took) = run(args, &[], &t);
+            assert!(took < Duration::from_secs(4), "{args:?} {keep:?} {took:?}");
+            let v = envelope(&o);
+            assert_eq!(v["ok"], json!(true), "{v}");
+            assert_eq!(v["stdout"], json!("Success\n"), "{v}");
+            assert_eq!(v["stderr"], json!("note\n"), "{v}");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn nothing_stock_wrote_just_before_it_exited_is_lost() {
+    let t = tempdir("burst");
+    stock(
+        &t,
+        "sleep 6 & head -c 3000000 /dev/zero | tr '\\0' a; printf end; exit 0",
+    );
+    let (o, took) = run(&["--json", "install", "x"], &[], &t);
+    assert!(took < Duration::from_secs(5), "{took:?}");
+    let v = envelope(&o);
+    let out = v["stdout"].as_str().unwrap();
+    assert_eq!((out.len(), out.ends_with("aaaend")), (3_000_003, true));
+}
+
+/// The idle rule is `install`'s alone: behind any other command a late writer is waited for.
+#[cfg(unix)]
+#[test]
+fn another_commands_late_writer_keeps_its_output() {
+    let t = tempdir("late");
+    stock(&t, "(sleep 1; echo late) & echo early; exit 0");
+    for args in [
+        &["--json", "mdns", "check"][..],
+        &["--json", "--timeout", "20000", "mdns", "check"],
+    ] {
+        let (o, _) = run(args, &[], &t);
+        let v = envelope(&o);
+        assert_eq!(v["stdout"], json!("early\nlate\n"), "{args:?} {v}");
+    }
+}
+
+/// A writer that never pauses is never idle: `--timeout` ends the drain, and the result is still
+/// stock's.
+#[cfg(unix)]
+#[test]
+fn the_time_limit_bounds_the_wait_for_a_process_that_keeps_writing() {
+    let t = tempdir("chatty");
+    stock(
+        &t,
+        "(i=0; while [ $i -lt 200 ]; do echo x >&2; sleep 0.05; i=$((i+1)); done) >/dev/null & \
+         echo Success; exit 0",
+    );
+    for command in [&["install", "x"][..], &["mdns", "check"]] {
+        let args = [&["--json", "--timeout", "1500"][..], command].concat();
+        let (o, took) = run(&args, &[], &t);
+        assert!(took < Duration::from_secs(4), "{command:?} {took:?}");
+        let v = envelope(&o);
+        assert_eq!(
+            (&v["ok"], &v["stdout"]),
+            (&json!(true), &json!("Success\n"))
+        );
+    }
+}
+
 // ---- the option itself ---------------------------------------------------------------------
 
 #[cfg(unix)]

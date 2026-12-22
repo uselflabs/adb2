@@ -101,7 +101,8 @@ instead of as a regression. Nothing else may differ.
 
 Without the setting `install` is stock's. With it, plain `adb install` may differ in these ways, also under the name `adb` ([cli-contract.md](cli-contract.md) "`ADB2_INSTALL_INCREMENTAL`"):
 
-- **stderr:** one more line, `adb2: incremental install not used: <reason>`, when the fast path is not taken.
+- **stderr:** one more line when adb2 did not add or verify an `.idsig`, or left one out: `adb2: no .idsig added or verified: <reason>` or `adb2: left out the .idsig beside the APK: it does not match it`.
 - **A replaced APK argument** (signature found only in Gradle's folder, or a mismatched one beside the APK): stock's messages name a path under the temporary directory; adb2 stays as stock's parent, so a stock killed by a core-dump signal shows as exit 128 + n.
 - **A signature from Gradle's folder:** stock installs incrementally where it would have streamed, with its own different stdout; Play Protect skips its pre-install scan on that route.
-- **A mismatched `.idsig` beside the APK:** stock streams, where stock alone would have tried to use it.
+- **A mismatched `.idsig` beside the APK:** stock gets the APK without it, where stock alone would have tried to use it.
+- **`--timeout`** (adb2-only): up to a quarter of what is left goes to adb2's own check before stock starts.

@@ -39,6 +39,8 @@ impl Hermetic for Command {
             .env_remove("ADB2_JSON")
             .env_remove("ADB2_TIMEOUT_MS")
             .env_remove("ADB2_INSTALL_INCREMENTAL")
+            .env_remove("ADB2_TEST_INSTALL_PAUSE")
+            .env_remove("ADB_INSTALL_DEFAULT_INCREMENTAL")
     }
 
     fn path_stock(&mut self) -> &mut Self {

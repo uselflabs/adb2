@@ -226,6 +226,22 @@ pub fn prepare() {
     make_std_handles_noninheritable();
 }
 
+/// Nothing to undo: there is no signal to lose, and `launch` installs the same handler.
+pub fn restore() {}
+
+/// No idle limit on the drain here: the read blocks until the pipe closes, and only `--timeout`
+/// or Ctrl-C ends the wait for a process that holds it.
+#[derive(Clone, Copy)]
+pub struct PipeId;
+
+pub fn pipe_id<T>(_pipe: &T) -> PipeId {
+    PipeId
+}
+
+pub fn readable(_id: PipeId, _wait: std::time::Duration) -> bool {
+    true
+}
+
 pub struct Guard(#[allow(dead_code)] Option<OwnedHandle>);
 
 pub fn track(child: &std::process::Child) -> Guard {

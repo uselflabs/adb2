@@ -333,8 +333,10 @@ pub fn forward_signals() {
     sys::prepare();
 }
 
-/// A signal caught since [`forward_signals`], which an `exec` would lose.
-pub fn signal_received() -> Option<i32> {
+/// Undo [`forward_signals`] where no child follows: an `exec` would lose a signal that a handler
+/// of ours had recorded. From here on one acts by itself again; one caught before is returned.
+pub fn restore_signals() -> Option<i32> {
+    sys::restore();
     sys::signal_received()
 }
 
@@ -358,12 +360,21 @@ pub struct Captured {
     pub via: &'static str,
 }
 
+/// Once a captured `install` has exited, how long a pipe may stay empty before it is left. Only
+/// `install`: behind another command a slow writer may still be at work, and would lose its output
+/// or die of SIGPIPE. A process stock started can hold the pipe open long after: `inc-server` keeps stderr (it closes only stdin and
+/// stdout, `client/incremental_server.cpp:740-741`, android-17.0.0_r2). Leaving it gives that
+/// process EPIPE, not a signal: the stock client ignores SIGPIPE (`client/commandline.cpp:1557`).
+const DRAIN_IDLE: std::time::Duration = std::time::Duration::from_millis(200);
+
 /// Read one pipe into a buffer shared with the main thread, counting every byte against `cap`
 /// (encoded size, see [`weight`]). Past the cap it kills the child, if it is still alive, and
 /// stops. Sends `()` on `done` when it ends.
 #[allow(clippy::too_many_arguments)]
 fn pump(
     mut pipe: impl std::io::Read + Send + 'static,
+    id: sys::PipeId,
+    leave_when_idle: bool,
     buf: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
     total: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     over: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -375,7 +386,19 @@ fn pump(
     use std::sync::atomic::Ordering::SeqCst;
     std::thread::spawn(move || {
         let mut chunk = vec![0u8; 64 * 1024];
+        let mut quiet: Option<std::time::Instant> = None;
         loop {
+            // Only an empty pipe ends the drain, so nothing stock wrote is left in it however
+            // late this thread runs. `alive` is cleared once stock has exited.
+            if leave_when_idle && !sys::readable(id, std::time::Duration::from_millis(20)) {
+                if !*alive.lock().unwrap()
+                    && quiet.get_or_insert_with(std::time::Instant::now).elapsed() >= DRAIN_IDLE
+                {
+                    break;
+                }
+                continue;
+            }
+            quiet = None;
             let n = match pipe.read(&mut chunk) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => n,
@@ -417,6 +440,10 @@ pub fn run_captured(
         atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
     };
     use std::time::{Duration, Instant};
+    let install = {
+        let split = crate::opts::split_json(args, &|_| None, None);
+        split.command.is_some_and(|i| split.args[i] == "install")
+    };
     let (stock, via, depth) = prepare()?;
     sys::prepare();
     let mut child = std::process::Command::new(&stock)
@@ -439,15 +466,20 @@ pub fn run_captured(
     );
     let alive = Arc::new(Mutex::new(true));
     let (tx, rx) = std::sync::mpsc::channel();
-    for (pipe, buf) in [
+    let (stdout, stderr) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    let ids = (sys::pipe_id(&stdout), sys::pipe_id(&stderr));
+    for (pipe, id, buf) in [
         (
-            Box::new(child.stdout.take().unwrap()) as Box<dyn std::io::Read + Send>,
+            Box::new(stdout) as Box<dyn std::io::Read + Send>,
+            ids.0,
             &out_buf,
         ),
-        (Box::new(child.stderr.take().unwrap()), &err_buf),
+        (Box::new(stderr), ids.1, &err_buf),
     ] {
         pump(
             pipe,
+            id,
+            install,
             buf.clone(),
             total.clone(),
             over.clone(),
@@ -466,7 +498,7 @@ pub fn run_captured(
     let status = child
         .wait()
         .map_err(|e| format!("cannot wait for {}: {e}", stock.display()))?;
-    // wait for both readers; a signal during this wait gets a grace period, not a hang
+    // wait for both readers; a signal or the end of the budget gets a grace period, not a hang
     let mut pending = 2;
     let timed_out = dog.as_ref().is_some_and(Watchdog::fired);
     let mut deadline: Option<Instant> = None;
@@ -475,7 +507,12 @@ pub fn run_captured(
             Ok(()) => pending -= 1,
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                if timed_out || sys::signal_received().is_some() {
+                // `end` too: a process that keeps writing is never idle, and the watchdog is
+                // done once stock has exited
+                if timed_out
+                    || sys::signal_received().is_some()
+                    || end.is_some_and(|e| Instant::now() >= e)
+                {
                     let d = *deadline.get_or_insert(Instant::now() + Duration::from_millis(200));
                     if Instant::now() >= d {
                         break;

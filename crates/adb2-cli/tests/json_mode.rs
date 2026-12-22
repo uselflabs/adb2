@@ -1302,7 +1302,8 @@ fn a_signal_after_stock_exited_is_still_reported_promptly() {
     let child = Command::new(env!("CARGO_BIN_EXE_adb2"))
         .hermetic()
         .path_stock()
-        .args(["--json", "install", "x"])
+        // not `install`: its wait ends by itself once the pipes go quiet
+        .args(["--json", "mdns", "check"])
         .env("PATH", format!("{}:/bin:/usr/bin", t.display()))
         .env_remove("ADB2_JSON")
         .stdin(Stdio::null())

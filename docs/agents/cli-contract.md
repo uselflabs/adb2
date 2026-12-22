@@ -283,6 +283,8 @@ any other byte 4/3 (base64 worst case). The default is 32 MiB (`ADB2_MAX_OUTPUT_
 those units). Past it adb2 stops, kills stock (or closes the stream), and answers `output_limit`,
 status 14 (2 stays "usage, nothing ran"), `truncated: true`, no output. Use plain mode with stdout
 redirected for large output.
+**After stock exits**, adb2 reads both pipes until they close, and the end of `--timeout` ends that wait 200 ms later, with stock's own result. A captured `install` also does not wait for a process stock started that still holds a pipe (`inc-server` keeps stderr): on Unix a pipe that stays empty for 200 ms is left, and what such a process writes afterwards is not captured. Every other command, and `install` on Windows, waits for the pipes to close.
+
 If stock autostarts a server, the run ends when stock does (verified: `--json devices` on a dead
 private port returned in 34 ms with the `* daemon started successfully` banner in `stderr`).
 
@@ -313,23 +315,29 @@ Run them without `--json`, or use a bounded form. Other long-running passthrough
 
 On only when the value is exactly `1`; unset or anything else leaves `install` as before (on Unix, `exec` of stock). Unlike `ADB2_JSON` it also counts when adb2 runs as `adb`, which is how Flutter reaches it. `--via stock` turns it off. Every other command is untouched, `install-multiple` included.
 
-**Covered:** `install` with any of `-r -R -t -d -g -f`, `-i V`, `--abi V`, `--user V`, `--install-location V`, `--install-reason V`, then exactly one `.apk` as the last argument. The signature is `<apk>.idsig`, or, for an APK in `outputs/flutter-apk/`, one in Gradle's `outputs/apk/`. Its root hash and stored tree must be the APK's (one full read and hash per install).
+**Covered:** `install` with any of `-r -R -t -d -g -f`, `-i V`, `--abi V`, `--user V`, `--install-location V`, `--install-reason V`, then exactly one `.apk` as the last argument. The signature is `<apk>.idsig`, or, for an APK in `outputs/flutter-apk/`, one in Gradle's `outputs/apk/`. Its root hash and stored tree must be the APK's. A signature of the right size for the APK is looked for first; only then is the APK waited for (below), read and hashed.
 
 | found | stock gets | adb2 says |
 |---|---|---|
 | a matching `.idsig` beside the APK | the user's arguments, unchanged: stock finds the file itself | nothing |
 | a matching one in Gradle's folder only | the APK's argument replaced by a link to it in a private folder, the `.idsig` beside the link | nothing |
-| an `.idsig` beside the APK that does not match | the replaced argument, with no `.idsig` beside it, so stock streams | the reason |
-| anything else (no signature, another flag, unreadable file, ...) | the user's arguments, unchanged | the reason |
+| an `.idsig` beside the APK that does not match | the replaced argument, with no `.idsig` beside it | `left out the .idsig beside the APK: it does not match it` |
+| anything else (no signature, another flag, unreadable file, no time, ...) | the user's arguments, unchanged | `no .idsig added or verified: <reason>` |
 
-**The reason** is one line on stderr, `adb2: incremental install not used: <reason>`, never on stdout (Flutter parses it). Under `--json` it is `fallback_reason` (`incremental install not used: <reason>`) and stderr stays empty. Its absence does not prove that the install was incremental: stock decides that, and streams silently when the device refuses, lacks incfs, or has `enable_adb_incremental_install_default` off (`client/adb_install.cpp:388-407`, `:470-525`, android-17.0.0_r2).
+**The line** is `adb2: <text>` on stderr, never on stdout (Flutter parses it). Under `--json` the same text is `fallback_reason` and stderr stays empty. It says what adb2 did, not what stock will do: in the last row stock still reads an `.idsig` beside the user's path, unchecked (it compares only sizes), and may go incremental with it. The line then ends in `(an unverified .idsig is beside the APK)`, or, when adb2 had found that it does not match and could not stage the APK without it, in `; the .idsig beside the APK does not match it and is still there`. No line does not prove an incremental install: stock decides, and streams silently when the device refuses or lacks incfs (`client/adb_install.cpp:470-525`, android-17.0.0_r2).
+
+**Turning stock's incremental mode off:** with `ADB_INSTALL_DEFAULT_INCREMENTAL` set to `0`, `n`, `no`, `off` or `false` (`client/adb_install.cpp:378-386`) adb2 reads and stages nothing and says so. The device setting `enable_adb_incremental_install_default=0` did **not** turn it off with stock 37.0.0 on an API 37 emulator, with or without adb2.
+
+**Time limit.** Of what is left of `--timeout` (or `ADB2_TIMEOUT_MS`), the wait and the hashing may use a quarter. When that does not cover the wait, or runs out during the hashing, adb2 gives up on its part (`no .idsig added or verified: the time limit leaves too little time to check the signature`) and stock gets the rest of the budget.
 
 **When the argument was replaced** (the two middle rows), stock is a child of adb2 rather than replacing it, so that the folder (`adb2-inc-*` in the temporary directory) can be removed:
 - stock's stdout, stderr and exit status pass through; SIGINT, SIGTERM and SIGHUP are forwarded; a stock killed by a signal ends adb2 by the same one, except core-dump signals, which become 128 + n; `--timeout` stops stock (124);
 - stock's messages name the staged path, not yours;
 - SIGKILL of adb2 leaves the folder behind (it holds a link to the APK and a copy of the `.idsig`). On Windows the link is a hard link (same volume as the temporary directory, else the reason is given), and a file still held by stock's `inc-server` may keep the folder. Windows is untested on this route.
 
-**Limits.** A file changed less than 100 ms ago (2.1 s if its change time has no fraction) is waited for before it is hashed, so that a later rewrite shows in the change time; one whose change time is ahead of this host's clock is not used. A rewrite after the last check, just before stock starts, is not seen. Without Unix change times (Windows), neither is one that keeps size and modification time. The 100 ms wait also assumes that the file system stamps with this host's clock: on a mount with a clock of its own (WSL2 `/mnt/c`, network file systems) that runs behind the host, the wait is skipped and a rewrite within one of its timestamp steps can go unseen; how `/mnt/c` updates change times is not checked. `--timeout` counts the hashing but does not interrupt it. The device behaviour (incremental taken, fallbacks, `inc-server` after the call returns, unplugging) is not tested yet. Measurements behind the route, n=3 on one phone and not a published claim: [install-fast.md](../research/install-fast.md).
+**Seen on an emulator** (API 37, stock 37.0.0; not saved runs): `inc-server` can outlive the call, and with the folder already removed the device still had the right bytes. When the connection drops mid-install, stock's own fallback tries a streamed install before it fails; adb2 does not retry, and the old app and its data stayed intact (2 tries).
+
+**Limits.** A file whose change time is less than 100 ms old (2.1 s if it has no fraction) is waited for before it is hashed, so that a later rewrite shows in the change time; one whose change time is ahead of this host's clock at all is not used. So the wait is never longer than 2.1 s. A rewrite after the last check, just before stock starts, is not seen. Without Unix change times (Windows), neither is one that keeps size and modification time. The wait also assumes that the file system stamps with this host's clock: on a mount with a clock of its own (WSL2 `/mnt/c`, network file systems) that runs behind the host, the wait is skipped and a rewrite within one of its timestamp steps can go unseen; how `/mnt/c` updates change times is not checked. Not tested on a phone, and not known: whether an install can still finish after adb2 has ended with 124. Measurements behind the route, n=3 on one phone and not a published claim: [install-fast.md](../research/install-fast.md).
 
 ## `info` and `settings get|put` (issue #34, adb2-only)
 

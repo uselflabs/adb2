@@ -26,7 +26,7 @@ const RECORD: &str = r#"#!/bin/sh
 printf '%s\0' "$@" > "$REC/argv"
 echo $$ > "$REC/pid"
 for a in "$@"; do last="$a"; done
-[ -f "$last" ] && cp "$last" "$REC/apk"
+[ -f "$last" ] && [ ! -e "$REC/nocopy" ] && cp "$last" "$REC/apk"
 [ -f "$last.idsig" ] && cp "$last.idsig" "$REC/idsig"
 eval "$THEN"
 "#;
@@ -161,7 +161,7 @@ fn assert_not_used(fx: &Fx, args: &[&str], why: &str) {
     assert_eq!(o.status.code(), Some(0), "{args:?}");
     assert_eq!(
         stderr(&o),
-        format!("adb2: incremental install not used: {why}\n"),
+        format!("adb2: no .idsig added or verified: {why}\n"),
         "{args:?}"
     );
     assert!(o.stdout.is_empty(), "{args:?}: {:?}", o.stdout);
@@ -238,7 +238,7 @@ fn a_mismatched_idsig_beside_the_apk_is_staged_away_from_stock() {
     assert_eq!(o.status.code(), Some(0));
     assert_eq!(
         stderr(&o),
-        "adb2: incremental install not used: the .idsig beside the APK does not match it\n"
+        "adb2: left out the .idsig beside the APK: it does not match it\n"
     );
     let got = fx.argv();
     assert_eq!(got[..2], os(&["install", "-r"]));
@@ -274,7 +274,7 @@ fn under_json_the_reason_is_fallback_reason_and_stderr_stays_empty() {
     let v = envelope(&o);
     assert_eq!(
         v["fallback_reason"],
-        "incremental install not used: no .idsig found (Gradle writes one with enableV4Signing)"
+        "no .idsig added or verified: no .idsig found (Gradle writes one with enableV4Signing)"
     );
     assert_eq!(fx.argv(), os(&["install", "app.apk"]));
 
@@ -530,9 +530,7 @@ fn a_non_utf8_argument_reaches_stock_byte_for_byte() {
     let args = [OsString::from("install"), name];
     let o = fx.run(&args, Some("1"));
     assert_eq!(o.status.code(), Some(0));
-    assert!(
-        stderr(&o).starts_with("adb2: incremental install not used: cannot read or stage it: ")
-    );
+    assert!(stderr(&o).starts_with("adb2: no .idsig added or verified: cannot read or stage it: "));
     assert_eq!(stderr(&o).lines().count(), 1);
     assert_eq!(fx.argv(), args);
 }
@@ -550,4 +548,211 @@ fn a_non_utf8_apk_name_is_staged_under_the_same_bytes() {
     assert_eq!(Path::new(&got[1]).file_name(), Some(name));
     assert!(fx.rec("idsig").as_deref() == Some(IDSIG));
     fx.assert_staged(&got);
+}
+
+#[test]
+fn the_line_says_what_adb2_did_and_that_an_idsig_is_still_there() {
+    let fx = Fx::new("truth");
+    let mut other = APK.to_vec();
+    other[0] ^= 1;
+    fx.put("app.apk", &other);
+    fx.put("app.apk.idsig", IDSIG);
+    assert_not_used(
+        &fx,
+        &["install", "--incremental", "app.apk"],
+        "--incremental was asked for, so it is left to stock (an unverified .idsig is beside the APK)",
+    );
+    assert_not_used(
+        &fx,
+        &["install", "app.apk", "-r"],
+        "it needs exactly one .apk, as the last argument (an unverified .idsig is beside the APK)",
+    );
+    // the mismatch is known, and staging the APK without it fails
+    let not_a_folder = fx.put("file", b"");
+    let o = fx
+        .command(&["install", "app.apk"], Some("1"))
+        .env("TMPDIR", &not_a_folder)
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(0));
+    assert_eq!(
+        stderr(&o),
+        "adb2: no .idsig added or verified: cannot read or stage it: Not a directory (os error 20); \
+         the .idsig beside the APK does not match it and is still there\n"
+    );
+    assert_eq!(fx.argv(), os(&["install", "app.apk"]));
+}
+
+#[test]
+fn stocks_own_switch_off_is_said_and_nothing_is_staged() {
+    let fx = Fx::new("switch");
+    let apk = fx.gradle();
+    let args = [OsStr::new("install"), apk.as_os_str()];
+    for off in ["0", "n", "no", "off", "false"] {
+        let o = fx
+            .command(&args, Some("1"))
+            .env("ADB_INSTALL_DEFAULT_INCREMENTAL", off)
+            .output()
+            .unwrap();
+        assert_eq!(
+            stderr(&o),
+            "adb2: no .idsig added or verified: \
+             ADB_INSTALL_DEFAULT_INCREMENTAL turns incremental off for stock\n",
+            "{off}"
+        );
+        assert_eq!(fx.argv(), args, "{off}");
+    }
+    // with the flag, stock does not read the variable
+    let flagged = [args[0], OsStr::new("--incremental"), args[1]];
+    let o = fx
+        .command(&flagged, Some("1"))
+        .env("ADB_INSTALL_DEFAULT_INCREMENTAL", "0")
+        .output()
+        .unwrap();
+    assert_eq!(
+        stderr(&o),
+        "adb2: no .idsig added or verified: --incremental was asked for, so it is left to stock\n"
+    );
+    assert_eq!(fx.argv(), flagged);
+    let o = fx
+        .command(&args, Some("1"))
+        .env("ADB_INSTALL_DEFAULT_INCREMENTAL", "1")
+        .output()
+        .unwrap();
+    assert_eq!(stderr(&o), "");
+    fx.assert_staged(&fx.argv());
+}
+
+#[test]
+fn a_broken_stderr_does_not_cost_stocks_exit_status() {
+    let fx = Fx::new("brokenerr");
+    fx.put("app.apk", APK);
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let status = fx
+        .command(&["install", "app.apk"], Some("1"))
+        .env("THEN", "exit 3")
+        .stderr(writer)
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(3), "{status:?}");
+}
+
+/// Runs adb2 up to the point where the staging folder exists and stock has not started, lets `act`
+/// do something there, and lets it go on. Debug builds only, like the pause itself.
+#[cfg(debug_assertions)]
+fn paused(fx: &Fx, args: &[&OsStr], act: impl FnOnce(u32)) -> Output {
+    let hold = fx.0.join("hold");
+    let _ = std::fs::remove_dir_all(&hold);
+    std::fs::create_dir(&hold).unwrap();
+    let mut c = fx.command(args, Some("1"));
+    default_signals(&mut c);
+    let child = c
+        .env("ADB2_TEST_INSTALL_PAUSE", &hold)
+        .env("THEN", "exec sleep 5")
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    while !hold.join("staged").exists() {
+        assert!(start.elapsed() < Duration::from_secs(10), "never staged");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(fx.left().len(), 1);
+    act(child.id());
+    std::fs::write(hold.join("go"), b"").unwrap();
+    child.wait_with_output().unwrap()
+}
+
+#[cfg(debug_assertions)]
+fn terminate(pid: u32) {
+    // SAFETY: plain kill(2) on the pid of the child this test spawned.
+    unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+    std::thread::sleep(Duration::from_millis(100));
+}
+
+#[test]
+#[cfg(debug_assertions)]
+fn a_signal_between_staging_and_stock_does_not_leave_the_folder() {
+    let fx = Fx::new("early-signal");
+    let apk = fx.gradle();
+    let o = paused(&fx, &[OsStr::new("install"), apk.as_os_str()], terminate);
+    assert_eq!(o.status.signal(), Some(libc::SIGTERM), "{:?}", o.status);
+    assert_eq!(fx.left(), Vec::<OsString>::new());
+}
+
+#[test]
+#[cfg(debug_assertions)]
+fn a_signal_is_not_lost_when_staging_is_then_given_up() {
+    let fx = Fx::new("lost-signal");
+    let apk = fx.gradle();
+    let o = paused(&fx, &[OsStr::new("install"), apk.as_os_str()], |pid| {
+        std::fs::write(&apk, APK).unwrap();
+        terminate(pid);
+    });
+    assert_eq!(o.status.signal(), Some(libc::SIGTERM), "{:?}", o.status);
+    assert_eq!(fx.rec("argv"), None, "stock ran after the signal");
+    assert_eq!(fx.left(), Vec::<OsString>::new());
+}
+
+#[test]
+#[cfg(debug_assertions)]
+fn an_apk_rewritten_before_stock_starts_is_not_staged() {
+    let fx = Fx::new("late-rewrite");
+    let apk = fx.gradle();
+    let args = [OsStr::new("install"), apk.as_os_str()];
+    let o = paused(&fx, &args, |_| std::fs::write(&apk, APK).unwrap());
+    assert_eq!(
+        stderr(&o),
+        "adb2: no .idsig added or verified: the APK changed while it was checked\n"
+    );
+    assert_eq!(fx.argv(), args);
+    assert_eq!(fx.left(), Vec::<OsString>::new());
+}
+
+/// A signature of the right size for `len` bytes and for none of them.
+fn wrong_signature(len: u64) -> Vec<u8> {
+    let tree = adb2_proto::idsig::tree_size_for_file(len) as usize;
+    let int = |n: usize| (n as u32).to_le_bytes();
+    let hashing = [&int(1)[..], &[12], &int(0), &int(32), &[1; 32]].concat();
+    let header = [
+        &int(2)[..],
+        &int(hashing.len()),
+        &hashing,
+        &int(0),
+        &int(tree),
+    ]
+    .concat();
+    [header, vec![0; tree]].concat()
+}
+
+/// The wiring from `--timeout` to the hashing; the deadline and the share have their own tests.
+/// It holds as long as a debug build needs more than the share (1.5 s) for this sparse file.
+#[test]
+#[cfg(debug_assertions)]
+fn hashing_stops_at_a_share_of_the_time_limit_and_stock_gets_the_rest() {
+    const LEN: u64 = 2 << 30;
+    let fx = Fx::new("share");
+    let apk = std::fs::File::create(fx.0.join("big.apk")).unwrap();
+    apk.set_len(LEN).unwrap();
+    drop(apk);
+    fx.put("big.apk.idsig", &wrong_signature(LEN));
+    fx.put("rec/nocopy", b"");
+    let start = Instant::now();
+    let o = fx
+        .command(&["--timeout", "6000", "install", "big.apk"], Some("1"))
+        .env("THEN", "exec sleep 30")
+        .output()
+        .unwrap();
+    assert_eq!(
+        stderr(&o),
+        "adb2: no .idsig added or verified: the time limit leaves too little time to check the \
+         signature (an unverified .idsig is beside the APK)\nadb2: timed out after 6000 ms\n"
+    );
+    assert_eq!(o.status.code(), Some(124));
+    assert_eq!(fx.argv(), os(&["install", "big.apk"]));
+    assert!(
+        start.elapsed() < Duration::from_secs(12),
+        "{:?}",
+        start.elapsed()
+    );
 }

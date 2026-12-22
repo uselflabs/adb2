@@ -131,6 +131,48 @@ pub fn prepare() {
     }
 }
 
+/// Undo [`prepare`]: what it caught gets its default action back (what was ignored still is).
+pub fn restore() {
+    for sig in forwarded() {
+        // SAFETY: querying the current disposition and restoring the default one.
+        unsafe {
+            let mut old: libc::sigaction = std::mem::zeroed();
+            if libc::sigaction(sig, std::ptr::null(), &mut old) == 0
+                && old.sa_sigaction == on_signal as *const () as libc::sighandler_t
+            {
+                libc::signal(sig, libc::SIG_DFL);
+            }
+        }
+    }
+}
+
+/// What [`readable`] looks at.
+pub type PipeId = std::os::fd::RawFd;
+
+pub fn pipe_id(pipe: &impl std::os::fd::AsRawFd) -> PipeId {
+    pipe.as_raw_fd()
+}
+
+/// Waits up to `wait` for a read that would not block: data, end of file or an error.
+pub fn readable(fd: PipeId, wait: std::time::Duration) -> bool {
+    let mut p = libc::pollfd {
+        fd,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    loop {
+        // SAFETY: one initialised pollfd, and the count says one.
+        let r = unsafe { libc::poll(&mut p, 1, wait.as_millis() as libc::c_int) };
+        if r >= 0 {
+            return r > 0;
+        }
+        // a forwarded signal interrupts the wait; any other error is the read's to report
+        if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+            return true;
+        }
+    }
+}
+
 /// Keeps the child registered as the signal target; the registration ends with the process.
 pub struct Guard;
 

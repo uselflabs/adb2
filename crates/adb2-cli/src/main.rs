@@ -126,7 +126,7 @@ fn main() -> ExitCode {
     // held until stock is done with it: it removes the staging folder when dropped
     #[cfg(any(unix, windows))]
     let staged = {
-        let install = incremental::prepare(&mut split);
+        let install = incremental::prepare(&mut split, budget);
         if let Some(n) = install.interrupted {
             return passthrough::die_of_signal(n);
         }
