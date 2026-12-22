@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 pub mod resident;
+pub mod shot;
 pub mod ui_helper;
 
 const REMOTE_DIR: &str = "/data/local/tmp";

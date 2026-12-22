@@ -103,6 +103,9 @@ fn adb2_env(
         c.path_stock();
     }
     c.env("ADB2_STATE_DIR", t.join("state"));
+    // these tests are not about the capture helper, and their fake device has none: start none
+    // (tests/screenshot_helper.rs has those)
+    c.env("ADB2_RESIDENT", "connect");
     c.envs(envs.iter().copied());
     c.env("ADB2_AGENT_DIR", agent_dir(t));
     if let Some(p) = port {
@@ -373,7 +376,11 @@ fn json_mode_needs_a_file_and_asks_nothing_of_the_device() {
     assert_eq!(json(&o)["error"]["kind"], "usage");
     let o = adb2(&t.0, None, &["--json", "screenshot", "-o"]);
     assert_eq!(o.status.code(), Some(2));
-    let o = adb2(&t.0, None, &["--via", "agent", "screenshot", "-o", "x"]);
+    let o = adb2(
+        &t.0,
+        None,
+        &["--via", "agent", "screenshot", "-o", "x", "-d", "1"],
+    );
     assert_eq!(o.status.code(), Some(2));
 }
 
@@ -876,6 +883,34 @@ fn a_slow_link_is_abandoned_once_then_installed_to_completion_then_warm() {
     assert_eq!(part_files(&f), Vec::<String>::new());
     let (v, _) = run();
     assert_eq!(v["via"], "native", "{v}");
+}
+
+/// The detached process installs the agent where it always did, on a call with no record. Spawned
+/// for the capture helper alone (#169) it must not: after an inline install was abandoned, a push
+/// behind the caller's back would undo the slow-link memory.
+#[test]
+fn a_start_for_the_capture_helper_alone_installs_no_agent() {
+    let t = tempdir("helper-only");
+    let f = cold_fake();
+    prime(&t.0, f.addr.port());
+    *f.dev.push_delay_ms.lock().unwrap() = 700;
+    stock_stub(&t.0, &stock_png());
+    let out = t.0.join("shot.png");
+    let v = json(&adb2_env(
+        &t.0,
+        Some(f.addr.port()),
+        true,
+        Some("fake"),
+        &[("ADB2_RESIDENT", "auto")],
+        &["--json", "screenshot", "-o", out.to_str().unwrap()],
+    ));
+    assert!(
+        v["fallback_reason"].as_str().unwrap().contains("abandoned"),
+        "{v}"
+    );
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    assert_eq!(pushes(&f), 1, "{:?}", shot_device::device_services(&f.dev));
+    assert!(!agent_present(&f));
 }
 
 /// Without `-s` the selector is `Any`; the flags belong to the device the server resolved.

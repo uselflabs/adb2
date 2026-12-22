@@ -28,6 +28,9 @@ out = [f"\n90% intervals, calls 11-30, {len(reps)} reps, ms (Hodges-Lehmann, sig
        "| arm - old | " + " | ".join(phases) + " |", "|---|" + "---:|" * len(phases)]
 for arm in ("ctl", "new", "dexonly", "padded"):
     out.append(f"| {arm} | " + " | ".join(interval([med(arm, i, k) - med("old", i, k) for i in reps]) for k in phases) + " |")
-with open(f"{here}/summary.txt", "a") as f:
-    f.write("\n".join(out) + "\n")
+# replaces the table of an earlier run, so that running it again changes nothing
+with open(f"{here}/summary.txt") as f:
+    kept = f.read().split("\n90% intervals, ")[0]
+with open(f"{here}/summary.txt", "w") as f:
+    f.write(kept + "\n".join(out) + "\n")
 print("\n".join(out))

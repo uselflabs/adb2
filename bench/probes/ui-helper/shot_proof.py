@@ -410,7 +410,7 @@ def fault_jar(jar):
     inject("Shot.java", "private static IBinder only(long[] ids, Method byId) throws Exception {\n",
            f"if ({on('two')}) ids = new long[] {{1, 2}};\n")
     inject("ShotProbe.java", "public static void main(String[] args) {\n",
-           f"if ({on('probe')}) System.exit(1);\n"
+           f"if ({on('probe')}) System.exit(ShotRules.probeExit(new NoSuchMethodException()));\n"
            f"if ({on('killed')}) System.exit(137);\n"
            f"if ({on('probeslow')}) try {{ Thread.sleep(12_000); }} catch (InterruptedException e) {{}}\n")
     beside = os.path.dirname(os.path.abspath(jar))

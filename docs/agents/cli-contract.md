@@ -338,7 +338,7 @@ Default route and `via`: native; the stock recipe, with `fallback_reason`, when 
 
 `adb2 [-s SERIAL] [--json] screenshot [-o FILE|-]` writes one PNG, pixel-identical to `adb exec-out screencap -p`
 (stock's PNG bytes differ from run to run, so exactness is a pixel comparison, `bench/probes/screen-ui/rawenc/src/bin/pixcmp.rs`).
-- **Native route** (default, `--via native`): one `shell,v2` call (no PTY) running `screencap | <agent> encode png-fast`.
+- **Native route** (`--via native`, and the default when no capture helper is known, below): one `shell,v2` call (no PTY) running `screencap | <agent> encode png-fast`.
   The agent (`adb2-agent-<triple>` in the agent folder) is pushed once and verified like `serve`'s. Header of the raw frame:
   `w, h, format, dataspace`, four little-endian u32 (`frameworks/base/cmds/screencap/screencap.cpp:246-255`, android-17.0.0_r2).
   The encoder accepts only RGBA_8888, dataspace word 1 (sRGB), every alpha 255, a 16-byte header and exactly `w*h*4` pixel bytes
@@ -349,7 +349,40 @@ Default route and `via`: native; the stock recipe, with `fallback_reason`, when 
 - **Fallback** (default route, never with `--via native`): the stock recipe `exec-out screencap -p`, with `fallback_reason`,
   when the device lacks `shell_v2`, no agent exists for the ABI, adbd runs as root, the global arguments have no native path, the
   encoder exited non-zero, or `screenshot` got arguments other than `-o` (they go to `screencap -p` as written: `-d <id>`). A screenshot
-  only reads the device, so stock may run after a failed attempt. `--via stock` runs it directly. `--via agent` is a usage error.
+  only reads the device, so stock may run after a failed attempt. `--via stock` runs it directly.
+- **Capture helper (#169), an exception to ADR-0004 rule 4.** Rule 4 has been read here as "a one-shot only connects, it never
+  starts a daemon". The founder decided on 2026-12-22 (#169) that a plain `screenshot` may start the resident UI helper (`ui dump`'s
+  process, #73) in the background, so that later shots are captured inside it (`via: "agent"`, the same pixels). API 34+ and a unix
+  host only.
+  - **The default route** asks a helper only when the host has a record that a capture worked in one with this adb2's jar: one
+    `localabstract:` connection and one op, nothing started, pushed, replaced or released. With no record nothing is sent about the
+    helper. The attempt gets at most 3 s, and no more than half of what is left of `--timeout`. Anything but a whole PNG falls back to
+    the routes above in the same call, and `fallback_reason` contains `helper capture not used (<cause>)`, after that route's own
+    reason when it has one. Causes: a helper error code
+    (`unsupported`, `too_large`, `capture_failed`, `no_library`, `bad_library`, `bad_request`, `other`), a helper that is gone or
+    of another version, one at its connection limit, or one that gave no answer (then not asked again for 30 s). The record expires
+    290 s after the last shot it served, just under the helper's own 300 s.
+  - **Starting it.** After a successful default-route shot without extra arguments and without a record, the detached process above
+    (`screenshot --install-agent-background --start-helper`; `--start-helper-only` where the agent is not the call's
+    business) installs the agent where the paragraph above says it would, waits until no shot has run for 1.5 s (9 s at most),
+    connects to a live helper or starts one (pushing the jar and, when asked, the capture library), takes one shot that it throws
+    away (never stored or logged) and only then writes the record. A helper of another adb2 version is left alone. After a failure
+    the next try is 10 minutes later at the earliest; 1 h after a root adbd or a helper that answers `unsupported`; 24 h for a
+    device below API 34. A new adb2 build with another helper jar starts clean. It prints nothing and cannot change the
+    caller's output or status.
+  - **What this means for a run of shots.** The first shot takes the routes above. So does every shot that begins before the helper has
+    proven itself: with shots far apart, only the first; in a back-to-back loop, all shots of about the first 9 s and of the start
+    that follows: as a count, about (9 s + the start time) divided by the time one shot takes, so more than
+    ten shots on a device where a shot takes under a second. The same happens again after each idle stop.
+  - **What stays on the device:** the helper process until it has been idle for 300 s, and its directory
+    `/data/local/tmp/adb2-ui-<hash>/` (jar, secret, capture library). A capture takes no UiAutomation slot.
+  - **Stopping and opting out:** `adb2 ui release` ends the helper (the next plain shot starts it again). `ADB2_NO_BACKGROUND=1` or
+    `ADB2_RESIDENT=connect` never starts it, but a recorded live one is still used; `ADB2_RESIDENT=off` neither starts nor uses it.
+    `--via stock`, `--via native` and `exec-out screencap -p` never touch it. Nothing is started without a writable state directory.
+  - **`--via agent`** is the explicit form: it uses the helper, starting it (and, like `ui dump`, replacing one of another version)
+    and pushing the library inside the call; it never falls back. Errors: device selection typed as above, `timeout` 30, anything
+    else `server` 14. Screencap arguments with it are a usage error.
+  - Timing of this route against stock: not measured yet (#169).
 - **Output**: `-o FILE`. Only a regular file or `/dev/null` can be a target; any other device (a tty can block a write), a pipe,
   socket, directory or block device is a usage error before any device work, and again if the target changes between that check and the
   write (every open is non-blocking and checked with `fstat` on its descriptor, so a swap fails at once, never hangs; that checked descriptor is the one written only for `/dev/null`, a regular file is written to the `O_EXCL` temporary file and renamed).
@@ -372,7 +405,7 @@ Default route and `via`: native; the stock recipe, with `fallback_reason`, when 
   its own process group, stdio closed, no inherited descriptors) and exits. `--json`: `via: "stock-adb"`, `fallback_reason` starting
   `agent-installing-background`, `agent_installed: false`: the agent lands within ~0.5 s of the call (measured on the A04). A call 2 that comes back-to-back, inside that window while the helper is still pushing, is stock too and costs a little more than stock once per device per agent build: +55 ms on the home screen and +39 ms on Settings (0.97x of stock), A04 over USB 2.0, n=13 [M] (`bench/results/screenshot-fast/20261222-002555-a04-r9`, in this PR; the A04's serial is redacted as `<A04>`). The helper takes a per-device lock of its own (`dev-*.install`, the resident agent's guard mechanism under another name, so `agent up` and session starts are never blocked by it; one
   helper per device, a second exits at once), pushes to a temporary name and renames, runs the agent once, and only then writes the install
-  record. Its hard deadline is 30 s (`HELPER_DEADLINE`); it prints nothing, changes no device setting, and when the server or device is
+  record. The install's hard deadline is 30 s (`HELPER_DEADLINE`), and so is the process's unless it goes on to start the capture helper (below: 75 s in all); it prints nothing, changes no device setting, and when the server or device is
   gone or the deadline passes it removes its own `.part` file (only if a push had started) and exits quietly. `ADB2_BG_DEADLINE_MS` can shorten the deadline in debug builds only. At most one helper is started per device per 30 s, so a
   helper that keeps failing is not respawned on every call. If stock cannot run at all, the call installs inline and captures natively.
   **No writable state directory** (`$ADB2_STATE_DIR`, `$XDG_STATE_HOME`, `$HOME` unset or read-only): no record can prove an install, so the call probes and completes the install inline after stock's shot, and `fallback_reason` (`agent-installing-complete`) says so. **Global options go before `screenshot`:** `--json`, `--via`, `--timeout`, `--idle-timeout`, `-s` after it are a usage error (exit 2) with that hint, not screencap arguments; real `screencap` arguments such as `-d ID` still take the stock route. **Opt-out:** `ADB2_NO_BACKGROUND=1` means adb2 never installs the agent itself: no helper, no inline install. Without an install record the call is stock with no probe and no push (`fallback_reason` starting `agent-not-installed`, which says to run `adb2 agent up`); with a record the call probes, and a miss (wiped device) is stock too and forgets the record. `adb2 agent up` deploys the same content-addressed file and writes the install record, so after it the next call is native. With no writable state directory the opt-out probes on every call (no record is possible), so a call is warm once the agent is on the device. (`--via native` is an explicit request and still installs.) Without the opt-out, if there is a record but the probe misses (a wiped or reflashed
@@ -395,7 +428,7 @@ Default route and `via`: native; the stock recipe, with `fallback_reason`, when 
   `screencap`'s own error, is in `error.message`); `server` 14 for `--via native` when the native route could not produce a PNG; stock's own
   failure `20` with `exit_code`. Plain: `adb2: <message>` on stderr, exit 1 (124 on timeout, 2 usage).
 - Plain-mode `exec-out screencap -p` keeps stock's bytes (this contract's plain-mode rule), so it is not rerouted; use `screenshot`.
-Covered by `crates/adb2-cli/tests/screenshot.rs`, `crates/adb2-core/tests/screenshot.rs`, `crates/adb2-agent/src/pngenc.rs`.
+Covered by `crates/adb2-cli/tests/screenshot.rs`, `crates/adb2-cli/tests/screenshot_helper.rs`, `crates/adb2-core/tests/screenshot.rs`, `crates/adb2-agent/src/pngenc.rs`.
 
 ## `wait boot` and `wait log` (issue #35, adb2-only, read-only)
 

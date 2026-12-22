@@ -1,6 +1,9 @@
 //! `adb2 screenshot [-o FILE]` (#74): one PNG of the screen, by the fastest route that is exact.
 //!
-//! Default route (`native`): `screencap | adb2-agent encode png-fast` in one `shell,v2` call
+//! Default route (`auto`): the resident helper's capture op when the host has a record of one
+//! (#169, [`crate::shot_helper`]), else the native route, else stock.
+//!
+//! Native route: `screencap | adb2-agent encode png-fast` in one `shell,v2` call
 //! ([`adb2_core::screenshot`]), pixel-identical to stock's `screencap -p` (`docs/research/screen-ui.md`
 //! section 2 B). Anything that is not certain falls back to the stock recipe
 //! `exec-out screencap -p` and says why (`fallback_reason`): shell v2 missing, no agent for the
@@ -19,6 +22,7 @@ use crate::budget::{Budget, EXIT_TIMEOUT};
 use crate::json::{self, Kind};
 use crate::opts::{self, Plan, Split};
 use crate::route::Via;
+use crate::shot_helper::{self, Host};
 use adb2_core::agent::AgentError;
 use adb2_core::agent::resident::StateDir;
 use adb2_core::screenshot::{self, Shot, ShotError};
@@ -45,7 +49,8 @@ const INSTALL_GRACE: Duration = Duration::from_millis(200);
 /// build) then lets the install finish, so a slow link costs one slow call, not a loop.
 const SLOW_LINK_MEMORY: Duration = Duration::from_secs(3600);
 
-/// The hard deadline of the detached install helper a cold call leaves behind. A push over a slow
+/// The hard deadline of the agent install in the detached process a cold call leaves behind (the
+/// helper start after it has its own time: [`Run::helper`]). A push over a slow
 /// USB link takes seconds, never half a minute; a helper that is still running then is stuck and
 /// must not outlive its welcome on the user's machine. `ADB2_BG_DEADLINE_MS` overrides it (tests).
 const HELPER_DEADLINE: Duration = Duration::from_secs(30);
@@ -173,13 +178,13 @@ pub fn try_run(
             "'screenshot' does not take the global 'server' / 'fork-server' word",
         ));
     }
-    if split.via == Via::Agent {
-        return Some(usage(
-            split,
-            "--via agent: 'screenshot' has no agent path (accepts --via auto|native|stock)",
-        ));
-    }
-    if rest == [OsStr::new("--install-agent-background")] {
+    if rest.first() == Some(&OsStr::new("--install-agent-background")) {
+        let (install, start_helper) = match rest.get(1..) {
+            Some([]) => (true, false),
+            Some([w]) if *w == "--start-helper" => (true, true),
+            Some([w]) if *w == "--start-helper-only" => (false, true),
+            _ => return Some(usage(split, USAGE)),
+        };
         let args = Args {
             output: None,
             extra: Vec::new(),
@@ -189,10 +194,11 @@ pub fn try_run(
             args: &args,
             budget: Budget::new(HELPER_DEADLINE.as_millis() as u64, started),
             started,
+            serial: std::cell::OnceCell::new(),
             key: std::cell::OnceCell::new(),
             no_state: std::cell::Cell::new(false),
         };
-        return Some(run.helper());
+        return Some(run.helper(install, start_helper));
     }
     let args = match parse(&rest) {
         Ok(a) => a,
@@ -203,6 +209,15 @@ pub fn try_run(
             split,
             &format!(
                 "--via native: screencap arguments ({}) have no native path; drop them or use --via stock",
+                extras(&args.extra)
+            ),
+        ));
+    }
+    if split.via == Via::Agent && !args.extra.is_empty() {
+        return Some(usage(
+            split,
+            &format!(
+                "--via agent: screencap arguments ({}) have no helper path; drop them or use --via stock",
                 extras(&args.extra)
             ),
         ));
@@ -242,6 +257,7 @@ pub fn try_run(
         args: &args,
         budget: Budget::new(split.timeout_ms.unwrap_or(DEFAULT_BUDGET_MS), started),
         started,
+        serial: std::cell::OnceCell::new(),
         key: std::cell::OnceCell::new(),
         no_state: std::cell::Cell::new(false),
     };
@@ -328,6 +344,8 @@ struct Run<'a> {
     args: &'a Args,
     budget: Budget,
     started: Instant,
+    /// The one device behind the selector, resolved at most once.
+    serial: std::cell::OnceCell<Option<String>>,
     key: std::cell::OnceCell<Option<(String, String)>>,
     /// The state directory cannot be written: no record can prove an install.
     no_state: std::cell::Cell<bool>,
@@ -343,6 +361,20 @@ struct Done {
     pushed: Option<bool>,
     /// Cold default route only: the agent was installed while stock took this shot.
     installed: Option<bool>,
+}
+
+impl Done {
+    /// From the resident helper's capture.
+    fn agent(png: Vec<u8>, width: u32, height: u32) -> Self {
+        Done {
+            png,
+            width,
+            height,
+            via: "agent",
+            pushed: None,
+            installed: None,
+        }
+    }
 }
 
 struct Failed {
@@ -424,16 +456,14 @@ pub fn record_install(server: std::net::SocketAddr, serial: &str) {
 /// (never `Selector::Any` itself: two devices behind one server must not share a flag) and the
 /// agent file names (content-addressed, so a new agent build starts clean). `None` when the
 /// server cannot name one device; then nothing is flagged or skipped.
-fn device_key(srv: &Server, n: &opts::NativeShell) -> Option<(String, String)> {
-    let serial = match &n.selector {
-        adb2_proto::smart::Selector::Serial(s) => s.clone(),
+fn device_serial(srv: &Server, n: &opts::NativeShell) -> Option<String> {
+    match &n.selector {
+        adb2_proto::smart::Selector::Serial(s) => Some(s.clone()),
         sel => srv
             .serialno(sel)
             .ok()
-            .filter(|s| !s.is_empty() && s != "unknown")?,
-    };
-    let key = install_key(n.server, &serial);
-    Some((serial, key))
+            .filter(|s| !s.is_empty() && s != "unknown"),
+    }
 }
 
 fn flag(key: &Option<String>, what: &str) {
@@ -468,9 +498,75 @@ enum Native {
 }
 
 impl Run<'_> {
+    fn serial(&self, srv: &Server, n: &opts::NativeShell) -> Option<String> {
+        self.serial.get_or_init(|| device_serial(srv, n)).clone()
+    }
+
+    fn device_key(&self, srv: &Server, n: &opts::NativeShell) -> Option<(String, String)> {
+        self.key
+            .get_or_init(|| {
+                let serial = self.serial(srv, n)?;
+                let key = install_key(n.server, &serial);
+                Some((serial, key))
+            })
+            .clone()
+    }
+
+    /// What the host remembers about this device's helper; `None` where no device or no state
+    /// directory can be named.
+    fn helper_host(&self) -> Option<(opts::NativeShell, Host)> {
+        let n = self.device().ok()?;
+        let server = Server::new(n.server).with_deadline(self.budget.deadline());
+        let host = Host::new(n.server, &self.serial(&server, &n)?)?;
+        Some((n, host))
+    }
+
+    /// `--via agent`: the helper or an error.
+    fn agent(&self) -> Result<Done, Failed> {
+        let fail = |k, m: String| Failed::new(k, m, "agent");
+        let n = self
+            .device()
+            .map_err(|why| fail(Kind::Usage, format!("--via agent: {why}")))?;
+        let host = self.helper_host();
+        match shot_helper::explicit(
+            n.server,
+            &n.selector,
+            host.as_ref().map(|h| &h.1),
+            self.budget.end(),
+        ) {
+            Ok((png, width, height)) => Ok(Done::agent(png, width, height)),
+            Err(shot_helper::ExplicitError::Device(m)) => Err(fail(
+                json::classify_fail(&m),
+                String::from_utf8_lossy(&m).into_owned(),
+            )),
+            Err(shot_helper::ExplicitError::Timeout) => {
+                Err(fail(Kind::Timeout, self.budget.message()))
+            }
+            Err(shot_helper::ExplicitError::Other(m)) => Err(fail(Kind::Server, m)),
+        }
+    }
+
     fn go(&self) -> ExitCode {
+        // the default route only: a recorded helper first, else today's route, after which a
+        // detached step may start one
+        let mut host = None;
+        let mut helper_reason = None;
+        if self.split.via == Via::Auto && self.args.extra.is_empty() {
+            host = self.helper_host();
+            if let Some((n, h)) = &host {
+                match shot_helper::warm(h, &n.selector, self.budget.end()) {
+                    shot_helper::Warm::Png(png, width, height) => {
+                        crate::via::note("agent");
+                        return self.deliver(Done::agent(png, width, height), None).0;
+                    }
+                    shot_helper::Warm::Failed(why) => helper_reason = Some(why),
+                    shot_helper::Warm::NoRecord => h.note_shot(),
+                }
+            }
+        }
         let mut helper: Option<String> = None;
         let (res, reason) = match self.split.via {
+            Via::Agent => (self.agent(), None),
             Via::Stock => (self.stock(), Some("--via stock".to_owned())),
             _ if !self.args.extra.is_empty() => (
                 self.stock(),
@@ -551,43 +647,72 @@ impl Run<'_> {
                 ),
             },
         };
-        let code = match res {
+        // the route's own reason stays first: the contract names them by how they start
+        let reason = match (reason, helper_reason) {
+            (Some(r), Some(h)) => Some(format!("{r}; {h}")),
+            (r, h) => r.or(h),
+        };
+        let (code, delivered) = match res {
             Ok(d) => {
                 crate::via::note(d.via);
                 self.deliver(d, reason.as_deref())
             }
             Err(f) => {
                 crate::via::note(f.via);
-                self.fail(&f, reason.as_deref())
+                (self.fail(&f, reason.as_deref()), false)
             }
         };
-        if let Some(serial) = helper {
-            self.spawn_helper(&serial);
+        let start = host
+            .filter(|(_, h)| delivered && !background_off() && h.wants_start())
+            .and_then(|(n, h)| {
+                h.note_shot();
+                let server = Server::new(n.server).with_deadline(self.budget.deadline());
+                self.serial(&server, &n)
+            });
+        // the agent is installed behind the caller's back only where it always was: after a shot
+        // with no install record. Every other route has dealt with the agent itself.
+        let (install, start_helper) = (helper.is_some(), start.is_some());
+        if let Some(serial) = helper.or(start) {
+            self.spawn_helper(&serial, install, start_helper);
         }
         code
     }
 
     /// After the shot is out: leave a detached `screenshot --install-agent-background` for this
     /// device (the resident agent's own background pattern: `resident::detach`, its own process
-    /// group, stdio closed). At most one start per [`HELPER_RESPAWN`] per device and agent build.
-    fn spawn_helper(&self, serial: &str) {
-        let key = self.key.get().cloned().flatten().map(|d| d.1);
-        if flagged(&key, "bgspawn", HELPER_RESPAWN) {
+    /// group, stdio closed). At most one start per [`HELPER_RESPAWN`] per device and agent build,
+    /// counted apart for a start without the agent install, which must not put off one with it.
+    fn spawn_helper(&self, serial: &str, install: bool, start_helper: bool) {
+        let dev = self
+            .device()
+            .ok()
+            .and_then(|n| self.device_key(&Server::new(n.server), &n));
+        let key = dev.map(|d| d.1);
+        let window = if install { "bgspawn" } else { "shotspawn" };
+        if flagged(&key, window, HELPER_RESPAWN) {
             return;
         }
-        flag(&key, "bgspawn");
+        flag(&key, window);
+        let mut tail = vec!["screenshot", "--install-agent-background"];
+        if start_helper {
+            tail.push(if install {
+                "--start-helper"
+            } else {
+                "--start-helper-only"
+            });
+        }
         crate::resident::spawn_background(
             &self.split.args[..self.split.command.unwrap_or(0)],
             &["-s".to_owned(), serial.to_owned()],
-            &["screenshot", "--install-agent-background"],
+            &tail,
         );
     }
 
-    /// The detached helper: install the agent, run it once, then write the install record. One at
-    /// a time per device (the resident agent's per-device start lock), a hard deadline of
-    /// [`HELPER_DEADLINE`], no output, no device setting touched. It stops quietly when the server
-    /// or the device is gone, after removing its own temporary file.
-    fn helper(&self) -> ExitCode {
+    /// The detached process: (`install`) install the agent, then (`start_helper`) wait for a pause in the
+    /// shots and bring up the capture helper. One at a time per device (the resident agent's
+    /// per-device start lock), a hard deadline for all of it, no output, no device setting
+    /// touched. Neither step's outcome stops the other.
+    fn helper(&self, install: bool, start_helper: bool) -> ExitCode {
         let Ok(n) = self.device() else {
             return ExitCode::SUCCESS;
         };
@@ -599,13 +724,49 @@ impl Run<'_> {
         let Some(_one_at_a_time) = state.try_install_guard(serial) else {
             return ExitCode::SUCCESS;
         };
-        let total = helper_total(std::env::var("ADB2_BG_DEADLINE_MS").ok().as_deref());
+        let bg = std::env::var("ADB2_BG_DEADLINE_MS")
+            .ok()
+            .filter(|_| cfg!(debug_assertions));
+        let agent_total = helper_total(bg.as_deref());
+        let total = if start_helper && bg.is_none() {
+            agent_total + shot_helper::START_DELAY_MAX + shot_helper::START_STEP
+        } else {
+            agent_total
+        };
         let end = Instant::now() + total;
+        // every device operation below has its own deadline; this is for anything that does not
+        std::thread::spawn(move || {
+            std::thread::sleep(total);
+            std::process::exit(0);
+        });
+        if install {
+            self.install_in_background(&n, Instant::now() + agent_total);
+        }
+        if start_helper
+            && !background_off()
+            && let Some(host) = Host::new(n.server, serial)
+        {
+            shot_helper::wait_for_quiet(
+                shot_helper::start_delay(),
+                shot_helper::START_DELAY_MAX,
+                std::thread::sleep,
+                |window| host.shot_within(window),
+            );
+            let step = end.min(Instant::now() + shot_helper::START_STEP);
+            shot_helper::prove(&host, &n.selector, step);
+        }
+        ExitCode::SUCCESS
+    }
+
+    /// Install the agent, run it once, then write the install record. It stops quietly when the
+    /// server or the device is gone, after removing its own temporary file.
+    fn install_in_background(&self, n: &opts::NativeShell, end: Instant) {
+        let total = end.saturating_duration_since(Instant::now());
         let by = adb2_core::transport::Deadline::at(end - (total / 5).min(Duration::from_secs(2)));
         let srv = Server::new(n.server).with_deadline(adb2_core::transport::Deadline::at(end));
-        let key = device_key(&srv, &n).map(|d| d.1);
+        let key = self.device_key(&srv, n).map(|d| d.1);
         if flagged(&key, "installed", RECORD_FOREVER) {
-            return ExitCode::SUCCESS;
+            return;
         }
         let pushing = std::sync::atomic::AtomicBool::new(false);
         match screenshot::install_agent_tracked(&srv, &n.selector, &agent_file, by, &pushing) {
@@ -623,7 +784,6 @@ impl Run<'_> {
             }
             Err(_) => {}
         }
-        ExitCode::SUCCESS
     }
 
     fn device(&self) -> Result<opts::NativeShell, String> {
@@ -642,7 +802,7 @@ impl Run<'_> {
             Err(why) => return Native::Decline(why),
         };
         let server = Server::new(n.server).with_deadline(self.budget.deadline());
-        let dev = self.key.get_or_init(|| device_key(&server, &n)).clone();
+        let dev = self.device_key(&server, &n);
         let key = dev.as_ref().map(|d| d.1.clone());
         if self.split.via != Via::Native
             && let Some((serial, _)) = &dev
@@ -759,11 +919,7 @@ impl Run<'_> {
         let pushing = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let pushing_in = pushing.clone();
         let key = self
-            .key
-            .get_or_init(|| {
-                device_key(&Server::new(addr).with_deadline(self.budget.deadline()), &n)
-            })
-            .clone()
+            .device_key(&Server::new(addr).with_deadline(self.budget.deadline()), &n)
             .map(|d| d.1);
         // no writable state directory means no slow-link memory, so every probe miss completes
         let remembered = flagged(&key, "slowpush", SLOW_LINK_MEMORY);
@@ -982,7 +1138,8 @@ impl Run<'_> {
         ))
     }
 
-    fn deliver(&self, d: Done, reason: Option<&str>) -> ExitCode {
+    /// The exit code, and whether the PNG reached its target.
+    fn deliver(&self, d: Done, reason: Option<&str>) -> (ExitCode, bool) {
         let target = self.args.output.as_deref().filter(|o| *o != "-");
         let written = match target {
             Some(path) => write_output(Path::new(path), &d.png),
@@ -996,7 +1153,7 @@ impl Run<'_> {
                 format!("'{}'", p.to_string_lossy())
             });
             let f = Failed::new(Kind::Server, format!("cannot write {what}: {e}"), d.via);
-            return self.fail(&f, reason);
+            return (self.fail(&f, reason), false);
         }
         if self.split.json {
             let mut s = self.head(true, Some(d.via), reason);
@@ -1014,9 +1171,9 @@ impl Run<'_> {
             if let Some(i) = d.installed {
                 s.push_str(&format!(",\"agent_installed\":{i}"));
             }
-            return self.tail(s, 0);
+            return (self.tail(s, 0), true);
         }
-        ExitCode::SUCCESS
+        (ExitCode::SUCCESS, true)
     }
 
     fn head(&self, ok: bool, via: Option<&str>, reason: Option<&str>) -> String {

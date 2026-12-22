@@ -13,6 +13,7 @@ mod rpc;
 mod screenshot;
 mod selfversion;
 mod serve;
+mod shot_helper;
 mod ui;
 mod uipass;
 mod via;

@@ -1,0 +1,101 @@
+== cold call, then warm
+  shot: {"ok": true, "via": "stock-adb", "fallback_reason": "agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands within ~0.5 s of the call (measured on A04)", "width": 1080, "height": 2424, "duration_ms": 7564}
+PASS the cold call is served without the helper stock-adb
+  shot: {"ok": true, "via": "stock-adb", "fallback_reason": "agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands within ~0.5 s of the call (measured on A04)", "width": 1080, "height": 2424, "duration_ms": 2554}
+  shot: {"ok": true, "via": "agent", "width": 1080, "height": 2424, "duration_ms": 1090}
+PASS a later call is served by the helper 
+  shot: {"ok": true, "via": "agent", "width": 1080, "height": 2424, "duration_ms": 522}
+  shot: {"ok": true, "via": "agent", "width": 1080, "height": 2424, "duration_ms": 293}
+  shot: {"ok": true, "via": "agent", "width": 1080, "height": 2424, "duration_ms": 315}
+PASS and the calls after it 
+PASS one helper process 1
+PASS stock uiautomator dump works after shots rc=0
+== ui dump before and after a shot, one process
+PASS ui dump works with the capture helper live 
+  shot: {"ok": true, "via": "agent", "width": 1080, "height": 2424, "duration_ms": 253}
+PASS a shot after a dump 
+PASS ui dump works after the shot 
+PASS still the same process 
+== ui release, then a shot
+  release: {"schema":1,"op":"ui release","ok":true,"via":"agent","serial":"<serial>","released":true,"status":0,"duration_ms":34}
+PASS the helper is gone 
+  shot: {"ok": true, "via": "stock-adb", "fallback_reason": "helper capture not used (no UI helper is running (closed)); agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands within ~0.5 s of the call (measured on A04)", "width": 1080, "height": 2424, "duration_ms": 2070}
+PASS the shot comes by another route and says why 
+  shot: {"ok": true, "via": "stock-adb", "fallback_reason": "agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands within ~0.5 s of the call (measured on A04)", "width": 1080, "height": 2424, "duration_ms": 2093}
+  shot: {"ok": true, "via": "agent", "width": 1080, "height": 2424, "duration_ms": 126}
+PASS the helper is back 
+== a helper that ui dump started (no record): proven by the detached step
+  release: {"schema":1,"op":"ui release","ok":true,"via":"agent","serial":"<serial>","released":true,"status":0,"duration_ms":12}
+PASS ui dump starts a helper 
+  shot: {"ok": true, "via": "stock-adb", "fallback_reason": "agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands within ~0.5 s of the call (measured on A04)", "width": 1080, "height": 2424, "duration_ms": 1165}
+PASS the first shot does not use it 
+  shot: {"ok": true, "via": "agent", "width": 1080, "height": 2424, "duration_ms": 148}
+PASS a later one does, in the same process 
+== a corrupted library is replaced
+  release: {"schema":1,"op":"ui release","ok":true,"via":"agent","serial":"<serial>","released":true,"status":0,"duration_ms":20}
+PASS one library on the device ['libadb2shot-4608f39d6510.so']
+PASS it is corrupted 
+  shot: {"ok": true, "via": "agent", "width": 1080, "height": 2424, "duration_ms": 1057}
+PASS --via agent replaces it in the call 
+PASS with our bytes 
+  release: {"schema":1,"op":"ui release","ok":true,"via":"agent","serial":"<serial>","released":true,"status":0,"duration_ms":6}
+  shot: {"ok": true, "via": "stock-adb", "fallback_reason": "helper capture not used (no UI helper is running (closed)); agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands within ~0.5 s of the call (measured on A04)", "width": 1080, "height": 2424, "duration_ms": 1153}
+  shot: {"ok": true, "via": "agent", "width": 1080, "height": 2424, "duration_ms": 129}
+PASS so does the background step 
+== the detached step holds no pipe of the caller
+  release: {"schema":1,"op":"ui release","ok":true,"via":"agent","serial":"<serial>","released":true,"status":0,"duration_ms":7}
+PASS a plain shot to a pipe returns without it 0.89 s, the start delay is 1.5 s
+== idle stop, then a shot (over five minutes)
+  shot: {"ok": true, "via": "agent", "width": 1080, "height": 2424, "duration_ms": 266}
+PASS served by the helper before the wait 
+PASS the helper has idled out 
+  shot: {"ok": true, "via": "stock-adb", "fallback_reason": "agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands within ~0.5 s of the call (measured on A04)", "width": 1080, "height": 2424, "duration_ms": 3214}
+PASS the shot after it costs no probe 
+  shot: {"ok": true, "via": "stock-adb", "fallback_reason": "agent-installing-background: no record of an installed agent; this shot by stock `exec-out screencap -p`, the agent lands within ~0.5 s of the call (measured on A04)", "width": 1080, "height": 2424, "duration_ms": 2430}
+  shot: {"ok": true, "via": "agent", "width": 1080, "height": 2424, "duration_ms": 699}
+PASS and the helper is back after it 
+== pixels against stock, through adb2 screenshot (exact.sh: stock/stock bracket, 1-pixel control)
+  shot: {"ok": true, "via": "agent", "width": 1080, "height": 2424, "duration_ms": 1831}
+-- home (exact.sh rc 0)
+rep	candidate	stock_before_vs_after	candidate_vs_stock_before
+1	candidate	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}	
+2	candidate	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}	
+3	candidate	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}	
+4	candidate	{"w":1080,"h":2424,"identical":false,"diff_pixels":584,"max_channel_diff":55}	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}	
+5	candidate	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}	
+6	candidate	{"w":1080,"h":2424,"identical":false,"diff_pixels":609,"max_channel_diff":33}	{"w":1080,"h":2424,"identical":false,"diff_pixels":609,"max_channel_diff":33}	{"bbox_x0_y0_x1_y1": [817, 55, 849, 86], "diff_pixels": 609, "max_channel_diff": 33}
+negative-control	1px+-1	{"w":1080,"h":2424,"identical":false,"diff_pixels":1,"max_channel_diff":1}
+
+PASS home: every round ran, each through the helper 
+PASS home: identical in every valid rep 4 valid of 6
+PASS home: the oracle sees one pixel 
+  shot: {"ok": true, "via": "agent", "width": 2424, "height": 1080, "duration_ms": 233}
+-- settings (exact.sh rc 0)
+rep	candidate	stock_before_vs_after	candidate_vs_stock_before
+1	candidate	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}	
+2	candidate	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}	
+3	candidate	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}	
+4	candidate	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}	
+5	candidate	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}	
+6	candidate	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}	
+negative-control	1px+-1	{"w":2424,"h":1080,"identical":false,"diff_pixels":1,"max_channel_diff":1}
+
+PASS settings: every round ran, each through the helper 
+PASS settings: identical in every valid rep 6 valid of 6
+PASS settings: the oracle sees one pixel 
+  shot: {"ok": true, "via": "agent", "width": 2424, "height": 1080, "duration_ms": 114}
+-- landscape (exact.sh rc 0)
+rep	candidate	stock_before_vs_after	candidate_vs_stock_before
+1	candidate	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}	
+2	candidate	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}	
+3	candidate	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}	
+4	candidate	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}	
+5	candidate	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}	
+6	candidate	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}	
+negative-control	1px+-1	{"w":2424,"h":1080,"identical":false,"diff_pixels":1,"max_channel_diff":1}
+
+PASS landscape: every round ran, each through the helper 
+PASS landscape: identical in every valid rep 6 valid of 6
+PASS landscape: the frames are wider than tall 
+PASS landscape: the oracle sees one pixel 
+VERDICT PASS
