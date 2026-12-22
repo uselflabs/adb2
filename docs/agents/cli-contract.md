@@ -534,7 +534,7 @@ refusal before it has `may_have_run: false` and sends no `input` at all. The sam
 - **What is sent.** `input text '...'` calls joined with `&&` in one shell request. A literal `%s` is split between two calls,
   because `input text` turns `%s` into a space (`InputShellCommand.java` `sendText`, android-17.0.0_r2). Long text is cut into
   calls of 32 characters: the platform drops key events older than 10 s and every event of one call has the same time, so
-  one stock call silently types a prefix and exits 0 (`InputDispatcher.cpp:137`, android-17.0.0_r2; measured on an API 37
+  one long stock call can type only a prefix and exit 0 on a slow device (`KeyCharacterMap.cpp:289`, `InputDispatcher.cpp:137`, android-17.0.0_r2; measured on an API 37
   emulator, `bench/results/ui-tap/20261222-113016-emulator-input-text/`).
 - **What `ok` means:** the input was injected and `input` exited 0 and printed nothing. It does not mean the app reacted:
   `effect` is `"not_checked"`. Autocorrect or an input filter can change what the field holds.
@@ -561,6 +561,8 @@ refusal before it has `may_have_run: false` and sends no `input` at all. The sam
   `data.may_have_run`.
 - **Stock recipe** (`--via stock`, runnable by hand): `adb shell 'uiautomator dump F; cat F'`, parse, then `adb shell input tap X Y`
   or `adb shell input text '...'`.
+- **Limits:** chunking makes a stale drop unlikely, it cannot rule it out, and `ok` cannot see one. A text with many `%s`
+  runs one `input` per split and, on a slow device, can outlast the deadline after part of it was typed (`may_have_run: true`).
 - **Not in this release:** `--stable` (#163), non-ASCII text, `ui type` with a selector, post-action confirmation, `eN` refs.
 
 ### `uiautomator` through `shell` / `exec-out` while our helper holds the slot (#73 slice 2)

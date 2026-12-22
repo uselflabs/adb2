@@ -150,8 +150,8 @@ pub fn sequence<R, E>(
     Ok(done)
 }
 
-/// Success is exit 0 and no output: `input` prints nothing when it injects (measured, API 37),
-/// and an older one can report an error with status 0.
+/// Success is exit 0 and no output: `input` prints nothing when it injects, and it can report an
+/// error with status 0 (`input bogus`; both measured, API 37).
 fn judge(action: &Action, sentinel: &str, out: &[u8]) -> Result<(), ActErr> {
     let s = helper::parse_sections(sentinel, out, &[SECTION]).map_err(|_| {
         ActErr::sent(Fail::new(

@@ -41,9 +41,11 @@ pub fn focused(nodes: &[Node]) -> Option<&Node> {
 /// Longest text `ui type` takes. 1000 characters arrived whole on an API 37 emulator in calls of
 /// {CHUNK} at a load average of 34 (20 s); 500 stays well inside the default budget on a slow device.
 pub const MAX_TEXT: usize = 500;
-/// Characters per `input text` call. The platform stamps every key event of one call with the same
-/// time and drops those older than 10 s (`STALE_EVENT_TIMEOUT`, frameworks/native
-/// `services/inputflinger/dispatcher/InputDispatcher.cpp:137`, android-17.0.0_r2) while `input`
+/// Characters per `input text` call. Every key event of one call carries the same time
+/// (`KeyCharacterMap::getEvents` reads the clock once, frameworks/native
+/// `libs/input/KeyCharacterMap.cpp:289`), and events older than 10 s are dropped
+/// (`STALE_EVENT_TIMEOUT`, `services/inputflinger/dispatcher/InputDispatcher.cpp:137`,
+/// android-17.0.0_r2) while `input`
 /// still exits 0: one call with 500 characters typed only the first 194 on a loaded API 37 emulator
 /// (`bench/results/ui-tap/20261222-113016-emulator-input-text/long_text.json`). 32 leaves 300 ms per character.
 const CHUNK: usize = 32;

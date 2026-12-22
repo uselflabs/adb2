@@ -176,10 +176,10 @@ fn a_cut_or_failed_input_is_reported_once_as_possibly_run() {
             "ui_input_failed",
             20,
         ),
-        // an older `input` can report an error and still exit 0
+        // what `input bogus` printed on API 37, with status 0
         (
             "said",
-            section("input", "Error: Unknown command: tap", 0),
+            section("input", "Unknown command: bogus", 0),
             "ui_input_failed",
             20,
         ),

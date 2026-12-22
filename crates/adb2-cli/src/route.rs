@@ -364,7 +364,7 @@ pub static TABLE: &[Entry] = &[
         adb2_only: true,
         exit: &[0, 2, 10, 11, 12, 13, 14, 20, 30],
         examples: &["adb2 -s emulator-5554 ui type 'hello world'"],
-        stock: "adb shell 'uiautomator dump F; cat F', check focus, then adb shell input text '...'",
+        stock: "adb shell 'uiautomator dump F; cat F', check focus, then adb shell input text '...' (adb2 sends 32-char calls and splits %s)",
         changes_device: true,
     },
     Entry {

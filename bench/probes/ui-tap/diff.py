@@ -3,7 +3,9 @@
 
   PORT=51xx SERIAL=emulator-55xx OUT=<dir> [ADB2=path] [ADB=path] [FORCE_FAIL=1] python3 -I bench/probes/ui-tap/diff.py
 
-Emulator only (it drives Settings' Private DNS dialog and never presses Save). For every case the
+On an emulator it opens Settings' Private DNS dialog and never presses Save. On a phone, open a screen
+with two radio-like controls and a text field yourself and set TAP_TEXT, RESET_TEXT and TYPE_FIELD (a
+resource-id); no screen text is kept. For every case the
 screen is reset, the action is done by the stock recipe (`uiautomator dump`, parse by
 xml.etree, `adb shell input ...`) and then by adb2 on each route, and the screen afterwards (a stock
 dump reduced to the attributes below) must be `cmp`-equal to the stock recipe's. Each case also has
@@ -27,8 +29,10 @@ def refuse(why):
 PORT, SERIAL, OUT = os.environ.get("PORT", ""), os.environ.get("SERIAL", ""), os.environ.get("OUT", "")
 if not PORT.isdigit() or int(PORT) == 5037 or not 1 <= int(PORT) <= 65535:
     refuse("set PORT to a private adb server port (not 5037)")
-if not SERIAL.startswith("emulator-"):
-    refuse("set SERIAL to an emulator (this drives and changes Settings screens)")
+EMULATOR = SERIAL.startswith("emulator-")
+TAP_TEXT, RESET_TEXT, TYPE_FIELD = (os.environ.get(k, "") for k in ("TAP_TEXT", "RESET_TEXT", "TYPE_FIELD"))
+if not SERIAL or not (EMULATOR or (TAP_TEXT and RESET_TEXT and TYPE_FIELD)):
+    refuse("set SERIAL; a phone also needs TAP_TEXT, RESET_TEXT and TYPE_FIELD")
 if not OUT:
     refuse("set OUT=<result dir>")
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
@@ -40,6 +44,9 @@ for k in ("ADB_SERVER_SOCKET", "ANDROID_ADB_SERVER_ADDRESS", "ANDROID_SERIAL", "
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import screen  # noqa: E402
+
+if not EMULATOR:
+    screen.FIELD = TYPE_FIELD
 
 os.makedirs(OUT, exist_ok=True)
 log = open(os.path.join(OUT, "summary.txt"), "w")
@@ -70,12 +77,30 @@ def state():
     return "".join("\t".join(n.get(k, "") for k in KEEP) + "\n" for n in screen.dump().iter("node")).encode()
 
 
+def out_of(cmd):
+    return subprocess.run(cmd, capture_output=True, text=True, cwd=ROOT, stdin=subprocess.DEVNULL).stdout.strip()
+
+
+def sha(path):
+    return hashlib.sha256(open(path, "rb").read()).hexdigest()
+
+
+with open(os.path.join(OUT, "env.txt"), "w") as f:
+    dirty = out_of(["git", "status", "--porcelain", "--", ".", ":!bench/results"]).splitlines()
+    f.write(f"date: {out_of(['date', '-u', '+%FT%TZ'])}\ngit: {out_of(['git', 'rev-parse', 'HEAD'])}, {len(dirty)} uncommitted paths\n"
+            f"adb2-sha256: {sha(ADB2)}\nadb-sha256: {sha(shutil.which(ADB))}\nport: {PORT}\n"
+            f"transport: {'emulator TCP' if EMULATOR else 'USB'}\n")
+    for prop in ("ro.build.version.sdk", "ro.build.id", "ro.product.model"):
+        f.write(f"{prop}: {screen.sh('getprop ' + prop).stdout.decode().strip()}\n")
+
+
 def cmp(name, a, b):
     pa, pb = os.path.join(OUT, name + ".stock"), os.path.join(OUT, name + ".adb2")
     open(pa, "wb").write(a)
     open(pb, "wb").write(b)
     same = subprocess.run(["cmp", "-s", pa, pb]).returncode == 0
-    if same:
+    # a phone's screen text is personal: never kept
+    if same or not EMULATOR:
         os.remove(pa)
         os.remove(pb)
     return same
@@ -91,28 +116,33 @@ def verdict(name, ok, extra=""):
 ROUTES = {"auto": [], "stock": ["--via", "stock"], "agent": ["--via", "agent"]}
 force = os.environ.get("FORCE_FAIL") == "1"
 
-screen.open_dialog()
+if EMULATOR:
+    screen.open_dialog()
 
 
-def reset_tap(target_reset):
+def reset_tap(reset):
     release()
-    screen.tap(screen.find(screen.dump(), resource_id=target_reset)[0])
+    screen.tap(screen.find(screen.dump(), **reset)[0])
 
 
 say("# ui tap: state after the tap, stock recipe against adb2")
-for label, reset_id, sel, selector in [
-    ("radio-by-id", screen.OFF, ["--id", screen.AUTO], {"resource_id": screen.AUTO}),
-    ("radio-by-text", screen.AUTO, ["--text", "Off"], {"text": "Off"}),
-    ("label-by-contains", screen.OFF, ["--text", "provider hostname", "--contains"], {"resource_id": screen.HOST}),
-]:
-    reset_tap(reset_id)
+TAPS = [
+    ("radio-by-id", {"resource_id": screen.OFF}, ["--id", screen.AUTO], {"resource_id": screen.AUTO}),
+    ("radio-by-text", {"resource_id": screen.AUTO}, ["--text", "Off"], {"text": "Off"}),
+    ("label-by-contains", {"resource_id": screen.OFF}, ["--text", "provider hostname", "--contains"], {"resource_id": screen.HOST}),
+] if EMULATOR else [
+    ("target", {"text": RESET_TEXT}, ["--text", TAP_TEXT], {"text": TAP_TEXT}),
+    ("back", {"text": TAP_TEXT}, ["--text", RESET_TEXT], {"text": RESET_TEXT}),
+]
+for label, reset, sel, selector in TAPS:
+    reset_tap(reset)
     before = state()
     node = screen.find(screen.dump(), **selector)[0]
     screen.tap(node)
     ref = state()
     verdict(f"{label} stock recipe changes the screen", ref != before)
     for route, via in ROUTES.items():
-        reset_tap(reset_id)
+        reset_tap(reset)
         release()
         rc, out, err = adb2(["--json"] + via + ["ui", "tap"] + sel)
         env = json.loads(out)
@@ -123,7 +153,8 @@ for label, reset_id, sel, selector in [
         verdict(f"{label} [{route}]", ok, f"via={env.get('via')} act_via={env.get('act_via')} tapped={env.get('tapped')} {err.decode()[:100]}")
 
 say("# ui type: field content after typing")
-screen.tap(screen.find(screen.dump(), resource_id=screen.HOST)[0])
+if EMULATOR:
+    screen.tap(screen.find(screen.dump(), resource_id=screen.HOST)[0])
 screen.tap(screen.find(screen.dump(), resource_id=screen.FIELD)[0])
 
 
@@ -175,7 +206,8 @@ for label, text in [("percent-s", "a%sb %%s %s%s"), ("long-500", ("abcdefghij" *
 
 clear()
 release()
-screen.sh("am force-stop com.android.settings")
+if EMULATOR:
+    screen.sh("am force-stop com.android.settings")
 # only the helper dir of this run's own secret (`ui_helper::device_dir`): the device may be shared
 secret = os.path.join(os.environ["ADB2_STATE_DIR"], "secret")
 if os.path.exists(secret):

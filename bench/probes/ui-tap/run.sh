@@ -47,7 +47,14 @@ cleanup() {
   fi
   rm -rf "$STATE"
   # hyperfine records command lines, and a failure log may name the device
-  grep -rlF -- "$SERIAL" "$OUT" 2>/dev/null | while read -r f; do LC_ALL=C sed -i '' "s|$SERIAL|<serial>|g" "$f"; done
+  redact
+}
+# the result dir is committed to a public repo: no serial, home path or user name
+redact() {
+  grep -rlE -- "$SERIAL|$ROOT|$HOME" "$OUT" 2>/dev/null | while read -r f; do
+    LC_ALL=C sed -i '' -e "s|$SERIAL|<serial>|g" -e "s|$ROOT|<repo>|g" -e "s|$HOME|<home>|g" "$f"
+  done
+  if grep -rqwF -- "$(id -un)" "$OUT" 2>/dev/null; then echo "PRIVACY: the user name is still in $OUT; do not commit it" >&2; fi
 }
 trap cleanup EXIT
 fail() { echo "VERIFY FAILED: $*" | tee -a "$OUT/FAILED.txt" >&2; exit 6; }
@@ -167,4 +174,6 @@ PY
   for p in "stock1 adb2a" "stock2 adb2b"; do set -- $p; echo; echo "## $1 vs $2"; python3 -I bench/compare.py "$REL_OUT/$1" "$REL_OUT/$2"; done
 } > "$OUT/SUMMARY.md"
 grep -q '^\*\*run: VALID\*\*' "$OUT/SUMMARY.md" || { mv "$OUT/SUMMARY.md" "$OUT/INVALID.md"; echo "run INVALID: $REL_OUT/INVALID.md" >&2; exit 5; }
+redact
+if grep -rqE -- "$ROOT|$HOME|$SERIAL" "$OUT" || grep -rqwF -- "$(id -un)" "$OUT"; then echo "private text left in $REL_OUT" >&2; exit 7; fi
 echo "results: $REL_OUT"
