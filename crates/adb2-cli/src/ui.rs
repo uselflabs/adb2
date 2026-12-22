@@ -590,7 +590,9 @@ fn parse(split: &Split, rest: &[String]) -> Result<Args, String> {
                 local_via = Some(Via::parse(&v)?);
             }
             _ if typing => {
-                return Err(format!("ui type: unknown option (put TEXT after `--`). {usage}"));
+                return Err(format!(
+                    "ui type: unknown option (put TEXT after `--`). {usage}"
+                ));
             }
             _ => return Err(format!("unexpected '{a}'. {usage}")),
         }
@@ -632,7 +634,9 @@ fn parse(split: &Split, rest: &[String]) -> Result<Args, String> {
         }
         Some("type") => {
             let Ok([text]) = <[String; 1]>::try_from(text) else {
-                return Err(format!("ui type takes exactly one TEXT (quote it). {usage}"));
+                return Err(format!(
+                    "ui type takes exactly one TEXT (quote it). {usage}"
+                ));
             };
             let (idle_ms, ttl) = act_wait(idle, ttl, via)?;
             Sub::Act {
@@ -950,7 +954,13 @@ impl Run<'_> {
         }
     }
 
-    pub(crate) fn head(&self, op: &str, ok: bool, via: Option<&str>, reason: Option<&str>) -> String {
+    pub(crate) fn head(
+        &self,
+        op: &str,
+        ok: bool,
+        via: Option<&str>,
+        reason: Option<&str>,
+    ) -> String {
         let mut s = format!("{{\"schema\":1,\"op\":{},\"ok\":{ok}", json::string(op));
         if let Some(v) = via {
             s.push_str(&format!(",\"via\":{}", json::string(v)));
@@ -1045,7 +1055,13 @@ impl Run<'_> {
         self.tail(s, status)
     }
 
-    pub(crate) fn print_fail(&self, op: &str, f: &Fail, via: Option<&str>, reason: Option<&str>) -> ExitCode {
+    pub(crate) fn print_fail(
+        &self,
+        op: &str,
+        f: &Fail,
+        via: Option<&str>,
+        reason: Option<&str>,
+    ) -> ExitCode {
         if let Some(v) = via {
             crate::via::note(v);
         }

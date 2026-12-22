@@ -5,18 +5,16 @@
 
 use crate::json;
 use crate::route::Via;
-use crate::rpc::{
-    ERR_DEVICE, ERR_INVALID_PARAMS, ERR_SERVER_VERSION, ERR_TIMEOUT, OpErr, Ops,
-};
+use crate::rpc::{ERR_DEVICE, ERR_INVALID_PARAMS, ERR_SERVER_VERSION, ERR_TIMEOUT, OpErr, Ops};
 use crate::ui::{DEFAULT_IDLE_MS, DumpReq, Fail, FindReq, OpFail, Run, matches_json, plain_line};
-use serde_json::Value;
-use std::ffi::OsString;
-use std::io::Write;
-use std::process::ExitCode;
 use adb2_core::helper;
 use adb2_core::transport::Deadline;
 use adb2_core::uiact::{self, TapRefusal, TextRefusal};
 use adb2_core::uifind::{self, Node, Query};
+use serde_json::Value;
+use std::ffi::OsString;
+use std::io::Write;
+use std::process::ExitCode;
 
 /// What the act phase is to do.
 #[derive(Debug, Clone)]
@@ -223,7 +221,9 @@ pub fn resolve(via: Via, word: &str) -> (Via, Option<&'static str>) {
     if via == Via::Auto && row.route == crate::route::Route::Stock {
         return (
             Via::Stock,
-            Some("no USB phone benchmark yet: the default is the stock recipe (--via agent is the helper route)"),
+            Some(
+                "no USB phone benchmark yet: the default is the stock recipe (--via agent is the helper route)",
+            ),
         );
     }
     (via, None)
@@ -270,9 +270,9 @@ impl Run<'_> {
             let mut args: Vec<OsString> =
                 self.split.args[..self.split.command.unwrap_or(0)].to_vec();
             args.extend(["shell".into(), "-n".into(), script.into()]);
-            // an error here is a stock adb that never ran
+            // an error here can also come after the child was spawned, so it counts as sent
             let c = crate::passthrough::run_captured(&args, CAP, Some(self.end))
-                .map_err(|m| ActErr::refused(Fail::new("stock_adb", m)))?;
+                .map_err(|m| ActErr::sent(Fail::new("stock_adb", m)))?;
             if c.timed_out {
                 return Err(ActErr::sent(Fail::timeout()));
             }
@@ -379,7 +379,8 @@ impl Run<'_> {
         if !self.args.json {
             let mut f = e.fail.clone();
             if e.may_have_run {
-                f.message.push_str(" (the input may have reached the device)");
+                f.message
+                    .push_str(" (the input may have reached the device)");
             }
             return self.print_fail(op, &f, via, reason);
         }
@@ -611,6 +612,9 @@ mod tests {
         assert_eq!(sent, 0);
         assert!(!done.acted);
         let e = done.result.unwrap_err();
-        assert_eq!((e.fail.kind.as_str(), e.fail.status, e.may_have_run), ("timeout", 30, false));
+        assert_eq!(
+            (e.fail.kind.as_str(), e.fail.status, e.may_have_run),
+            ("timeout", 30, false)
+        );
     }
 }

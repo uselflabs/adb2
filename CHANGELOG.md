@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- New: `adb2 ui tap (--text T | --id ID | --desc D) [--contains]` and `adb2 ui type TEXT` (printable ASCII, at most 500 characters), serve `ui.tap` and `ui.type`. One `input` request after the read, never retried (`may_have_run`). Unlike one `adb shell input text` call, a literal `%s` stays `%s` and long text is not silently cut off. The default route is the stock recipe until a USB phone benchmark exists. Contract: `docs/agents/cli-contract.md` (#37 PR 1).
 - New: `adb2 ui find (--text T | --id ID | --desc D) [--contains] [--idle MS] [--ttl SECS] [--via auto|agent|stock] [--json]` and serve `ui.find`: the matching nodes of the `uiautomator dump` hierarchy with their bounds and centre. No match is status 20 `ui_no_match` (plain exit 1; serve `-32000` with `data.kind` `ui_no_match`). Contract: `docs/agents/cli-contract.md` (#73 slice 3, #181).
 - Fix: a cut UI dump (no closing `</hierarchy>`) is `ui_unavailable` (status 14) on `ui dump` and `ui find`, on both routes; `ui find` also refuses a dump with unbalanced `<node>` tags. The `uiautomator dump` passthrough forms keep behaving as stock does (#181).
 - Fix: `shell -xTt` and `-x -T -t` with stdin not a terminal (or with `-n`) are treated as the local error stock adb makes of them: adb2 leaves them to stock instead of refusing them as an interactive shell (`--json`) (#181).

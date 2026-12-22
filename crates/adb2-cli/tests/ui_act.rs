@@ -169,12 +169,7 @@ fn every_refused_tap_sends_no_input() {
 #[test]
 fn a_cut_or_failed_input_is_reported_once_as_possibly_run() {
     for (name, answer, kind, status) in [
-        (
-            "cut",
-            format!("{SENTINEL} B input\n"),
-            "ui_unavailable",
-            14,
-        ),
+        ("cut", format!("{SENTINEL} B input\n"), "ui_unavailable", 14),
         (
             "failed",
             section("input", "Exception occurred while executing 'tap':", 255),
@@ -204,7 +199,11 @@ fn a_cut_or_failed_input_is_reported_once_as_possibly_run() {
 fn a_failed_read_is_reported_as_not_run() {
     let t = tempdir("c");
     stock_stub(&t, SCREEN, &ok_input());
-    std::fs::write(t.join("dump"), section("dump", "ERROR: could not get idle state.", 0) + &section("xml", "", 1)).unwrap();
+    std::fs::write(
+        t.join("dump"),
+        section("dump", "ERROR: could not get idle state.", 0) + &section("xml", "", 1),
+    )
+    .unwrap();
     let o = adb2(&["-s", "emu-1", "--json", "ui", "tap", "--text", "OK"], &t);
     let v = envelope_of(&o);
     assert_eq!(v["error"]["kind"], "ui_not_idle");
@@ -252,13 +251,7 @@ fn read_request(s: &mut std::net::TcpStream) -> Option<String> {
     String::from_utf8(b).ok()
 }
 
-fn serve_conn(
-    mut s: std::net::TcpStream,
-    shell: Shell,
-    screen: &str,
-    state: &Path,
-    shells: &Log,
-) {
+fn serve_conn(mut s: std::net::TcpStream, shell: Shell, screen: &str, state: &Path, shells: &Log) {
     use std::io::{Read, Write};
     let Some(first) = read_request(&mut s) else {
         return;
@@ -373,11 +366,24 @@ fn via_agent_reads_from_the_helper_and_taps_over_adb2s_own_shell() {
     let o = on_device(
         port,
         &t,
-        &["-s", "emu-1", "--json", "--via", "agent", "ui", "tap", "--id", "android:id/button1"],
+        &[
+            "-s",
+            "emu-1",
+            "--json",
+            "--via",
+            "agent",
+            "ui",
+            "tap",
+            "--id",
+            "android:id/button1",
+        ],
     );
     let v = envelope_of(&o);
     assert_eq!(o.status.code(), Some(0), "{v}");
-    assert_eq!((v["via"].as_str(), v["act_via"].as_str()), (Some("agent"), Some("native")));
+    assert_eq!(
+        (v["via"].as_str(), v["act_via"].as_str()),
+        (Some("agent"), Some("native"))
+    );
     let shells = shells.lock().unwrap();
     assert_eq!(shells.len(), 1, "{shells:?}");
     assert!(shells[0].contains("input tap 544 1306"), "{shells:?}");
@@ -387,7 +393,13 @@ fn via_agent_reads_from_the_helper_and_taps_over_adb2s_own_shell() {
 fn a_stream_cut_or_stalled_after_the_input_request_is_one_request_that_may_have_run() {
     for (name, shell, kind, status, extra) in [
         ("n2", Shell::Cut, "ui_unavailable", 14, &[][..]),
-        ("n3", Shell::Stall, "timeout", 30, &["--timeout", "1500"][..]),
+        (
+            "n3",
+            Shell::Stall,
+            "timeout",
+            30,
+            &["--timeout", "1500"][..],
+        ),
     ] {
         let t = tempdir(name);
         let (port, shells) = device(shell, SCREEN, t.join("state"));
@@ -449,7 +461,10 @@ fn a_literal_percent_s_and_a_leading_dash_are_typed_not_rewritten() {
         assert_eq!(o.status.code(), Some(0), "{args:?}: {o:?}");
     }
     let calls = input_calls(&t);
-    assert!(calls[0].contains("input text 'a%' && input text 'sb'"), "{calls:?}");
+    assert!(
+        calls[0].contains("input text 'a%' && input text 'sb'"),
+        "{calls:?}"
+    );
     assert!(calls[1].contains("input text '--help'"), "{calls:?}");
     assert!(calls[2].contains("input text '-x'"), "{calls:?}");
 }
@@ -484,12 +499,20 @@ fn type_refusals_send_nothing_and_say_nothing_of_the_text() {
         a.extend(args);
         let o = adb2(&a, &t);
         assert_eq!(o.status.code(), Some(2), "{args:?}: {o:?}");
-        assert!(!printed(&o, &t).contains(SECRET), "{args:?}: {}", printed(&o, &t));
+        assert!(
+            !printed(&o, &t).contains(SECRET),
+            "{args:?}: {}",
+            printed(&o, &t)
+        );
     }
     assert!(!t.join("calls.log").exists());
 
     // no node has input focus
-    stock_stub(&t, &SCREEN.replace("focused=\"true\"", "focused=\"false\""), &ok_input());
+    stock_stub(
+        &t,
+        &SCREEN.replace("focused=\"true\"", "focused=\"false\""),
+        &ok_input(),
+    );
     let o = adb2(&["-s", "emu-1", "--json", "ui", "type", SECRET], &t);
     let v = envelope_of(&o);
     assert_eq!(o.status.code(), Some(20), "{v}");
@@ -502,7 +525,11 @@ fn type_refusals_send_nothing_and_say_nothing_of_the_text() {
 #[test]
 fn a_failed_type_does_not_repeat_what_the_device_printed() {
     let t = tempdir("ty4");
-    stock_stub(&t, SCREEN, &section("input", &format!("bad: {SECRET}"), 255));
+    stock_stub(
+        &t,
+        SCREEN,
+        &section("input", &format!("bad: {SECRET}"), 255),
+    );
     for args in [&["--json"][..], &[]] {
         let mut a = vec!["-s", "emu-1"];
         a.extend(args);
@@ -514,7 +541,13 @@ fn a_failed_type_does_not_repeat_what_the_device_printed() {
     // a cut stream, over adb2's own shell
     let t = tempdir("ty5");
     let (port, shells) = device(Shell::Cut, SCREEN, t.join("state"));
-    let o = on_device(port, &t, &["-s", "emu-1", "--json", "--via", "agent", "ui", "type", SECRET]);
+    let o = on_device(
+        port,
+        &t,
+        &[
+            "-s", "emu-1", "--json", "--via", "agent", "ui", "type", SECRET,
+        ],
+    );
     let v = envelope_of(&o);
     assert_eq!(v["may_have_run"], true, "{v}");
     assert_eq!(shells.lock().unwrap().len(), 1);
@@ -570,7 +603,11 @@ fn serve_taps_and_types_with_one_input_request_each() {
             ("ui.type", params(serde_json::json!({"text":SECRET}))),
         ],
     );
-    assert_eq!(r[0]["result"]["tapped"], serde_json::json!([544, 1306]), "{r:?}");
+    assert_eq!(
+        r[0]["result"]["tapped"],
+        serde_json::json!([544, 1306]),
+        "{r:?}"
+    );
     assert_eq!(r[0]["result"]["via"], "agent");
     assert_eq!(r[0]["result"]["act_via"], "shell-v2");
     assert_eq!(r[0]["result"]["effect"], "not_checked");
@@ -593,14 +630,22 @@ fn serve_refusals_send_no_input() {
             ("ui.tap", params(serde_json::json!({"text":"nope"}))),
             ("ui.tap", params(serde_json::json!({"text":"Dup"}))),
             ("ui.tap", params(serde_json::json!({"text":"Off"}))),
-            ("ui.type", params(serde_json::json!({"text":format!("{SECRET}\u{e9}")}))),
+            (
+                "ui.type",
+                params(serde_json::json!({"text":format!("{SECRET}\u{e9}")})),
+            ),
             ("ui.type", params(serde_json::json!({"text":7}))),
             ("ui.tap", params(serde_json::json!({}))),
         ],
     );
-    for (i, kind) in ["ui_no_match", "ui_ambiguous", "ui_not_tappable", "ui_text_unsupported"]
-        .iter()
-        .enumerate()
+    for (i, kind) in [
+        "ui_no_match",
+        "ui_ambiguous",
+        "ui_not_tappable",
+        "ui_text_unsupported",
+    ]
+    .iter()
+    .enumerate()
     {
         assert_eq!(r[i]["error"]["data"]["kind"], *kind, "{r:?}");
         assert_eq!(r[i]["error"]["data"]["may_have_run"], false, "{kind}");
@@ -615,7 +660,11 @@ fn serve_refusals_send_no_input() {
     let t = tempdir("s3");
     const UNFOCUSED: &str = r#"<hierarchy rotation="0"><node text="OK" enabled="true" focused="false" bounds="[0,0][9,9]" /></hierarchy>"#;
     let (port, shells) = device(Shell::Ok, UNFOCUSED, t.join("state"));
-    let (r, _) = serve(port, &t, &[("ui.type", params(serde_json::json!({"text":"x"})))]);
+    let (r, _) = serve(
+        port,
+        &t,
+        &[("ui.type", params(serde_json::json!({"text":"x"})))],
+    );
     assert_eq!(r[0]["error"]["data"]["kind"], "ui_no_focus", "{r:?}");
     assert_eq!(shells.lock().unwrap().len(), 0);
 }
@@ -650,7 +699,11 @@ fn serve_by_default_runs_the_recipe_and_the_input_in_the_session() {
     let (port, shells) = device(Shell::Cut, SCREEN, t.join("state"));
     // via auto is the stock recipe for now: here the recipe's own shell is cut, so nothing
     // after it is sent
-    let (r, _) = serve(port, &t, &[("ui.tap", serde_json::json!({"serial":"emu-1","text":"OK"}))]);
+    let (r, _) = serve(
+        port,
+        &t,
+        &[("ui.tap", serde_json::json!({"serial":"emu-1","text":"OK"}))],
+    );
     assert_eq!(r[0]["error"]["data"]["may_have_run"], false, "{r:?}");
     let shells = shells.lock().unwrap();
     assert_eq!(shells.len(), 1);

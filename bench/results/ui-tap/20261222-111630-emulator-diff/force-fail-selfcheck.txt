@@ -1,0 +1,48 @@
+# ui tap: state after the tap, stock recipe against adb2
+  same  radio-by-id stock recipe changes the screen 
+  DIFF  radio-by-id [auto] via=stock-adb act_via=stock-adb tapped=[238, 1044] 
+  same  radio-by-id [stock] via=stock-adb act_via=stock-adb tapped=[238, 1044] 
+  same  radio-by-id [agent] via=agent act_via=native tapped=[238, 1044] 
+  same  radio-by-text stock recipe changes the screen 
+  same  radio-by-text [auto] via=stock-adb act_via=stock-adb tapped=[179, 918] 
+  same  radio-by-text [stock] via=stock-adb act_via=stock-adb tapped=[179, 918] 
+  same  radio-by-text [agent] via=agent act_via=native tapped=[179, 918] 
+  same  label-by-contains stock recipe changes the screen 
+  same  label-by-contains [auto] via=stock-adb act_via=stock-adb tapped=[411, 1170] 
+  same  label-by-contains [stock] via=stock-adb act_via=stock-adb tapped=[411, 1170] 
+  same  label-by-contains [agent] via=agent act_via=native tapped=[411, 1170] 
+# ui type: field content after typing
+  same  words stock types the text as asked 
+  same  words [auto] via=stock-adb act_via=stock-adb 
+  same  words [stock] via=stock-adb act_via=stock-adb 
+  same  words [agent] via=agent act_via=native 
+  same  quotes stock types the text as asked 
+  same  quotes [auto] via=stock-adb act_via=stock-adb 
+  same  quotes [stock] via=stock-adb act_via=stock-adb 
+  same  quotes [agent] via=agent act_via=native 
+  same  spaces stock types the text as asked 
+  same  spaces [auto] via=stock-adb act_via=stock-adb 
+  same  spaces [stock] via=stock-adb act_via=stock-adb 
+  same  spaces [agent] via=agent act_via=native 
+  same  dash stock types the text as asked 
+  same  dash [auto] via=stock-adb act_via=stock-adb 
+  same  dash [stock] via=stock-adb act_via=stock-adb 
+  same  dash [agent] via=agent act_via=native 
+  same  percent stock types the text as asked 
+  same  percent [auto] via=stock-adb act_via=stock-adb 
+  same  percent [stock] via=stock-adb act_via=stock-adb 
+  same  percent [agent] via=agent act_via=native 
+  same  all-95 stock types the text as asked 
+  same  all-95 [auto] via=stock-adb act_via=stock-adb 
+  same  all-95 [stock] via=stock-adb act_via=stock-adb 
+  same  all-95 [agent] via=agent act_via=native 
+# where one stock `input text` call does not type the text as asked: adb2 against the request
+  info  percent-s: one stock call typed 9 of 13 chars, equal to the request: False
+  same  percent-s [auto] typed 13
+  same  percent-s [stock] typed 13
+  same  percent-s [agent] typed 13
+  info  long-500: one stock call typed 500 of 500 chars, equal to the request: True
+  same  long-500 [auto] typed 500
+  same  long-500 [stock] typed 500
+  same  long-500 [agent] typed 500
+CASES=42 DIFFS=1

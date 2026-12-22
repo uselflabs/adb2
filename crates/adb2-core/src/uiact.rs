@@ -38,14 +38,14 @@ pub fn focused(nodes: &[Node]) -> Option<&Node> {
     nodes.iter().find(|n| n.focused)
 }
 
-/// Longest text `ui type` takes. 500 characters arrived whole on an API 37 emulator at a load
-/// average near 30 (15.7 s); beyond that the run would outlast the default budget on a slow device.
+/// Longest text `ui type` takes. 1000 characters arrived whole on an API 37 emulator in calls of
+/// {CHUNK} at a load average of 34 (20 s); 500 stays well inside the default budget on a slow device.
 pub const MAX_TEXT: usize = 500;
 /// Characters per `input text` call. The platform stamps every key event of one call with the same
 /// time and drops those older than 10 s (`STALE_EVENT_TIMEOUT`, frameworks/native
 /// `services/inputflinger/dispatcher/InputDispatcher.cpp:137`, android-17.0.0_r2) while `input`
-/// still exits 0: one call with 500 characters typed only the first 85 (measured, API 37
-/// emulator). 32 leaves 300 ms per character.
+/// still exits 0: one call with 500 characters typed only the first 194 on a loaded API 37 emulator
+/// (`bench/results/ui-tap/20261222-113016-emulator-input-text/long_text.json`). 32 leaves 300 ms per character.
 const CHUNK: usize = 32;
 
 /// Why `ui type` sends nothing, before the device is contacted.
@@ -141,9 +141,15 @@ mod tests {
 
     #[test]
     fn text_is_quoted_for_the_device_shell() {
-        assert_eq!(type_script("Hello World").unwrap(), "input text 'Hello World'");
+        assert_eq!(
+            type_script("Hello World").unwrap(),
+            "input text 'Hello World'"
+        );
         assert_eq!(type_script("-x").unwrap(), "input text '-x'");
-        assert_eq!(type_script("a'b;$(id)").unwrap(), r#"input text 'a'\''b;$(id)'"#);
+        assert_eq!(
+            type_script("a'b;$(id)").unwrap(),
+            r#"input text 'a'\''b;$(id)'"#
+        );
     }
 
     // the four cases as typed on the emulator (typeable.py, "split")
@@ -153,7 +159,10 @@ mod tests {
             ("%s", "input text '%' && input text 's'"),
             ("a%sb", "input text 'a%' && input text 'sb'"),
             ("%%s", "input text '%%' && input text 's'"),
-            ("%s%s", "input text '%' && input text 's%' && input text 's'"),
+            (
+                "%s%s",
+                "input text '%' && input text 's%' && input text 's'",
+            ),
             ("50%", "input text '50%'"),
             ("%%", "input text '%%'"),
         ] {
@@ -164,7 +173,10 @@ mod tests {
     #[test]
     fn long_text_is_cut_into_calls_of_32() {
         let want = format!("input text '{}' && input text 'bbb'", "a".repeat(32));
-        assert_eq!(type_script(&format!("{}bbb", "a".repeat(32))).unwrap(), want);
+        assert_eq!(
+            type_script(&format!("{}bbb", "a".repeat(32))).unwrap(),
+            want
+        );
     }
 
     #[test]
@@ -174,7 +186,10 @@ mod tests {
             assert_eq!(type_script(bad), Err(TextRefusal::Unsupported), "{bad:?}");
         }
         assert!(type_script(&"x".repeat(MAX_TEXT)).is_ok());
-        assert_eq!(type_script(&"x".repeat(MAX_TEXT + 1)), Err(TextRefusal::TooLong));
+        assert_eq!(
+            type_script(&"x".repeat(MAX_TEXT + 1)),
+            Err(TextRefusal::TooLong)
+        );
     }
 
     #[test]

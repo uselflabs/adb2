@@ -17,8 +17,8 @@ SERIAL = os.environ["SERIAL"]
 FIELD = "com.android.settings:id/private_dns_mode_provider_hostname"
 
 
-def sh(script):
-    r = subprocess.run(["adb", "-s", SERIAL, "shell", script], capture_output=True, timeout=60)
+def sh(script, timeout=300):
+    r = subprocess.run(["adb", "-s", SERIAL, "shell", script], capture_output=True, timeout=timeout)
     return r.returncode, r.stdout, r.stderr
 
 
@@ -67,4 +67,5 @@ def main():
             print(k, repr(s), "->", repr(r["field"]), r["rc"], (r["stdout"] + r["stderr"])[:80] if r["field"] != s else "")
 
 
-main()
+if __name__ == "__main__":
+    main()
