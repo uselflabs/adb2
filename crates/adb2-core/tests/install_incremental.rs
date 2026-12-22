@@ -532,15 +532,25 @@ fn without_a_signature_of_the_right_size_there_is_nothing_to_wait_for() {
     assert_eq!(lookup_until(&apk, now).err(), Some(Reason::NoMatch));
 }
 
+/// Only the time tells the wait apart from a later refusal by the hashing, so the quickest of a
+/// few tries counts.
 #[test]
 #[cfg(unix)]
 fn a_deadline_covers_the_wait() {
     let t = Tmp::new();
-    let apk = t.put("a.apk", APK);
     t.put("a.apk.idsig", IDSIG);
-    // just written, so a wait of up to 100 ms is due, which does not fit
-    let got = lookup_until(&apk, Some(Instant::now() + Duration::from_millis(1)));
-    assert_eq!(got.err(), Some(Reason::NoTime));
+    let quickest = (0..5)
+        .map(|_| {
+            // just written, so a wait of 100 ms is due, which does not fit
+            let apk = t.put("a.apk", APK);
+            let start = Instant::now();
+            let got = lookup_until(&apk, Some(start + Duration::from_millis(1)));
+            assert_eq!(got.err(), Some(Reason::NoTime));
+            start.elapsed()
+        })
+        .min()
+        .unwrap();
+    assert!(quickest < Duration::from_millis(60), "{quickest:?}");
 }
 
 #[test]

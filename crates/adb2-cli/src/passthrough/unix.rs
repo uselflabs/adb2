@@ -356,3 +356,36 @@ fn termios_eq(a: &libc::termios, b: &libc::termios) -> bool {
         && a.c_lflag == b.c_lflag
         && a.c_cc == b.c_cc
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::fd::AsRawFd;
+    use std::time::Duration;
+
+    extern "C" fn nothing(_: libc::c_int) {}
+
+    /// A signal that interrupts the wait says nothing about the pipe: reading then would block.
+    #[test]
+    fn an_interrupted_wait_is_not_readable() {
+        let (reader, _writer) = std::io::pipe().unwrap();
+        // SAFETY: a handler that does nothing, for a signal nothing else here uses.
+        unsafe {
+            let mut act: libc::sigaction = std::mem::zeroed();
+            act.sa_sigaction = nothing as *const () as libc::sighandler_t;
+            assert_eq!(
+                libc::sigaction(libc::SIGUSR1, &act, std::ptr::null_mut()),
+                0
+            );
+        }
+        // SAFETY: the id of this thread, which outlives the one that signals it.
+        let me = unsafe { libc::pthread_self() };
+        let poke = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            // SAFETY: `me` is alive until it has joined this thread.
+            unsafe { libc::pthread_kill(me, libc::SIGUSR1) };
+        });
+        assert!(!readable(reader.as_raw_fd(), Duration::from_millis(500)));
+        poke.join().unwrap();
+    }
+}

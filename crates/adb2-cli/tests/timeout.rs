@@ -549,6 +549,8 @@ fn json_does_not_wait_for_a_process_stock_left_holding_the_pipes() {
             assert_eq!(v["ok"], json!(true), "{v}");
             assert_eq!(v["stdout"], json!("Success\n"), "{v}");
             assert_eq!(v["stderr"], json!("note\n"), "{v}");
+            // all of stock's own output was read, so nothing was cut
+            assert_eq!(v["truncated"], json!(null), "{v}");
         }
     }
 }
@@ -566,6 +568,22 @@ fn nothing_stock_wrote_just_before_it_exited_is_lost() {
     let v = envelope(&o);
     let out = v["stdout"].as_str().unwrap();
     assert_eq!((out.len(), out.ends_with("aaaend")), (3_000_003, true));
+}
+
+/// Each new write gives `install`'s leftover another 200 ms.
+#[cfg(unix)]
+#[test]
+fn a_writer_with_short_pauses_is_read_to_its_end() {
+    let t = tempdir("pauses");
+    // one process: starting a `sleep` per line stalls past 200 ms on a loaded machine
+    stock(
+        &t,
+        r#"perl -e '$|=1; for (0..15) { select undef,undef,undef,0.05; print "$_\n" }' & exit 0"#,
+    );
+    let (o, _) = run(&["--json", "install", "x"], &[], &t);
+    let v = envelope(&o);
+    let all: String = (0..16).map(|i| format!("{i}\n")).collect();
+    assert_eq!(v["stdout"], json!(all), "{v}");
 }
 
 /// The idle rule is `install`'s alone: behind any other command a late writer is waited for.
@@ -592,8 +610,8 @@ fn the_time_limit_bounds_the_wait_for_a_process_that_keeps_writing() {
     let t = tempdir("chatty");
     stock(
         &t,
-        "(i=0; while [ $i -lt 200 ]; do echo x >&2; sleep 0.05; i=$((i+1)); done) >/dev/null & \
-         echo Success; exit 0",
+        r#"perl -e 'for (1..500) { select undef,undef,undef,0.02; print STDERR "x\n" }' >/dev/null &
+echo Success; exit 0"#,
     );
     for command in [&["install", "x"][..], &["mdns", "check"]] {
         let args = [&["--json", "--timeout", "1500"][..], command].concat();
@@ -604,6 +622,7 @@ fn the_time_limit_bounds_the_wait_for_a_process_that_keeps_writing() {
             (&v["ok"], &v["stdout"]),
             (&json!(true), &json!("Success\n"))
         );
+        assert_eq!(v["truncated"], json!(true), "{command:?} {v}");
     }
 }
 

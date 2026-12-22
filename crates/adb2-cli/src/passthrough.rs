@@ -355,6 +355,8 @@ pub struct Captured {
     pub over_cap: bool,
     /// The budget ran out and stock was stopped; the output is what it had written by then.
     pub timed_out: bool,
+    /// The budget ran out after stock had exited, with a pipe still open: more may have followed.
+    pub cut: bool,
     /// The stock adb that was started and the candidate that found it (`env`, `path`, ...).
     pub stock: PathBuf,
     pub via: &'static str,
@@ -502,6 +504,7 @@ pub fn run_captured(
     let mut pending = 2;
     let timed_out = dog.as_ref().is_some_and(Watchdog::fired);
     let mut deadline: Option<Instant> = None;
+    let mut cut = false;
     while pending > 0 {
         match rx.recv_timeout(Duration::from_millis(20)) {
             Ok(()) => pending -= 1,
@@ -515,6 +518,7 @@ pub fn run_captured(
                 {
                     let d = *deadline.get_or_insert(Instant::now() + Duration::from_millis(200));
                     if Instant::now() >= d {
+                        cut = end.is_some_and(|e| Instant::now() >= e);
                         break;
                     }
                 }
@@ -541,6 +545,7 @@ pub fn run_captured(
         died_of,
         over_cap,
         timed_out,
+        cut,
         stock,
         via,
     })
@@ -549,4 +554,27 @@ pub fn run_captured(
 /// Plain mode: die of the signal adb2 received, as passthrough does (`cli-contract.md`, exit codes).
 pub fn die_of_signal(n: i32) -> std::process::ExitCode {
     sys::die_of(n)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    /// A handler left behind would record a signal that the following `exec` then loses.
+    #[test]
+    fn restoring_gives_the_forwarded_signals_back_their_default_action() {
+        let now = || {
+            [libc::SIGINT, libc::SIGTERM, libc::SIGHUP].map(|sig| {
+                // SAFETY: only queries the current disposition.
+                unsafe {
+                    let mut old: libc::sigaction = std::mem::zeroed();
+                    assert_eq!(libc::sigaction(sig, std::ptr::null(), &mut old), 0);
+                    old.sa_sigaction
+                }
+            })
+        };
+        let before = now();
+        super::forward_signals();
+        assert_ne!(now(), before);
+        assert_eq!(super::restore_signals(), None);
+        assert_eq!(now(), before);
+    }
 }

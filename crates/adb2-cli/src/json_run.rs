@@ -704,6 +704,10 @@ fn passthrough(
         Ok(c) => {
             let mut fields = vec![text("stdout", &c.stdout), text("stderr", &c.stderr)];
             fields.extend(adb2.clone());
+            // `ok` and `status` stay stock's: it did finish
+            if c.cut {
+                fields.push(("truncated", "true".into()));
+            }
             if let Some(n) = c.signal {
                 let status = (128 + n) as u8;
                 let mut f = fields;
