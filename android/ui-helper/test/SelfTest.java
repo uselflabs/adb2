@@ -206,6 +206,38 @@ public class SelfTest {
         lifetimeWithAStuckDump();
         lifetimeAgainstAnExit();
         captureFailures();
+        captureWiring(System.getProperty("ui.src"));
+    }
+
+    /**
+     * That UiHelper and Shot use the rules tested above. Both import android.*, so this reads their
+     * sources: it sees a removed call, not a wrong one (shot_proof.py faults runs them on a device).
+     */
+    static void captureWiring(String srcDir) throws Exception {
+        String helper = source(srcDir, "UiHelper.java");
+        String shot = source(srcDir, "Shot.java");
+        has("a shot reply is sent under the stall limit, and its connection closes when told to", helper,
+                "if \\(f\\.kind == ShotRules\\.OP_SHOT\\) \\{\\s*ShotRules\\.withSendTimeout\\(s::setSoTimeout, ShotRules\\.SEND_STALL_MS,"
+                        + "\\s*\\(\\) -> done\\[0\\] = handle\\(sess, f, out\\)\\);");
+        has("DisplayControl is kept in one static", shot,
+                "static final ShotRules\\.Once<Class<\\?>> displayControl = new ShotRules\\.Once<>\\(\\);");
+        has("and every token comes through it", shot, "tokenFrom\\(displayControl\\.get\\(");
+        eq("no other Once", "1", "" + (shot.split("new ShotRules\\.Once", -1).length - 1));
+        has("below API 34 nothing is started", shot, "byte\\[\\] png\\(\\) throws Failure \\{\\s*"
+                + "if \\(!ShotRules\\.supportsSdk\\(Build\\.VERSION\\.SDK_INT\\)\\) \\{\\s*throw ");
+        has("a capture runs on the bounded worker", shot, "return bounded\\.call\\(Shot::capture, TIMEOUT_MS\\);");
+        has("a probe past its limit is temporary", shot,
+                "p\\.destroyForcibly\\(\\);\\s*throw new ShotRules\\.Temporary\\(");
+        has("so is a killed one", shot, "if \\(ShotRules\\.temporaryExit\\(rc\\)\\) \\{\\s*throw new ShotRules\\.Temporary\\(");
+        has("the probe does not judge the display count", source(srcDir, "ShotProbe.java"), "Shot\\.probeRoute\\(\\);");
+    }
+
+    static String source(String dir, String name) throws Exception {
+        return new String(java.nio.file.Files.readAllBytes(new java.io.File(dir, name).toPath()), "UTF-8");
+    }
+
+    static void has(String what, String source, String regex) {
+        eq(what, "true", "" + java.util.regex.Pattern.compile(regex).matcher(source).find());
     }
 
     /** What a failed, slow or unread capture leaves behind (#185 review, findings 2 to 6). */
