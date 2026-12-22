@@ -1,0 +1,13 @@
+mode smoke serial <serial> HEAD 53db8625f2651758f338df7886756757ca81d6e5
+PASS a fresh helper asks for the library status 1, 85 B b'no_library\narm64-v8a 4608f39d65102d971e72bf289ddcc308737c6abd30d002a73876959839ceaf0e'
+PASS shot 1 is a PNG status 0, 1535776 B 720x1600
+PASS shot 2 is a PNG status 0, 1535776 B 720x1600
+PASS libadb2shot-4608f39d6510.so is mapped executable from the helper's directory 
+  token route: no DisplayControl in this process
+  logcat:  4342  4342 I adbd    : adbd service requested 'exec:umask 077; cat > /data/local/tmp/adb2-shotproof-d2838a3e/secret'
+  logcat:  4342  4342 I adbd    : adbd service requested 'shell,v2,TERM=xterm-256color,raw:CLASSPATH=/data/local/tmp/adb2-shotproof-d2838a3e/h.jar:/system/framework/uiautomator.jar app_process /system/bin dev.adb2.ui.UiHelper --lis
+  logcat:  5300  5300 D AndroidRuntime: Calling main entry dev.adb2.ui.UiHelper
+  logcat:  4342  4342 I adbd    : adbd service requested 'shell,v2,TERM=xterm-256color,raw:head -c 395824 > /data/local/tmp/adb2-shotproof-d2838a3e/libadb2shot-4608f39d6510.so.part && chmod 444 /data/local/tmp/adb2-shotproof-d2838a
+  logcat:  5300  5312 D nativeloader: Load /data/local/tmp/adb2-shotproof-d2838a3e/libadb2shot-4608f39d6510.so using isolated ns clns-1 (caller=/data/local/tmp/adb2-shotproof-d2838a3e/h.jar): ok
+  logcat:  4342  4342 I adbd    : adbd service requested 'shell,v2,TERM=xterm-256color,raw:pgrep -f '^app_process .*dev.adb2.ui.UiHelper --listen /data/local/tmp/adb2-shotproof-d2838a3e/''
+VERDICT PASS
