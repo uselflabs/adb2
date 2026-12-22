@@ -32,6 +32,14 @@ impl Via {
         }
     }
 
+    /// The `via` an envelope gives a screen read that failed before either path was taken.
+    pub fn read_name(self) -> &'static str {
+        match self {
+            Via::Stock => "stock-adb",
+            _ => "agent",
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Via::Auto => "auto",

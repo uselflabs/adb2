@@ -913,6 +913,7 @@ impl Run<'_> {
         argv.extend(["exec-out".into(), "screencap".into(), "-p".into()]);
         argv.extend(self.args.extra.iter().cloned());
         let c = crate::passthrough::run_captured(&argv, STOCK_CAP, Some(self.budget.end()))
+            .map_err(String::from)
             .map_err(|m| {
                 let mut f = fail(Kind::StockAdb, m);
                 f.stock_unavailable = true;

@@ -540,7 +540,12 @@ The two phases have their own routes. `help --json` shows the read as `read_rout
 - **`--idle N`** (N != 1000) works on `auto` and `agent` through the helper. It is refused with `--via stock` (`usage`), and on
   `auto` when the helper cannot be used (`ui_unavailable`), because stock's wait is fixed.
 - **Device.** Both phases, and the envelope's `serial`, use the device the command selected, wherever `-s/-t/-d/-e` stands
-  (a TEXT after `--` is never read as one), else `ANDROID_SERIAL`.
+  (a TEXT after `--` is never read as one), else `ANDROID_SERIAL`. When that names no one device (nothing, `-d`, `-e`), adb2
+  asks the server once for the transport id (`host:tport`) before the read and holds both phases to it: a device swapped in
+  between is never acted on, the act fails with `may_have_run: false`. No or several devices keep their usual kinds and
+  statuses. On `auto` the CLI first runs stock `start-server` when the server is absent or of another version, as stock would;
+  ids do not survive a server restart, so one that restarts during the command is not covered. **`--via stock` is not
+  pinned:** stock picks the device for each of its two calls, so pass `-s` (or `-t`) if devices can come and go.
 - `ui tap` taps the centre of the one matching node; a node that is not `clickable` is still tapped (a label inside a clickable row).
 - `ui type` types into the node that has input focus; it does not tap. TEXT is printable ASCII (space to `~`), 1 to 500
   characters. It is checked before the device is contacted. A TEXT starting with `--` goes after `--`; a TEXT that is exactly
@@ -575,6 +580,7 @@ The two phases have their own routes. `help --json` shows the read as `read_rout
   without exactly one match has `count` and `matches`.
   Plain mode prints nothing on success; an ambiguous tap lists the matches on stderr (the `ui find` line format).
 - **Serve:** `ui.tap` takes `ui.find`'s params; `ui.type` takes `serial`, `text` (the text to type), `idle_ms`, `via`, `ttl_secs`.
+  A `serial` that is not a string (`null` included) is `-32602` with no device contact.
   The session has no stock child: the act is one request on its own shell v2 on every `via`, so `act_via` is `shell-v2`, and
   `via` says how the screen was read (`agent`, or `shell-v2` for the recipe). Errors are `-32000` (`-32001` timeout, `-32602` `ui_text_unsupported`, params) with `data.kind` and
   `data.may_have_run`.

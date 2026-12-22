@@ -13,6 +13,7 @@ use adb2_core::helper;
 use adb2_core::transport::Deadline;
 use adb2_core::uiact::{self, TapRefusal, TextRefusal};
 use adb2_core::uifind::{self, Node, Query};
+use adb2_proto::smart::Selector;
 use serde_json::Value;
 use std::io::Write;
 use std::process::ExitCode;
@@ -215,6 +216,11 @@ fn tap_refusal(q: &Query, r: &TapRefusal) -> Fail {
     }
 }
 
+/// Whether the selector leaves the server to choose, so two requests may get two devices.
+pub(crate) fn names_no_device(sel: &Selector) -> bool {
+    matches!(sel, Selector::Any | Selector::Usb | Selector::Local)
+}
+
 fn transport_fail(msg: &str, timeout: bool) -> Fail {
     if timeout {
         return Fail::timeout();
@@ -254,12 +260,10 @@ impl Run<'_> {
         #[cfg(any(unix, windows))]
         {
             let args = self.stock_shell(script);
-            let c = crate::passthrough::run_captured(&args, CAP, Some(self.end)).map_err(|m| {
-                // the one error `run_captured` has after the spawn; the others mean no child ran
-                let may_have_run = m.starts_with("cannot wait for ");
+            let c = crate::passthrough::run_captured(&args, CAP, Some(self.end)).map_err(|e| {
                 ActErr {
-                    fail: Fail::new("stock_adb", m),
-                    may_have_run,
+                    may_have_run: !e.not_started,
+                    fail: Fail::new("stock_adb", e.message),
                 }
             })?;
             if c.timed_out {
@@ -286,27 +290,61 @@ impl Run<'_> {
         }
     }
 
+    /// The transport id both phases are held to when the selector names no one device (none,
+    /// `-d`, `-e`), so a device swapped between them is never acted on. `None`: the selector
+    /// already names one, or `--via stock` leaves the choice to stock.
+    fn pin(&self) -> Result<Option<u64>, Fail> {
+        if self.args.via == Via::Stock || !names_no_device(&self.sel) {
+            return Ok(None);
+        }
+        let server = self.server.with_deadline(self.dl);
+        let fail = |e: adb2_core::transport::Error| transport_fail(&e.to_string(), e.is_timeout());
+        if let Err(e) = server.check_version() {
+            if self.args.via != Via::Auto {
+                return Err(fail(e));
+            }
+            // as stock does before any command: it starts a server, or replaces one of another
+            // version. Ids do not survive that, so it has to happen before one is asked for
+            #[cfg(any(unix, windows))]
+            {
+                let mut args = self.split.args[..self.split.command.unwrap_or(0)].to_vec();
+                args.push("start-server".into());
+                crate::passthrough::run_captured(&args, CAP, Some(self.end))
+                    .map_err(|e| Fail::new("stock_adb", e.message))?;
+            }
+            server.check_version().map_err(fail)?;
+        }
+        server.transport_id(&self.sel).map(Some).map_err(fail)
+    }
+
     pub(crate) fn act(&self, action: &Action, idle_ms: u32, ttl: Option<u64>) -> ExitCode {
         let op = action.op();
         // How the screen is read is `--via`, as for `ui find`. The act is its own decision: only
         // `--via agent` injects over adb2's own shell, until a USB phone run exists (ADR-0004)
         let stock = self.args.via != Via::Agent;
         let sentinel = crate::helpers::sentinel();
+        // resolved once, inside the read so that a refused text contacts nothing
+        let pinned = std::cell::Cell::new(None);
         let done = sequence(
             action,
             &sentinel,
             self.dl,
             || {
-                self.dump(idle_ms, ttl).map(|mut d| {
+                let id = self
+                    .pin()
+                    .map_err(|f| (f, Some(self.args.via.read_name()), None))?;
+                pinned.set(id);
+                self.at(id).dump(idle_ms, ttl).map(|mut d| {
                     let xml = std::mem::take(&mut d.xml);
                     (d, xml)
                 })
             },
             |script| {
+                let run = self.at(pinned.get());
                 if stock {
-                    self.act_stock(script)
+                    run.act_stock(script)
                 } else {
-                    self.act_native(script)
+                    run.act_native(script)
                 }
             },
         );
@@ -490,7 +528,13 @@ pub fn serve_call(
         let req = DumpReq::from_params(params).map_err(ServeErr::invalid)?;
         (Action::Type(text.to_owned()), req)
     };
-    let serial = params.get("serial").and_then(Value::as_str);
+    // a `serial` of another type must not fall through to the default device
+    let serial = match params.get("serial") {
+        None => None,
+        Some(v) => Some(v.as_str().ok_or_else(|| {
+            ServeErr::invalid(format!("{method}: params.serial must be a string"))
+        })?),
+    };
     let sentinel = crate::helpers::sentinel();
     // both phases borrow the session in turn
     let ops = std::cell::RefCell::new(ops);
@@ -499,6 +543,9 @@ pub fn serve_call(
         &sentinel,
         dl,
         || {
+            if req.via != Via::Stock {
+                ops.borrow_mut().pin_device(serial, dl).map_err(op_fail)?;
+            }
             ops.borrow_mut()
                 .ui_dump(serial, &req, dl)
                 .map(|mut r| {
@@ -519,8 +566,9 @@ pub fn serve_call(
                     fail: op_fail(e),
                 })
         },
-    )
-    .map_err(|f| ServeErr::of(&ActErr::refused(f), Default::default()))?;
+    );
+    ops.borrow_mut().unpin_device();
+    let done = done.map_err(|f| ServeErr::of(&ActErr::refused(f), Default::default()))?;
     let detail = detail_json(&action, &done);
     let mut o: serde_json::Map<String, Value> =
         serde_json::from_str(&format!("{{{}}}", detail.trim_start_matches(','))).expect("our JSON");

@@ -373,6 +373,49 @@ fn pump(
     });
 }
 
+/// Why [`run_captured`] has no result.
+#[derive(Debug)]
+pub struct RunFail {
+    pub message: String,
+    /// No child was started, so stock sent nothing. A caller that acts on the device treats every
+    /// other failure as possibly run.
+    pub not_started: bool,
+}
+
+impl RunFail {
+    fn before_spawn(message: String) -> RunFail {
+        RunFail {
+            message,
+            not_started: true,
+        }
+    }
+
+    fn after_spawn(message: String) -> RunFail {
+        RunFail {
+            message,
+            not_started: false,
+        }
+    }
+}
+
+impl From<RunFail> for String {
+    fn from(f: RunFail) -> String {
+        f.message
+    }
+}
+
+/// `ADB2_TEST_WAIT_FAILS` (debug builds only) fails the wait after the child has run, which no
+/// portable test can bring about otherwise.
+fn injected_wait_failure(
+    status: std::process::ExitStatus,
+) -> std::io::Result<std::process::ExitStatus> {
+    #[cfg(debug_assertions)]
+    if std::env::var_os("ADB2_TEST_WAIT_FAILS").is_some() {
+        return Err(std::io::Error::other("injected wait failure"));
+    }
+    Ok(status)
+}
+
 /// Run stock with stdout and stderr captured (at most `cap` bytes of encoded output in total),
 /// stdin inherited, same argv and environment as a plain hand-over. Blocks until stock exits and
 /// both pipes close. SIGINT/SIGTERM/SIGHUP (Unix) are forwarded to stock, so it is never orphaned;
@@ -385,14 +428,14 @@ pub fn run_captured(
     args: &[OsString],
     cap: usize,
     end: Option<std::time::Instant>,
-) -> Result<Captured, String> {
+) -> Result<Captured, RunFail> {
     use std::process::Stdio;
     use std::sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
     };
     use std::time::{Duration, Instant};
-    let (stock, via, depth) = prepare()?;
+    let (stock, via, depth) = prepare().map_err(RunFail::before_spawn)?;
     sys::prepare();
     let mut child = std::process::Command::new(&stock)
         .args(args)
@@ -401,7 +444,7 @@ pub fn run_captured(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("cannot run {}: {e}", stock.display()))?;
+        .map_err(|e| RunFail::before_spawn(format!("cannot run {}: {e}", stock.display())))?;
     let _guard = sys::track(&child);
     let kill = sys::kill_handle(&child);
     let (out_buf, err_buf) = (
@@ -440,7 +483,8 @@ pub fn run_captured(
     sys::release();
     let status = child
         .wait()
-        .map_err(|e| format!("cannot wait for {}: {e}", stock.display()))?;
+        .and_then(injected_wait_failure)
+        .map_err(|e| RunFail::after_spawn(format!("cannot wait for {}: {e}", stock.display())))?;
     // wait for both readers; a signal during this wait gets a grace period, not a hang
     let mut pending = 2;
     let timed_out = dog.as_ref().is_some_and(Watchdog::fired);

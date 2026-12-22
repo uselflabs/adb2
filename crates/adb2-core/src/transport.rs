@@ -435,6 +435,20 @@ impl Server {
         Ok((c, transport_id))
     }
 
+    /// The transport id of the device `sel` selects now (`host:tport:..`), so that several requests
+    /// can be held to that one device: the server gives an id to one connection of one device
+    /// (`transport.cpp` `acquire_one_transport`, android-17.0.0_r2). Nothing reaches the device.
+    /// No device, or several, is the server's `FAIL` as an `Err`.
+    pub fn transport_id(&self, sel: &Selector) -> Result<u64, Error> {
+        match sel {
+            Selector::TransportId(id) => Ok(*id),
+            _ => self
+                .switch(sel)?
+                .1
+                .ok_or_else(|| Error::Protocol("the server gave no transport id".into())),
+        }
+    }
+
     /// Open any device service (`exec:..`, `shell:..`) and hand back its raw byte stream. Reads
     /// and writes time out after `io_timeout`; an error before the service request is written
     /// means nothing ran.

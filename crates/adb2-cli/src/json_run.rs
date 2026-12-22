@@ -690,7 +690,8 @@ fn passthrough(
         started,
     };
     let cap = max_output();
-    let res = crate::passthrough::run_captured(args, cap, budget.map(|b| b.end()));
+    let res =
+        crate::passthrough::run_captured(args, cap, budget.map(|b| b.end())).map_err(String::from);
     // `version` (and `--version`) always say which adb2 answered and which stock adb ran
     let adb2: Fields = if matches!(out.op.as_str(), "version" | "--version") {
         let stock = match &res {

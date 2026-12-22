@@ -226,6 +226,12 @@ enum Shell {
     NoStatus,
     /// a script that runs uiautomator is killed (our helper holds the slot); `input` succeeds
     SlotHeld,
+    /// the device leaves once its helper has answered a dump; another one takes its place
+    Swapped,
+    /// no device can be selected, for this reason
+    Refuses(&'static str),
+    /// the first `host:version` answers another version, as a server `start-server` will replace
+    StaleOnce,
 }
 
 type Log = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
@@ -237,11 +243,12 @@ fn device(shell: Shell, screen: &'static str, state: PathBuf) -> (u16, Log) {
     let port = l.local_addr().unwrap().port();
     let log = Log::default();
     let shells = log.clone();
+    let server = std::sync::Arc::new(ServerState::default());
     std::thread::spawn(move || {
         for s in l.incoming() {
             let Ok(s) = s else { return };
-            let (state, shells) = (state.clone(), shells.clone());
-            std::thread::spawn(move || serve_conn(s, shell, screen, &state, &shells));
+            let (state, shells, server) = (state.clone(), shells.clone(), server.clone());
+            std::thread::spawn(move || serve_conn(s, shell, screen, &state, &shells, &server));
         }
     });
     (port, log)
@@ -257,29 +264,76 @@ fn read_request(s: &mut std::net::TcpStream) -> Option<String> {
     String::from_utf8(b).ok()
 }
 
-fn serve_conn(mut s: std::net::TcpStream, shell: Shell, screen: &str, state: &Path, shells: &Log) {
+/// What the fake server remembers across connections.
+#[derive(Default)]
+struct ServerState {
+    /// the first device has left
+    gone: std::sync::atomic::AtomicBool,
+    versions_asked: std::sync::atomic::AtomicUsize,
+}
+
+fn fail(s: &mut std::net::TcpStream, why: &str) {
+    use std::io::Write;
+    let _ = s.write_all(format!("FAIL{:04x}{why}", why.len()).as_bytes());
+}
+
+fn serve_conn(
+    mut s: std::net::TcpStream,
+    shell: Shell,
+    screen: &str,
+    state: &Path,
+    shells: &Log,
+    server: &ServerState,
+) {
     use std::io::{Read, Write};
+    use std::sync::atomic::Ordering::SeqCst;
     let Some(first) = read_request(&mut s) else {
         return;
     };
     if first == "host:version" {
-        let _ = s.write_all(b"OKAY00040029");
+        let stale =
+            matches!(shell, Shell::StaleOnce) && server.versions_asked.fetch_add(1, SeqCst) == 0;
+        let _ = s.write_all(if stale {
+            b"OKAY00040028"
+        } else {
+            b"OKAY00040029"
+        });
         return;
+    }
+    // which device each connection asked for, next to the state directory
+    std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(state.parent().unwrap().join("switch.log"))
+        .and_then(|mut f| writeln!(f, "{first}"))
+        .unwrap();
+    let gone = server.gone.load(SeqCst);
+    if gone && first.contains("transport-id:1") {
+        return fail(&mut s, "no device with transport id '1'");
+    }
+    if let Shell::Refuses(why) = shell {
+        return fail(&mut s, why);
     }
     if first.ends_with(":features") {
         let _ = s.write_all(b"OKAY0008shell_v2");
         return;
     }
-    if !first.starts_with("host:tport:") {
+    if first.starts_with("host:transport-id:") {
+        let _ = s.write_all(b"OKAY");
+    } else if first.starts_with("host:tport:") {
+        // after a swap the same question finds the newcomer
+        let id = if gone { 2 } else { 1 };
+        let _ = s.write_all(&[b'O', b'K', b'A', b'Y', id, 0, 0, 0, 0, 0, 0, 0]);
+    } else {
         return;
     }
-    let _ = s.write_all(b"OKAY\x01\0\0\0\0\0\0\0");
     let Some(service) = read_request(&mut s) else {
         return;
     };
     if service.starts_with("localabstract:adb2-ui-") {
         let _ = s.write_all(b"OKAY");
-        helper(s, screen, state);
+        let gone = matches!(shell, Shell::Swapped).then_some(&server.gone);
+        helper(s, screen, state, gone);
     } else if service.starts_with("shell,v2,raw:") {
         shells.lock().unwrap().push(service);
         if matches!(shell, Shell::NoStatus) {
@@ -300,7 +354,8 @@ fn serve_conn(mut s: std::net::TcpStream, shell: Shell, screen: &str, state: &Pa
             let _ = s.write_all(&p);
         };
         match shell {
-            Shell::Ok => answer(ok_input()),
+            Shell::Ok | Shell::Swapped | Shell::StaleOnce => answer(ok_input()),
+            Shell::Refuses(_) => unreachable!("refused at the switch"),
             Shell::SlotHeld if uiautomator => answer(killed()),
             Shell::SlotHeld => answer(ok_input()),
             Shell::NoStatus => unreachable!("closed above"),
@@ -314,7 +369,12 @@ fn serve_conn(mut s: std::net::TcpStream, shell: Shell, screen: &str, state: &Pa
 }
 
 /// The resident UI helper's side: the authenticated handshake, then every dump answers `screen`.
-fn helper(mut s: std::net::TcpStream, screen: &str, state: &Path) {
+fn helper(
+    mut s: std::net::TcpStream,
+    screen: &str,
+    state: &Path,
+    gone: Option<&std::sync::atomic::AtomicBool>,
+) {
     use adb2_proto::agent::STATUS_OK;
     use adb2_proto::auth::{Server as AuthServer, ServerHello};
     use sha2::Digest;
@@ -363,6 +423,9 @@ fn helper(mut s: std::net::TcpStream, screen: &str, state: &Path) {
             v.extend(screen.bytes());
             let mut out = Vec::new();
             chan.seal(STATUS_OK, f.id, &v, &mut out).unwrap();
+            if let Some(g) = gone {
+                g.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
             let _ = s.write_all(&out);
         }
     }
@@ -786,15 +849,16 @@ fn a_device_option_after_the_command_reaches_the_stock_read_and_the_act() {
         ("e", &["-e"], None),
     ];
     for (name, args, stock_calls) in commands {
-        for (opt, device, serial) in options {
+        for (opt, option, serial) in options {
             let t = tempdir(&format!("dev{name}{opt}"));
             stock_stub(&t, SCREEN, &ok_input());
+            let (port, _s) = device(Shell::Ok, SCREEN, t.join("state"));
             let o = command(&t)
                 .env("ADB2_RESIDENT", "off")
                 .env("ANDROID_SERIAL", "emu-1")
-                .args(["-P", "5199", "--json"])
+                .args(["-P", &port.to_string(), "--json"])
                 .args(args)
-                .args(device)
+                .args(option)
                 .output()
                 .unwrap();
             let v = envelope_of(&o);
@@ -806,7 +870,14 @@ fn a_device_option_after_the_command_reaches_the_stock_read_and_the_act() {
             );
             let got = calls(&t);
             assert_eq!(got.len(), stock_calls, "{got:?}");
-            let want = format!("-P 5199 {} shell -n ", device.join(" "));
+            // the option stood after `ui`, so stock's globals have only what was put there: the
+            // resolved id for an action on `-d` / `-e`, else the option itself
+            let device = if name != "find" && matches!(opt, "d" | "e") {
+                "-t 1".to_owned()
+            } else {
+                option.join(" ")
+            };
+            let want = format!("-P {port} {device} shell -n ");
             for c in &got {
                 assert!(c.starts_with(&want), "{name} {opt}: {c}");
             }
@@ -946,6 +1017,7 @@ fn act_via_and_tapped_are_absent_when_nothing_was_written() {
     assert_eq!(v["error"]["kind"], "device_not_found", "{v}");
     assert_eq!(v["target"]["resource_id"], "android:id/button1");
     assert_not_written(&v);
+    assert_eq!(input_calls(&t).len(), 1);
     // the helper read succeeds and there is no stock adb to act with
     let t = tempdir("e2");
     let (port, _s) = device(Shell::Ok, SCREEN, t.join("state"));
@@ -1197,11 +1269,300 @@ fn a_double_dash_ends_device_options_only_for_the_text_of_type() {
     assert_eq!(o.status.code(), Some(0), "{o:?}");
     // after `ui type --`, `-d` is the text
     std::fs::write(t.join("dump"), dump_answer(SCREEN)).unwrap();
-    let o = adb2(&["ui", "type", "--", "-d"], &t);
+    let (port, _s) = device(Shell::Ok, SCREEN, t.join("state"));
+    let o = adb2(&["-P", &port.to_string(), "ui", "type", "--", "-d"], &t);
     assert_eq!(o.status.code(), Some(0), "{o:?}");
     let got = input_calls(&t);
     assert!(
-        got[0].starts_with("shell -n ") && got[0].contains("input text '-d'"),
+        got[0].starts_with(&format!("-P {port} -t 1 shell -n "))
+            && got[0].contains("input text '-d'"),
         "{got:?}"
     );
+}
+
+// ---- a failure after the stock child started ----
+
+#[test]
+#[cfg_attr(not(debug_assertions), ignore = "needs the debug-only wait knob")]
+fn a_stock_child_that_cannot_be_waited_for_may_have_run_and_is_not_repeated() {
+    let t = tempdir("w1");
+    let (port, _s) = device(Shell::Ok, SCREEN, t.join("state"));
+    stock_stub(&t, SCREEN, &ok_input());
+    // the screen is read through the helper, so the act is the only stock child
+    let o = command(&t)
+        .env_remove("ADB2_RESIDENT")
+        .env("ADB2_TEST_WAIT_FAILS", "1")
+        .args(["-P", &port.to_string(), "-s", "emu-1", "--json"])
+        .args(["ui", "tap", "--text", "OK"])
+        .output()
+        .unwrap();
+    let v = envelope_of(&o);
+    assert_eq!(v["error"]["kind"], "stock_adb", "{v}");
+    assert_eq!(v["may_have_run"], true, "{v}");
+    assert_eq!(v["act_via"], "stock-adb");
+    assert_eq!(input_calls(&t).len(), 1);
+}
+
+// ---- one device for both phases when the selector names none ----
+
+/// What each connection to the fake server asked to be switched to (or asked about).
+fn switches(dir: &Path) -> Vec<String> {
+    std::fs::read_to_string(dir.join("switch.log"))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+fn resolutions(dir: &Path) -> Vec<String> {
+    switches(dir)
+        .into_iter()
+        .filter(|l| l.starts_with("host:tport:"))
+        .collect()
+}
+
+/// A run against the fake server with a helper route and no device named anywhere.
+fn unnamed(port: u16, dir: &Path, args: &[&str]) -> Output {
+    on_device(port, dir, &[&["--json"][..], args].concat())
+}
+
+#[test]
+fn an_unnamed_device_is_resolved_once_and_both_phases_use_its_transport_id() {
+    for (opt, device_args, service) in [
+        ("none", &[][..], "host:tport:any"),
+        ("d", &["-d"], "host:tport:usb"),
+        ("e", &["-e"], "host:tport:local"),
+    ] {
+        for via in ["auto", "agent"] {
+            for (name, act) in [
+                ("tap", &["ui", "tap", "--text", "OK"][..]),
+                ("type", &["ui", "type", "hi"]),
+            ] {
+                let t = tempdir(&format!("p{opt}{via}{name}"));
+                let (port, shells) = device(Shell::Ok, SCREEN, t.join("state"));
+                stock_stub(&t, SCREEN, &ok_input());
+                let v = envelope_of(&unnamed(
+                    port,
+                    &t,
+                    &[device_args, &["--via", via], act].concat(),
+                ));
+                let id = format!("{opt} {via} {name}");
+                assert_eq!(v["ok"], true, "{id}: {v}");
+                assert!(v.get("serial").is_none(), "{id}: {v}");
+                assert_eq!(resolutions(&t), [service], "{id}");
+                assert!(
+                    switches(&t)
+                        .iter()
+                        .all(|l| l == service || l.contains("transport-id:1")),
+                    "{id}: {:?}",
+                    switches(&t)
+                );
+                if via == "auto" {
+                    let want = format!("{} -t 1 shell -n ", device_args.join(" "));
+                    let c = calls(&t);
+                    assert_eq!(c.len(), 1, "{id}: {c:?}");
+                    assert!(c[0].contains(want.trim_start()), "{id}: {c:?}");
+                } else {
+                    assert_eq!(shells.lock().unwrap().len(), 1, "{id}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_device_swapped_after_the_read_is_never_acted_on() {
+    // adb2's own shell: the pinned id is gone, so the open fails before anything is written
+    let t = tempdir("q-agent");
+    let (port, shells) = device(Shell::Swapped, SCREEN, t.join("state"));
+    let v = envelope_of(&unnamed(
+        port,
+        &t,
+        &["--via", "agent", "ui", "tap", "--text", "OK"],
+    ));
+    assert_eq!(v["error"]["kind"], "device_not_found", "{v}");
+    assert_not_written(&v);
+    assert_eq!(shells.lock().unwrap().len(), 0);
+    assert_eq!(resolutions(&t), ["host:tport:any"]);
+    // stock adb: it is told the id, and refuses it as the server would
+    let t = tempdir("q-auto");
+    let (port, _s) = device(Shell::Swapped, SCREEN, t.join("state"));
+    stub_input_sh(
+        &t,
+        "case \"$*\" in *' -t 1 shell '*) echo \"adb: no device with transport id '1'\" >&2; exit 1;; esac",
+    );
+    let v = envelope_of(&unnamed(port, &t, &["ui", "tap", "--text", "OK"]));
+    assert_eq!(v["error"]["kind"], "device_not_found", "{v}");
+    assert_not_written(&v);
+    assert_eq!(resolutions(&t), ["host:tport:any"]);
+    // serve
+    let t = tempdir("q-serve");
+    let (port, shells) = device(Shell::Swapped, SCREEN, t.join("state"));
+    let (r, _) = serve(port, &t, &[("ui.tap", serde_json::json!({"text":"OK"}))]);
+    assert_eq!(r[0]["error"]["data"]["may_have_run"], false, "{r:?}");
+    assert_eq!(shells.lock().unwrap().len(), 0);
+    assert_eq!(resolutions(&t), ["host:tport:any"]);
+}
+
+#[test]
+fn serve_resolves_each_action_once_and_keeps_to_it() {
+    let t = tempdir("q-serve2");
+    let (port, shells) = device(Shell::Ok, SCREEN, t.join("state"));
+    let (r, _) = serve(
+        port,
+        &t,
+        &[
+            ("ui.tap", serde_json::json!({"text":"OK"})),
+            ("ui.type", serde_json::json!({"text":"hi","via":"agent"})),
+        ],
+    );
+    assert_eq!(r[0]["result"]["act_via"], "shell-v2", "{r:?}");
+    assert_eq!(r[1]["result"]["length"], 2, "{r:?}");
+    assert_eq!(resolutions(&t), ["host:tport:any", "host:tport:any"]);
+    assert_eq!(shells.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn no_device_and_several_devices_keep_their_kind_and_status() {
+    for (i, (why, kind, status)) in [
+        ("no devices/emulators found", "no_device", 10),
+        ("more than one device/emulator", "multiple_devices", 11),
+        ("device offline", "offline", 13),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for via in ["auto", "agent"] {
+            let t = tempdir(&format!("r{i}{via}"));
+            let (port, _s) = device(Shell::Refuses(why), SCREEN, t.join("state"));
+            stock_stub(&t, SCREEN, &ok_input());
+            let o = unnamed(port, &t, &["--via", via, "ui", "tap", "--text", "OK"]);
+            let v = envelope_of(&o);
+            assert_eq!(o.status.code(), Some(status), "{via}: {v}");
+            assert_eq!(v["error"]["kind"], kind, "{via}: {v}");
+            assert_not_written(&v);
+            assert_eq!(calls(&t), Vec::<String>::new(), "{via}");
+        }
+        let t = tempdir(&format!("r{i}serve"));
+        let (port, shells) = device(Shell::Refuses(why), SCREEN, t.join("state"));
+        let (r, _) = serve(port, &t, &[("ui.tap", serde_json::json!({"text":"OK"}))]);
+        assert_eq!(r[0]["error"]["data"]["kind"], kind, "{r:?}");
+        assert_eq!(r[0]["error"]["data"]["may_have_run"], false);
+        assert_eq!(shells.lock().unwrap().len(), 0);
+    }
+}
+
+#[test]
+fn via_stock_is_left_to_stock_to_resolve() {
+    let t = tempdir("q-stock");
+    let (port, _s) = device(Shell::Ok, SCREEN, t.join("state"));
+    stock_stub(&t, SCREEN, &ok_input());
+    let v = envelope_of(&unnamed(
+        port,
+        &t,
+        &["--via", "stock", "ui", "tap", "--text", "OK"],
+    ));
+    assert_eq!(v["ok"], true, "{v}");
+    assert_eq!(switches(&t), Vec::<String>::new());
+    let c = calls(&t);
+    assert!(c.iter().all(|c| !c.contains("-t ")), "{c:?}");
+}
+
+#[test]
+fn a_server_of_another_version_is_replaced_by_stock_before_the_id_is_asked() {
+    let t = tempdir("q-stale");
+    let (port, _s) = device(Shell::StaleOnce, SCREEN, t.join("state"));
+    stock_stub(&t, SCREEN, &ok_input());
+    let v = envelope_of(&unnamed(port, &t, &["ui", "tap", "--text", "OK"]));
+    assert_eq!(v["ok"], true, "{v}");
+    let c = calls(&t);
+    assert_eq!(c.len(), 2, "{c:?}");
+    assert_eq!(c[0].trim_end(), format!("-P {port} start-server"));
+    assert!(
+        c[1].starts_with(&format!("-P {port} -t 1 shell -n ")),
+        "{c:?}"
+    );
+}
+
+#[test]
+fn the_helper_is_noted_under_the_selector_the_user_gave() {
+    // `ui release` forgets by that name; a note under the resolved id would outlive it
+    let noted = |dir: &Path| {
+        let mut v: Vec<String> = std::fs::read_dir(dir.join("state"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|n| n.starts_with("ui-live."))
+            .collect();
+        v.sort();
+        v
+    };
+    let t = tempdir("q-note");
+    let (port, _s) = device(Shell::Ok, SCREEN, t.join("state"));
+    stock_stub(&t, SCREEN, &ok_input());
+    assert_eq!(
+        envelope_of(&unnamed(port, &t, &["ui", "find", "--text", "OK"]))["ok"],
+        true
+    );
+    let after_find = noted(&t);
+    assert_eq!(after_find.len(), 1);
+    assert_eq!(
+        envelope_of(&unnamed(port, &t, &["ui", "tap", "--text", "OK"]))["ok"],
+        true
+    );
+    assert_eq!(noted(&t), after_find);
+    let (r, _) = serve(port, &t, &[("ui.tap", serde_json::json!({"text":"OK"}))]);
+    assert_eq!(r[0]["result"]["via"], "agent", "{r:?}");
+    assert_eq!(noted(&t), after_find);
+}
+
+// ---- words that are not echoed, and params of the wrong type ----
+
+#[test]
+fn an_unknown_ui_subcommand_names_itself_and_nothing_after_it() {
+    let t = tempdir("z4");
+    stock_stub(&t, SCREEN, &ok_input());
+    for args in [
+        &["ui", "typ", SECRET][..],
+        &["ui", "Type", SECRET],
+        &["ui", "typ", "--", SECRET],
+        &["ui", "typ", "--text", SECRET],
+    ] {
+        for json in [&["--json"][..], &[]] {
+            let o = adb2(&[json, args].concat(), &t);
+            assert_eq!(o.status.code(), Some(2), "{args:?}: {o:?}");
+            let said = printed(&o, &t);
+            assert!(!said.contains(SECRET), "{args:?}: {said}");
+            assert!(said.contains(&format!("'{}'", args[1])), "{said}");
+        }
+    }
+}
+
+#[test]
+fn serve_refuses_a_serial_that_is_not_a_string_before_any_device_contact() {
+    for (i, serial) in [
+        serde_json::json!(5554),
+        Value::Null,
+        serde_json::json!(["emu-2"]),
+        serde_json::json!({}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for (method, key, value) in [("ui.tap", "text", "OK"), ("ui.type", "text", "hi")] {
+            let t = tempdir(&format!("z5{i}{method}"));
+            let (port, shells) = device(Shell::Ok, SCREEN, t.join("state"));
+            let mut p = serde_json::json!({ "serial": serial });
+            p[key] = value.into();
+            let (r, _) = serve(port, &t, &[(method, p)]);
+            assert_eq!(r[0]["error"]["code"], -32602, "{serial}: {r:?}");
+            assert_eq!(r[0]["error"]["data"]["may_have_run"], false);
+            assert_eq!(shells.lock().unwrap().len(), 0);
+            // the session's own device tracker is not a contact with a device
+            let asked: Vec<_> = switches(&t)
+                .into_iter()
+                .filter(|l| l != "host:track-devices")
+                .collect();
+            assert_eq!(asked, Vec::<String>::new());
+        }
+    }
 }

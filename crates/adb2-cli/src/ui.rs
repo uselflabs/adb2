@@ -281,6 +281,7 @@ fn open_failure(e: OpenError) -> HelperFail {
 pub fn helper_dump(
     server: &Server,
     sel: &Selector,
+    noted: &Selector,
     cache: &mut Option<UiSession>,
     idle_ms: u32,
     start_ok: bool,
@@ -313,7 +314,7 @@ pub fn helper_dump(
                 crate::uipass::marker_note(
                     &crate::uipass::marker_dir(&m.secret_path()),
                     &server.addr().to_string(),
-                    &crate::uipass::selector_key(sel),
+                    &crate::uipass::selector_key(noted),
                     reported_ms.map(|ms| u64::from(ms).div_ceil(1000)).or(ttl),
                     crate::uipass::unix_now(),
                 );
@@ -526,9 +527,10 @@ pub(crate) struct Args {
     pub(crate) json: bool,
 }
 
-/// The subcommand of a `ui` command line, when it is one that acts. The first word that names a
-/// subcommand decides, past option values and whatever else a slip put in front of it. Those two refuse with `may_have_run`, and nothing about `ui type`'s own
-/// words is ever echoed, wherever a slip put them.
+/// The subcommand of a `ui` command line, when it is one that acts (`tap`, `type`): those two
+/// refuse with `may_have_run`, and nothing about `ui type`'s own words is ever echoed. The first
+/// word that names a subcommand decides, past option values and whatever else a slip put in front
+/// of it.
 fn act_word<'a>(rest: impl IntoIterator<Item = &'a str>) -> Option<&'static str> {
     let mut it = rest.into_iter();
     while let Some(a) = it.next() {
@@ -569,6 +571,14 @@ fn parse(split: &Split, rest: &[String]) -> Result<Args, String> {
     let usage = "usage: ui dump [--idle MS] [--ttl SECS]  |  ui find (--text T | --id ID | --desc D) [--contains] [--idle MS] [--ttl SECS]  |  ui tap (--text T | --id ID | --desc D) [--contains] [--idle MS] [--ttl SECS]  |  ui type [--idle MS] [--ttl SECS] [--] TEXT  |  ui release   (--via auto|agent|stock and --json are global options, also accepted here)";
     let mut it = rest.iter();
     let sub = it.next().map(String::as_str);
+    let typing = act_word(rest.iter().map(String::as_str)) == Some("type");
+    // a mistyped subcommand may be followed by a password: it is named and nothing after it is
+    if !typing && !matches!(sub, Some("dump" | "find" | "tap" | "release") | None) {
+        return Err(match sub {
+            Some(s) if !s.starts_with('-') => format!("unknown ui subcommand '{s}'. {usage}"),
+            _ => format!("ui: options go after the subcommand. {usage}"),
+        });
+    }
     let mut idle: Option<u32> = None;
     let mut ttl: Option<u64> = None;
     let mut via = split.via;
@@ -576,7 +586,6 @@ fn parse(split: &Split, rest: &[String]) -> Result<Args, String> {
     let mut local_via = None;
     let mut by: Option<(Field, String)> = None;
     let mut contains = false;
-    let typing = act_word(rest.iter().map(String::as_str)) == Some("type");
     if typing && sub != Some("type") {
         return Err(format!("ui type: options go after `type`. {usage}"));
     }
@@ -791,6 +800,7 @@ pub fn try_run(
         split,
         args: &args,
         server: Server::new(addr),
+        named: sel.clone(),
         sel,
         end,
         dl: Deadline::at(end),
@@ -816,6 +826,9 @@ pub(crate) struct Run<'a> {
     pub(crate) args: &'a Args,
     pub(crate) server: Server,
     pub(crate) sel: Selector,
+    /// The selector as the command gave it: what the envelope and the helper note go by when
+    /// `sel` is a resolved transport id.
+    named: Selector,
     pub(crate) end: Instant,
     pub(crate) dl: Deadline,
     started: Instant,
@@ -831,6 +844,20 @@ pub(crate) struct Dumped {
 }
 
 impl Run<'_> {
+    /// This run held to transport id `id`, when there is one.
+    pub(crate) fn at(&self, id: Option<u64>) -> Run<'_> {
+        Run {
+            split: self.split,
+            args: self.args,
+            server: self.server.clone(),
+            sel: id.map_or_else(|| self.sel.clone(), Selector::TransportId),
+            named: self.named.clone(),
+            end: self.end,
+            dl: self.dl,
+            started: self.started,
+        }
+    }
+
     fn go(&self) -> ExitCode {
         match self.args.sub {
             Sub::Release => self.release(),
@@ -874,6 +901,7 @@ impl Run<'_> {
                 let r = helper_dump(
                     &self.server,
                     &self.sel,
+                    &self.named,
                     &mut cache,
                     idle_ms,
                     START_INLINE,
@@ -940,7 +968,9 @@ impl Run<'_> {
         let mut args = self.split.args[..self.split.command.unwrap_or(0)].to_vec();
         let leading: Vec<_> = args.iter().map(|a| a.to_string_lossy()).collect();
         let leading: Vec<&str> = leading.iter().map(|a| &**a).collect();
-        if !crate::serve::names_a_device(&leading) {
+        // a resolved id is added even after `-d` / `-e`: stock selects by id first
+        // (`adb_client.cpp:83-87`, android-17.0.0_r2)
+        if self.sel != self.named || !crate::serve::names_a_device(&leading) {
             args.extend(
                 crate::serve::selector_tokens(&self.sel)
                     .into_iter()
@@ -959,7 +989,7 @@ impl Run<'_> {
         #[cfg(any(unix, windows))]
         {
             let c = crate::passthrough::run_captured(&args, CAP, Some(self.end))
-                .map_err(|m| Fail::new("stock_adb", m))?;
+                .map_err(|e| Fail::new("stock_adb", e.message))?;
             if c.timed_out {
                 return Err(Fail::timeout());
             }

@@ -49,6 +49,12 @@ pub struct ExecResult {
 }
 
 pub trait Ops {
+    /// Hold the requests that follow, those that name no `serial`, to the device the session's
+    /// selector picks now, when that selector names no one device. Until [`Ops::unpin_device`].
+    fn pin_device(&mut self, _serial: Option<&str>, _dl: Deadline) -> Result<(), OpErr> {
+        Ok(())
+    }
+    fn unpin_device(&mut self) {}
     /// The per-request deadline when a request has no `timeout_ms` (the global `--timeout`).
     fn default_timeout_ms(&self) -> Option<u64> {
         None
