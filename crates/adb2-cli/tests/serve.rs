@@ -868,6 +868,57 @@ fn a_bad_adb2_timeout_ms_does_not_stop_serve() {
     assert_eq!(s.line()["result"], "pong");
 }
 
+/// #173: without `command` the index, with it the full rows, as `help <command> --json` gives them.
+#[test]
+fn rpc_discover_takes_an_optional_command() {
+    let mut s = Serve::start();
+    let names = |d: &serde_json::Value| -> Vec<String> {
+        d["result"]["commands"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{d}"))
+            .iter()
+            .map(|c| c["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    s.send(&rpc(
+        1,
+        "rpc.discover",
+        serde_json::json!({"command": "ui"}),
+    ));
+    let d = s.line();
+    assert_eq!(names(&d), ["ui dump", "ui find", "ui release"]);
+    assert_eq!(d["result"]["help_schema"], 2);
+    assert!(d["result"]["commands"][0]["stock"].is_string());
+    for (command, want) in [
+        ("ui find", "ui find"),
+        ("install", "*"),
+        ("wait boot", "wait"),
+    ] {
+        s.send(&rpc(
+            2,
+            "rpc.discover",
+            serde_json::json!({"command": command}),
+        ));
+        assert_eq!(names(&s.line()), [want], "{command}");
+    }
+    // empty is no command: the index
+    s.send(&rpc(3, "rpc.discover", serde_json::json!({"command": ""})));
+    let d = s.line();
+    assert!(d["result"]["detail"].is_string(), "{d}");
+    for wrong in [
+        serde_json::json!(7),
+        serde_json::json!(null),
+        serde_json::json!(["ui"]),
+    ] {
+        s.send(&rpc(
+            4,
+            "rpc.discover",
+            serde_json::json!({"command": wrong}),
+        ));
+        assert_eq!(s.line()["error"]["code"], -32602, "{wrong}");
+    }
+}
+
 /// #34: `info` and `settings.get|put` are session methods: listed by `rpc.discover`, validated
 /// before any device call, and a down server is a device error (nothing is retried elsewhere).
 #[test]

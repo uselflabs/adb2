@@ -71,7 +71,16 @@ fn main() -> ExitCode {
             .map(|a| a.to_string_lossy().into_owned())
             .collect()
     });
-    let entry = route::entry_for(word.as_deref(), &rest, split.json);
+    let help = route::help_request(
+        word.as_deref(),
+        &rest,
+        split.json,
+        opts::invoked_as_adb(argv0.as_deref()),
+    );
+    let entry = match help {
+        Some(_) => route::entry("help"),
+        None => route::entry_for(word.as_deref(), &rest, split.json),
+    };
     let mut mode = json_run::Mode {
         strict_native: split.via == route::Via::Native,
         started: Some(started),
@@ -105,8 +114,8 @@ fn main() -> ExitCode {
         }
         route::Decision::Proceed => {}
     }
-    if route::is_help_json(word.as_deref(), &rest, split.json) {
-        return json_run::help();
+    if let Some(topic) = help {
+        return json_run::help(&topic);
     }
     if !mode.force_stock
         && let Some(r) = serve::try_run(&split, started)

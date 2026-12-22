@@ -237,11 +237,155 @@ fn help_doc() -> (Vec<u8>, Value) {
     (o.stdout.clone(), json(&o))
 }
 
+/// The index (#173): read once per session, so the 4 KiB is on stdout as printed.
+#[test]
+fn the_index_fits_4_kib_and_each_row_has_only_name_summary_via() {
+    let (raw, j) = help_doc();
+    assert!(raw.len() <= 4096, "{} bytes", raw.len());
+    assert_eq!(j["help_schema"], 2);
+    for k in ["adb2_version", "global_options", "exit_codes", "detail"] {
+        assert!(j.get(k).is_some(), "lacks {k}");
+    }
+    // under the name `adb` the per-command spelling is stock's, so the hint names adb2
+    assert!(
+        j["detail"]
+            .as_str()
+            .unwrap()
+            .contains("`adb2 help <name> --json`"),
+        "{}",
+        j["detail"]
+    );
+    let changes = [
+        "shell",
+        "exec-out",
+        "serve",
+        "agent up",
+        "agent down",
+        "settings put",
+        "ui release",
+        "*",
+    ];
+    for c in j["commands"].as_array().unwrap() {
+        let name = c["name"].as_str().unwrap();
+        let mut keys: Vec<&str> = c.as_object().unwrap().keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        // a missing `changes_device` means false
+        if changes.contains(&name) {
+            assert_eq!(keys, ["changes_device", "name", "summary", "via"], "{name}");
+            assert_eq!(c["changes_device"], true, "{name}");
+        } else {
+            assert_eq!(keys, ["name", "summary", "via"], "{name}");
+        }
+        assert!(c["summary"].as_str().unwrap().len() <= 80, "{name}");
+    }
+}
+
+/// The full row behind each index row: what `help <name> --json` gives.
+fn full_rows(index: &Value) -> Vec<Value> {
+    names(index)
+        .into_iter()
+        .map(|name| {
+            let j = detail(&["help", name, "--json"]);
+            let row = j["commands"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|c| c["name"] == name);
+            row.unwrap_or_else(|| panic!("{name}: {j}")).clone()
+        })
+        .collect()
+}
+
+/// The row names of a help run that must be ours: no stock, no server.
+fn detail(args: &[&str]) -> Value {
+    let s = stock_dir("detail");
+    let (port, n) = counting_server();
+    let o = adb2(args, port, &s.0);
+    assert_eq!(o.status.code(), Some(0), "{args:?} {o:?}");
+    assert_eq!(n.load(Ordering::SeqCst), 0, "help needs no server");
+    let j = json(&o);
+    assert_eq!(
+        (j["op"].as_str(), j["via"].as_str()),
+        (Some("help"), Some("native")),
+        "{args:?} {j}"
+    );
+    j
+}
+
+fn names(j: &Value) -> Vec<&str> {
+    j["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["name"].as_str().unwrap())
+        .collect()
+}
+
+#[test]
+fn a_group_gives_its_rows_and_an_unknown_command_the_row_dispatch_would_use() {
+    for (topic, want) in [
+        (&["ui"][..], &["ui dump", "ui find", "ui release"][..]),
+        (&["ui find"], &["ui find"]),
+        (
+            &["agent"],
+            &["agent getprop", "agent up", "agent down", "agent status"],
+        ),
+        (&["agent", "up"], &["agent up"]),
+        (&["agent", "getprop", "ro.a"], &["agent getprop"]),
+        // `agent foo` is dispatched as `agent getprop` (its usage error)
+        (&["agent", "foo"], &["agent getprop"]),
+        (&["settings"], &["settings get", "settings put"]),
+        (&["settings", "foo"], &["*"]),
+        (&["ui", "foo"], &["*"]),
+        (&["shell"], &["shell"]),
+        (&["shell", "ls"], &["shell"]),
+        (&["wait"], &["wait"]),
+        (&["wait", "boot"], &["wait"]),
+        (&["ready", "--boot"], &["ready"]),
+        (&["help"], &["help"]),
+        (&["install"], &["*"]),
+        (&["*"], &["*"]),
+        // a prefix of a name is not a group
+        (&["u"], &["*"]),
+        (&["set"], &["*"]),
+    ] {
+        let args = [&["help", "--json"], topic].concat();
+        assert_eq!(names(&detail(&args)), want, "{topic:?}");
+    }
+}
+
+#[test]
+fn each_detail_spelling_gives_the_full_row() {
+    for args in [
+        &["help", "ui", "find", "--json"][..],
+        &["--json", "help", "ui", "find"],
+        &["help", "--json", "ui", "find"],
+        &["--json", "help", "ui", "find", "--json"],
+    ] {
+        let j = detail(args);
+        assert_eq!(names(&j), ["ui find"], "{args:?}");
+        assert_eq!(j["help_schema"], 2);
+        assert!(j["adb2_version"].is_string());
+        let c = &j["commands"][0];
+        for k in [
+            "summary",
+            "args",
+            "route",
+            "via",
+            "exit",
+            "examples",
+            "stock",
+            "changes_device",
+            "evidence",
+        ] {
+            assert!(c.get(k).is_some(), "lacks {k}");
+        }
+    }
+}
+
 #[test]
 fn help_json_is_a_small_stable_schema_versioned_document() {
-    let (raw, j) = help_doc();
-    // The 12 KiB budget on the help value (route.rs `help_is_within_budget`) plus the envelope.
-    assert!(raw.len() <= 13 * 1024, "{} bytes", raw.len());
+    let (_, j) = help_doc();
     assert_eq!(j["schema"], 1);
     assert_eq!(j["op"], "help");
     assert_eq!(j["ok"], true);
@@ -258,7 +402,7 @@ fn help_json_is_a_small_stable_schema_versioned_document() {
     ] {
         assert!(names.contains(&want), "{want} missing from {names:?}");
     }
-    for c in cmds {
+    for c in &full_rows(&j) {
         for k in [
             "route", "via", "args", "exit", "examples", "stock", "summary",
         ] {
@@ -308,6 +452,110 @@ fn json_help_is_the_same_document_and_plain_help_is_still_stock() {
         "STOCK\narg:help\n",
         "plain `adb2 help` is stock's text"
     );
+}
+
+#[test]
+fn via_applies_to_the_detail_as_to_the_index() {
+    let s = stock_dir("via-help");
+    let (port, n) = counting_server();
+    for spelling in [&["help", "--json"][..], &["help", "ui", "--json"]] {
+        for (via, code) in [
+            ("auto", 0),
+            ("native", 0),
+            ("stock", 2),
+            ("agent", 2),
+            ("x", 2),
+        ] {
+            let o = adb2(&[&["--via", via], spelling].concat(), port, &s.0);
+            assert_eq!(o.status.code(), Some(code), "{via} {spelling:?}: {o:?}");
+            assert!(!out(&o).contains("STOCK"), "{via} {spelling:?}: {o:?}");
+        }
+    }
+    assert_eq!(n.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_native_decline_points_at_the_detail() {
+    let s = stock_dir("decline");
+    let (port, _) = counting_server();
+    for args in [
+        &["--via", "native", "devices", "-x"][..],
+        &["--json", "--via", "native", "devices", "-x"],
+    ] {
+        let o = adb2(args, port, &s.0);
+        let text = out(&o) + &err(&o);
+        assert!(text.contains("`adb2 help <command> --json`"), "{text}");
+    }
+}
+
+#[test]
+fn help_without_json_stays_stocks_with_the_same_argv() {
+    let s = stock_dir("plain-args");
+    let (port, _) = counting_server();
+    for args in [
+        &["help"][..],
+        &["help", "ui"],
+        &["help", "ui", "find"],
+        // `--json` in the middle of the arguments is not the request
+        &["help", "ui", "--json", "find"],
+        &["help", "-x"],
+    ] {
+        let o = adb2(args, port, &s.0);
+        let want: String = args.iter().map(|a| format!("arg:{a}\n")).collect();
+        assert_eq!(out(&o), format!("STOCK\n{want}"), "{args:?}");
+    }
+}
+
+/// Run as `adb`, with `ADB2_JSON=1` set: only the two spellings that were already adb2's are.
+#[test]
+fn under_the_name_adb_no_new_spelling_is_ours() {
+    use std::os::unix::process::CommandExt;
+    let s = stock_dir("as-adb");
+    let (port, _) = counting_server();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_adb2"))
+            .arg0("adb")
+            .hermetic()
+            .args(args)
+            .path_stock()
+            .env("PATH", &s.0)
+            .env("HOME", "/nonexistent-home")
+            .env_remove("ANDROID_HOME")
+            .env_remove("ANDROID_SDK_ROOT")
+            .env("ADB2_JSON", "1")
+            .env("ANDROID_ADB_SERVER_PORT", port.to_string())
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    };
+    for args in [&["help", "--json"][..], &["--json", "help"]] {
+        let j = json(&run(args));
+        assert_eq!(
+            (j["op"].as_str(), j["via"].as_str()),
+            (Some("help"), Some("native"))
+        );
+        assert_eq!(j["help_schema"], 2);
+        assert!(
+            j["detail"]
+                .as_str()
+                .unwrap()
+                .contains("`adb2 help <name> --json`")
+        );
+    }
+    for args in [
+        &["help"][..],
+        &["help", "ui"],
+        &["help", "ui", "--json"],
+        &["help", "--json", "ui"],
+    ] {
+        let o = run(args);
+        let want: String = args.iter().map(|a| format!("arg:{a}\n")).collect();
+        assert_eq!(out(&o), format!("STOCK\n{want}"), "{args:?}");
+    }
+    // an explicit global --json wraps stock's run, as before
+    let j = json(&run(&["--json", "help", "ui"]));
+    assert_eq!(j["via"], "stock-adb");
+    assert_eq!(j["stdout"], "STOCK\narg:help\narg:ui\n");
 }
 
 #[test]
@@ -409,7 +657,8 @@ fn help_exit_statuses_are_real_contract_statuses() {
         .iter()
         .map(|c| c["status"].as_u64().unwrap())
         .collect();
-    for c in j["commands"].as_array().unwrap() {
+    let rows = full_rows(&j);
+    for c in &rows {
         for st in c["exit"].as_array().unwrap() {
             assert!(
                 real.contains(&st.as_u64().unwrap()),
@@ -418,12 +667,7 @@ fn help_exit_statuses_are_real_contract_statuses() {
             );
         }
     }
-    let help = j["commands"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["name"] == "help")
-        .unwrap();
+    let help = rows.iter().find(|c| c["name"] == "help").unwrap();
     assert!(help.get("evidence").is_none(), "help is not a speed route");
 }
 

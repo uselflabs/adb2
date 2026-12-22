@@ -110,11 +110,15 @@ A device `exit 255` is still 20. Failures printed by stock in a passthrough run 
 
 ## Discover what adb2 can do: `adb2 help --json`
 
-One call, no server needed, at most 13 KiB (a smaller tiered index is planned, #173): every command and helper with its `args`, default `route` (`native`, `agent` or `stock`), accepted `--via` values, the saved benchmark that justifies a non-stock default (`evidence`), JSON exit statuses, an example, whether it changes the device, and its `stock` recipe; plus the global options and the exit-code table. `adb2 --json help` is the same. Plain `adb2 help` (no `--json`) is stock's usage text. The `*` row stands for every other adb command, which runs through stock.
+Two steps, no server needed. `adb2 help --json` (or `adb2 --json help`) is the index, at most 4 KiB: the global options, the exit codes, and one row per command with `name`, `summary`, `via`, and `changes_device: true` if it can change the device (**no key means false**). The `*` row stands for every other adb command, which runs through stock. Plain `adb2 help` (no `--json`) is stock's usage text.
+
+`adb2 help <command> --json` gives the full rows: `args`, default `route` (`native`, `agent` or `stock`), JSON exit statuses, an example, whether it changes the device, its `stock` recipe and the saved benchmark that justifies a non-stock default (`evidence`). `help ui --json` gives every `ui` row, `help ui find --json` one. In a session: `rpc.discover` with `{"command": "ui find"}`. Under the name `adb` only the index is adb2's: ask for a command with `adb2`.
 
 ```
 $ adb2 help --json        # abridged: `...` marks omitted rows and fields
-{"schema":1,"op":"help","ok":true,"via":"native","help_schema":1,"global_options":"...","commands":[{"name":"shell","route":"native","via":["auto","native","stock"],"evidence":"bench/results/adb2-native-shell/20261220-193351","stock":"adb -s SERIAL shell <command...>",...},...],"exit_codes":[{"status":0,"meaning":"ok"},...],"status":0,"duration_ms":0}
+{"schema":1,"op":"help","ok":true,"via":"native","adb2_version":"...","help_schema":2,"global_options":"...","commands":[{"changes_device":true,"name":"shell","summary":"run a command on the device; split stdout/stderr, device exit code","via":["auto","native","stock"]},...],"exit_codes":[{"meaning":"ok","status":0},...],"detail":"...","status":0,"duration_ms":0}
+$ adb2 help settings get --json
+{"schema":1,"op":"help","ok":true,"via":"native","adb2_version":"...","help_schema":2,"commands":[{"name":"settings get","args":"<ns> <key>...","route":"native","stock":"adb -s SERIAL shell -n 'settings get <ns> <key>' per key",...}],"status":0,"duration_ms":0}
 ```
 
 ## Choose the path: `--via`

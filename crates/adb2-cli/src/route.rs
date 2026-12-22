@@ -75,6 +75,8 @@ const USB_A04: &str = "bench/results/adb2-usb-a04/20261220-234442";
 pub struct Entry {
     pub name: &'static str,
     pub summary: &'static str,
+    /// What the command does, for the index: at most 80 bytes. `summary` is the full row's.
+    pub brief: &'static str,
     pub args: &'static str,
     /// Where `--via auto` goes (native commands still hand over to stock when the native path
     /// declines, ADR-0004 §2).
@@ -104,6 +106,7 @@ pub static TABLE: &[Entry] = &[
     Entry {
         name: "shell",
         summary: "run a command on the device (shell v2, split stdout/stderr, device exit code)",
+        brief: "run a command on the device; split stdout/stderr, device exit code",
         args: "[-e c] [-nTtx] [--exit-on-write-error] <command...>",
         route: Route::Native,
         via: &[Via::Native, Via::Stock],
@@ -121,6 +124,7 @@ pub static TABLE: &[Entry] = &[
     Entry {
         name: "exec-out",
         summary: "run a command, raw binary stdout (screencap, tar)",
+        brief: "run a command on the device, raw binary stdout",
         args: "<command...>",
         route: Route::Native,
         via: &[Via::Native, Via::Stock],
@@ -138,6 +142,7 @@ pub static TABLE: &[Entry] = &[
     Entry {
         name: "devices",
         summary: "list devices with state (and -l details)",
+        brief: "list devices and their state",
         args: "[-l]",
         route: Route::Native,
         via: &[Via::Native, Via::Stock],
@@ -154,7 +159,8 @@ pub static TABLE: &[Entry] = &[
     },
     Entry {
         name: "serve",
-        summary: "warm JSON-RPC 2.0 session on stdin/stdout; methods: ping devices getprop shell info settings.get settings.put wait.boot wait.log wait.gone wait.activity wait.cool ready agent.getprop agent.exec agent.stat agent.read_file ui.dump ui.find ui.release rpc.discover; per-request timeout_ms",
+        summary: "warm JSON-RPC 2.0 session on stdin/stdout; methods: ping devices getprop shell info settings.get settings.put wait.boot wait.log wait.gone wait.activity wait.cool ready agent.getprop agent.exec agent.stat agent.read_file ui.dump ui.find ui.release rpc.discover [command]; per-request timeout_ms",
+        brief: "JSON-RPC session on stdin/stdout for many calls",
         args: "--stdio",
         route: Route::Agent,
         via: &[Via::Agent],
@@ -178,6 +184,7 @@ pub static TABLE: &[Entry] = &[
     Entry {
         name: "agent getprop",
         summary: "read properties, one value per line. Default: a resident daemon when one answers (needs -s SERIAL and `agent up`: a connect, no process start), else the stock recipe, silently (JSON: via stock-adb with fallback_reason); a one-shot never starts a daemon. --via agent always uses the agent (no daemon: shell v2 now and a background start for the next call); for many reads use serve",
+        brief: "read device properties by name",
         args: "<name>...",
         route: Route::Resident,
         via: &[Via::Agent, Via::Stock],
@@ -195,6 +202,7 @@ pub static TABLE: &[Entry] = &[
     Entry {
         name: "agent up",
         summary: "make sure a resident adb2-agent daemon runs on the device (authenticated abstract socket, 10 min idle TTL); `agent getprop --via agent` then connects to it instead of starting a process. Needs -s SERIAL; adbd must not be root",
+        brief: "start the resident device helper",
         args: "[--background]",
         route: Route::Agent,
         via: &[Via::Agent],
@@ -209,6 +217,7 @@ pub static TABLE: &[Entry] = &[
     Entry {
         name: "agent down",
         summary: "stop the resident daemon (authenticated SHUTDOWN) and forget its host record; `stopped` says whether one was running",
+        brief: "stop the resident device helper",
         args: "",
         route: Route::Agent,
         via: &[Via::Agent],
@@ -223,6 +232,7 @@ pub static TABLE: &[Entry] = &[
     Entry {
         name: "agent status",
         summary: "is the recorded resident daemon reachable and the one that was verified? `running` and, when not, `reason` (the same text as a `fallback_reason`). Exit 0 either way",
+        brief: "say whether the resident device helper is running",
         args: "",
         route: Route::Agent,
         via: &[Via::Agent],
@@ -237,6 +247,7 @@ pub static TABLE: &[Entry] = &[
     Entry {
         name: "info",
         summary: "model, sdk, abi, screen, battery, foreground, ime, uptime, free /data in one call (stock: 13). Failed field = null. serve: info",
+        brief: "model, sdk, screen, battery, foreground app and free space in one call",
         args: "",
         route: Route::Native,
         via: &[Via::Native, Via::Stock],
@@ -254,6 +265,7 @@ pub static TABLE: &[Entry] = &[
     Entry {
         name: "settings get",
         summary: "read settings keys in one call; null = unset; a failed key is null and in errors (20). serve: settings.get",
+        brief: "read settings keys",
         args: "<ns> <key>...",
         route: Route::Native,
         via: &[Via::Native, Via::Stock],
@@ -271,6 +283,7 @@ pub static TABLE: &[Entry] = &[
     Entry {
         name: "settings put",
         summary: "set key=value pairs, read each back; results[].ok needs a match (20 otherwise). serve: settings.put",
+        brief: "write settings keys and check each one",
         args: "<ns> <key>=<value>...",
         route: Route::Native,
         via: &[Via::Native, Via::Stock],
@@ -288,6 +301,7 @@ pub static TABLE: &[Entry] = &[
     Entry {
         name: "screenshot",
         summary: "PNG of the screen, encoded on the device; stock if not covered",
+        brief: "PNG of the screen, encoded on the device; stock if not covered",
         args: "[-o FILE]",
         route: Route::Native,
         via: &[Via::Native, Via::Stock],
@@ -308,6 +322,7 @@ pub static TABLE: &[Entry] = &[
     Entry {
         name: "ui dump",
         summary: "UI tree XML, same bytes as `uiautomator dump`, via a resident helper (`ui release` frees its UiAutomation slot)",
+        brief: "UI tree XML of the screen, as `uiautomator dump`",
         args: "[--idle MS] [--ttl SECS]",
         route: Route::Agent,
         via: &[Via::Agent, Via::Stock],
@@ -325,6 +340,7 @@ pub static TABLE: &[Entry] = &[
     Entry {
         name: "ui find",
         summary: "nodes of the UI tree by text, resource-id or content-desc, with their tap points (parsed on the host from the same dump as `ui dump`)",
+        brief: "UI nodes by text, id or description, with their tap points",
         args: "(--text T | --id ID | --desc D) [--contains] [--idle MS] [--ttl SECS]",
         route: Route::Agent,
         via: &[Via::Agent, Via::Stock],
@@ -342,6 +358,7 @@ pub static TABLE: &[Entry] = &[
     Entry {
         name: "ui release",
         summary: "release this host's UI helper (frees its UiAutomation slot)",
+        brief: "free the UI helper's UiAutomation slot",
         args: "",
         route: Route::Agent,
         via: &[Via::Agent],
@@ -356,6 +373,7 @@ pub static TABLE: &[Entry] = &[
     Entry {
         name: "wait",
         summary: "wait boot|log|gone|activity|cool: read-only, waited_ms. Timeouts 180/60/30/30/900 s [E]; cool: battery <= --max-temp, 35.0 C [E]. serve: wait.*",
+        brief: "wait for boot, a log line, app exit, an activity or a cool battery",
         args: "boot | log <RE> [--tag T] | gone <pkg> | activity <A> | cool [--max-temp C]",
         route: Route::Stock,
         via: &[Via::Native, Via::Stock],
@@ -370,6 +388,7 @@ pub static TABLE: &[Entry] = &[
     Entry {
         name: "ready",
         summary: "booted+pm up, /data free >= --min-free-mb, keyguard reported (--unlocked). Only space short: 20. 180 s [E]",
+        brief: "check boot, package manager, free space and keyguard",
         args: "[--boot] [--min-free-mb N] [--unlocked]",
         route: Route::Stock,
         via: &[Via::Native, Via::Stock],
@@ -383,21 +402,23 @@ pub static TABLE: &[Entry] = &[
     },
     Entry {
         name: "help",
-        summary: "this document (plain `adb2 help` is stock's text)",
-        args: "--json",
+        summary: "the index of commands, or with a command its full rows (plain `adb2 help` is stock's text)",
+        brief: "this list; `help <command> --json` gives a command in full",
+        args: "[<command>...] --json",
         route: Route::Native,
         via: &[Via::Native],
         evidence: None,
         meta: true,
         adb2_only: true,
         exit: &[0, 2],
-        examples: &["adb2 help --json"],
+        examples: &["adb2 help --json", "adb2 help ui find --json"],
         stock: "none: stock has no machine-readable help; `adb help`",
         changes_device: false,
     },
     Entry {
         name: "*",
         summary: "every other adb command: stock adb runs it, output and status as stock's",
+        brief: "any other adb command, run by stock adb",
         args: "<stock adb arguments>",
         route: Route::Stock,
         via: &[Via::Stock],
@@ -411,7 +432,7 @@ pub static TABLE: &[Entry] = &[
     },
 ];
 
-fn entry(name: &str) -> &'static Entry {
+pub fn entry(name: &str) -> &'static Entry {
     TABLE.iter().find(|e| e.name == name).unwrap_or_else(|| {
         TABLE
             .last()
@@ -431,7 +452,7 @@ pub fn entry_for(word: Option<&str>, rest: &[String], json: bool) -> &'static En
             Some("status") => entry("agent status"),
             _ => entry("agent getprop"),
         },
-        Some("help") if rest == ["--json"] || (json && rest.is_empty()) => entry("help"),
+        Some("help") if help_request(word, rest, json, true).is_some() => entry("help"),
         Some(w @ ("shell" | "exec-out" | "devices" | "serve" | "info" | "screenshot")) => entry(w),
         Some("ui") => match rest.first().map(String::as_str) {
             Some("dump") => entry("ui dump"),
@@ -448,9 +469,54 @@ pub fn entry_for(word: Option<&str>, rest: &[String], json: bool) -> &'static En
     }
 }
 
-/// `adb2 help --json`, or `--json help`.
-pub fn is_help_json(word: Option<&str>, rest: &[String], json: bool) -> bool {
-    word == Some("help") && (rest == ["--json"] || (json && rest.is_empty()))
+/// The command words of a `help` that adb2 answers (none: the index); `None`: it is stock's.
+/// Stock ignores every argument after `help` (`client/commandline.cpp:2188-2190`,
+/// android-17.0.0_r2), so a JSON request can be ours without losing a stock meaning: `--json` as a
+/// global option, or first or last after `help`. Under the name `adb` (`as_adb`) only `help --json`
+/// and `--json help` are ours, so that no other spelling changes for a tool that expects stock.
+pub fn help_request(
+    word: Option<&str>,
+    rest: &[String],
+    json: bool,
+    as_adb: bool,
+) -> Option<Vec<String>> {
+    let flag = |a: Option<&String>| a.is_some_and(|a| a == "--json");
+    let ours = word == Some("help")
+        && (rest == ["--json"]
+            || (json && rest.is_empty())
+            || (!as_adb && (json || flag(rest.first()) || flag(rest.last()))));
+    ours.then(|| {
+        rest.iter()
+            .filter(|a| *a != "--json")
+            .flat_map(|a| a.split_whitespace())
+            .map(String::from)
+            .collect()
+    })
+}
+
+/// The rows `help <topic>` shows: the row of that name and the rows of the group it names
+/// (`ui`, `agent`, `settings`). Otherwise the row of the first word (`wait boot`), and otherwise
+/// the row dispatch would use, so an unknown `ui x` is the stock catch-all.
+fn rows_for(topic: &[String]) -> Vec<&'static Entry> {
+    let name = topic.join(" ");
+    let group: Vec<&Entry> = TABLE
+        .iter()
+        .filter(|e| {
+            e.name
+                .strip_prefix(&name)
+                .is_some_and(|more| more.is_empty() || more.starts_with(' '))
+        })
+        .collect();
+    if !group.is_empty() {
+        return group;
+    }
+    let (first, rest) = topic.split_first().expect("the index has no rows to pick");
+    vec![
+        TABLE
+            .iter()
+            .find(|e| e.name == first)
+            .unwrap_or_else(|| entry_for(Some(first), rest, false)),
+    ]
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -486,8 +552,11 @@ pub fn decide(via: Via, e: &Entry, word: &str) -> Decision {
             let paths: Vec<&str> = std::iter::once("auto")
                 .chain(e.via.iter().map(|p| p.name()))
                 .collect();
+            // the row's own name (`settings get`); the catch-all is asked by the command's word
+            let topic = if e.name == "*" { word } else { e.name };
+            let topic: String = topic.split_whitespace().map(|w| format!("{w} ")).collect();
             Decision::Reject(format!(
-                "--via {}: '{}' has no {} path (route: {}; accepts --via {}); `adb2 help --json` lists every route and its stock recipe",
+                "--via {}: '{}' has no {} path (route: {}; accepts --via {}); `adb2 help {topic}--json` gives its routes and stock recipe",
                 v.name(),
                 word,
                 v.name(),
@@ -500,7 +569,7 @@ pub fn decide(via: Via, e: &Entry, word: &str) -> Decision {
 
 /// Version of the `commands` document layout (the `help` envelope's own `schema` is the JSON
 /// contract's, 1).
-pub const HELP_SCHEMA: u32 = 1;
+pub const HELP_SCHEMA: u32 = 2;
 
 const STATUS: &[(u8, &str)] = &[
     (0, "ok"),
@@ -514,54 +583,84 @@ const STATUS: &[(u8, &str)] = &[
     (30, "timeout"),
 ];
 
-/// The fields `help --json` and `rpc.discover` carry, built from [`TABLE`].
-pub fn help_fields() -> Vec<(&'static str, Value)> {
-    let commands: Vec<Value> = TABLE
-        .iter()
-        .map(|e| {
-            let mut v = json!({
-                "name": e.name,
-                "summary": e.summary,
-                "args": e.args,
-                "route": e.route.name(),
-                "via": std::iter::once("auto")
-                    .chain(e.via.iter().map(|p| p.name()))
-                    .collect::<Vec<_>>(),
-                "exit": e.exit,
-                "examples": e.examples,
-                "stock": e.stock,
-                "changes_device": e.changes_device,
-            });
-            if e.meta {
-                v["meta"] = true.into();
-            }
-            if let Some(ev) = &e.evidence {
-                v["evidence"] = json!({"emulator": ev.emulator, "usb": ev.usb});
-            }
-            v
-        })
-        .collect();
+/// How the index says where the rest of a row is. It names `adb2`: under the name `adb` the
+/// per-command spellings are stock's.
+const DETAIL_HINT: &str = "`adb2 help <name> --json`, not `adb` (serve: rpc.discover {\"command\":\"<name>\"}) adds args, route, exit, examples, stock recipe, evidence";
+
+fn via_names(e: &Entry) -> Vec<&'static str> {
+    std::iter::once("auto")
+        .chain(e.via.iter().map(|p| p.name()))
+        .collect()
+}
+
+/// An index row is built up from nothing, so a field added to [`Entry`] shows in the detail only.
+/// No `changes_device` key means false.
+fn index_row(e: &Entry) -> Value {
+    let mut v = json!({"name": e.name, "summary": e.brief, "via": via_names(e)});
+    if e.changes_device {
+        v["changes_device"] = true.into();
+    }
+    v
+}
+
+fn full_row(e: &Entry) -> Value {
+    let mut v = json!({
+        "name": e.name,
+        "summary": e.summary,
+        "args": e.args,
+        "route": e.route.name(),
+        "via": via_names(e),
+        "exit": e.exit,
+        "examples": e.examples,
+        "stock": e.stock,
+        "changes_device": e.changes_device,
+    });
+    if e.meta {
+        v["meta"] = true.into();
+    }
+    if let Some(ev) = &e.evidence {
+        v["evidence"] = json!({"emulator": ev.emulator, "usb": ev.usb});
+    }
+    v
+}
+
+/// The fields `help --json` and `rpc.discover` carry, built from [`TABLE`]: the index for an empty
+/// `topic`, else the full rows of [`rows_for`]. The detail leaves out what the index already says
+/// once for every command (global options, exit code meanings).
+pub fn help_fields(topic: &[String]) -> Vec<(&'static str, Value)> {
+    let mut fields = vec![
+        ("adb2_version", crate::selfversion::VERSION.into()),
+        ("help_schema", HELP_SCHEMA.into()),
+    ];
+    if !topic.is_empty() {
+        let rows = rows_for(topic).into_iter().map(full_row).collect();
+        fields.push(("commands", Value::Array(rows)));
+        return fields;
+    }
     let codes: Vec<Value> = STATUS
         .iter()
         .map(|(c, m)| json!({"status": c, "meaning": m}))
         .collect();
-    vec![
-        ("adb2_version", crate::selfversion::VERSION.into()),
-        ("help_schema", HELP_SCHEMA.into()),
+    fields.extend([
         (
             "global_options",
             json!(
                 "--json --via auto|native|agent|stock --timeout MS --idle-timeout SECONDS -s SERIAL -t ID -d -e -H HOST -P PORT -L SOCKET (before the command)"
             ),
         ),
-        ("commands", Value::Array(commands)),
+        (
+            "commands",
+            Value::Array(TABLE.iter().map(index_row).collect()),
+        ),
         ("exit_codes", Value::Array(codes)),
-    ]
+        ("detail", DETAIL_HINT.into()),
+    ]);
+    fields
 }
 
-pub fn help_value() -> Value {
+pub fn help_value(topic: &[String]) -> Value {
     Value::Object(
-        help_fields()
+        help_fields(topic)
             .into_iter()
             .map(|(k, v)| (k.to_string(), v))
             .collect(),
@@ -682,7 +781,7 @@ mod tests {
         let e = entry_for(Some("info"), &[], false);
         assert!(matches!(decide(Via::Agent, e, "info"), Decision::Reject(_)));
         assert_eq!(decide(Via::Auto, e, "info"), Decision::Proceed);
-        let help = serde_json::to_string(&help_value()).unwrap();
+        let help = serde_json::to_string(&help_value(&[])).unwrap();
         for name in ["\"info\"", "\"settings get\"", "\"settings put\""] {
             assert!(help.contains(&format!("\"name\":{name}")), "{name} missing");
         }
@@ -747,18 +846,87 @@ mod tests {
         }
     }
 
-    // An agent reads `help --json` once per session, so its size is a token cost (~bytes/4).
-    // 12 KiB (~3k tokens) leaves room for the helpers in flight (#166, #167, #171, ~+1.8 KiB on
-    // 7.2 KiB). Growth is linear in commands; the lasting fix is a tiered help (#173), not more
-    // raises.
+    /// The detail carries every field and value of a row. The destructuring is exhaustive, so a
+    /// new field of [`Entry`] does not compile until it is placed here.
     #[test]
-    fn help_is_within_budget() {
-        let v = serde_json::to_string(&help_value()).unwrap();
-        assert!(
-            v.len() <= 12 * 1024,
-            "{} bytes leaves no room for the envelope",
-            v.len()
-        );
+    fn the_detail_of_every_row_carries_all_its_fields() {
+        for e in TABLE {
+            let Entry {
+                name,
+                summary,
+                brief: _,
+                args,
+                route,
+                via,
+                evidence,
+                meta,
+                adb2_only: _,
+                exit,
+                examples,
+                stock,
+                changes_device,
+            } = e;
+            let mut paths = vec!["auto"];
+            paths.extend(via.iter().map(|v| v.name()));
+            let mut want = json!({
+                "name": name,
+                "summary": summary,
+                "args": args,
+                "route": route.name(),
+                "via": paths,
+                "exit": exit,
+                "examples": examples,
+                "stock": stock,
+                "changes_device": changes_device,
+            });
+            if *meta {
+                want["meta"] = true.into();
+            }
+            if let Some(ev) = evidence {
+                want["evidence"] = json!({"emulator": ev.emulator, "usb": ev.usb});
+            }
+            let topic: Vec<String> = name.split(' ').map(String::from).collect();
+            let got = help_value(&topic);
+            let row = got["commands"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["name"] == *name);
+            assert_eq!(row, Some(&want), "{name}");
+        }
+    }
+
+    /// Every row's `brief` is in the index, which is read once per session (~bytes/4 tokens).
+    #[test]
+    fn a_brief_is_at_most_80_bytes() {
+        for e in TABLE {
+            assert!(
+                (1..=80).contains(&e.brief.len()),
+                "{}: {} bytes",
+                e.name,
+                e.brief.len()
+            );
+        }
+    }
+
+    #[test]
+    fn a_via_rejection_points_at_the_row_that_has_the_recipe() {
+        for (word, rest, help) in [
+            ("shell", &[][..], "`adb2 help shell --json`"),
+            (
+                "settings",
+                &["get".to_string()],
+                "`adb2 help settings get --json`",
+            ),
+            ("install", &[], "`adb2 help install --json`"),
+            ("", &[], "`adb2 help --json`"),
+        ] {
+            let e = entry_for(Some(word), rest, false);
+            let Decision::Reject(m) = decide(Via::Agent, e, word) else {
+                panic!("{word}: not rejected")
+            };
+            assert!(m.contains(help), "{m}");
+        }
     }
 
     #[test]

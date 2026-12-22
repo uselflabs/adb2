@@ -49,7 +49,7 @@ Under `--json`, `version` and `--version` are stock's passthrough envelope plus 
 classified device errors, `timeout`, `output_limit`, `interrupted`, and the `stock_adb` error.
 - `agents`: the target triples of the ABIs `serve` can deploy (`adb2_core::agent::SUPPORTED_ABIS`, mapped by `rust_triple_for_abi`; today arm64-v8a and x86_64) whose `adb2-agent-<triple>` regular file is in the agent folder (`$ADB2_AGENT_DIR`, else beside the binary), sorted; `[]` when there are none. Directories, `.bak` files and other names are not listed.
 - `stock`: the stock adb that **ran**, taken from the run itself: `path` and `via`, the candidate that won (`env`, `path`, `android_home`, `android_sdk_root`, `default_sdk`). When no stock was started (not found, depth guard, cannot spawn) it is `{"path":null,"via":null,"error":"<why>"}` inside the usual `stock_adb` error envelope. On `timeout` and `interrupted` it names the adb that was started and then stopped.
-- `adb2 help --json` carries only `adb2_version` (the semver string) beside `help_schema`.
+- `adb2 help --json`, index and detail, carries only `adb2_version` (the semver string) beside `help_schema`.
 - The `adb2-version` op (`--adb2-version --json`) has its own `adb2` object, `{version, git, target}`: it has no stock and no agent list. The two shapes share `version` and `git`.
 Covered by `crates/adb2-cli/tests/version_json.rs` and `tests/version.rs`.
 
@@ -138,7 +138,20 @@ Once the service request is written, adb2 waits for the device command like stoc
 
 A bad, missing or repeated value (`--via`, `--timeout`) is a usage error in both modes, checked before anything (even `help --json`) runs. `agent getprop` (adb2-only) defaults to a resident daemon when one answers (`via: "agent"`, no `fallback_reason`) and otherwise to its stock recipe with `fallback_reason` explaining it, and its `--json` envelope has one shape on every route (`op: "agent getprop"`, `values` object keyed by name, missing property = empty string as `getprop` prints it; in JSON mode the recipe puts a sentinel line after each value so multi-line values split exactly); `--via agent` always uses the agent. `serve`'s default per-request deadline comes from the explicit `--timeout` flag only, never from `ADB2_TIMEOUT_MS`. `serve` and `help` have no stock recipe, so `--via stock` on them is usage too. Envelope shape is unchanged: `via` is still `native` or `stock-adb`.
 
-`adb2 help --json` (and `adb2 --json help`) returns an ordinary envelope (`op: "help"`, `via: "native"`) with `help_schema` (1, versions the `commands` layout), `global_options`, `commands` (one row per command, last row `*` = every other adb command: `name`, `summary`, `args`, `route`, `via`, `evidence` (`{emulator:[..],usb:[..]}`, absent for stock and `meta` rows), `exit` (statuses from the table above), `examples`, `stock`, `changes_device`) and `exit_codes`. The whole stdout is at most 13 KiB (a test asserts it; a smaller tiered index is planned in #173). It is the same document `serve` returns for `rpc.discover`.
+`help --json` has two tiers (`help_schema` 2, #173). Both are ordinary envelopes (`op: "help"`, `via: "native"`, `help_schema`, `adb2_version`) built from the route table.
+
+**The index**, `adb2 help --json` (or `adb2 --json help`, or `rpc.discover` without `command`): `global_options`, `exit_codes`, `detail` (how to ask for one command) and `commands`, one row per command, the last one `*` = every other adb command. A row has only `name`, `summary` (one short line, at most 80 bytes), `via`, and `changes_device: true` when the command can change the device: **no `changes_device` key means false**. The whole stdout is at most 4 KiB (a test asserts it).
+
+**The detail**, `adb2 help <command> --json`, `adb2 --json help <command>` or `adb2 help --json <command>` (`rpc.discover` `{"command": "<command>"}`): `commands` holds the full rows: `name`, `summary` (the long one), `args`, `route`, `via`, `exit` (statuses from the table above), `examples`, `stock` (the stock recipe), `changes_device` (always present), `evidence` (`{emulator:[..],usb:[..]}`, absent for stock and `meta` rows) and `meta`. `global_options` and `exit_codes` are the same for every command, so they are in the index only.
+
+Which rows `<command>` gives:
+- a name from the index gives that row; `ui`, `agent` and `settings` give every row of their group (`help ui --json`; `help ui find --json` only that one);
+- words after a name do not matter (`help wait boot --json` is the `wait` row);
+- anything else gives the row dispatch would use: `help install --json`, `help ui foo --json` and `help settings foo --json` give `*`, `help agent foo --json` gives `agent getprop` (which is what reports that usage error).
+
+`rpc.discover`: `command` is optional; a value that is not a string is `-32602`; an empty string is the index.
+
+Stock ignores every argument after `help` (`client/commandline.cpp:2188-2190`, android-17.0.0_r2), so `help` without a JSON request stays stock's, argv unchanged. `--json` counts as a global option, or first or last after `help`; in the middle of the arguments it does not. Under the name `adb` only `help --json` and `--json help` are answered by adb2 (the index); ask for one command with `adb2`.
 
 ## `--timeout <ms>` (ticket #31)
 

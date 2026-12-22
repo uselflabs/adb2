@@ -259,7 +259,7 @@ pub fn run(sp: &Split, budget: Option<Budget>, mode: Mode) -> ExitCode {
                 return usage(
                     sp,
                     &format!(
-                        "--via native: these arguments have no native path ({why}); `adb2 help --json` lists the routes"
+                        "--via native: these arguments have no native path ({why}); `adb2 help <command> --json` gives its routes"
                     ),
                 );
             }
@@ -894,9 +894,9 @@ fn passthrough(
     )
 }
 
-/// `adb2 help --json`: the route table as an envelope (`help_schema` versions the `commands`
-/// layout), built from the same rows dispatch uses.
-pub fn help() -> ExitCode {
+/// `adb2 help [<command>] --json`: the route table as an envelope (`help_schema` versions the
+/// `commands` layout), built from the same rows dispatch uses.
+pub fn help(topic: &[String]) -> ExitCode {
     Out {
         op: "help".into(),
         via: Some("native"),
@@ -907,7 +907,7 @@ pub fn help() -> ExitCode {
     }
     .emit(
         true,
-        crate::route::help_fields()
+        crate::route::help_fields(topic)
             .into_iter()
             .map(|(k, v)| (k, v.to_string()))
             .collect(),

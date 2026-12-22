@@ -45,8 +45,17 @@ instead of as a regression. Nothing else may differ.
 ## 3. `adb2 help --json` and `--via` (adb2-only)
 
 - **Stock:** `adb help --json` prints the usage text (it ignores arguments); `adb --via stock shell true` prints `adb: unknown command --via`.
-- **adb2:** `help --json` (the argument exactly `--json`, or `--json help` / `ADB2_JSON=1` with plain `help`) prints the route table as one JSON envelope; `--via <v>` among the global options is adb2's and is removed before stock sees the arguments.
-- **Scope:** only those spellings. Plain `adb2 help` (and `help` with any other argument) is stock's, byte for byte, and `ADB2_JSON` is ignored under the name `adb`. Without `--via`, routing is unchanged (`bench/diff.sh`, PR for #33).
+- **adb2:** `help` with a JSON request is answered by adb2 from the route table, as one envelope: the index (no command) or the full rows of the named commands (`help_schema` 2, #173; [cli-contract.md](cli-contract.md)). `--via <v>` among the global options is adb2's and is removed before stock sees the arguments.
+- **Spellings** (`x` = any command words), and what they did before #173:
+
+  | spelling, under `adb2` | before #173 | now |
+  |---|---|---|
+  | `help --json`, `--json help`, `ADB2_JSON=1 help` | adb2, every full row | adb2, the index |
+  | `help x --json`, `help --json x` | stock's text (in an envelope with `ADB2_JSON=1`) | adb2, detail |
+  | `--json help x`, `ADB2_JSON=1 help x` | stock's text in an envelope | adb2, detail |
+
+- **Under the name `adb`:** no spelling changed hands. `help --json` and `--json help` differ from stock already before #173 (stock prints the usage text); they are still adb2's, and their layout is now the `help_schema` 2 index. Every other spelling is stock's as before, and `ADB2_JSON` is ignored.
+- **Scope:** plain `adb2 help` and `help x` without a JSON request are stock's, byte for byte, with the same argv; so is `help x --json y` (`--json` in the middle, no other JSON request). On the detail spellings `--via stock|agent` is now a usage error as it is on `help --json` (before, `--via stock` ran stock). Without `--via`, routing of other commands is unchanged.
 - **Evidence:** `crates/adb2-cli/tests/route.rs`.
 - **`--via native` failure text:** when native device selection fails, adb2 does not hand the command to
   stock and prints its own stderr, exit 1. `--via native -s nosuch shell true`:

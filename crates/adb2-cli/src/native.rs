@@ -38,7 +38,7 @@ pub fn try_run(
         Plan::Decline(why) if strict => {
             let _ = writeln!(
                 std::io::stderr(),
-                "adb2: --via native: these arguments have no native path ({why}); `adb2 help --json` lists the routes"
+                "adb2: --via native: these arguments have no native path ({why}); `adb2 help <command> --json` gives its routes"
             );
             Some(ExitCode::from(2))
         }
