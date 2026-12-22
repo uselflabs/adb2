@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Device proofs of the helper's capture op (#169, phase 1). Notes, not a benchmark claim.
 
-  export ANDROID_ADB_SERVER_PORT=51xx ADB_USB=0
+  export ANDROID_ADB_SERVER_PORT=51xx ADB_USB=0     (jarcost on a USB phone: port 5146, ADB_USB unset)
   python3 -I bench/probes/ui-helper/shot_proof.py invariants SERIAL JAR OUTDIR
   python3 -I bench/probes/ui-helper/shot_proof.py matrix     SERIAL JAR OUTDIR [REPS]
   python3 -I bench/probes/ui-helper/shot_proof.py jarcost    SERIAL ADB2_OLD ADB2_NEW OUTDIR [ROUNDS]
@@ -14,6 +14,8 @@ jarcost times a cold `ui dump` with the old and the new jar, rotating their orde
 the device and with it removed. The jar is embedded in adb2, so it takes two binaries: build
 ADB2_NEW, then put origin/main's jar in place (git show origin/main:crates/adb2-cli/assets/adb2-ui.jar),
 build ADB2_OLD with another CARGO_TARGET_DIR, and `git checkout` the asset back.
+It also runs over USB on the phones of server 5146; the other modes refuse that server. The serial
+and the home directory are replaced in everything printed and saved.
 """
 import atexit, hashlib, hmac, json, os, shutil, statistics, subprocess, sys, tempfile, threading, time, zipfile
 
@@ -25,10 +27,14 @@ PNG = b"\x89PNG\r\n\x1a\n"
 port_env = os.environ.get("ANDROID_ADB_SERVER_PORT", "")
 if not (port_env.isdigit() and 5130 <= int(port_env) <= 5199):
     sys.exit("set ANDROID_ADB_SERVER_PORT to your private port in 5130-5199")
-if os.environ.get("ADB_USB") != "0":
-    sys.exit("set ADB_USB=0: this server must not claim the USB phones")
-
 mode, serial = sys.argv[1], sys.argv[2]
+# 5146 is the one server that owns the USB phones: only the jar-cost comparison (no rotation, no
+# helper of its own making) may run there
+if port_env == "5146":
+    if mode != "jarcost":
+        sys.exit("server 5146 drives the phones: only jarcost runs there")
+elif os.environ.get("ADB_USB") != "0":
+    sys.exit("set ADB_USB=0: this server must not claim the USB phones")
 rest = sys.argv[3:]
 outdir = rest[2] if mode == "jarcost" else rest[1]
 os.makedirs(outdir, exist_ok=True)
@@ -41,6 +47,7 @@ failed = []
 
 def say(*a):
     s = " ".join(str(x) for x in a)
+    s = s.replace(serial, "<serial>").replace(os.path.expanduser("~"), "~")
     print(s, flush=True)
     log.write(s + "\n")
     log.flush()
@@ -142,17 +149,8 @@ def invariants(jar):
     rc = stock_dump_rc()
     verdict("shots do not keep the ui slot past its 4 s TTL", rc == "0" and st == 0, f"{n} shots, stock dump rc {rc}")
 
-    say("== 1: a capture and a dump at once (a capture may wait for the dump, never break it)")
-    got = {}
-    t = threading.Thread(target=lambda: got.__setitem__("dump", h.conn().call(0x20, (1000).to_bytes(4, "little"))))
-    t.start()
-    time.sleep(0.05)
-    t0 = time.time()
-    st, p = shot(h.conn())
-    ms = (time.time() - t0) * 1000
-    t.join(30)
-    verdict("both answer", st == 0 and got.get("dump", (1,))[0] == 0, f"shot waited+ran {ms:.0f} ms")
     h.stop()
+    shot_during_dump(jar)
 
     say("== 2: a release during a capture leaves the process; an idle loop ends at the process TTL")
     h = Helper(jar, ttl=3, proc_ttl=8)
@@ -191,6 +189,44 @@ def invariants(jar):
     verdict("the failure is a typed unsupported", st == 1 and p.startswith(b"unsupported\n"), describe(st, p))
     st, p = h.conn().call(0x20, (1000).to_bytes(4, "little"))
     verdict("a dump still works afterwards", st == 0 and b"<hierarchy" in p, str(st))
+    h.stop()
+
+
+def shot_during_dump(jar):
+    say("== 1: a shot sent while a dump waits for an animating screen to go idle returns first")
+    h = Helper(jar)
+    shot(h.conn())  # loads the library and finds the token
+    u, c = h.conn(), h.conn()
+    w, hgt = (int(v) for v in sh("wm size").split()[-1].split("x"))
+    sh("am start -W -a android.settings.SETTINGS >/dev/null")
+    # scrolling sends accessibility events with gaps far below the 3 s the dump asks for
+    swipes = (f"input swipe {w // 2} {hgt * 7 // 10} {w // 2} {hgt * 3 // 10} 200; "
+              f"input swipe {w // 2} {hgt * 3 // 10} {w // 2} {hgt * 7 // 10} 200")
+    scroller = subprocess.Popen(A + ["shell", f"for i in $(seq 1 40); do {swipes}; done"],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    atexit.register(scroller.kill)
+    time.sleep(1)
+    got = {}
+    t0 = time.time()
+
+    def dump():
+        got["dump"] = u.call(0x20, (3000).to_bytes(4, "little"))
+        got["dump_s"] = time.time() - t0
+
+    t = threading.Thread(target=dump)
+    t.start()
+    time.sleep(0.5)  # the dump is inside waitForIdle, holding UiHelper.lock
+    st, p = shot(c)
+    shot_s = time.time() - t0
+    dump_pending = t.is_alive()
+    t.join(40)
+    scroller.kill()
+    scroller.wait(10)
+    dst, body = got.get("dump", (None, b""))
+    verdict("the shot returns while the dump is still waiting", st == 0 and dump_pending,
+            f"shot at {shot_s:.2f} s, dump at {got.get('dump_s', -1):.2f} s (status {dst} {body[:40]!r})")
+    # a dump that found an idle gap proves nothing about waiting
+    verdict("the dump really waited (3 s or more)", got.get("dump_s", 0) >= 3, f"{got.get('dump_s', -1):.2f} s")
     h.stop()
 
 
@@ -239,7 +275,7 @@ def jarcost(old, new, rounds):
 
     for b in (old, new):
         p, _ = a2(b, "ui", "dump")
-        verdict(f"{b} dumps", p.returncode == 0, p.stderr.decode(errors="replace")[:200])
+        verdict(f"{'old' if b == old else 'new'} adb2 dumps", p.returncode == 0, p.stderr.decode(errors="replace")[:200])
         a2(b, "ui", "release")
     atexit.register(lambda: sh(f"rm -rf {device_dir()}"))
     times = {}

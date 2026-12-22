@@ -136,14 +136,21 @@ final class Shot {
         if (!abi.equals("arm64-v8a") && !abi.equals("x86_64")) {
             throw new Failure("unsupported", "no native library for " + abi);
         }
-        // the linker loads a stored, page-aligned entry straight from the jar
-        String jar = System.getProperty("java.class.path").split(":")[0];
         try {
-            System.load(new File(jar).getAbsolutePath() + "!/lib/" + abi + "/libadb2shot.so");
+            System.load(libraryPath(abi));
         } catch (UnsatisfiedLinkError e) {
             throw new Failure("unsupported", e.toString());
         }
         loaded = true;
+    }
+
+    /**
+     * Where the library is: the one place to change if it moves out of the jar. The linker loads a
+     * stored, page-aligned entry straight from the jar.
+     */
+    private static String libraryPath(String abi) {
+        String jar = System.getProperty("java.class.path").split(":")[0];
+        return new File(jar).getAbsolutePath() + "!/lib/" + abi + "/libadb2shot.so";
     }
 
     /**
