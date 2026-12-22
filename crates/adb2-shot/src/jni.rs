@@ -1,4 +1,4 @@
-//! The Android half: `libnativewindow` (API 26+) and raw JNI. Proven only on a device.
+//! The Android half: `AHardwareBuffer` (API 26+) and raw JNI. Proven only on a device.
 
 use std::ffi::{CString, c_char, c_void};
 
@@ -23,9 +23,14 @@ struct Desc {
 /// `AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN`, `android/hardware_buffer.h`.
 const CPU_READ_OFTEN: u64 = 3;
 
-#[link(name = "nativewindow")]
+// the JNI bridge (`hardware_buffer_jni.h`) is exported by libandroid only, not libnativewindow
+#[link(name = "android")]
 unsafe extern "C" {
     fn AHardwareBuffer_fromHardwareBuffer(env: *mut JNIEnv, buffer: jobject) -> *mut c_void;
+}
+
+#[link(name = "nativewindow")]
+unsafe extern "C" {
     fn AHardwareBuffer_describe(buffer: *const c_void, out: *mut Desc);
     fn AHardwareBuffer_lock(
         buffer: *mut c_void,

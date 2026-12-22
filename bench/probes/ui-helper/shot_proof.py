@@ -202,7 +202,10 @@ def shot_during_dump(jar):
     # scrolling sends accessibility events with gaps far below the 3 s the dump asks for
     swipes = (f"input swipe {w // 2} {hgt * 7 // 10} {w // 2} {hgt * 3 // 10} 200; "
               f"input swipe {w // 2} {hgt * 3 // 10} {w // 2} {hgt * 7 // 10} 200")
-    scroller = subprocess.Popen(A + ["shell", f"for i in $(seq 1 40); do {swipes}; done"],
+    # bounded by the device's clock: killing the host adb would not surely stop a device loop, and
+    # one left swiping would fail the dumps that follow
+    loop = f"end=$(($(date +%s)+15)); while [ $(date +%s) -lt $end ]; do {swipes}; done"
+    scroller = subprocess.Popen(A + ["shell", loop],
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     atexit.register(scroller.kill)
     time.sleep(1)
@@ -220,8 +223,7 @@ def shot_during_dump(jar):
     shot_s = time.time() - t0
     dump_pending = t.is_alive()
     t.join(40)
-    scroller.kill()
-    scroller.wait(10)
+    scroller.wait(30)  # it ends by itself
     dst, body = got.get("dump", (None, b""))
     verdict("the shot returns while the dump is still waiting", st == 0 and dump_pending,
             f"shot at {shot_s:.2f} s, dump at {got.get('dump_s', -1):.2f} s (status {dst} {body[:40]!r})")

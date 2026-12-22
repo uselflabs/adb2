@@ -26,10 +26,11 @@ native() {
   local pair target abi var f flags sysroot
   local sep=$'\x1f' dir=$REPO/target/ui-helper cargo_home=${CARGO_HOME:-$HOME/.cargo}
   sysroot=$(cd "$REPO" && rustc --print sysroot)
+  # -z defs: an import no linked library exports fails here, not in System.load on a device.
   # 16 KB segments for 16 KB kernels; icf and RELR (API 30+) only shrink it. No build paths and no
   # build id: the bytes must not depend on where it was built.
   flags=-Clink-arg=-Wl,-z,max-page-size=16384
-  for f in -Clink-arg=-Wl,--build-id=none -Clink-arg=-Wl,--icf=all -Clink-arg=-Wl,--pack-dyn-relocs=relr \
+  for f in -Clink-arg=-Wl,-z,defs -Clink-arg=-Wl,--build-id=none -Clink-arg=-Wl,--icf=all -Clink-arg=-Wl,--pack-dyn-relocs=relr \
     "--remap-path-prefix=$sysroot=/rust" "--remap-path-prefix=$cargo_home=/cargo" "--remap-path-prefix=$REPO=/adb2"; do
     flags+=$sep$f
   done
