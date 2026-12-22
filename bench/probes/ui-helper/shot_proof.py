@@ -322,7 +322,15 @@ def library_proofs(jar):
     verdict("removed again: no_library", st == 1 and p.startswith(b"no_library\n"), describe(st, p))
 
     h.put(name, good)
+    # the owner checks have no case here: the shell user cannot make a file another uid owns
+    sh(f"chmod 770 {h.dir}")
     st, p = shot(c, 8)
+    verdict("a group-writable directory: capture_failed",
+            st == 1 and p.startswith(b"capture_failed\nthe helper's directory is writable by group or others"),
+            describe(st, p))
+    verdict("a group-writable directory: nothing of it is mapped", not any("libadb2shot" in m for m in h.maps()))
+    sh(f"chmod 700 {h.dir}")
+    st, p = shot(c, 9)
     verdict("after the push the next capture works", st == 0 and p.startswith(PNG), describe(st, p))
     mapped = any(f"{h.dir}/{name}" in m and " r-xp " in m for m in h.maps())
     verdict(f"{name} is mapped executable from the helper's directory", mapped)

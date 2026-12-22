@@ -233,7 +233,11 @@ public class SelfTest {
         has("DisplayControl is loaded only after the probe", shot,
                 "displayControl\\.get\\(\\(\\) -> \\{\\s*probeDisplayControl\\(\\);\\s*return loadDisplayControl\\(\\);");
         has("and a failed probe stops there", shot, "if \\(rc != 0\\) throw new Failure\\(");
-        has("the library's directory is checked", shot, "ShotRules\\.dirFault\\(");
+        has("the library's directory is checked against our uid, and a fault stops there", shot,
+                "fault = ShotRules\\.dirFault\\(parent\\.st_mode, parent\\.st_uid, Os\\.getuid\\(\\)\\);\\s*"
+                        + "if \\(fault != null\\) throw new Failure\\(\"capture_failed\",");
+        has("the file's owner is compared with our uid", shot,
+                "ShotRules\\.libraryFault\\(st\\.st_mode, st\\.st_uid, Os\\.getuid\\(\\), sha, wanted\\);");
         has("one open, which follows no link and cannot block on a fifo", shot,
                 "Os\\.open\\(lib\\.getPath\\(\\),\\s*OsConstants\\.O_RDONLY \\| OsConstants\\.O_NOFOLLOW \\| OsConstants\\.O_NONBLOCK, 0\\)");
         has("and the facts and the bytes are those of what was opened", shot,
