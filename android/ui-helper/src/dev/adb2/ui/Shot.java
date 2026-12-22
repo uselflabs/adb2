@@ -3,8 +3,14 @@ package dev.adb2.ui;
 import android.hardware.HardwareBuffer;
 import android.os.Build;
 import android.os.IBinder;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
+import android.system.StructStat;
 
 import java.io.File;
+import java.io.FileDescriptor;
+import java.io.FileInputStream;
 import java.lang.reflect.Method;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -15,8 +21,8 @@ import java.util.concurrent.TimeoutException;
 /**
  * One capture of the default display through SurfaceFlinger, as a PNG: the display capture that
  * `screencap` asks for (no WindowManager layer capture, no UiAutomation), with the default capture
- * arguments, then a CPU lock and png-fast in `libadb2shot.so` (crates/adb2-shot). Hidden classes
- * are reached by reflection. The library and token state belongs to the one worker thread; the
+ * arguments, then a CPU lock and png-fast in `libadb2shot-<sha12>.so` (crates/adb2-shot), which
+ * the host puts in the helper's directory when a capture first asks for it. Hidden classes are reached by reflection. The library and token state belongs to the one worker thread; the
  * helper's lock is never taken here.
  */
 final class Shot {
@@ -43,6 +49,8 @@ final class Shot {
     private static final ShotRules.Once<Class<?>> displayControl = new ShotRules.Once<>();
     private static boolean loaded;
     private static IBinder token;
+    /** The helper's own 0700 directory, set before the first request. */
+    static File dir;
 
     private static native byte[] encode(HardwareBuffer buffer, int dataspace);
 
@@ -144,28 +152,48 @@ final class Shot {
         return 0;
     }
 
-    private static void load() throws Failure {
+    /**
+     * Loads the library from {@link #dir}. Nothing is remembered before the load has returned, so a
+     * capture after the host's push works in this process.
+     *
+     * <p>The check covers a missing, cut, stale or damaged file, and a file or directory that
+     * another uid owns or may write. It does not cover the gap before the load: the linker opens
+     * the path again, so a process of our uid, or root, can swap or rewrite the file after it was
+     * hashed. Such a process can already read the secret and ptrace the helper
+     * (docs/agent-protocol.md), so this is no boundary against it.
+     */
+    private static void load() throws Exception {
         if (loaded) return;
         String abi = android.os.Process.is64Bit() && Build.SUPPORTED_64_BIT_ABIS.length > 0
                 ? Build.SUPPORTED_64_BIT_ABIS[0] : "32-bit";
-        if (!abi.equals("arm64-v8a") && !abi.equals("x86_64")) {
-            throw new Failure("unsupported", "no native library for " + abi);
+        String wanted = ShotLibs.sha256(abi);
+        if (wanted == null) throw new Failure("unsupported", "no native library for " + abi);
+        StructStat parent = Os.lstat(dir.getPath());
+        String fault = ShotRules.dirFault(parent.st_mode, parent.st_uid, Os.getuid());
+        if (fault != null) throw new Failure("capture_failed", "the helper's directory " + fault);
+        File lib = new File(dir, ShotRules.libraryName(wanted));
+        String ask = abi + " " + wanted; // what the host needs to push the one file
+        FileDescriptor fd;
+        try {
+            fd = Os.open(lib.getPath(), OsConstants.O_RDONLY | OsConstants.O_NOFOLLOW | OsConstants.O_NONBLOCK, 0);
+        } catch (ErrnoException e) {
+            if (e.errno == OsConstants.ENOENT) throw new Failure("no_library", ask);
+            throw new Failure("bad_library", ask + " cannot be opened: " + e.getMessage());
         }
         try {
-            System.load(libraryPath(abi));
+            StructStat st = Os.fstat(fd);
+            String sha = OsConstants.S_ISREG(st.st_mode) ? ShotRules.sha256Hex(new FileInputStream(fd)) : "";
+            fault = ShotRules.libraryFault(st.st_mode, st.st_uid, Os.getuid(), sha, wanted);
+        } finally {
+            Os.close(fd);
+        }
+        if (fault != null) throw new Failure("bad_library", ask + " " + fault);
+        try {
+            System.load(lib.getPath());
         } catch (UnsatisfiedLinkError e) {
             throw new Failure("unsupported", e.toString());
         }
         loaded = true;
-    }
-
-    /**
-     * Where the library is: the one place to change if it moves out of the jar. The linker loads a
-     * stored, page-aligned entry straight from the jar.
-     */
-    private static String libraryPath(String abi) {
-        String jar = System.getProperty("java.class.path").split(":")[0];
-        return new File(jar).getAbsolutePath() + "!/lib/" + abi + "/libadb2shot.so";
     }
 
     /**

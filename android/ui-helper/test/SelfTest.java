@@ -206,6 +206,7 @@ public class SelfTest {
         lifetimeWithAStuckDump();
         lifetimeAgainstAnExit();
         captureFailures();
+        captureLibrary();
         captureWiring(System.getProperty("ui.src"));
     }
 
@@ -232,7 +233,44 @@ public class SelfTest {
         has("DisplayControl is loaded only after the probe", shot,
                 "displayControl\\.get\\(\\(\\) -> \\{\\s*probeDisplayControl\\(\\);\\s*return loadDisplayControl\\(\\);");
         has("and a failed probe stops there", shot, "if \\(rc != 0\\) throw new Failure\\(");
+        has("the library's directory is checked", shot, "ShotRules\\.dirFault\\(");
+        has("one open, which follows no link and cannot block on a fifo", shot,
+                "Os\\.open\\(lib\\.getPath\\(\\),\\s*OsConstants\\.O_RDONLY \\| OsConstants\\.O_NOFOLLOW \\| OsConstants\\.O_NONBLOCK, 0\\)");
+        has("and the facts and the bytes are those of what was opened", shot,
+                "Os\\.fstat\\(fd\\)[\\s\\S]*ShotRules\\.sha256Hex\\(new FileInputStream\\(fd\\)\\)[\\s\\S]*ShotRules\\.libraryFault\\(");
+        has("a fault stops the load, and only a load that returned is remembered", shot,
+                "if \\(fault != null\\) throw new Failure\\(\"bad_library\", ask \\+ \" \" \\+ fault\\);\\s*try \\{\\s*System\\.load\\(lib\\.getPath\\(\\)\\);\\s*\\} catch \\(UnsatisfiedLinkError e\\) \\{\\s*"
+                        + "throw new Failure\\(\"unsupported\", e\\.toString\\(\\)\\);\\s*\\}\\s*loaded = true;");
+        eq("nothing else loads or remembers", "1 1", (shot.split("System\\.load\\(", -1).length - 1) + " "
+                + (shot.split("loaded = true", -1).length - 1));
+        has("the helper gives Shot its directory", helper, "Shot\\.dir = new File\\(secretPath\\)\\.getParentFile\\(\\);");
         has("the probe does not judge the display count", source(srcDir, "ShotProbe.java"), "Shot\\.probeRoute\\(\\);");
+    }
+
+    /** What the helper accepts before it loads the capture library from its own directory. */
+    static void captureLibrary() throws Exception {
+        // SHA-256 of "abc", FIPS 180-2 appendix B.1; the name is pinned to the same one in shot.rs
+        String abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        eq("the file is named by its content", "libadb2shot-ba7816bf8f01.so", ShotRules.libraryName(abc));
+        eq("hashed as a stream", abc,
+                ShotRules.sha256Hex(new java.io.ByteArrayInputStream(new byte[] {'a', 'b', 'c'})));
+
+        String other = "0" + abc.substring(1);
+        eq("ours, not writable by others, the right bytes", "null null",
+                ShotRules.libraryFault(0100444, 2000, 2000, abc, abc) + " "
+                        + ShotRules.libraryFault(0100755, 2000, 2000, abc, abc));
+        eq("group may write it", "is writable by group or others", ShotRules.libraryFault(0100464, 2000, 2000, abc, abc));
+        eq("others may write it", "is writable by group or others", ShotRules.libraryFault(0100446, 2000, 2000, abc, abc));
+        eq("another user's", "is owned by another user", ShotRules.libraryFault(0100444, 10123, 2000, abc, abc));
+        eq("a directory", "is not a regular file", ShotRules.libraryFault(040700, 2000, 2000, abc, abc));
+        eq("a fifo", "is not a regular file", ShotRules.libraryFault(010600, 2000, 2000, abc, abc));
+        eq("other bytes", "has another SHA-256", ShotRules.libraryFault(0100444, 2000, 2000, other, abc));
+
+        eq("the helper's directory", "null", "" + ShotRules.dirFault(040700, 2000, 2000));
+        eq("open to the group", "is writable by group or others", ShotRules.dirFault(040770, 2000, 2000));
+        eq("open to others", "is writable by group or others", ShotRules.dirFault(040702, 2000, 2000));
+        eq("of another user", "is owned by another user", ShotRules.dirFault(040700, 0, 2000));
+        eq("not a directory", "is not a directory", ShotRules.dirFault(0100600, 2000, 2000));
     }
 
     static String source(String dir, String name) throws Exception {

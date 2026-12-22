@@ -147,4 +147,39 @@ public final class ShotRules {
             socket.set(0);
         }
     }
+
+    /** The capture library's name in the helper's directory (crates/adb2-proto/src/shot.rs). */
+    public static String libraryName(String sha256) {
+        return "libadb2shot-" + sha256.substring(0, 12) + ".so";
+    }
+
+    public static String sha256Hex(java.io.InputStream in) throws Exception {
+        java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+        byte[] chunk = new byte[1 << 16];
+        for (int n; (n = in.read(chunk)) >= 0; ) md.update(chunk, 0, n);
+        StringBuilder hex = new StringBuilder(64);
+        for (byte b : md.digest()) {
+            hex.append(Character.forDigit((b >> 4) & 15, 16)).append(Character.forDigit(b & 15, 16));
+        }
+        return hex.toString();
+    }
+
+    /** Why the file must not be loaded, or null. `mode` and `uid` are its fstat's. */
+    public static String libraryFault(int mode, int uid, int myUid, String sha256, String wanted) {
+        if ((mode & 0170000) != 0100000) return "is not a regular file";
+        String open = ownFault(mode, uid, myUid);
+        if (open != null) return open;
+        return sha256.equals(wanted) ? null : "has another SHA-256";
+    }
+
+    /** The same for the directory holding it: who could replace the file by a rename. */
+    public static String dirFault(int mode, int uid, int myUid) {
+        if ((mode & 0170000) != 040000) return "is not a directory";
+        return ownFault(mode, uid, myUid);
+    }
+
+    private static String ownFault(int mode, int uid, int myUid) {
+        if (uid != myUid) return "is owned by another user";
+        return (mode & 022) != 0 ? "is writable by group or others" : null;
+    }
 }

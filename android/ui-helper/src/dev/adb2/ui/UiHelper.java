@@ -106,6 +106,7 @@ public final class UiHelper {
         if (myUid == 0) fail("root", "refusing to run as root");
         secret = readSecret(secretPath);
         dumpFile = new File(new File(secretPath).getParentFile(), "dump-" + Os.getpid() + ".xml");
+        Shot.dir = new File(secretPath).getParentFile();
         String jar = System.getProperty("java.class.path").split(":")[0];
         byte[] jarSha = sha256(readAll(new File(jar)));
         hello = buildHello(jarSha);

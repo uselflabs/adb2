@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
-# Build the UI helper jar (dex and the capture library inside a stored, fixed-timestamp zip) so the
-# bytes depend only on the sources and the toolchain, and run the host-JVM self-test.
+# Build the UI helper jar (the dex in a stored, fixed-timestamp zip) and, beside it, the capture
+# library for each ABI, so the bytes depend only on the sources and the toolchain; and run the
+# host-JVM self-test.
 #
-#   build.sh build [OUT.jar]   compile + d8 + zip; default OUT = crates/adb2-cli/assets/adb2-ui.jar
-#   build.sh check             build to a temp file and `cmp` it with the committed jar (CI)
+#   build.sh build [OUT.jar]   compile + d8 + zip; default OUT = crates/adb2-cli/assets/adb2-ui.jar.
+#                              libadb2shot-<abi>.so for both ABIs go to OUT's directory.
+#   build.sh check             build into a temp directory and `cmp` the jar and both libraries with
+#                              the committed ones (CI)
 #   build.sh test              run test/SelfTest.java on the host JVM (the classes without android.*
 #                              imports, and source pins on the wiring of those with them)
 #
@@ -19,6 +22,7 @@ NDK=${NDK:-$SDK/ndk/28.2.13676358}
 case $(uname -s) in Darwin) HOST_TAG=darwin-x86_64 ;; *) HOST_TAG=linux-x86_64 ;; esac
 NDKBIN=$NDK/toolchains/llvm/prebuilt/$HOST_TAG/bin
 COMMITTED=$REPO/crates/adb2-cli/assets/adb2-ui.jar
+ABIS="arm64-v8a x86_64"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
@@ -52,19 +56,23 @@ native() {
 }
 
 build() {
-  local out=$1
+  local out=$1 abi
   native
   mkdir -p "$TMP/classes"
+  # the dex holds the libraries' digests (ShotLibs.java), so they are built first
+  python3 -I "$HERE/shotlibs.py" "$TMP/gen" "$TMP/lib/arm64-v8a/libadb2shot.so" "$TMP/lib/x86_64/libadb2shot.so"
   # --release 11: the device runtime reads Java 11 bytecode (d8 desugars the rest); -g:none and
   # -parameters off keep the output free of paths and timestamps.
-  javac --release 11 -g:none -Xlint:-options -cp "$PLAT" -d "$TMP/classes" "$HERE"/src/dev/adb2/ui/*.java
+  javac --release 11 -g:none -Xlint:-options -cp "$PLAT" -d "$TMP/classes" "$HERE"/src/dev/adb2/ui/*.java "$TMP/gen/dev/adb2/ui/ShotLibs.java"
   find "$TMP/classes" -name '*.class' | LC_ALL=C sort > "$TMP/list"
   # shellcheck disable=SC2046
   "$BT/d8" --release --min-api 30 --lib "$PLAT" --output "$TMP" $(cat "$TMP/list")
-  # Stored (no zlib: its output differs between versions) and a fixed 1980-01-01 timestamp. The
-  # libraries start on a 16 KB boundary of the file, so the linker maps them straight from the jar
-  # (System.load("<jar>!/lib/<abi>/libadb2shot.so")).
+  # Stored (no zlib: its output differs between versions) and a fixed 1980-01-01 timestamp.
   python3 -I "$HERE/mkjar.py" "$TMP" "$out"
+  # outside the jar: a library reaches a device only when a capture there first asks for it
+  for abi in $ABIS; do
+    cp "$TMP/lib/$abi/libadb2shot.so" "$(dirname "$out")/libadb2shot-$abi.so"
+  done
 }
 
 case "${1:-build}" in
@@ -75,9 +83,12 @@ case "${1:-build}" in
     ls -l "$OUT"
     ;;
   check)
-    build "$TMP/new.jar"
-    cmp "$TMP/new.jar" "$COMMITTED"
-    echo "jar matches the sources: $(shasum -a 256 "$COMMITTED" | cut -d' ' -f1)"
+    mkdir -p "$TMP/new"
+    build "$TMP/new/adb2-ui.jar"
+    for f in adb2-ui.jar libadb2shot-arm64-v8a.so libadb2shot-x86_64.so; do
+      cmp "$TMP/new/$f" "$(dirname "$COMMITTED")/$f"
+      echo "$f matches the sources: $(shasum -a 256 "$(dirname "$COMMITTED")/$f" | cut -d' ' -f1)"
+    done
     ;;
   test)
     mkdir -p "$TMP/t"

@@ -8,17 +8,18 @@
   python3 -I bench/probes/ui-helper/shot_proof.py smoke      SERIAL JAR OUTDIR
   python3 -I bench/probes/ui-helper/shot_proof.py jarcost    SERIAL ADB2_OLD ADB2_NEW OUTDIR [ROUNDS]
 
-JAR is crates/adb2-cli/assets/adb2-ui.jar. invariants and matrix start the helper themselves (the
+JAR is crates/adb2-cli/assets/adb2-ui.jar, with libadb2shot-<abi>.so beside it. The jar holds no
+library: the scripts push the one a `no_library` answer asks for, as the host will. invariants and matrix start the helper themselves (the
 command line of adb2_core::agent::ui_helper, with short TTLs) and speak to it through client.py.
 matrix needs the pixcmp of bench/probes/screen-ui/rawenc (cargo build --release there). It wakes the
 screen and rotates the display, and puts both rotation settings back on any exit; a round counts only
 with the expected window in front and no keyguard (front.sh). smoke takes two shots and reports the
-token route and where the library was mapped from. Neither saves a frame.
+token route and which library file was mapped. Neither saves a frame.
 On a USB phone (server 5146, which this script never starts or stops) only smoke, matrix and jarcost
 run. smoke and matrix also need SHOT_PHONE_LEASE=1 and ADB_USB=0: the holder of the phone's lease
 sets SHOT_PHONE_LEASE, nobody else.
 faults builds a proof-only jar from the sources (JDK 17, build-tools and platform as build.sh) with
-JAR's libraries, in which flag files on the device make a capture fail in ways a device does not
+the libraries beside JAR, in which flag files on the device make a capture fail in ways a device does not
 produce on demand: a refused dataspace, a capture longer than the helper's limit, a failing token
 probe, a reply over the frame limit, a 15 MB reply for clients that stop reading.
 jarcost times a cold `ui dump` with the old and the new jar, rotating their order, with the jar on
@@ -28,13 +29,14 @@ build ADB2_OLD with another CARGO_TARGET_DIR, and `git checkout` the asset back.
 The serial and the home directory are replaced in everything printed and saved.
 """
 import atexit, hashlib, hmac, json, os, shutil, signal, socket, statistics, struct, subprocess, sys, tempfile, threading
-import time, zipfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from client import Conn, readn  # noqa: E402
 
 PNG = b"\x89PNG\r\n\x1a\n"
+REPO = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 port_env = os.environ.get("ANDROID_ADB_SERVER_PORT", "")
 if not (port_env.isdigit() and 5130 <= int(port_env) <= 5199):
     sys.exit("set ANDROID_ADB_SERVER_PORT to your private port in 5130-5199")
@@ -138,6 +140,42 @@ class Helper:
     def conn(self):
         return Conn(self.port, self.secret)
 
+    def put(self, name, data, mode="444"):
+        """A file in the helper's directory, written under another name and renamed into place (the
+        way adb2 pushes its jar). `adb push` is no use here: adbd copies the user's permission bits to
+        group and others (daemon/file_sync_service.cpp:533-535, android-17.0.0_r2), and the helper
+        refuses a library they may write."""
+        part = f"{self.dir}/{name}.part"
+        adb("exec-in", f"head -c {len(data)} > {part} && chmod {mode} {part} && mv -f {part} {self.dir}/{name}",
+            input=data)
+
+    def install(self, jar):
+        """Ask once and push the library the answer names. A helper with the library answers no such
+        thing; one without it gets no further than asking (no token lookup, no probe process)."""
+        st, p = shot(self.conn())
+        if st == 0:
+            return self
+        if not p.startswith(b"no_library\n"):
+            sys.exit("expected no_library: " + describe(st, p))
+        abi, sha, name = wanted(p)
+        self.put(name, library(jar, abi, sha))
+        return self
+
+    def ready(self, jar):
+        """A helper that has captured once: library loaded, display token found."""
+        self.install(jar)
+        st, p = shot(self.conn())
+        if st != 0 or not p.startswith(PNG):
+            sys.exit("no capture after the push: " + describe(st, p))
+        return self
+
+    def pid(self):
+        # "[U]" keeps the shell that runs this command out of its own matches
+        return sh(f"pgrep -f '[U]iHelper --listen {self.dir}/'")
+
+    def maps(self):
+        return sh(f"cat /proc/{self.pid()}/maps").splitlines()
+
     def alive(self):
         # the shell that runs the helper ends when the helper does
         return self.proc.poll() is None
@@ -162,15 +200,32 @@ def shot(c, rid=1):
     return st, p
 
 
+def wanted(p):
+    """(abi, sha256, file name) of a `no_library` or `bad_library` answer."""
+    words = p.split(b"\n", 1)[-1].decode().split()
+    abi, sha = words[0], words[1]
+    assert abi in ("arm64-v8a", "x86_64") and len(sha) == 64 and all(c in "0123456789abcdef" for c in sha), p
+    return abi, sha, f"libadb2shot-{sha[:12]}.so"
+
+
+def library(jar, abi, sha):
+    """The committed library beside JAR, which must be the one the helper asked for."""
+    with open(os.path.join(os.path.dirname(os.path.abspath(jar)), f"libadb2shot-{abi}.so"), "rb") as f:
+        data = f.read()
+    if hashlib.sha256(data).hexdigest() != sha:
+        sys.exit(f"the helper asks for {sha}, not the {abi} library beside the jar")
+    return data
+
+
 def describe(st, p):
     return f"status {st}, {len(p)} B" + ("" if st == 0 else f" {p[:200]!r}")
 
 
 def invariants(jar):
     say("== 1: capture takes no UiAutomation slot and does not refresh the ui clock")
-    h = Helper(jar)
+    h = Helper(jar).ready(jar)
     st, p = shot(h.conn())
-    verdict("first shot of a fresh helper is a PNG", st == 0 and p.startswith(PNG), describe(st, p))
+    verdict("a shot is a PNG", st == 0 and p.startswith(PNG), describe(st, p))
     verdict("stock uiautomator dump works while the capture service is live", stock_dump_rc() == "0")
     verdict("stock screencap works while the capture service is live", stock_screencap_ok())
     c = h.conn()
@@ -178,7 +233,7 @@ def invariants(jar):
     verdict("a shot with a payload is bad_request", st == 2, describe(st, p))
     h.stop()
 
-    h = Helper(jar, ttl=4)
+    h = Helper(jar, ttl=4).ready(jar)
     c, u = h.conn(), h.conn()
     st, _ = u.call(0x20, (1000).to_bytes(4, "little"))
     verdict("a dump works", st == 0, str(st))
@@ -194,9 +249,8 @@ def invariants(jar):
     shot_during_dump(jar)
 
     say("== 2: a release during a capture leaves the process; an idle loop ends at the process TTL")
-    h = Helper(jar, ttl=3, proc_ttl=8)
+    h = Helper(jar, ttl=3, proc_ttl=8).ready(jar)  # the library is loaded and the token found
     c, r = h.conn(), h.conn()
-    shot(c)  # the first one loads the library and finds the token
     got = {}
     t = threading.Thread(target=lambda: got.__setitem__("shot", shot(c, 2)))
     t.start()
@@ -221,22 +275,61 @@ def invariants(jar):
         verdict("release overlapped the capture (rerun if not)", False)
     h.stop()
 
-    say("== 5: a capture that fails leaves the ui service working (jar without the native library)")
-    broken = os.path.join(tmp, "nolib.jar")
-    with zipfile.ZipFile(jar) as src, zipfile.ZipFile(broken, "w") as dst:
-        dst.writestr(src.getinfo("classes.dex"), src.read("classes.dex"))
-    h = Helper(broken)
-    st, p = shot(h.conn())
-    verdict("the failure is a typed unsupported", st == 1 and p.startswith(b"unsupported\n"), describe(st, p))
-    st, p = h.conn().call(0x20, (1000).to_bytes(4, "little"))
-    verdict("a dump still works afterwards", st == 0 and b"<hierarchy" in p, str(st))
+    library_proofs(jar)
+
+
+def library_proofs(jar):
+    say("== 5: the library is put there when a capture first asks; until then ui works (one helper process)")
+    h = Helper(jar)
+    c, u = h.conn(), h.conn()
+    pid = h.pid()
+
+    def dumps(what):
+        st, p = u.call(0x20, (1000).to_bytes(4, "little"))
+        verdict(f"a dump works {what}", st == 0 and b"<hierarchy" in p, str(st))
+
+    st, p = shot(c, 1)
+    verdict("without the library: no_library", st == 1 and p.startswith(b"no_library\n"), describe(st, p))
+    abi, sha, name = wanted(p)
+    good = library(jar, abi, sha)
+    dumps("without the library")
+
+    def refused(what, rid, reason):
+        st, p = shot(c, rid)
+        verdict(f"{what}: bad_library", st == 1 and p.startswith(f"bad_library\n{abi} {sha} {reason}".encode()),
+                describe(st, p))
+        verdict(f"{what}: nothing of it is mapped", not any("libadb2shot" in m for m in h.maps()))
+
+    bad = bytearray(good)
+    bad[len(bad) // 2] ^= 1
+    h.put(name, bytes(bad))
+    refused("one bit flipped", 2, "has another SHA-256")
+    h.put(name, good[: len(good) // 2])
+    refused("cut in half", 3, "has another SHA-256")
+    h.put(name, good, mode="464")
+    refused("the right bytes, group-writable", 4, "is writable by group or others")
+    h.put("elsewhere.so", good)
+    sh(f"ln -sf {h.dir}/elsewhere.so {h.dir}/{name}")
+    refused("a link to the right bytes", 5, "cannot be opened")
+    sh(f"rm -f {h.dir}/{name} && mkfifo {h.dir}/{name}")
+    refused("a fifo", 6, "is not a regular file")
+    sh(f"rm -f {h.dir}/{name}")
+    st, p = shot(c, 7)
+    verdict("removed again: no_library", st == 1 and p.startswith(b"no_library\n"), describe(st, p))
+
+    h.put(name, good)
+    st, p = shot(c, 8)
+    verdict("after the push the next capture works", st == 0 and p.startswith(PNG), describe(st, p))
+    mapped = any(f"{h.dir}/{name}" in m and " r-xp " in m for m in h.maps())
+    verdict(f"{name} is mapped executable from the helper's directory", mapped)
+    verdict("in the same helper process", h.alive() and pid != "" and h.pid() == pid)
+    dumps("after the capture")
     h.stop()
 
 
 def shot_during_dump(jar):
     say("== 1: a shot sent while a dump waits for an animating screen to go idle returns first")
-    h = Helper(jar)
-    shot(h.conn())  # loads the library and finds the token
+    h = Helper(jar).ready(jar)
     u, c = h.conn(), h.conn()
     w, hgt = (int(v) for v in sh("wm size").split()[-1].split("x"))
     sh("am start -W -a android.settings.SETTINGS >/dev/null")
@@ -277,8 +370,8 @@ FAULT = "/data/local/tmp/adb2-fault-"
 
 
 def fault_jar(jar):
-    """The sources with the faults injected, built as build.sh builds them, around JAR's libraries."""
-    repo = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
+    """The sources with the faults injected, built as build.sh builds them, for the libraries beside JAR."""
+    repo = REPO
     sdk = os.environ.get("ANDROID_HOME") or os.path.expanduser("~/Library/Android/sdk")
     plat = os.path.join(sdk, "platforms/android-37.0/android.jar")
     work = os.path.join(tmp, "fault")
@@ -308,16 +401,15 @@ def fault_jar(jar):
            f"if ({on('probe')}) System.exit(1);\n"
            f"if ({on('killed')}) System.exit(137);\n"
            f"if ({on('probeslow')}) try {{ Thread.sleep(12_000); }} catch (InterruptedException e) {{}}\n")
+    beside = os.path.dirname(os.path.abspath(jar))
+    subprocess.run([sys.executable, "-I", os.path.join(repo, "android/ui-helper/shotlibs.py"), os.path.join(work, "src")]
+                   + [os.path.join(beside, f"libadb2shot-{a}.so") for a in ("arm64-v8a", "x86_64")], check=True)
     classes = os.path.join(work, "classes")
     subprocess.run(["javac", "--release", "11", "-g:none", "-nowarn", "-cp", plat, "-d", classes]
                    + sorted(os.path.join(src, n) for n in os.listdir(src)), check=True, capture_output=True)
     built = [os.path.join(d, n) for d, _, names in os.walk(classes) for n in names]
     subprocess.run([os.path.join(sdk, "build-tools/37.0.0/d8"), "--release", "--min-api", "30", "--lib", plat,
                     "--output", work] + sorted(built), check=True, capture_output=True)
-    with zipfile.ZipFile(jar) as z:
-        for name in z.namelist():
-            if name.startswith("lib/"):
-                z.extract(name, work)
     out = os.path.join(tmp, "fault.jar")
     subprocess.run([sys.executable, "-I", os.path.join(repo, "android/ui-helper/mkjar.py"), work, out], check=True)
     return out
@@ -335,7 +427,7 @@ def faults(jar):
         flag(n, False)
 
     say("== a refused frame: typed unsupported, and the next shot works (invariant 3)")
-    h = Helper(bad)
+    h = Helper(bad).ready(jar)
     c = h.conn()
     st, p = shot(c, 1)
     verdict("a shot works first", st == 0 and p.startswith(PNG), describe(st, p))
@@ -368,7 +460,7 @@ def faults(jar):
     say("== a token probe that dies: typed, remembered, and the helper lives (invariant 4)")
     flag("probe", True)
     adb("logcat", "-c")
-    h = Helper(bad)
+    h = Helper(bad).install(jar)
     c = h.conn()
     answers = [shot(c, i) for i in range(1, 5)]
     verdict("every shot is unsupported", all(st == 1 and p.startswith(b"unsupported\n") for st, p in answers), describe(*answers[-1]))
@@ -383,8 +475,8 @@ def faults(jar):
         return adb("logcat", "-d").stdout.count(b"Calling main entry dev.adb2.ui.ShotProbe")
 
     say("== two displays at the first shot: unsupported while there are two, no longer")
+    h = Helper(bad).install(jar)  # no token yet: the next shot looks it up
     flag("two", True)
-    h = Helper(bad)
     c = h.conn()
     st, p = shot(c, 1)
     verdict("two displays are unsupported", st == 1 and p.startswith(b"unsupported\n"), describe(st, p))
@@ -397,7 +489,7 @@ def faults(jar):
         say(f"== {what}: not asked again at once, tried again after the pause")
         flag(name, True)
         adb("logcat", "-c")
-        h = Helper(bad)
+        h = Helper(bad).install(jar)
         c = h.conn()
         answers = [shot(c, i) for i in range(1, 4)]
         verdict(f"{what} is capture_failed", all(st == 1 and p.startswith(b"capture_failed\n") for st, p in answers),
@@ -469,7 +561,7 @@ def matrix(jar, reps):
     say("== pixcmp against stock (stock/stock bracket and 1-pixel negative control in exact.sh)")
     restore = restore_rotation()
     asleep = "mWakefulness=Awake" not in sh("dumpsys power | grep -m1 mWakefulness=")
-    h = Helper(jar)
+    h = Helper(jar).ready(jar)
     exact = os.path.join(HERE, "..", "screen-ui", "spawn", "exact.sh")
     cand = f"{sys.executable} -I {os.path.join(HERE, 'client.py')} {h.port} {h.secret_file} shot"
     launcher = sh("cmd package resolve-activity --brief -a android.intent.action.MAIN"
@@ -541,20 +633,22 @@ def smoke(jar):
     since = sh("date '+%m-%d %H:%M:%S.000'")
     h = Helper(jar)
     c = h.conn()
+    st, p = shot(c, 9)
+    verdict("a fresh helper asks for the library", st == 1 and p.startswith(b"no_library\n"), describe(st, p))
+    abi, sha, name = wanted(p)
+    h.put(name, library(jar, abi, sha))
     for i in (1, 2):
         st, p = shot(c, i)
         size = "x".join(str(v) for v in struct.unpack(">II", p[16:24])) if p.startswith(PNG) else ""
         verdict(f"shot {i} is a PNG", st == 0 and p.startswith(PNG), describe(st, p) + " " + size)
-    # "[U]" keeps the shell that runs this command out of its own matches
-    maps = sh(f"for p in $(pgrep -f '[U]iHelper --listen {h.dir}/'); do cat /proc/$p/maps; done")
-    lines = maps.splitlines()
-    in_jar = any(h.dir + "/h.jar" in m and " r-xp " in m for m in lines)
-    verdict("the library is mapped executable from inside the jar", in_jar)
+    lines = h.maps()
+    verdict(f"{name} is mapped executable from the helper's directory",
+            any(f"{h.dir}/{name}" in m and " r-xp " in m for m in lines))
     route = "DisplayControl" if any("libandroid_servers.so" in m for m in lines) else "no DisplayControl in this process"
     say("  token route:", route)
     log_lines = adb("logcat", "-d", "-T", since).stdout.decode(errors="replace").splitlines()
     # on a borrowed phone another app's lines must not be saved: our own jar path and classes only
-    keys = (h.dir + "/h.jar", "Calling main entry dev.adb2.")
+    keys = (h.dir + "/", "Calling main entry dev.adb2.")
     for m in [m for m in log_lines if any(k in m for k in keys)][:20]:
         say("  logcat:", m[19:240])
     h.stop()
