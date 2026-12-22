@@ -1,5 +1,9 @@
 # Faster install of a changed debug APK (research, 2026-12-22)
 
+> **Status: dropped on 2026-12-22 by founder decision ([#69](https://github.com/USelfLabs/adb2/issues/69)).** adb2 does not offer
+> incremental install. Why: a lost connection can delete the app and its data (§4), the gain is about 5 s per install (n=3, one
+> phone), and adb2 cannot prevent the case where the cable comes out. This note stays for its measurements and the warning.
+
 Refs #69, #43. Legend as in `docs/PLAN.md`: [M] measured (saved run cited), [C] cited, [E] estimate.
 AOSP citations are android-17.0.0_r2. The A04 runs Android 14, so its behaviour is claimed only where measured.
 
@@ -62,7 +66,7 @@ but does not rank the routes.
 | 2 | Delta: rebuild the APK on the device, send ~10% | avoiding work | drop: with zero bytes sent it is still 8.6 s [M] |
 | 3 | Stock `--fastdeploy` | avoiding work | drop: 8.6 s [M], same reason as 2 |
 | 4 | Compress the stream | transport | drop [E]: the link is 2.6 s of ~9 s, and APK entries are mostly deflated |
-| 5 | **Incremental, with Gradle's `.idsig`** | Android framework, incfs | **lead: 2.4x install [M]** |
+| 5 | **Incremental, with Gradle's `.idsig`** | Android framework, incfs | dropped (founder decision): 2.4x install [M], with the data-loss risk of §4 |
 | 6 | adb2 signs v4 itself | host | not pursued: it needs the user's signing key |
 | 7 | Skip Play Protect's check by flag or setting | framework | not pursued: ~1.4 s, but it weakens a protection on the user's phone |
 | 8 | Skip an identical APK | avoiding work | no gain for Flutter, which already does it; it would change what `install` does |
@@ -72,8 +76,9 @@ but does not rank the routes.
 - `enableV4Signing = true` in the debug `signingConfig` makes Gradle write `build/app/outputs/apk/debug/app-debug.apk.idsig`.
 - Flutter copies only the APK, byte-identical, to `build/app/outputs/flutter-apk/` and installs that copy. Stock looks for
   `<apk>.idsig` beside it (`client/incremental.cpp:203`), finds none, and streams.
-- So there are two ways to use it, **and the first needs no adb2**: a Gradle step that copies the `.idsig` beside the APK makes
-  stock itself go incremental. **It carries the data-loss risk of §4 too.** Otherwise adb2 looks in the Gradle folder. The first is the baseline adb2 has to be honest about.
+- So there were two ways to use it, **and the first needs no adb2**: a Gradle step that copies the `.idsig` beside the APK makes
+  stock itself go incremental. **It carries the data-loss risk of §4 too.** The
+  second, adb2 looking in the Gradle folder, was dropped.
 
 ## 4. Safety and fallback
 
@@ -112,56 +117,38 @@ A04, Android 14, stock 37.0.0, updates of a 165 MB debug APK (cable run: 150 MB)
 ### Other risks
 
 - **A stale `.idsig` is easy to miss.** Stock checks only that the tree size fits the file size (`validate_signature`,
-  `client/incremental.cpp:140-157`), so a signature from another build of the same size passes. adb2 must hash the APK and compare the
-  root hash before using a file it found elsewhere. Cost not measured.
+  `client/incremental.cpp:140-157`), so a signature from another build of the same size passes.
 - **Play Protect does less.** Its log says the pre-install scan is skipped for incremental installs, and AOSP notifies the
-  verifier afterwards instead (`InstallPackageHelper.java:1748`). Users should be told.
+  verifier afterwards instead (`InstallPackageHelper.java:1748`).
 
 | case | expected | status |
 |---|---|---|
-| no `.idsig`, or one that does not match | stock, before any byte is sent | to test |
-| no `android.software.incremental_delivery` | stock, before any byte is sent | to test; A04 has v1, the emulator v2 [M] |
-| the device refuses the session, or the app is a system app | stock's own default falls back to streaming | to test |
-| the cable drops mid-stream | adb2 reports and does not retry; stock itself tries a streamed install first | tested on the A04: exit 1, but **a late cut deletes the app and its data** (above) |
-| non-debuggable app | dexopt is skipped on incremental too (`DexOptHelper.java:380`), so first runs may be slower | to measure, or limit to debuggable apps |
+| no `.idsig`, or one that does not match | stock, before any byte is sent | not tested |
+| no `android.software.incremental_delivery` | stock, before any byte is sent | not tested; A04 has v1, the emulator v2 [M] |
+| the device refuses the session, or the app is a system app | stock's own default falls back to streaming | not tested |
+| the cable drops mid-stream | stock itself tries a streamed install first | tested on the A04: exit 1, but **a late cut deletes the app and its data** (above) |
+| non-debuggable app | dexopt is skipped on incremental too (`DexOptHelper.java:380`), so first runs may be slower | not measured |
 
-## 5. Open
+## 5. Not measured
 
-- Whether the data-loss risk rules the route out is a founder decision, pending on #69.
-- n is 3 on one phone. The claim needs an `adb-bench` run with more rounds, and the A32 (the consumer's phone) is untested.
-- What `enableV4Signing` adds to a build is not measured.
+- n is 3 on one phone, so there is no benchmark claim. The A32 (the consumer's phone) is untested.
+- What `enableV4Signing` adds to a build.
 - WSL2 host: not tested.
 
-## 6. Design: does this `.idsig` belong to this APK?
+## 6. Does an `.idsig` belong to an APK?
 
-Holds for every way of enabling incremental. Reference: `bench/probes/install-fast/idsig_check.py`.
+The code for this was in #184 (merged, then removed) and #189 (never merged). Probes: `bench/probes/install-fast/idsig_check.py`
+and `idsig_tree.py`.
 
 - **Layout** (`client/incremental_utils.cpp:140-159` [C]): `version` i32, `hashingInfo` (i32 length + bytes), `signingInfo` (same), tree size
   i32, tree. All little-endian. `hashingInfo` holds algorithm i32, log2 block size u8, salt and root hash (each i32 length + bytes).
 - **Check:** SHA-256 over the APK in 4 KiB blocks (last one zero-padded), hash the digests level by level the
-  same way until one is left, compare with the root hash. The reference checks only that. adb2 also requires the stored
-  tree to equal the computed one, because stock sends it as is (`client/incremental_server.cpp:165-170`, `:361-394`) [C].
-  Layout: `bench/probes/install-fast/idsig_tree.py`.
-- **Accept** only version 2, SHA-256, 4 KiB blocks, an empty salt (fs-verity pads a salt, `V4Signature.java:54`, and
-  `apksigner` writes none) and a 32-byte root. Anything else counts as "no `.idsig`".
+  same way until one is left, compare with the root hash. Stock sends the stored tree as is
+  (`client/incremental_server.cpp:165-170`, `:361-394`) [C].
 - **Result on real Gradle files:** 7 of 7 cases as expected. Own signature matches (2 builds). Rejected: the other build's
   signature with an equal tree size (stock's size check accepts it), the same APK with one bit flipped, a truncated file, an unknown
   version, a missing file.
-- **Not covered:** who signed. The device checks that.
-- **A rewrite after the check:** stock gets a link to the APK's path, not the open file that was hashed. adb2 compares the
-  file's size and times (and on Unix its inode) before and after hashing, when staging, and again just before starting stock. A
-  rewrite after that last check is not seen, including while stock's `inc-server` is still reading; the device verifies the blocks
-  it gets against the root.
-- **Placement:** the parser and tree hashing are sans-IO, so they belong in `adb2-proto` (it already has `sha2`), with the reference cases as tests.
-- **Cost:** one full read and hash of the APK per install. Not measured in Rust; the bench below has to include it.
 
-## 7. Plan: the run that can back a claim
+## 7. Benchmark
 
-`launch.py` on the A04, release builds, same session. About 15 min of lease [E] (about 25 s per install, launch and check).
-
-- **Arms:** stock, incremental, second stock; adb2's route is added once it exists. 10 rounds, order rotating.
-- **Before:** `/data` >= 1.5 GB free, load1 < 8, no other emulator or audit running, battery and temperature recorded.
-- **Counts only if:** both stock arms agree within 15% on every median, stddev is at most 25% of the mean, and at least 8 of 10
-  rows per arm are counted. Otherwise rerun; no picking of rounds.
-- **Report:** install call and install-to-first-frame separately, with the USB 2.0 label. Lead with the second: it is what a test run waits for.
-- **Then:** the A32 when it is plugged in, and the fallback cases of §4 on the emulator and the A04.
+The `adb-bench` run that would have backed a claim was not made. `launch.py` is the probe behind §1.

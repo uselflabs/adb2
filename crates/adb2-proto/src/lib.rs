@@ -3,7 +3,6 @@
 pub mod agent;
 pub mod auth;
 pub mod exec;
-pub mod idsig;
 pub mod shell;
 pub mod smart;
 pub mod ui;
