@@ -1,0 +1,60 @@
+# ui tap: state after the tap, stock recipe against adb2
+  same  radio-by-id reset selects the control to start from 
+  same  radio-by-id stock recipe changes the screen 
+  DIFF  radio-by-id [auto] via=agent act_via=stock-adb tapped=[238, 1044] 
+  same  radio-by-id [stock] via=stock-adb act_via=stock-adb tapped=[238, 1044] 
+  same  radio-by-id [agent] via=agent act_via=native tapped=[238, 1044] 
+  same  radio-by-id [find, then --via stock: ui_slot_busy, nothing sent] 
+  same  radio-by-id [find, then tap] via=agent act_via=stock-adb 
+  same  radio-by-text reset selects the control to start from 
+  same  radio-by-text stock recipe changes the screen 
+  same  radio-by-text [auto] via=agent act_via=stock-adb tapped=[179, 918] 
+  same  radio-by-text [stock] via=stock-adb act_via=stock-adb tapped=[179, 918] 
+  same  radio-by-text [agent] via=agent act_via=native tapped=[179, 918] 
+  same  radio-by-text [find, then --via stock: ui_slot_busy, nothing sent] 
+  same  radio-by-text [find, then tap] via=agent act_via=stock-adb 
+  same  label-by-contains reset selects the control to start from 
+  same  label-by-contains stock recipe changes the screen 
+  same  label-by-contains [auto] via=agent act_via=stock-adb tapped=[411, 1170] 
+  same  label-by-contains [stock] via=stock-adb act_via=stock-adb tapped=[411, 1170] 
+  same  label-by-contains [agent] via=agent act_via=native tapped=[411, 1170] 
+  same  label-by-contains [find, then --via stock: ui_slot_busy, nothing sent] 
+  same  label-by-contains [find, then tap] via=agent act_via=stock-adb 
+# ui type: field content after typing
+  same  words stock types the text as asked 
+  same  words [auto] typed 11 via=agent act_via=stock-adb 
+  same  words [stock] typed 11 via=stock-adb act_via=stock-adb 
+  same  words [agent] typed 11 via=agent act_via=native 
+  same  quotes stock types the text as asked 
+  same  quotes [auto] typed 23 via=agent act_via=stock-adb 
+  same  quotes [stock] typed 23 via=stock-adb act_via=stock-adb 
+  same  quotes [agent] typed 23 via=agent act_via=native 
+  same  spaces stock types the text as asked 
+  same  spaces [auto] typed 23 via=agent act_via=stock-adb 
+  same  spaces [stock] typed 23 via=stock-adb act_via=stock-adb 
+  same  spaces [agent] typed 23 via=agent act_via=native 
+  same  dash stock types the text as asked 
+  same  dash [auto] typed 9 via=agent act_via=stock-adb 
+  same  dash [stock] typed 9 via=stock-adb act_via=stock-adb 
+  same  dash [agent] typed 9 via=agent act_via=native 
+  same  percent stock types the text as asked 
+  same  percent [auto] typed 11 via=agent act_via=stock-adb 
+  same  percent [stock] typed 11 via=stock-adb act_via=stock-adb 
+  same  percent [agent] typed 11 via=agent act_via=native 
+  same  all-95 stock types the text as asked 
+  same  all-95 [auto] typed 95 via=agent act_via=stock-adb 
+  same  all-95 [stock] typed 95 via=stock-adb act_via=stock-adb 
+  same  all-95 [agent] typed 95 via=agent act_via=native 
+# ui type after ui find, the helper not released between them
+  same  words [find, then type] via=agent act_via=stock-adb 
+  same  quotes [find, then type] via=agent act_via=stock-adb 
+# where one stock `input text` call does not type the text as asked: adb2 against the request
+  info  percent-s: one stock call typed 9 of 13 chars, equal to the request: False
+  same  percent-s [auto] typed 13 via=agent act_via=stock-adb 
+  same  percent-s [stock] typed 13 via=stock-adb act_via=stock-adb 
+  same  percent-s [agent] typed 13 via=agent act_via=native 
+  info  long-500: one stock call typed 221 of 500 chars, equal to the request: False
+  same  long-500 [auto] typed 500 via=agent act_via=stock-adb 
+  same  long-500 [stock] typed 500 via=stock-adb act_via=stock-adb 
+  same  long-500 [agent] typed 500 via=agent act_via=native 
+CASES=53 DIFFS=1
