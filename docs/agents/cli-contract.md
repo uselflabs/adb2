@@ -362,7 +362,8 @@ Default route and `via`: native; the stock recipe, with `fallback_reason`, when 
     of another version, one at its connection limit, or one that gave no answer (then not asked again for 30 s). The record expires
     290 s after the last shot it served, just under the helper's own 300 s.
   - **Starting it.** After a successful default-route shot without extra arguments and without a record, the detached process above
-    (`screenshot --install-agent-background --start-helper`) installs the agent, waits until no shot has run for 1.5 s (9 s at most),
+    (`screenshot --install-agent-background --start-helper`; `--start-helper-only` where the agent is not the call's
+    business) installs the agent where the paragraph above says it would, waits until no shot has run for 1.5 s (9 s at most),
     connects to a live helper or starts one (pushing the jar and, when asked, the capture library), takes one shot that it throws
     away (never stored or logged) and only then writes the record. A helper of another adb2 version is left alone. After a failure
     the next try is 10 minutes later at the earliest; 1 h after a root adbd or a helper that answers `unsupported`; 24 h for a

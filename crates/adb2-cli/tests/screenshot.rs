@@ -882,6 +882,31 @@ fn a_slow_link_is_abandoned_once_then_installed_to_completion_then_warm() {
     assert_eq!(v["via"], "native", "{v}");
 }
 
+/// The detached process installs the agent where it always did, on a call with no record. Spawned
+/// for the capture helper alone (#169) it must not: after an inline install was abandoned, a push
+/// behind the caller's back would undo the slow-link memory.
+#[test]
+fn a_start_for_the_capture_helper_alone_installs_no_agent() {
+    let t = tempdir("helper-only");
+    let f = cold_fake();
+    prime(&t.0, f.addr.port());
+    *f.dev.push_delay_ms.lock().unwrap() = 700;
+    stock_stub(&t.0, &stock_png());
+    let out = t.0.join("shot.png");
+    let v = json(&adb2(
+        &t.0,
+        Some(f.addr.port()),
+        &["--json", "screenshot", "-o", out.to_str().unwrap()],
+    ));
+    assert!(
+        v["fallback_reason"].as_str().unwrap().contains("abandoned"),
+        "{v}"
+    );
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    assert_eq!(pushes(&f), 1, "{:?}", shot_device::device_services(&f.dev));
+    assert!(!agent_present(&f));
+}
+
 /// Without `-s` the selector is `Any`; the flags belong to the device the server resolved.
 #[test]
 fn skip_flags_follow_the_resolved_serial_not_the_selector() {

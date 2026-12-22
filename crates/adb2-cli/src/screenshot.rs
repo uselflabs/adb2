@@ -179,9 +179,10 @@ pub fn try_run(
         ));
     }
     if rest.first() == Some(&OsStr::new("--install-agent-background")) {
-        let start_helper = match rest.get(1..) {
-            Some([]) => false,
-            Some([w]) if *w == "--start-helper" => true,
+        let (install, start_helper) = match rest.get(1..) {
+            Some([]) => (true, false),
+            Some([w]) if *w == "--start-helper" => (true, true),
+            Some([w]) if *w == "--start-helper-only" => (false, true),
             _ => return Some(usage(split, USAGE)),
         };
         let args = Args {
@@ -197,7 +198,7 @@ pub fn try_run(
             key: std::cell::OnceCell::new(),
             no_state: std::cell::Cell::new(false),
         };
-        return Some(run.helper(start_helper));
+        return Some(run.helper(install, start_helper));
     }
     let args = match parse(&rest) {
         Ok(a) => a,
@@ -667,29 +668,37 @@ impl Run<'_> {
                 let server = Server::new(n.server).with_deadline(self.budget.deadline());
                 self.serial(&server, &n)
             });
-        let start_helper = start.is_some();
+        // the agent is installed behind the caller's back only where it always was: after a shot
+        // with no install record. Every other route has dealt with the agent itself.
+        let (install, start_helper) = (helper.is_some(), start.is_some());
         if let Some(serial) = helper.or(start) {
-            self.spawn_helper(&serial, start_helper);
+            self.spawn_helper(&serial, install, start_helper);
         }
         code
     }
 
     /// After the shot is out: leave a detached `screenshot --install-agent-background` for this
     /// device (the resident agent's own background pattern: `resident::detach`, its own process
-    /// group, stdio closed). At most one start per [`HELPER_RESPAWN`] per device and agent build.
-    fn spawn_helper(&self, serial: &str, start_helper: bool) {
+    /// group, stdio closed). At most one start per [`HELPER_RESPAWN`] per device and agent build,
+    /// counted apart for a start without the agent install, which must not put off one with it.
+    fn spawn_helper(&self, serial: &str, install: bool, start_helper: bool) {
         let dev = self
             .device()
             .ok()
             .and_then(|n| self.device_key(&Server::new(n.server), &n));
         let key = dev.map(|d| d.1);
-        if flagged(&key, "bgspawn", HELPER_RESPAWN) {
+        let window = if install { "bgspawn" } else { "shotspawn" };
+        if flagged(&key, window, HELPER_RESPAWN) {
             return;
         }
-        flag(&key, "bgspawn");
+        flag(&key, window);
         let mut tail = vec!["screenshot", "--install-agent-background"];
         if start_helper {
-            tail.push("--start-helper");
+            tail.push(if install {
+                "--start-helper"
+            } else {
+                "--start-helper-only"
+            });
         }
         crate::resident::spawn_background(
             &self.split.args[..self.split.command.unwrap_or(0)],
@@ -698,11 +707,11 @@ impl Run<'_> {
         );
     }
 
-    /// The detached process: install the agent, then (`start_helper`) wait for a pause in the
+    /// The detached process: (`install`) install the agent, then (`start_helper`) wait for a pause in the
     /// shots and bring up the capture helper. One at a time per device (the resident agent's
     /// per-device start lock), a hard deadline for all of it, no output, no device setting
     /// touched. Neither step's outcome stops the other.
-    fn helper(&self, start_helper: bool) -> ExitCode {
+    fn helper(&self, install: bool, start_helper: bool) -> ExitCode {
         let Ok(n) = self.device() else {
             return ExitCode::SUCCESS;
         };
@@ -715,11 +724,11 @@ impl Run<'_> {
             return ExitCode::SUCCESS;
         };
         let bg = std::env::var("ADB2_BG_DEADLINE_MS").ok();
-        let install = helper_total(bg.as_deref());
+        let agent_total = helper_total(bg.as_deref());
         let total = if start_helper && bg.is_none() {
-            install + shot_helper::START_DELAY_MAX + shot_helper::START_STEP
+            agent_total + shot_helper::START_DELAY_MAX + shot_helper::START_STEP
         } else {
-            install
+            agent_total
         };
         let end = Instant::now() + total;
         // every device operation below has its own deadline; this is for anything that does not
@@ -727,7 +736,9 @@ impl Run<'_> {
             std::thread::sleep(total);
             std::process::exit(0);
         });
-        self.install_in_background(&n, Instant::now() + install);
+        if install {
+            self.install_in_background(&n, Instant::now() + agent_total);
+        }
         if start_helper
             && !background_off()
             && let Some(host) = Host::new(n.server, serial)
