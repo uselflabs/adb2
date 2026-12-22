@@ -24,14 +24,15 @@ trap 'rm -rf "$TMP"' EXIT
 # libadb2shot.so (crates/adb2-shot) for the ABIs adb2-agent ships, into $TMP/lib/<abi>/.
 native() {
   local pair target abi var f flags sysroot
-  local sep=$'\x1f' dir=$REPO/target/ui-helper cargo_home=${CARGO_HOME:-$HOME/.cargo}
+  # a fresh target directory: cargo would not rebuild for a changed wrapper
+  local sep=$'\x1f' dir=$TMP/target cargo_home=${CARGO_HOME:-$HOME/.cargo}
   sysroot=$(cd "$REPO" && rustc --print sysroot)
   # -z defs: an import no linked library exports fails here, not in System.load on a device.
   # 16 KB segments for 16 KB kernels; icf and RELR (API 30+) only shrink it. No build paths and no
   # build id: the bytes must not depend on where it was built.
   flags=-Clink-arg=-Wl,-z,max-page-size=16384
   for f in -Clink-arg=-Wl,-z,defs -Clink-arg=-Wl,--build-id=none -Clink-arg=-Wl,--icf=all -Clink-arg=-Wl,--pack-dyn-relocs=relr \
-    "--remap-path-prefix=$sysroot=/rust" "--remap-path-prefix=$cargo_home=/cargo" "--remap-path-prefix=$REPO=/adb2"; do
+    "--remap-path-prefix=$sysroot=/rust" "--remap-path-prefix=$cargo_home=/cargo" "--remap-path-prefix=$REPO=/adb2" "--remap-path-prefix=$dir=/target"; do
     flags+=$sep$f
   done
   for pair in aarch64-linux-android:arm64-v8a x86_64-linux-android:x86_64; do
@@ -39,9 +40,12 @@ native() {
     abi=${pair#*:}
     var=CARGO_TARGET_$(echo "$target" | tr 'a-z-' 'A-Z_')_LINKER
     (cd "$REPO" && env "$var=$NDKBIN/${target}30-clang" CARGO_ENCODED_RUSTFLAGS="$flags" CARGO_TARGET_DIR="$dir" \
+      RUSTC_WRAPPER="$HERE/rustc-stable-metadata.sh" \
       cargo build --locked -p adb2-shot --profile shot --target "$target")
     mkdir -p "$TMP/lib/$abi"
-    cp "$dir/$target/shot/libadb2shot.so" "$TMP/lib/$abi/"
+    # .comment names the compilers of the NDK's own objects, which differ between its macOS and
+    # Linux packages; nothing reads it
+    "$NDKBIN/llvm-objcopy" --remove-section=.comment "$dir/$target/shot/libadb2shot.so" "$TMP/lib/$abi/libadb2shot.so"
   done
   LLVM_READELF=$NDKBIN/llvm-readelf "$REPO/tools/check-agent-align.sh" "$TMP"/lib/*/libadb2shot.so
 }
