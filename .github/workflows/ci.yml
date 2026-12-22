@@ -84,3 +84,9 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;37.0.0" "platforms;android-37.0" "ndk;28.2.13676358"
       - run: android/ui-helper/build.sh test
       - run: android/ui-helper/build.sh check
+      # build.sh check keeps nothing: rebuild and publish what this host produced, to compare it
+      - if: failure()
+        run: android/ui-helper/build.sh build "$RUNNER_TEMP/adb2-ui-linux.jar"
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with: { name: adb2-ui-jar-built-here, path: "${{ runner.temp }}/adb2-ui-linux.jar", retention-days: 7 }
