@@ -647,9 +647,10 @@ impl Run<'_> {
                 ),
             },
         };
-        let reason = match (helper_reason, reason) {
-            (Some(h), Some(r)) => Some(format!("{h}; {r}")),
-            (h, r) => h.or(r),
+        // the route's own reason stays first: the contract names them by how they start
+        let reason = match (reason, helper_reason) {
+            (Some(r), Some(h)) => Some(format!("{r}; {h}")),
+            (r, h) => r.or(h),
         };
         let (code, delivered) = match res {
             Ok(d) => {
@@ -723,7 +724,9 @@ impl Run<'_> {
         let Some(_one_at_a_time) = state.try_install_guard(serial) else {
             return ExitCode::SUCCESS;
         };
-        let bg = std::env::var("ADB2_BG_DEADLINE_MS").ok();
+        let bg = std::env::var("ADB2_BG_DEADLINE_MS")
+            .ok()
+            .filter(|_| cfg!(debug_assertions));
         let agent_total = helper_total(bg.as_deref());
         let total = if start_helper && bg.is_none() {
             agent_total + shot_helper::START_DELAY_MAX + shot_helper::START_STEP

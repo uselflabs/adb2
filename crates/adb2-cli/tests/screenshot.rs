@@ -103,6 +103,9 @@ fn adb2_env(
         c.path_stock();
     }
     c.env("ADB2_STATE_DIR", t.join("state"));
+    // these tests are not about the capture helper, and their fake device has none: start none
+    // (tests/screenshot_helper.rs has those)
+    c.env("ADB2_RESIDENT", "connect");
     c.envs(envs.iter().copied());
     c.env("ADB2_AGENT_DIR", agent_dir(t));
     if let Some(p) = port {
@@ -893,9 +896,12 @@ fn a_start_for_the_capture_helper_alone_installs_no_agent() {
     *f.dev.push_delay_ms.lock().unwrap() = 700;
     stock_stub(&t.0, &stock_png());
     let out = t.0.join("shot.png");
-    let v = json(&adb2(
+    let v = json(&adb2_env(
         &t.0,
         Some(f.addr.port()),
+        true,
+        Some("fake"),
+        &[("ADB2_RESIDENT", "auto")],
         &["--json", "screenshot", "-o", out.to_str().unwrap()],
     ));
     assert!(

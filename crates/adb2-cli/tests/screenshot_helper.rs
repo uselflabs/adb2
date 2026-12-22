@@ -556,7 +556,7 @@ fn a_dead_or_stale_helper_falls_back_and_is_forgotten() {
         let v = f.shot_alone();
         assert_eq!(v["via"], "stock-adb", "{case}: {v}");
         assert!(
-            reason(&v).starts_with("helper capture not used"),
+            reason(&v).contains("helper capture not used"),
             "{case}: {v}"
         );
         assert_eq!(std::fs::read(f.out()).unwrap(), stock_png());

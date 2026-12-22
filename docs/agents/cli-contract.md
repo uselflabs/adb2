@@ -357,7 +357,8 @@ Default route and `via`: native; the stock recipe, with `fallback_reason`, when 
   - **The default route** asks a helper only when the host has a record that a capture worked in one with this adb2's jar: one
     `localabstract:` connection and one op, nothing started, pushed, replaced or released. With no record nothing is sent about the
     helper. The attempt gets at most 3 s, and no more than half of what is left of `--timeout`. Anything but a whole PNG falls back to
-    the routes above in the same call, and `fallback_reason` starts `helper capture not used (<cause>)`: a helper error code
+    the routes above in the same call, and `fallback_reason` contains `helper capture not used (<cause>)`, after that route's own
+    reason when it has one. Causes: a helper error code
     (`unsupported`, `too_large`, `capture_failed`, `no_library`, `bad_library`, `bad_request`, `other`), a helper that is gone or
     of another version, one at its connection limit, or one that gave no answer (then not asked again for 30 s). The record expires
     290 s after the last shot it served, just under the helper's own 300 s.
@@ -371,7 +372,8 @@ Default route and `via`: native; the stock recipe, with `fallback_reason`, when 
     caller's output or status.
   - **What this means for a run of shots.** The first shot takes the routes above. So does every shot that begins before the helper has
     proven itself: with shots far apart, only the first; in a back-to-back loop, all shots of about the first 9 s and of the start
-    that follows. The same happens again after each idle stop.
+    that follows: as a count, about (9 s + the start time) divided by the time one shot takes, so more than
+    ten shots on a device where a shot takes under a second. The same happens again after each idle stop.
   - **What stays on the device:** the helper process until it has been idle for 300 s, and its directory
     `/data/local/tmp/adb2-ui-<hash>/` (jar, secret, capture library). A capture takes no UiAutomation slot.
   - **Stopping and opting out:** `adb2 ui release` ends the helper (the next plain shot starts it again). `ADB2_NO_BACKGROUND=1` or

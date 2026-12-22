@@ -139,7 +139,7 @@ release()
 verdict("the helper is gone", helpers() == [])
 v = shot()
 verdict("the shot comes by another route and says why", v["ok"] and v["via"] != "agent"
-        and v.get("fallback_reason", "").startswith("helper capture not used"))
+        and "helper capture not used" in v.get("fallback_reason", ""))
 time.sleep(32)  # a background process is spawned at most once per 30 s
 v = wait_helper_route()
 verdict("the helper is back", v.get("via") == "agent")
