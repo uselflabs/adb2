@@ -432,7 +432,7 @@ def faults(jar):
     c, r = h.conn(), h.conn()
     for i in range(1, 9):
         send_only(c, i)  # 120 MB of replies: more than any buffer on the way holds
-    # ShotRules.SEND_STALL_MS is 20 s and a partly sent write waits it twice; the rest is margin
+    # ShotRules.SEND_STALL_MS is 20 s and 51 s has been measured until the process ends; the rest is margin
     t0 = time.time()
     statuses = set()
     time.sleep(3)
@@ -520,8 +520,8 @@ def matrix(jar, reps):
             verdict("landscape: the frames are wider than tall",
                     bool(valid) and all(field(r[2], "w") > field(r[2], "h") > 0 for r in valid))
         verdict(f"{name}: the oracle sees one pixel", bool(neg) and field(neg[0][2], "diff_pixels") == 1)
-    atexit.unregister(put_back)
     put_back()
+    atexit.unregister(put_back)  # only now: a signal during the restore runs it again at exit
     h.stop()
 
 
@@ -553,7 +553,8 @@ def smoke(jar):
     route = "DisplayControl" if any("libandroid_servers.so" in m for m in lines) else "no DisplayControl in this process"
     say("  token route:", route)
     log_lines = adb("logcat", "-d", "-T", since).stdout.decode(errors="replace").splitlines()
-    keys = ("Calling main entry dev.adb2.", "libadb2shot", "libandroid_servers", "h.jar")
+    # on a borrowed phone another app's lines must not be saved: our own jar path and classes only
+    keys = (h.dir + "/h.jar", "Calling main entry dev.adb2.")
     for m in [m for m in log_lines if any(k in m for k in keys)][:20]:
         say("  logcat:", m[19:240])
     h.stop()

@@ -229,6 +229,9 @@ public class SelfTest {
         has("a probe past its limit is temporary", shot,
                 "p\\.destroyForcibly\\(\\);\\s*throw new ShotRules\\.Temporary\\(");
         has("so is a killed one", shot, "if \\(ShotRules\\.temporaryExit\\(rc\\)\\) \\{\\s*throw new ShotRules\\.Temporary\\(");
+        has("DisplayControl is loaded only after the probe", shot,
+                "displayControl\\.get\\(\\(\\) -> \\{\\s*probeDisplayControl\\(\\);\\s*return loadDisplayControl\\(\\);");
+        has("and a failed probe stops there", shot, "if \\(rc != 0\\) throw new Failure\\(");
         has("the probe does not judge the display count", source(srcDir, "ShotProbe.java"), "Shot\\.probeRoute\\(\\);");
     }
 

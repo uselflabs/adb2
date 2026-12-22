@@ -4,7 +4,8 @@
 #
 #   build.sh build [OUT.jar]   compile + d8 + zip; default OUT = crates/adb2-cli/assets/adb2-ui.jar
 #   build.sh check             build to a temp file and `cmp` it with the committed jar (CI)
-#   build.sh test              run test/SelfTest.java on the host JVM (pure Session class)
+#   build.sh test              run test/SelfTest.java on the host JVM (the classes without android.*
+#                              imports, and source pins on the wiring of those with them)
 #
 # Toolchain (CI pins the same): JDK 17, Android SDK build-tools 37.0.0, platform android-37.0,
 # NDK 28.2.13676358, the Rust of rust-toolchain.toml with both Android targets.

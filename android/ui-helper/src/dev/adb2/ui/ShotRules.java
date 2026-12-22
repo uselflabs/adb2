@@ -132,8 +132,9 @@ public final class ShotRules {
      * release and the process TTL from ending the process. It bounds a stall, not the reply.
      * LocalSocket.setSoTimeout sets SO_SNDTIMEO too (LocalSocketImpl.java:485-492) and the native
      * write sends the rest after a partial send (core/jni/android_net_LocalSocketImpl.cpp:222-235,
-     * both frameworks/base android-17.0.0_r2), so a client that stopped can be given up on only
-     * after two waits: observed between one and two on the API 37 emulator.
+     * both frameworks/base android-17.0.0_r2), so giving up on a client that stopped can take more
+     * than one wait. Measured on the API 37 emulator: releases ended the process 51 s after the
+     * client stopped reading.
      */
     public static final int SEND_STALL_MS = 20_000;
 
