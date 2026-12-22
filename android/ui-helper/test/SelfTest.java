@@ -3,7 +3,9 @@
 // (bench/probes/resident-agent/vectors.py). Run: android/ui-helper/build.sh test
 import java.io.File;
 import dev.adb2.ui.Idle;
+import dev.adb2.ui.Lifetime;
 import dev.adb2.ui.Session;
+import dev.adb2.ui.ShotRules;
 
 import java.io.ByteArrayInputStream;
 
@@ -37,6 +39,7 @@ public class SelfTest {
     static final String HELLO = "0200cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc24303132333435363738396162636465663031323334353637383961626364656630313233147838365f36342d6c696e75782d616e64726f6964";
     static final String REQ_DUMP = "090000002001000000e8030000dbf28a0d429e61486848a5bbdfc752ba63b6892022f8ade6baa80e0857f388b7";
     static final String REQ_RELEASE = "050000002102000000f17c591668c6f026b44b1ad67d12e3ce0652957e1b313e8783ea6733e58b2564";
+    static final String REQ_SHOT = "050000003001000000e1bfdbf2681e240d8bd3ef47eb736cabb1a46c20bf92b2f63f35118906526e30";
     static final String RESP_OK = "3300000000010000003c3f786d6c2076657273696f6e3d27312e30273f3e3c68696572617263687920726f746174696f6e3d2230222f3e835d7ce3363b718f5449003854bab1c730d1a84d5952642e1dc8ff363139f306";
     static final String RESP_ERR = "2f00000001020000006e6f5f726f6f740a746865206163746976652077696e646f7720686173206e6f20726f6f74206e6f646521fb0e67956504a0b867dc31766f7c3f4349a73fb38025249492de9ab23a4557";
 
@@ -100,7 +103,7 @@ public class SelfTest {
         idle.begin(true);
         idle.end(true, 0);
         for (long t = 1_000; t <= 3_000; t += 1_000) {
-            idle.begin(false); // a non-ui op (the planned capture service) every second
+            idle.begin(false); // a non-ui op (the capture service) every second
             eq("ui idle while a non-ui op runs", "" + (t * 1_000_000L / 1_000_000L), "" + idle.uiIdleMs(t * 1_000_000L));
             idle.end(false, t * 1_000_000L);
         }
@@ -178,11 +181,344 @@ public class SelfTest {
         } catch (Session.AuthException e) {
             eq("oversized frame refused", "refused", "refused");
         }
+        shot();
         if (failed > 0) {
             System.out.println(failed + " failed");
             System.exit(1);
         }
         System.out.println("all ok");
+    }
+
+    /** The capture op (crates/adb2-proto/src/shot.rs): its request rule, and the helper's lifetime rules. */
+    static void shot() throws Exception {
+        eq("shot op", "30", Integer.toHexString(ShotRules.OP_SHOT));
+        Session s = new Session(unhex(SECRET), unhex(NS), unhex(HELLO));
+        s.acceptClient(unhex(CLIENT));
+        // python: struct.pack("<IBI", 5, 0x30, 1) + its HMAC under k_c2s with counter 0
+        eq("open shot request", "30/1/", describe(s.open(new ByteArrayInputStream(unhex(REQ_SHOT)))));
+        eq("shot request is empty", "true", "" + ShotRules.validRequest(new byte[0]));
+        eq("shot request with bytes refused", "false", "" + ShotRules.validRequest(new byte[1]));
+        eq("largest png", "16777211", "" + ShotRules.MAX_PNG);
+        s.seal(0, 1, new byte[ShotRules.MAX_PNG]); // the frame limit takes exactly this
+        eq("fits", "true", "" + ShotRules.fits(ShotRules.MAX_PNG));
+        eq("one byte more does not", "false", "" + ShotRules.fits(ShotRules.MAX_PNG + 1));
+
+        lifetimeWithAStuckDump();
+        lifetimeAgainstAnExit();
+        captureFailures();
+        captureLibrary();
+        captureWiring(System.getProperty("ui.src"));
+    }
+
+    /**
+     * That UiHelper and Shot use the rules tested above. Both import android.*, so this reads their
+     * sources: it sees a removed call, not a wrong one (shot_proof.py faults runs them on a device).
+     */
+    static void captureWiring(String srcDir) throws Exception {
+        String helper = source(srcDir, "UiHelper.java");
+        String shot = source(srcDir, "Shot.java");
+        has("a shot reply is sent under the stall limit, and its connection closes when told to", helper,
+                "if \\(f\\.kind == ShotRules\\.OP_SHOT\\) \\{\\s*ShotRules\\.withSendTimeout\\(s::setSoTimeout, ShotRules\\.SEND_STALL_MS,"
+                        + "\\s*\\(\\) -> done\\[0\\] = handle\\(sess, f, out\\)\\);");
+        has("DisplayControl is kept in one static", shot,
+                "static final ShotRules\\.Once<Class<\\?>> displayControl = new ShotRules\\.Once<>\\(\\);");
+        has("and every token comes through it", shot, "tokenFrom\\(displayControl\\.get\\(");
+        eq("no other Once", "1", "" + (shot.split("new ShotRules\\.Once", -1).length - 1));
+        has("below API 34 nothing is started", shot, "byte\\[\\] png\\(\\) throws Failure \\{\\s*"
+                + "if \\(!ShotRules\\.supportsSdk\\(Build\\.VERSION\\.SDK_INT\\)\\) \\{\\s*throw ");
+        has("a capture runs on the bounded worker", shot, "return bounded\\.call\\(Shot::capture, TIMEOUT_MS\\);");
+        has("a probe past its limit is temporary", shot,
+                "p\\.destroyForcibly\\(\\);\\s*throw new ShotRules\\.Temporary\\(");
+        has("so is a killed one", shot, "if \\(ShotRules\\.temporaryExit\\(rc\\)\\) \\{\\s*throw new ShotRules\\.Temporary\\(");
+        has("DisplayControl is loaded only after the probe", shot,
+                "displayControl\\.get\\(\\(\\) -> \\{\\s*probeDisplayControl\\(\\);\\s*return loadDisplayControl\\(\\);");
+        has("and a failed probe stops there", shot, "if \\(rc != 0\\) throw new Failure\\(");
+        has("the library's directory is checked against our uid, and a fault stops there", shot,
+                "fault = ShotRules\\.dirFault\\(parent\\.st_mode, parent\\.st_uid, Os\\.getuid\\(\\)\\);\\s*"
+                        + "if \\(fault != null\\) throw new Failure\\(\"capture_failed\",");
+        has("the file's owner is compared with our uid", shot,
+                "ShotRules\\.libraryFault\\(st\\.st_mode, st\\.st_uid, Os\\.getuid\\(\\), sha, wanted\\);");
+        has("one open, which follows no link and cannot block on a fifo", shot,
+                "Os\\.open\\(lib\\.getPath\\(\\),\\s*OsConstants\\.O_RDONLY \\| OsConstants\\.O_NOFOLLOW \\| OsConstants\\.O_NONBLOCK, 0\\)");
+        has("and the facts and the bytes are those of what was opened", shot,
+                "Os\\.fstat\\(fd\\)[\\s\\S]*ShotRules\\.sha256Hex\\(new FileInputStream\\(fd\\)\\)[\\s\\S]*ShotRules\\.libraryFault\\(");
+        has("a fault stops the load, and only a load that returned is remembered", shot,
+                "if \\(fault != null\\) throw new Failure\\(\"bad_library\", ask \\+ \" \" \\+ fault\\);\\s*try \\{\\s*System\\.load\\(lib\\.getPath\\(\\)\\);\\s*\\} catch \\(UnsatisfiedLinkError e\\) \\{\\s*"
+                        + "throw new Failure\\(\"unsupported\", e\\.toString\\(\\)\\);\\s*\\}\\s*loaded = true;");
+        eq("nothing else loads or remembers", "1 1", (shot.split("System\\.load\\(", -1).length - 1) + " "
+                + (shot.split("loaded = true", -1).length - 1));
+        has("the helper gives Shot its directory", helper, "Shot\\.dir = new File\\(secretPath\\)\\.getParentFile\\(\\);");
+        has("the probe does not judge the display count", source(srcDir, "ShotProbe.java"), "Shot\\.probeRoute\\(\\);");
+    }
+
+    /** What the helper accepts before it loads the capture library from its own directory. */
+    static void captureLibrary() throws Exception {
+        // SHA-256 of "abc", FIPS 180-2 appendix B.1; the name is pinned to the same one in shot.rs
+        String abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        eq("the file is named by its content", "libadb2shot-ba7816bf8f01.so", ShotRules.libraryName(abc));
+        eq("hashed as a stream", abc,
+                ShotRules.sha256Hex(new java.io.ByteArrayInputStream(new byte[] {'a', 'b', 'c'})));
+
+        String other = "0" + abc.substring(1);
+        eq("ours, not writable by others, the right bytes", "null null",
+                ShotRules.libraryFault(0100444, 2000, 2000, abc, abc) + " "
+                        + ShotRules.libraryFault(0100755, 2000, 2000, abc, abc));
+        eq("group may write it", "is writable by group or others", ShotRules.libraryFault(0100464, 2000, 2000, abc, abc));
+        eq("others may write it", "is writable by group or others", ShotRules.libraryFault(0100446, 2000, 2000, abc, abc));
+        eq("another user's", "is owned by another user", ShotRules.libraryFault(0100444, 10123, 2000, abc, abc));
+        eq("a directory", "is not a regular file", ShotRules.libraryFault(040700, 2000, 2000, abc, abc));
+        eq("a fifo", "is not a regular file", ShotRules.libraryFault(010600, 2000, 2000, abc, abc));
+        eq("other bytes", "has another SHA-256", ShotRules.libraryFault(0100444, 2000, 2000, other, abc));
+
+        eq("the helper's directory", "null", "" + ShotRules.dirFault(040700, 2000, 2000));
+        eq("open to the group", "is writable by group or others", ShotRules.dirFault(040770, 2000, 2000));
+        eq("open to others", "is writable by group or others", ShotRules.dirFault(040702, 2000, 2000));
+        eq("of another user", "is owned by another user", ShotRules.dirFault(040700, 0, 2000));
+        eq("not a directory", "is not a directory", ShotRules.dirFault(0100600, 2000, 2000));
+    }
+
+    static String source(String dir, String name) throws Exception {
+        return new String(java.nio.file.Files.readAllBytes(new java.io.File(dir, name).toPath()), "UTF-8");
+    }
+
+    static void has(String what, String source, String regex) {
+        eq(what, "true", "" + java.util.regex.Pattern.compile(regex).matcher(source).find());
+    }
+
+    /** What a failed, slow or unread capture leaves behind (#185 review, findings 2 to 6). */
+    static void captureFailures() throws Exception {
+        eq("no capture route below API 34", "false false true true", ShotRules.supportsSdk(30) + " "
+                + ShotRules.supportsSdk(33) + " " + ShotRules.supportsSdk(34) + " " + ShotRules.supportsSdk(37));
+
+        // DisplayControl is loaded once: a second class loader could not open its library again
+        final int[] loads = {0};
+        ShotRules.Once<String> once = new ShotRules.Once<>();
+        java.util.concurrent.Callable<String> load = () -> "class" + ++loads[0];
+        eq("loaded once, then kept", "class1 class1 1", once.get(load) + " " + once.get(load) + " " + loads[0]);
+        ShotRules.Once<String> dead = new ShotRules.Once<>();
+        final int[] probes = {0};
+        String seen = "";
+        for (int i = 0; i < 4; i++) {
+            try {
+                dead.get(() -> {
+                    throw new IllegalStateException("probe " + ++probes[0]);
+                });
+            } catch (IllegalStateException e) {
+                seen += e.getMessage() + ";";
+            }
+        }
+        eq("a failed load is remembered", "1 probe 1;probe 1;probe 1;probe 1;", probes[0] + " " + seen);
+
+        // a temporary failure is tried again, but not before the pause; a permanent one never
+        eq("a probe killed by SIGKILL is temporary, other exits are not", "true false false false",
+                ShotRules.temporaryExit(137) + " " + ShotRules.temporaryExit(1) + " "
+                        + ShotRules.temporaryExit(134) + " " + ShotRules.temporaryExit(139));
+        final long[] now = {0};
+        eq("temporary: once, held through the pause, then tried again",
+                "1:late 1:late 2:class 2:class", retries(now, new ShotRules.Temporary("late")));
+        eq("out of memory is temporary", "1:oom 1:oom 2:class 2:class", retries(now, new OutOfMemoryError("oom")));
+        eq("a probe that could not start is temporary", "1:fork 1:fork 2:class 2:class",
+                retries(now, new java.io.IOException("fork")));
+        eq("permanent: never tried again", "1:gone 1:gone 1:gone 1:gone", retries(now, new NoSuchMethodException("gone")));
+
+        java.util.concurrent.ExecutorService worker = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+            Thread t = new Thread(r);
+            t.setDaemon(true);
+            return t;
+        });
+        ShotRules.Bounded bounded = new ShotRules.Bounded(worker);
+        final java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        eq("a task that outlives the limit", "TimeoutException", outcome(bounded, () -> {
+            await(release);
+            return "late";
+        }, 100));
+        eq("nothing queues behind it", "Busy", outcome(bounded, () -> "queued", 1_000));
+        release.countDown();
+        Thread.sleep(200);
+        eq("and the worker serves again once it returns", "ok", outcome(bounded, () -> "ok", 1_000));
+
+        // the send timeout covers the reply and only the reply: reads wait without limit
+        final StringBuilder order = new StringBuilder();
+        ShotRules.withSendTimeout(ms -> order.append(ms).append(' '), 15_000, () -> order.append("send "));
+        eq("timeout around the send", "15000 send 0 ", order.toString());
+        order.setLength(0);
+        try {
+            ShotRules.withSendTimeout(ms -> order.append(ms).append(' '), 15_000, () -> {
+                throw new java.io.IOException("stalled");
+            });
+        } catch (java.io.IOException e) {
+            order.append(e.getMessage());
+        }
+        eq("restored when the send fails", "15000 0 stalled", order.toString());
+    }
+
+    /** Gets at 0, 59, 60 and 120 from a loader that fails the first time only, as "calls:answer". */
+    static String retries(long[] now, Throwable first) {
+        ShotRules.Once<String> once = new ShotRules.Once<>(() -> now[0], 60);
+        final int[] calls = {0};
+        StringBuilder seen = new StringBuilder();
+        for (long t : new long[] {0, 59, 60, 120}) {
+            now[0] = t;
+            String got;
+            try {
+                got = once.get(() -> {
+                    if (++calls[0] == 1) {
+                        if (first instanceof Error) throw (Error) first;
+                        throw (Exception) first;
+                    }
+                    return "class";
+                });
+            } catch (Throwable e) {
+                got = e.getMessage();
+            }
+            seen.append(seen.length() == 0 ? "" : " ").append(calls[0]).append(':').append(got);
+        }
+        return seen.toString();
+    }
+
+    static String outcome(ShotRules.Bounded b, java.util.concurrent.Callable<String> task, long ms) {
+        try {
+            return b.call(task, ms);
+        } catch (Exception e) {
+            return e.getClass().getSimpleName();
+        }
+    }
+
+    /** Runs `body` on its own thread; false when it has not finished within `ms`. */
+    static boolean finishes(long ms, Runnable body) throws InterruptedException {
+        Thread t = new Thread(body);
+        t.setDaemon(true);
+        t.start();
+        t.join(ms);
+        return !t.isAlive();
+    }
+
+    /** A thread holding the UiAutomation lock, as a dump does in waitForIdle, until `done`. */
+    static Thread stuckDump(Object uiLock, java.util.concurrent.CountDownLatch done) throws InterruptedException {
+        java.util.concurrent.CountDownLatch held = new java.util.concurrent.CountDownLatch(1);
+        Thread t = new Thread(() -> {
+            synchronized (uiLock) {
+                held.countDown();
+                await(done);
+            }
+        });
+        t.setDaemon(true);
+        t.start();
+        held.await();
+        return t;
+    }
+
+    static void await(java.util.concurrent.CountDownLatch l) {
+        try {
+            l.await();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    static void lifetimeWithAStuckDump() throws Exception {
+        final Object uiLock = new Object();
+        final Lifetime life = new Lifetime(uiLock, 0);
+        java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        Thread dump = stuckDump(uiLock, done);
+        final String[] seen = {"not run"};
+        boolean finished = finishes(2_000, () -> {
+            life.begin(false);
+            life.capture(() -> seen[0] = life.capturing() + " " + Thread.holdsLock(life));
+            life.end(false, 1_000_000L);
+        });
+        eq("a capture begins, runs and ends while a dump is stuck", "true", "" + finished);
+        eq("counted while it runs, no monitor held", "true false", seen[0]);
+        done.countDown();
+        dump.join(5_000);
+        eq("cleared after", "false", "" + life.capturing());
+        try {
+            life.capture(() -> {
+                throw new IllegalStateException("capture failed");
+            });
+            eq("a throwing capture propagates", "thrown", "returned");
+        } catch (IllegalStateException e) {
+            eq("a throwing capture propagates", "thrown", "thrown");
+        }
+        eq("cleared after a throw", "false", "" + life.capturing());
+    }
+
+    static void lifetimeAgainstAnExit() throws Exception {
+        final long ms = 1_000_000L;
+        final Object uiLock = new Object();
+        // a release that waits behind a dump, with a capture starting meanwhile
+        final Lifetime life = new Lifetime(uiLock, 0);
+        java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        Thread dump = stuckDump(uiLock, done);
+        final boolean[] released = {false};
+        Thread release = new Thread(() -> released[0] = life.exitForRelease());
+        release.setDaemon(true);
+        release.start();
+        java.util.concurrent.CountDownLatch in = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch out = new java.util.concurrent.CountDownLatch(1);
+        Thread capture = new Thread(() -> life.capture(() -> {
+            in.countDown();
+            await(out);
+        }));
+        capture.setDaemon(true);
+        capture.start();
+        eq("the capture starts before the exit is decided", "true",
+                "" + in.await(2, java.util.concurrent.TimeUnit.SECONDS));
+        done.countDown();
+        release.join(5_000);
+        eq("so the release does not exit", "false false", released[0] + " " + life.exiting());
+        eq("nor does the watchdog", "false", "" + life.exitIfDue(10_000 * ms, 1_000, false, true, 0, 32));
+        out.countDown();
+        capture.join(5_000);
+        dump.join(5_000);
+
+        // the process TTL and the recycle rule
+        eq("not before the TTL", "false", "" + life.exitIfDue(999 * ms, 1_000, false, true, 0, 32));
+        life.begin(true);
+        eq("not while a request runs", "false", "" + life.exitIfDue(10_000 * ms, 1_000, false, false, 0, 32));
+        life.end(true, 10_000 * ms);
+        eq("a UiAutomation that cannot reconnect ends it at once", "true",
+                "" + life.exitIfDue(10_000 * ms, 1_000, false, false, 0, 32));
+        final String[] ran = {"not run"};
+        eq("no capture after the decision", "false", "" + life.capture(() -> ran[0] = "ran"));
+        eq("and nothing ran", "not run", ran[0]);
+        eq("no request either", "false", "" + life.begin(false));
+        final Lifetime idleOne = new Lifetime(uiLock, 0);
+        eq("the TTL exit", "true", "" + idleOne.exitIfDue(1_000 * ms, 1_000, false, true, 0, 32));
+        final Lifetime released2 = new Lifetime(uiLock, 0);
+        eq("an idle release exits", "true", "" + released2.exitForRelease());
+        eq("no capture after a release", "false", "" + released2.capture(() -> ran[0] = "ran"));
+
+        // both exits racing a capture, many times: a capture that runs never sees the decision
+        int overtaken = 0;
+        for (int i = 0; i < 4_000; i++) {
+            final Lifetime l = new Lifetime(uiLock, 0);
+            final boolean byTtl = i % 2 == 0;
+            final java.util.concurrent.CyclicBarrier go = new java.util.concurrent.CyclicBarrier(2);
+            final boolean[] bad = {false};
+            Thread c = new Thread(() -> {
+                meet(go);
+                l.capture(() -> {
+                    Thread.yield();
+                    bad[0] = l.exiting();
+                });
+            });
+            c.start();
+            meet(go);
+            if (byTtl) l.exitIfDue(10_000 * ms, 1_000, false, true, 0, 32);
+            else l.exitForRelease();
+            c.join(5_000);
+            if (bad[0]) overtaken++;
+        }
+        eq("exits racing a capture that was overtaken", "0", "" + overtaken);
+    }
+
+    static void meet(java.util.concurrent.CyclicBarrier b) {
+        try {
+            b.await();
+        } catch (InterruptedException | java.util.concurrent.BrokenBarrierException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     static String describe(Session.Frame f) {

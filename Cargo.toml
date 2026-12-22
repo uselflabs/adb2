@@ -24,3 +24,12 @@ strip = true
 inherits = "release"
 strip = false
 debug = true
+
+# libadb2shot-<abi>.so beside the committed UI helper jar (android/ui-helper/build.sh): small,
+# because it is pushed to a device and hashed there before it is loaded; unwind, because a panic
+# must not end the helper.
+[profile.shot]
+inherits = "release"
+panic = "unwind"
+# speed: the encode is the per-shot cost, and "z" made this library larger, not smaller (#169)
+opt-level = 3

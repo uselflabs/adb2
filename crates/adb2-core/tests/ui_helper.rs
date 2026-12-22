@@ -3,7 +3,7 @@
 //! (`adb2_proto::auth::Server`, the same codec the Java helper is pinned to by shared vectors).
 #![cfg(unix)]
 
-use adb2_core::agent::ui_helper::{self, CallError, ConnectError, Miss, UiSession};
+use adb2_core::agent::ui_helper::{self, CallError, ConnectError, Jar, Miss, UiSession};
 use adb2_core::transport::{Deadline, Server};
 use adb2_proto::agent::{STATUS_ERR, STATUS_OK};
 use adb2_proto::auth::{Server as AuthServer, ServerHello};
@@ -19,6 +19,11 @@ const SECRET: [u8; 32] = [
     26, 27, 28, 29, 30, 31,
 ];
 const JAR_SHA: [u8; 32] = [0xcc; 32];
+/// A jar no fake helper runs.
+const OUR_JAR: Jar = Jar {
+    bytes: b"jar",
+    sha256: [0x11; 32],
+};
 const XML: &[u8] =
     b"<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation=\"0\"/>";
 
@@ -336,7 +341,7 @@ fn open_without_leave_to_start_reads_a_vanishing_helper_as_absent() {
             &Server::new(f.addr),
             &Selector::Serial("emulator-5576".into()),
             &SECRET,
-            b"jar",
+            &OUR_JAR,
             false,
             None,
             dl(),
@@ -376,7 +381,7 @@ fn a_full_helper_is_busy_never_squatted_and_a_release_to_it_is_not_a_success() {
             &Server::new(f.addr),
             &sel,
             &SECRET,
-            b"jar",
+            &OUR_JAR,
             start_ok,
             None,
             dl(),
@@ -430,7 +435,11 @@ fn a_reply_in_the_old_format_is_an_error_never_xml_minus_four_bytes() {
 fn a_helper_of_a_jar_we_did_not_hash_is_not_ours_to_read() {
     let f = fake(Mode::Normal);
     let s = connect(&f).unwrap();
-    assert!(!s.runs_jar(b"some other jar"));
+    assert!(!s.runs_jar(&OUR_JAR));
+    assert!(s.runs_jar(&Jar {
+        sha256: JAR_SHA,
+        ..OUR_JAR
+    }));
 }
 
 /// A device with no helper at first. `exec:` (the start script, whose stdin is the 32-byte
@@ -495,7 +504,7 @@ fn a_helper_that_answers_after_our_start_must_run_our_jar() {
         &Server::new(f.addr),
         &Selector::Serial("emulator-5576".into()),
         &SECRET,
-        b"jar",
+        &OUR_JAR,
         true,
         None,
         dl(),

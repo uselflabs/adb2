@@ -1,0 +1,10 @@
+probe: rc 10 hashes 1 {"schema":1,"op":"ui dump","ok":false,"via":"agent","serial":"stub-serial","error":{"kind":"device_not_found","message":"device 'stub-serial' not found"},"status":10,"duration_ms":2}
+
+old hashes per call {1}
+  in-process hash time median 0.046 ms (p25 0.042, p75 0.053)
+  ui dump against the stub, whole process median 3.718 ms (p25 3.551, p75 3.843)
+  --adb2-version (no hashing) median 3.180 ms (p25 3.032, p75 3.309)
+new hashes per call {1}
+  in-process hash time median 0.619 ms (p25 0.491, p75 0.783)
+  ui dump against the stub, whole process median 4.355 ms (p25 4.152, p75 4.554)
+  --adb2-version (no hashing) median 3.234 ms (p25 3.071, p75 3.369)

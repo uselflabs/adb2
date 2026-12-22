@@ -1,0 +1,20 @@
+[package]
+name = "adb2-shot"
+description = "libadb2shot.so: the UI helper's JNI entry that locks a captured buffer and encodes it"
+# See adb2-png: the committed jar must not change with a release bump.
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "adb2shot"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+adb2-png = { path = "../adb2-png" }
+
+[target.'cfg(target_os = "android")'.dependencies]
+# exactly 0.3.0: later 0.3 releases add a proc macro, one more thing the jar's bytes would depend on
+jni-sys = "=0.3.0"

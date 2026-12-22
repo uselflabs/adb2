@@ -273,10 +273,13 @@ answers = []
 stop = time.time() + 6
 
 
+UNKNOWN_OP = 0x7F  # no service: ui is 0x20..0x2f, capture 0x30 (#169)
+
+
 def pump():
     rid = 100
     while time.time() < stop:
-        answers.append(c.call(0x30, b"", rid=rid)[0])
+        answers.append(c.call(UNKNOWN_OP, b"", rid=rid)[0])
         rid += 1
         time.sleep(0.3)
 
@@ -288,7 +291,7 @@ rc = stock_rc()
 th.join()
 c.s.close()
 run(A + ["forward", "--remove", f"tcp:{port}"])
-say(f"  helper {pid0} (--ttl 2) got op 0x30 every 0.3 s ({len(answers)} answers, statuses {sorted(set(answers))}); 4.5 s after its last ui op stock rc {rc} (0: slot free); helper {helpers_running()}")
+say(f"  helper {pid0} (--ttl 2) got op 0x7f every 0.3 s ({len(answers)} answers, statuses {sorted(set(answers))}); 4.5 s after its last ui op stock rc {rc} (0: slot free); helper {helpers_running()}")
 verdict("non-ui ops do not hold the slot", rc == "0" and len(answers) >= 10 and helpers_running() == pid0)
 release()
 

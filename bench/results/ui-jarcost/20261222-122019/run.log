@@ -1,0 +1,117 @@
+jarcost audit: old jar 7bebe315e163, new jar e4605f20c2f3, limits: present 20 ms (decides), missing 100 ms, 24 present + 24 missing rounds per device
+waiting for a quiet host: load1 9.5
+== emulator (emulator TCP): both arms print stock's bytes (33769 bytes, bracketed by two stock dumps)
+waiting for a quiet host: load1 8.5
+   stock control after 0 rounds: 2050 2068 2060 ms, load1 7.5/7.4
+   1/48 missing old first: old 1337 new 1339 diff +2 (start +93) ms, load1 7.4/7.1
+   2/48 present old first: old 1304 new 1322 diff +18 (start +2) ms, load1 7.1/6.7
+   3/48 missing new first: old 1354 new 1325 diff -29 (start +5) ms, load1 6.7/6.2
+   4/48 present new first: old 1296 new 1473 diff +177 (start +163) ms, load1 6.2/6.0
+   5/48 missing old first: old 1342 new 1336 diff -6 (start +13) ms, load1 6.0/5.8
+   6/48 present old first: old 1293 new 1286 diff -7 (start -1) ms, load1 5.8/5.7
+   7/48 missing new first: old 1319 new 1370 diff +51 (start +11) ms, load1 5.7/5.3
+   8/48 present new first: old 1296 new 1292 diff -5 (start +11) ms, load1 5.3/4.8
+   9/48 missing old first: old 1648 new 1572 diff -76 (start -85) ms, load1 4.8/4.6
+   10/48 present old first: old 1311 new 1301 diff -10 (start +11) ms, load1 4.6/4.3
+   11/48 missing new first: old 1360 new 1372 diff +12 (start -2) ms, load1 4.3/4.1
+   12/48 present new first: old 1317 new 1353 diff +35 (start +6) ms, load1 4.1/3.5
+   13/48 missing old first: old 1364 new 1362 diff -2 (start +3) ms, load1 3.5/3.3
+   14/48 present old first: old 1353 new 1300 diff -53 (start -19) ms, load1 3.3/4.4
+   15/48 missing new first: old 1379 new 1366 diff -14 (start -3) ms, load1 4.4/4.4
+   16/48 present new first: old 1315 new 1381 diff +66 (start +21) ms, load1 4.4/6.9
+   stock control after 16 rounds: 2069 2058 2066 ms, load1 6.9/6.4
+   17/48 missing old first: old 1336 new 1398 diff +62 (start +43) ms, load1 6.4/6.0
+   18/48 present old first: old 1335 new 1329 diff -6 (start -6) ms, load1 6.0/5.6
+   19/48 missing new first: old 1380 new 1392 diff +12 (start -4) ms, load1 5.6/5.5
+   20/48 present new first: old 1331 new 1323 diff -7 (start -5) ms, load1 5.5/6.2
+   dropped missing round: load: load1 8.5 at the end of the round
+waiting for a quiet host: load1 8.5
+   21/48 missing old first: old 1412 new 1356 diff -56 (start -30) ms, load1 7.5/7.1
+   22/48 present old first: old 1339 new 1301 diff -38 (start -14) ms, load1 7.1/7.0
+   dropped missing round: load: load1 9.0 at the end of the round
+waiting for a quiet host: load1 9.0
+   23/48 missing new first: old 1379 new 1383 diff +3 (start -6) ms, load1 7.5/7.1
+   24/48 present new first: old 1341 new 1349 diff +8 (start +3) ms, load1 7.1/6.8
+   25/48 missing old first: old 1372 new 1383 diff +11 (start +1) ms, load1 6.8/6.1
+   26/48 present old first: old 1335 new 1338 diff +3 (start +16) ms, load1 6.1/5.9
+   27/48 missing new first: old 1399 new 1376 diff -23 (start -9) ms, load1 5.9/5.6
+   28/48 present new first: old 1352 new 1347 diff -5 (start +7) ms, load1 5.6/5.3
+   29/48 missing old first: old 1333 new 1380 diff +46 (start +23) ms, load1 5.3/5.0
+   30/48 present old first: old 1368 new 1328 diff -40 (start -5) ms, load1 5.0/4.7
+   31/48 missing new first: old 1367 new 1381 diff +14 (start +6) ms, load1 4.7/4.4
+   32/48 present new first: old 1342 new 1313 diff -29 (start -4) ms, load1 4.4/4.3
+   stock control after 32 rounds: 2084 2081 2097 ms, load1 4.3/4.5
+   33/48 missing old first: old 1381 new 1360 diff -21 (start +2) ms, load1 4.5/4.2
+   34/48 present old first: old 1322 new 1341 diff +19 (start -2) ms, load1 4.2/4.1
+   35/48 missing new first: old 1355 new 1396 diff +42 (start +10) ms, load1 4.1/4.0
+   36/48 present new first: old 1323 new 1326 diff +3 (start -1) ms, load1 4.0/4.4
+   37/48 missing old first: old 1380 new 1360 diff -20 (start -7) ms, load1 4.4/4.3
+   38/48 present old first: old 1314 new 1325 diff +11 (start +3) ms, load1 4.3/4.1
+   39/48 missing new first: old 1356 new 1398 diff +42 (start -2) ms, load1 4.1/4.1
+   40/48 present new first: old 1339 new 1324 diff -15 (start +11) ms, load1 4.1/4.3
+   41/48 missing old first: old 1372 new 1383 diff +12 (start +10) ms, load1 4.3/4.0
+   42/48 present old first: old 1330 new 1337 diff +7 (start +2) ms, load1 4.0/3.7
+   43/48 missing new first: old 1368 new 1398 diff +30 (start +21) ms, load1 3.7/3.6
+   44/48 present new first: old 1319 new 1333 diff +14 (start -7) ms, load1 3.6/3.7
+   45/48 missing old first: old 1371 new 1371 diff -1 (start +9) ms, load1 3.7/3.8
+   46/48 present old first: old 1330 new 1329 diff -2 (start +15) ms, load1 3.8/3.7
+   47/48 missing new first: old 1372 new 1354 diff -19 (start -21) ms, load1 3.7/3.6
+   48/48 present new first: old 1345 new 1325 diff -20 (start +6) ms, load1 3.6/4.7
+   stock control after 48 rounds: 2086 2086 2115 ms, load1 4.7/4.2
+== emulator took 407 s
+== phone (USB 2.0): both arms print stock's bytes (29460 bytes, bracketed by two stock dumps)
+   stock control after 0 rounds: 3148 3125 3105 ms, load1 3.9/3.5
+   1/48 missing old first: old 2875 new 2944 diff +70 (start +17) ms, load1 3.5/3.0
+   2/48 present old first: old 2614 new 2591 diff -23 (start -15) ms, load1 3.0/2.9
+   3/48 missing new first: old 2938 new 2937 diff -1 (start +42) ms, load1 2.9/2.6
+   4/48 present new first: old 2578 new 2576 diff -2 (start +21) ms, load1 2.6/2.4
+   5/48 missing old first: old 2857 new 2872 diff +15 (start -46) ms, load1 2.4/2.2
+   6/48 present old first: old 2569 new 2512 diff -57 (start -67) ms, load1 2.2/2.1
+   7/48 missing new first: old 2905 new 2801 diff -104 (start -58) ms, load1 2.1/1.8
+   8/48 present new first: old 2627 new 2599 diff -28 (start +0) ms, load1 1.8/1.9
+   9/48 missing old first: old 2836 new 2922 diff +86 (start +51) ms, load1 1.9/2.0
+   10/48 present old first: old 2571 new 2579 diff +8 (start +52) ms, load1 2.0/2.0
+   11/48 missing new first: old 3001 new 2890 diff -111 (start +7) ms, load1 2.0/2.0
+   12/48 present new first: old 2616 new 2547 diff -70 (start -35) ms, load1 2.0/2.0
+   13/48 missing old first: old 2850 new 2952 diff +102 (start +84) ms, load1 2.0/1.9
+   14/48 present old first: old 2608 new 2621 diff +13 (start +31) ms, load1 1.9/2.1
+   15/48 missing new first: old 2809 new 2922 diff +113 (start +109) ms, load1 2.1/1.9
+   16/48 present new first: old 2575 new 2560 diff -16 (start +4) ms, load1 1.9/1.8
+   stock control after 16 rounds: 3127 3089 3126 ms, load1 1.8/1.7
+   17/48 missing old first: old 2919 new 2912 diff -7 (start +1) ms, load1 1.7/1.5
+   18/48 present old first: old 2558 new 2522 diff -37 (start -110) ms, load1 1.5/1.3
+   19/48 missing new first: old 2885 new 2891 diff +6 (start +9) ms, load1 1.3/1.3
+   20/48 present new first: old 2573 new 2570 diff -3 (start +2) ms, load1 1.3/1.5
+   21/48 missing old first: old 2871 new 2887 diff +16 (start +49) ms, load1 1.5/1.4
+   22/48 present old first: old 2606 new 2646 diff +40 (start +15) ms, load1 1.4/1.9
+   23/48 missing new first: old 2739 new 2864 diff +126 (start +108) ms, load1 1.9/2.0
+   24/48 present new first: old 2520 new 2612 diff +92 (start +80) ms, load1 2.0/2.2
+   25/48 missing old first: old 2867 new 2868 diff +1 (start +20) ms, load1 2.2/2.2
+   26/48 present old first: old 2623 new 2616 diff -6 (start -3) ms, load1 2.2/2.1
+   27/48 missing new first: old 2803 new 2692 diff -111 (start -36) ms, load1 2.1/2.1
+   28/48 present new first: old 2604 new 2556 diff -49 (start +7) ms, load1 2.1/2.0
+   29/48 missing old first: old 2781 new 2808 diff +27 (start +17) ms, load1 2.0/1.9
+   30/48 present old first: old 2551 new 2554 diff +3 (start +34) ms, load1 1.9/1.8
+   31/48 missing new first: old 2798 new 2864 diff +66 (start +90) ms, load1 1.8/1.7
+   32/48 present new first: old 2582 new 2584 diff +2 (start +28) ms, load1 1.7/2.0
+   stock control after 32 rounds: 3074 3019 3143 ms, load1 2.0/2.0
+   33/48 missing old first: old 2776 new 2870 diff +94 (start +96) ms, load1 2.0/1.8
+   34/48 present old first: old 2614 new 2608 diff -5 (start +3) ms, load1 1.8/1.8
+   35/48 missing new first: old 2726 new 2909 diff +183 (start +121) ms, load1 1.8/1.9
+   36/48 present new first: old 2436 new 2582 diff +146 (start +114) ms, load1 1.9/1.9
+   37/48 missing old first: old 2802 new 2915 diff +113 (start +103) ms, load1 1.9/1.7
+   38/48 present old first: old 2583 new 2564 diff -19 (start -37) ms, load1 1.7/2.2
+   39/48 missing new first: old 2900 new 2945 diff +45 (start -20) ms, load1 2.2/2.0
+   40/48 present new first: old 2675 new 2579 diff -97 (start -12) ms, load1 2.0/1.7
+   41/48 missing old first: old 2882 new 2917 diff +35 (start +10) ms, load1 1.7/1.4
+   42/48 present old first: old 2710 new 2596 diff -114 (start -106) ms, load1 1.4/1.5
+   43/48 missing new first: old 3083 new 3157 diff +74 (start +39) ms, load1 1.5/1.6
+   44/48 present new first: old 2574 new 2768 diff +194 (start +109) ms, load1 1.6/1.3
+   45/48 missing old first: old 2915 new 2923 diff +8 (start +49) ms, load1 1.3/1.2
+   46/48 present old first: old 2615 new 2673 diff +58 (start +89) ms, load1 1.2/3.0
+   47/48 missing new first: old 2900 new 2800 diff -100 (start -79) ms, load1 3.0/3.9
+   48/48 present new first: old 2476 new 2578 diff +102 (start +128) ms, load1 3.9/3.5
+   stock control after 48 rounds: 3111 3082 3117 ms, load1 3.5/3.1
+== phone took 534 s
+results: bench/results/ui-jarcost/20261222-122019
+privacy check: no phone serial, home path or user name in the results

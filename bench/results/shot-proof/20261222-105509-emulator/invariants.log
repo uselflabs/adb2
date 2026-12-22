@@ -1,0 +1,20 @@
+mode invariants serial <serial> HEAD 6073b6ff5bc397d19459fa93ed57f12a0d9d3c88
+== 1: capture takes no UiAutomation slot and does not refresh the ui clock
+PASS first shot of a fresh helper is a PNG status 0, 428715 B
+PASS stock uiautomator dump works while the capture service is live 
+PASS stock screencap works while the capture service is live 
+PASS a shot with a payload is bad_request status 2, 33 B b'bad_request\nshot takes no payload'
+PASS a dump works 0
+PASS shots do not keep the ui slot past its 4 s TTL 21 shots, stock dump rc 0
+== 1: a shot sent while a dump waits for an animating screen to go idle returns first
+PASS the shot returns while the dump is still waiting shot at 0.94 s, dump at 10.71 s (status 1 b'not_idle\nno idle state within 3000 ms (1')
+PASS the dump really waited (3 s or more) 10.71 s
+== 2: a release during a capture leaves the process; an idle loop ends at the process TTL
+PASS the shot in flight is answered whole status 0, 432091 B
+  release status 0; helper alive after it: True (True when the release overlapped the capture)
+PASS a capture loop keeps the process past its TTL 
+PASS after the loop stops the process exits at its TTL 
+== 5: a capture that fails leaves the ui service working (jar without the native library)
+PASS the failure is a typed unsupported status 1, 154 B b'unsupported\njava.lang.UnsatisfiedLinkError: dlopen failed: library "/data/local/tmp/adb2-shotproof-a26fbc6e/h.jar!/lib/arm64-v8a/libadb2shot.so" not found'
+PASS a dump still works afterwards 0
+VERDICT PASS
