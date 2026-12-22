@@ -23,6 +23,7 @@ r, o = new["results"][0], old["results"][0]
 assert r["mean"] == o["mean"] and r["times"] == o["times"], new_raw
 num = re.compile(r'(?<=[:\[,])-?[0-9][0-9.eE+-]*')
 assert num.findall(new_raw) == num.findall(old_raw), "numbers changed"
+assert new_raw == old_raw.replace("-s 17 ", "-s <serial> ").replace('b 17\\"', 'b <serial>\\"'), "only the serial may change"
 assert r["command"] == 'adb2 -s <serial> ui find --text "a\\b <serial>"', r["command"]
 PY
 [ "$(cat "$T/o/hyperfine.log")" = "Benchmark 1: adb2 -s <serial> ui find (<serial> runs)" ]

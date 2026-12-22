@@ -103,6 +103,7 @@ export FIND_TEXT
 
 # wrapper scripts: both arms pay the same bash start. The `*_direct` cases drop it, except
 # `ui_find_direct`, which needs the wrapper to keep the find text off its command line and so repeats `ui_find`.
+# `ui_dump_cold` is the other exception: only its stock arm has a wrapper, so stock alone pays a bash start.
 A2="$ROOT/$ADB2"; [ "${ADB2#/}" != "$ADB2" ] && A2=$ADB2
 mk() { printf '#!/bin/bash\n%s\n' "$2" > "$OUT/cmds/$1.sh"; chmod +x "$OUT/cmds/$1.sh"; }
 export ANDROID_ADB_SERVER_PORT ADB2_STATE_DIR
@@ -224,7 +225,7 @@ stock_block stock2
   echo "# ui-find bench ($TAG, $TRANSPORT)"; echo
   echo "drift gate (stock1 vs stock2, 15%):"; echo '```'
   python3 -I bench/compare.py "$OUT/stock1" "$OUT/stock2" --max-drift 15; echo "exit: $?"; echo '```'; echo
-  echo "Labels: stock \`ui_dump_serve\` is adb2's own shell-v2 recipe inside one serve session (the in-session comparator), not stock adb; \`ui_dump_cold\` means no helper process, the jar already pushed; \`ui_dump\`, \`ui_find\`, \`ui_pass_tty\` run through a bash wrapper on both arms, \`*_direct\` are adb2 alone, except \`ui_find_direct\`, which runs through the same \`exec\` wrapper as \`ui_find\` (the find text is kept off the recorded command line, so it is a repeat of \`ui_find\`, not a wrapper-free arm; the wrapper-free numbers in earlier result dirs are not comparable) (stock's recipe is two processes, so it has no direct arm)."; echo
+  echo "Labels: stock \`ui_dump_serve\` is adb2's own shell-v2 recipe inside one serve session (the in-session comparator), not stock adb; \`ui_dump_cold\` means no helper process, the jar already pushed, and only its stock arm runs through a bash wrapper (one bash start charged to stock alone); \`ui_dump\`, \`ui_find\`, \`ui_pass_tty\` run through a bash wrapper on both arms, \`*_direct\` are adb2 alone, except \`ui_find_direct\`, which runs through the same \`exec\` wrapper as \`ui_find\` (the find text is kept off the recorded command line, so it is a repeat of \`ui_find\`, not a wrapper-free arm; the wrapper-free numbers in earlier result dirs are not comparable) (stock's recipe is two processes, so it has no direct arm)."; echo
   echo "adb2 against stock1 (compare.py, same names):"; echo '```'
   python3 -I bench/compare.py "$OUT/stock1" "$OUT/adb2"; echo '```'
   echo "adb2 against stock2:"; echo '```'; python3 -I bench/compare.py "$OUT/stock2" "$OUT/adb2"; echo '```'
