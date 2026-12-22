@@ -96,7 +96,9 @@ Holds for every way of enabling incremental. Reference: `bench/probes/install-fa
 - **Layout** (`client/incremental_utils.cpp:140-159` [C]): `version` i32, `hashingInfo` (i32 length + bytes), `signingInfo` (same), tree size
   i32, tree. All little-endian. `hashingInfo` holds algorithm i32, log2 block size u8, salt and root hash (each i32 length + bytes).
 - **Check:** SHA-256 over the APK in 4 KiB blocks (last one zero-padded, salt first if any), hash the digests level by level the
-  same way until one is left, compare with the root hash. The tree stored in the file is not trusted.
+  same way until one is left, compare with the root hash. The reference checks only that. adb2 also requires the stored
+  tree to equal the computed one, because stock sends it as is (`client/incremental_server.cpp:165-170`, `:361-394`) [C].
+  Layout: `bench/probes/install-fast/idsig_tree.py`.
 - **Accept** only version 2, SHA-256, 4 KiB blocks and a 32-byte root. Anything else counts as "no `.idsig`".
 - **Result on real Gradle files:** 7 of 7 cases as expected. Own signature matches (2 builds). Rejected: the other build's
   signature with an equal tree size (stock's size check accepts it), the same APK with one bit flipped, a truncated file, an unknown
