@@ -1,6 +1,9 @@
 //! `adb2 screenshot [-o FILE]` (#74): one PNG of the screen, by the fastest route that is exact.
 //!
-//! Default route (`native`): `screencap | adb2-agent encode png-fast` in one `shell,v2` call
+//! Default route (`auto`): the resident helper's capture op when the host has a record of one
+//! (#169, [`crate::shot_helper`]), else the native route, else stock.
+//!
+//! Native route: `screencap | adb2-agent encode png-fast` in one `shell,v2` call
 //! ([`adb2_core::screenshot`]), pixel-identical to stock's `screencap -p` (`docs/research/screen-ui.md`
 //! section 2 B). Anything that is not certain falls back to the stock recipe
 //! `exec-out screencap -p` and says why (`fallback_reason`): shell v2 missing, no agent for the
@@ -46,7 +49,8 @@ const INSTALL_GRACE: Duration = Duration::from_millis(200);
 /// build) then lets the install finish, so a slow link costs one slow call, not a loop.
 const SLOW_LINK_MEMORY: Duration = Duration::from_secs(3600);
 
-/// The hard deadline of the detached install helper a cold call leaves behind. A push over a slow
+/// The hard deadline of the agent install in the detached process a cold call leaves behind (the
+/// helper start after it has its own time: [`Run::helper`]). A push over a slow
 /// USB link takes seconds, never half a minute; a helper that is still running then is stuck and
 /// must not outlive its welcome on the user's machine. `ADB2_BG_DEADLINE_MS` overrides it (tests).
 const HELPER_DEADLINE: Duration = Duration::from_secs(30);

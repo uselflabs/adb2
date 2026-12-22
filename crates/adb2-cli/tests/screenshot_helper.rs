@@ -64,6 +64,8 @@ struct Dev {
     jar_pushed: bool,
     pushed: Vec<(String, Vec<u8>)>,
     log: Vec<String>,
+    /// Every request the adb server got, in order.
+    wire: Vec<String>,
     ops: Vec<u8>,
 }
 
@@ -104,6 +106,7 @@ fn fake(name: &str) -> Fake {
         jar_pushed: false,
         pushed: Vec::new(),
         log: Vec::new(),
+        wire: Vec::new(),
         ops: Vec::new(),
     }));
     let (d, state) = (dev.clone(), t.0.join("state"));
@@ -128,6 +131,7 @@ fn read_request(s: &mut TcpStream) -> Option<String> {
 
 fn serve(dev: &Mutex<Dev>, state: &Path, mut s: TcpStream) {
     while let Some(req) = read_request(&mut s) {
+        dev.lock().unwrap().wire.push(req.clone());
         if req.starts_with("host:tport:") {
             s.write_all(b"OKAY\x01\0\0\0\0\0\0\0").unwrap();
             continue;
@@ -354,12 +358,17 @@ impl Fake {
     fn clear(&self) {
         self.set(|d| {
             d.log.clear();
+            d.wire.clear();
             d.ops.clear();
         });
     }
 
     fn log(&self) -> Vec<String> {
         self.dev.lock().unwrap().log.clone()
+    }
+
+    fn wire(&self) -> Vec<String> {
+        self.dev.lock().unwrap().wire.clone()
     }
 
     fn ops(&self) -> Vec<u8> {
@@ -426,7 +435,10 @@ fn a_known_live_helper_serves_the_shot_with_one_connection() {
         "{v}"
     );
     assert_eq!(std::fs::read(f.out()).unwrap(), helper_png());
-    assert_eq!(f.log(), ["localabstract"]);
+    let wire = f.wire();
+    assert_eq!(wire.len(), 2, "{wire:?}");
+    assert_eq!(wire[0], "host:tport:serial:fake");
+    assert!(wire[1].starts_with("localabstract:adb2-ui-"), "{wire:?}");
     assert_eq!(f.ops(), [0x30]);
     assert_eq!(f.stock_calls(), 0);
 }
@@ -437,8 +449,24 @@ fn with_no_record_nothing_is_sent_about_the_helper() {
     f.set(|d| d.listening = true);
     let v = f.shot_alone();
     assert_eq!(v["via"], "stock-adb", "{v}");
-    assert_eq!(f.log(), Vec::<String>::new());
+    assert_eq!(f.wire(), Vec::<String>::new());
     assert!(!f.t.0.join("state/secret").exists(), "no secret is created");
+    // with no `-s` today's route asks for the serial, once, and the helper route adds nothing
+    let out = f.out();
+    let mut c = Command::new(env!("CARGO_BIN_EXE_adb2"));
+    c.hermetic().env("PATH", &f.t.0).path_stock();
+    c.env("ADB2_STATE_DIR", f.t.0.join("state"));
+    c.env("ADB2_AGENT_DIR", f.t.0.join("no-agents"));
+    c.env("ADB2_NO_BACKGROUND", "1");
+    c.args([
+        "-P",
+        &f.port.to_string(),
+        "screenshot",
+        "-o",
+        out.to_str().unwrap(),
+    ]);
+    assert!(c.output().unwrap().status.success());
+    assert_eq!(f.wire(), ["host:get-serialno"]);
 }
 
 #[test]
@@ -676,7 +704,7 @@ fn a_library_that_is_not_ours_is_never_pushed() {
 #[test]
 fn nothing_is_started_for_these_calls() {
     for case in [
-        "stock", "native", "exec-out", "failed", "optout", "off", "connect", "nostate",
+        "stock", "native", "exec-out", "args", "failed", "optout", "off", "connect", "nostate",
     ] {
         let f = fake(&format!("nostart-{case}"));
         f.set(|d| (d.listening, d.jar_pushed) = (false, true));
@@ -688,6 +716,7 @@ fn nothing_is_started_for_these_calls() {
                 std::fs::write(f.t.0.join("answer"), b"no").unwrap();
                 assert_eq!(f.shot()["ok"], false);
             }
+            "args" => drop(f.run(&[], &["screenshot", "-d", "0"])),
             "optout" => drop(f.shot_alone()),
             "off" => drop(f.shot_with(&[("ADB2_RESIDENT", "off")], &[])),
             "connect" => drop(f.shot_with(&[("ADB2_RESIDENT", "connect")], &[])),
@@ -739,10 +768,14 @@ fn old_api_levels_and_root_are_left_alone_and_remembered() {
 
 /// Ages every flag file past the 30 s spawn window, but not past any backoff.
 fn forget_spawn_window(f: &Fake) {
+    age_flags(f, 60);
+}
+
+fn age_flags(f: &Fake, secs: u64) {
     for e in std::fs::read_dir(f.t.0.join("state")).unwrap().flatten() {
         if e.file_name().to_string_lossy().starts_with("flag-") {
             let file = std::fs::File::options().write(true).open(e.path()).unwrap();
-            file.set_modified(std::time::SystemTime::now() - Duration::from_secs(60))
+            file.set_modified(std::time::SystemTime::now() - Duration::from_secs(secs))
                 .unwrap();
         }
     }
@@ -786,6 +819,47 @@ fn a_helper_that_keeps_failing_is_tried_once_in_minutes() {
     // (the `getprop` of the agent install step, which has no agent to push here, is not ours)
     for seen in ["start", "localabstract", "sdk"] {
         assert_eq!(f.count(seen), 0, "{:?}", f.log());
+    }
+}
+
+/// How long each kind of failure keeps the next try away: nothing just under, a try just over.
+#[test]
+fn each_backoff_lasts_as_long_as_its_cause() {
+    for (case, secs) in [
+        ("failed", 600),
+        ("unsupported", 3600),
+        ("root", 3600),
+        ("sdk33", 86_400),
+    ] {
+        let f = fake(&format!("window-{case}"));
+        f.set(|d| {
+            d.jar_pushed = true;
+            match case {
+                "failed" => d.start_says = Some("adb2-ui error setup mkdir"),
+                "root" => d.start_says = Some("ROOT"),
+                "sdk33" => d.sdk = "33",
+                _ => {
+                    d.listening = true;
+                    d.shot = Shot::Err(1, b"unsupported\nno display token".to_vec());
+                }
+            }
+        });
+        let tried = |d: &Dev| d.log.iter().any(|l| l == "start" || l == "sdk") || !d.ops.is_empty();
+        f.shot();
+        f.wait_background(tried);
+        f.settle();
+        f.clear();
+        age_flags(&f, secs - 10);
+        f.shot();
+        f.settle();
+        assert!(
+            !tried(&f.dev.lock().unwrap()),
+            "{case}: tried within {secs} s: {:?}",
+            f.log()
+        );
+        age_flags(&f, secs + 10);
+        f.shot();
+        f.wait_background(tried);
     }
 }
 

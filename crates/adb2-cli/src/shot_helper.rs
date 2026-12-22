@@ -39,8 +39,13 @@ const RECORD_TTL: Duration = Duration::from_secs(290);
 const ATTEMPT: Duration = Duration::from_secs(3);
 /// A device below API 34 stays one until it is updated.
 const NEVER_BACKOFF: Duration = Duration::from_secs(24 * 3600);
+/// A root adbd, or a helper that answered `unsupported`. Not for good: `adb unroot` undoes the
+/// first, and the code also covers what passes, such as an HDR frame or a second display.
+const NO_CAPTURE_BACKOFF: Duration = Duration::from_secs(3600);
 /// The pause between the shot and the helper's start: its JVM and library load take CPU the
-/// next shot would want. Picked from rough emulator trials, not measured to be the best.
+/// next shot would want. A first value: rough emulator trials (exploratory, loaded host) showed a
+/// second shot no slower than stock's with 0 as with this delay, so they do not decide it, and
+/// no phone has been tried.
 pub const START_DELAY: Duration = Duration::from_millis(1500);
 /// A steady loop of shots still gets its helper after this long.
 pub const START_DELAY_MAX: Duration = Duration::from_secs(10);
@@ -132,6 +137,7 @@ impl Host {
     fn backed_off(&self) -> bool {
         self.within("shotbackoff", UNSUPPORTED_BACKOFF)
             || self.within("shotnever", NEVER_BACKOFF)
+            || self.within("shotunsupported", NO_CAPTURE_BACKOFF)
             || self.within("shothung", HUNG_BACKOFF)
     }
 
@@ -254,8 +260,12 @@ pub fn prove(host: &Host, sel: &Selector, end: Instant) {
             match shot::sdk_level(&server, sel, by) {
                 // checked before the start: the start script accepts API 30, the capture does not
                 Ok(Some(sdk)) if sdk < 34 => Err("shotnever"),
-                Ok(Some(_)) => shot::start_and_connect(&server, sel, &secret, jar, by)
-                    .map_err(|_| "shotbackoff"),
+                Ok(Some(_)) => {
+                    shot::start_and_connect(&server, sel, &secret, jar, by).map_err(|e| match e {
+                        OpenError::Start(StartError::Unsupported(_)) => "shotunsupported",
+                        _ => "shotbackoff",
+                    })
+                }
                 Ok(None) => Err("shotbackoff"),
                 Err(_) => return,
             }
@@ -263,7 +273,10 @@ pub fn prove(host: &Host, sel: &Selector, end: Instant) {
         Err(_) => Err("shotbackoff"),
     };
     let done = session.and_then(|mut s| {
-        shot::capture_pushing(&mut s, &server, sel, &secret, LIBS, by).map_err(|_| "shotbackoff")
+        shot::capture_pushing(&mut s, &server, sel, &secret, LIBS, by).map_err(|e| match e {
+            CaptureError::Helper(h) if h.code == ErrorCode::Unsupported => "shotunsupported",
+            _ => "shotbackoff",
+        })
     });
     match done {
         Ok(_) => host.proven(),
