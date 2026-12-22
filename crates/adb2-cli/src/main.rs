@@ -1,5 +1,7 @@
 mod budget;
 mod helpers;
+#[cfg(any(unix, windows))]
+mod incremental;
 mod json;
 mod json_run;
 mod native;
@@ -121,6 +123,23 @@ fn main() -> ExitCode {
         return code;
     }
     let budget = split.timeout_ms.map(|ms| budget::Budget::new(ms, started));
+    // held until stock is done with it: it removes the staging folder when dropped
+    #[cfg(any(unix, windows))]
+    let staged = {
+        let install = incremental::prepare(&mut split);
+        if let Some(n) = install.interrupted {
+            return passthrough::die_of_signal(n);
+        }
+        match install.not_used {
+            Some(why) if split.json => mode.reason = Some(why.into()),
+            // stderr only: Flutter parses stock's stdout. A closed stderr must not panic.
+            Some(why) => {
+                let _ = writeln!(std::io::stderr(), "adb2: {why}");
+            }
+            None => {}
+        }
+        install.staged
+    };
     if split.json {
         return json_run::run(&split, budget, mode);
     }
@@ -135,13 +154,18 @@ fn main() -> ExitCode {
         return code;
     }
     via::note("stock-adb");
+    #[cfg(any(unix, windows))]
+    if let Some(staged) = staged {
+        return passthrough::run_child(&split.args, budget, false, staged);
+    }
     match budget {
         // stock gets what is left of the budget; without --timeout the process is replaced
         #[cfg(any(unix, windows))]
-        Some(b) => passthrough::run_bounded(
+        Some(b) => passthrough::run_child(
             &split.args,
-            b,
+            Some(b),
             plan_raws_tty(&split, std::io::stdin().is_terminal()),
+            (),
         ),
         _ => fallback(&split.args),
     }

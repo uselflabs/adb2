@@ -309,6 +309,28 @@ refused instead of hanging. Parsing follows stock's (`adb_shell` getopt `"+e:ntT
 Run them without `--json`, or use a bounded form. Other long-running passthrough commands (a slow
 `install`, `bugreport`) are not refused and are not time-limited yet.
 
+## `ADB2_INSTALL_INCREMENTAL`: opt-in incremental `install` (#69)
+
+On only when the value is exactly `1`; unset or anything else leaves `install` as before (on Unix, `exec` of stock). Unlike `ADB2_JSON` it also counts when adb2 runs as `adb`, which is how Flutter reaches it. `--via stock` turns it off. Every other command is untouched, `install-multiple` included.
+
+**Covered:** `install` with any of `-r -R -t -d -g -f`, `-i V`, `--abi V`, `--user V`, `--install-location V`, `--install-reason V`, then exactly one `.apk` as the last argument. The signature is `<apk>.idsig`, or, for an APK in `outputs/flutter-apk/`, one in Gradle's `outputs/apk/`. Its root hash and stored tree must be the APK's (one full read and hash per install).
+
+| found | stock gets | adb2 says |
+|---|---|---|
+| a matching `.idsig` beside the APK | the user's arguments, unchanged: stock finds the file itself | nothing |
+| a matching one in Gradle's folder only | the APK's argument replaced by a link to it in a private folder, the `.idsig` beside the link | nothing |
+| an `.idsig` beside the APK that does not match | the replaced argument, with no `.idsig` beside it, so stock streams | the reason |
+| anything else (no signature, another flag, unreadable file, ...) | the user's arguments, unchanged | the reason |
+
+**The reason** is one line on stderr, `adb2: incremental install not used: <reason>`, never on stdout (Flutter parses it). Under `--json` it is `fallback_reason` (`incremental install not used: <reason>`) and stderr stays empty. Its absence does not prove that the install was incremental: stock decides that, and streams silently when the device refuses, lacks incfs, or has `enable_adb_incremental_install_default` off (`client/adb_install.cpp:388-407`, `:470-525`, android-17.0.0_r2).
+
+**When the argument was replaced** (the two middle rows), stock is a child of adb2 rather than replacing it, so that the folder (`adb2-inc-*` in the temporary directory) can be removed:
+- stock's stdout, stderr and exit status pass through; SIGINT, SIGTERM and SIGHUP are forwarded; a stock killed by a signal ends adb2 by the same one, except core-dump signals, which become 128 + n; `--timeout` stops stock (124);
+- stock's messages name the staged path, not yours;
+- SIGKILL of adb2 leaves the folder behind (it holds a link to the APK and a copy of the `.idsig`). On Windows the link is a hard link (same volume as the temporary directory, else the reason is given), and a file still held by stock's `inc-server` may keep the folder. Windows is untested on this route.
+
+**Limits.** A file changed less than 100 ms ago (2.1 s if its change time has no fraction) is waited for before it is hashed, so that a later rewrite shows in the change time; one whose change time is ahead of this host's clock is not used. A rewrite after the last check, just before stock starts, is not seen. Without Unix change times (Windows), neither is one that keeps size and modification time. `--timeout` counts the hashing but does not interrupt it. The device behaviour (incremental taken, fallbacks, `inc-server` after the call returns, unplugging) is not tested yet. Measurements behind the route, n=3 on one phone and not a published claim: [install-fast.md](../research/install-fast.md).
+
 ## `info` and `settings get|put` (issue #34, adb2-only)
 
 Words stock does not have, so nothing byte-compatible changes (`compat-exceptions.md` section 6). Recipes of named shell

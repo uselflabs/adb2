@@ -17,10 +17,13 @@
 //! root could pass the install and fail reads on the device later.
 
 use std::ffi::OsStr;
+use std::fmt::{self, Write as _};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+#[cfg(unix)]
+use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use adb2_proto::idsig::{self, TreeHasher};
@@ -31,6 +34,18 @@ use adb2_proto::idsig::{self, TreeHasher};
 const MAX_DEPTH: usize = 2;
 const MAX_ENTRIES: usize = 256;
 const MAX_CANDIDATES: usize = 16;
+
+/// How old a change time must be before it is trusted to move on the next write. Linux stamps files
+/// from the coarse clock, which steps once per tick (`current_time`, `fs/inode.c`, v6.12), at most
+/// 10 ms apart (`CONFIG_HZ` 100); 6.13 and later give a finer stamp only after a query, and only on
+/// some file systems (`Documentation/filesystems/multigrain-ts.rst`). A younger one could survive a
+/// rewrite, so it is waited out, as git distrusts an index entry as new as the index
+/// (`Documentation/technical/racy-git.txt`).
+#[cfg(unix)]
+const SETTLE: Duration = Duration::from_millis(100);
+/// For a change time without a fraction: the file system may keep whole seconds, or two of them.
+#[cfg(unix)]
+const SETTLE_WHOLE_SECONDS: Duration = Duration::from_millis(2100);
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Reason {
@@ -44,7 +59,37 @@ pub enum Reason {
     /// Signatures were found in Gradle's folder, none of those tried is for these bytes.
     NoMatch,
     ApkChanged,
+    /// Its change time is ahead of this host's clock (a file system with a clock of its own).
+    ClockAhead,
     Io(String),
+}
+
+/// One line, for a person: it may carry the user's bytes, so control characters are escaped.
+impl fmt::Display for Reason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let text = match self {
+            Reason::NotInstall => "not an install".into(),
+            Reason::NotOneApkLast => "it needs exactly one .apk, as the last argument".into(),
+            Reason::Flag(flag) => format!("option {flag} is not covered"),
+            Reason::FlagValue(flag) => format!("the value of {flag} is missing or not covered"),
+            Reason::NotAFile => "the APK is empty or not a file".into(),
+            Reason::NoSignature => {
+                "no .idsig found (Gradle writes one with enableV4Signing)".into()
+            }
+            Reason::NoMatch => "no .idsig of Gradle's matches the APK".into(),
+            Reason::ApkChanged => "the APK changed while it was checked".into(),
+            Reason::ClockAhead => "the APK's change time is ahead of this computer's clock".into(),
+            Reason::Io(e) => format!("cannot read or stage it: {e}"),
+        };
+        for c in text.chars() {
+            if c.is_control() {
+                write!(f, "{}", c.escape_default())?;
+            } else {
+                f.write_char(c)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 impl From<io::Error> for Reason {
@@ -212,6 +257,52 @@ fn beside(apk: &Path) -> PathBuf {
     name.into()
 }
 
+/// How long to wait before a file changed at `changed` (since 1970) can be stamped at `now`.
+#[cfg(unix)]
+fn settle_wait(changed: Duration, now: Duration) -> Result<Option<Duration>, Reason> {
+    let settle = if changed.subsec_nanos() == 0 {
+        SETTLE_WHOLE_SECONDS
+    } else {
+        SETTLE
+    };
+    match (changed + settle).checked_sub(now) {
+        None | Some(Duration::ZERO) => Ok(None),
+        // Never wait on somebody else's clock for longer than this.
+        Some(wait) if wait > 2 * settle => Err(Reason::ClockAhead),
+        Some(wait) => Ok(Some(wait)),
+    }
+}
+
+/// The metadata of `file`, once its change time is old enough for [`Stamp`] to rely on.
+fn settled(file: &File) -> Result<fs::Metadata, Reason> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let wait = |m: &fs::Metadata| {
+            // Before 1970 counts as long ago.
+            let changed = u64::try_from(m.ctime())
+                .map_or(Duration::ZERO, |s| Duration::new(s, m.ctime_nsec() as u32));
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default();
+            settle_wait(changed, now)
+        };
+        let meta = file.metadata()?;
+        let Some(pause) = wait(&meta)? else {
+            return Ok(meta);
+        };
+        std::thread::sleep(pause);
+        let meta = file.metadata()?;
+        match wait(&meta)? {
+            None => Ok(meta),
+            // Written to again meanwhile.
+            Some(_) => Err(Reason::ApkChanged),
+        }
+    }
+    #[cfg(not(unix))]
+    Ok(file.metadata()?)
+}
+
 /// Finds the signature of `apk` and proves it: beside the APK, else in Gradle's folder.
 pub fn lookup(apk: &Path) -> Result<Checked, Reason> {
     let apk = std::path::absolute(apk)?;
@@ -220,7 +311,7 @@ pub fn lookup(apk: &Path) -> Result<Checked, Reason> {
         return Err(Reason::NotAFile);
     }
     let mut file = File::open(&apk)?;
-    let meta = file.metadata()?;
+    let meta = settled(&file)?;
     let stamp = Stamp::of(&meta);
     let len = meta.len();
 
@@ -403,4 +494,25 @@ pub fn eligible<S: AsRef<OsStr>>(args: &[S]) -> Result<usize, Reason> {
         apk = Some(i);
     }
     apk.ok_or(Reason::NotOneApkLast)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// No test can set a file's change time, so the two cases that need one are here.
+    #[test]
+    fn a_change_time_is_waited_out_only_as_far_as_it_makes_sense() {
+        let at = Duration::from_millis;
+        assert_eq!(settle_wait(at(5_001), at(5_001)), Ok(Some(at(100))));
+        assert_eq!(settle_wait(at(5_001), at(5_071)), Ok(Some(at(30))));
+        assert_eq!(settle_wait(at(5_001), at(5_101)), Ok(None));
+        assert_eq!(settle_wait(at(5_001), at(9_000)), Ok(None));
+        // whole seconds: the file system may not keep more
+        assert_eq!(settle_wait(at(5_000), at(5_101)), Ok(Some(at(1_999))));
+        assert_eq!(settle_wait(at(5_000), at(7_100)), Ok(None));
+        // another clock, ahead of ours
+        assert_eq!(settle_wait(at(5_201), at(5_100)), Err(Reason::ClockAhead));
+        assert_eq!(settle_wait(at(9_000), at(1_000)), Err(Reason::ClockAhead));
+    }
 }

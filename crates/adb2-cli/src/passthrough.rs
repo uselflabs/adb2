@@ -266,14 +266,22 @@ impl Watchdog {
     }
 }
 
-/// Plain mode with `--timeout`: run stock with inherited stdio like the Unix `exec` does (same
-/// argv and environment, stdin/stdout/stderr untouched, signals forwarded, stock's exit status,
-/// or its fatal signal, becomes ours), but as a child, so the budget can be enforced. When it runs
-/// out stock is stopped and the result is `adb2: timed out after <ms> ms`, exit 124.
+/// Plain mode when adb2 has to outlive stock: run it with inherited stdio like the Unix `exec`
+/// does (same argv and environment, stdin/stdout/stderr untouched, signals forwarded, stock's exit
+/// status, or its fatal signal, becomes ours), but as a child. With a `budget` (`--timeout`), when
+/// it runs out stock is stopped and the result is `adb2: timed out after <ms> ms`, exit 124.
+///
+/// `keep` is dropped once stock is gone and before adb2 ends, however it ends: re-raising a signal,
+/// or `exit` on Windows, runs no destructor afterwards.
 ///
 /// `raws_tty`: stock will put the terminal in raw mode (an interactive `shell`), so adb2 saves the
 /// terminal state and puts it back if the timeout stops stock. For any other plan adb2 never touches it.
-pub fn run_bounded(args: &[OsString], budget: crate::budget::Budget, raws_tty: bool) -> ExitCode {
+pub fn run_child<K>(
+    args: &[OsString],
+    budget: Option<crate::budget::Budget>,
+    raws_tty: bool,
+    keep: K,
+) -> ExitCode {
     use std::sync::{Arc, Mutex};
     let (stock, _, depth) = match prepare() {
         Ok(x) => x,
@@ -296,12 +304,18 @@ pub fn run_bounded(args: &[OsString], budget: crate::budget::Budget, raws_tty: b
     };
     let _guard = sys::track(&child);
     let alive = Arc::new(Mutex::new(true));
-    let dog = Watchdog::start(budget.end(), sys::kill_handle(&child), alive.clone());
+    let dog = budget.map(|b| {
+        let dog = Watchdog::start(b.end(), sys::kill_handle(&child), alive.clone());
+        (b, dog)
+    });
     sys::wait_unreaped(&mut child);
     *alive.lock().unwrap() = false;
     sys::release();
     let status = child.wait();
-    if dog.fired() {
+    drop(keep);
+    if let Some((budget, dog)) = &dog
+        && dog.fired()
+    {
         tty.restore();
         // a closed or broken stderr must not turn the timeout into a panic (`eprintln!` would)
         let _ = writeln!(std::io::stderr(), "adb2: {}", budget.message());
@@ -311,6 +325,17 @@ pub fn run_bounded(args: &[OsString], budget: crate::budget::Budget, raws_tty: b
         Ok(s) => sys::exit_like(&s),
         Err(e) => fail(format!("cannot wait for {}: {e}", stock.display())),
     }
+}
+
+/// Start catching the signals that are forwarded to stock, before there is something on disk that
+/// dying by one would leave behind. [`run_child`] and [`run_captured`] pass a pending one on.
+pub fn forward_signals() {
+    sys::prepare();
+}
+
+/// A signal caught since [`forward_signals`], which an `exec` would lose.
+pub fn signal_received() -> Option<i32> {
+    sys::signal_received()
 }
 
 /// What a captured stock run produced (JSON mode, ADR-0003).

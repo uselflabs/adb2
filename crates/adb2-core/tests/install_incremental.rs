@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(unix)]
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use adb2_core::install_incremental::{Reason, Signature, eligible, lookup, stage};
 
@@ -475,4 +475,45 @@ fn an_apk_rewritten_in_place_with_its_time_restored_is_refused() {
     f.set_modified(time).unwrap();
     drop(f);
     assert_eq!(stage(&checked).err(), Some(Reason::ApkChanged));
+}
+
+/// Linux stamps a file from a clock that steps once per tick, so a stamp taken straight after a
+/// write may stay the same through the next one. `lookup` must not take such a stamp.
+#[test]
+#[cfg(unix)]
+fn lookup_does_not_trust_a_change_time_younger_than_a_clock_tick() {
+    use std::os::unix::fs::MetadataExt;
+    let t = Tmp::new();
+    let apk = t.put("a.apk", APK);
+    t.put("a.apk.idsig", IDSIG);
+    lookup(&apk).unwrap();
+    let m = fs::metadata(&apk).unwrap();
+    let changed = UNIX_EPOCH + Duration::new(m.ctime() as u64, m.ctime_nsec() as u32);
+    let age = SystemTime::now().duration_since(changed).unwrap();
+    assert!(age >= Duration::from_millis(100), "{age:?}");
+}
+
+/// The same from outside, with no wait between `lookup` and a rewrite that keeps size and
+/// modification time.
+#[test]
+#[cfg(unix)]
+fn a_rewrite_right_after_the_lookup_is_never_missed() {
+    use std::io::{Seek, SeekFrom, Write};
+    let t = Tmp::new();
+    t.put("a.apk.idsig", IDSIG);
+    for i in 0..20 {
+        let apk = t.put("a.apk", APK);
+        let time = fs::metadata(&apk).unwrap().modified().unwrap();
+        let checked = lookup(&apk).unwrap();
+        let mut f = fs::File::options().write(true).open(&apk).unwrap();
+        f.seek(SeekFrom::Start(100)).unwrap();
+        f.write_all(&[APK[100] ^ 1]).unwrap();
+        f.set_modified(time).unwrap();
+        drop(f);
+        assert_eq!(
+            stage(&checked).and_then(|s| s.unchanged()),
+            Err(Reason::ApkChanged),
+            "round {i}"
+        );
+    }
 }

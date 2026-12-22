@@ -97,3 +97,11 @@ instead of as a regression. Nothing else may differ.
 - **The regex is never on a device command line.** adbd logs every service string at I level, so a regex whose text was on the command line matched adbd's own log line and ended the wait at once [M, emulator and Samsung A04]. adb2 passes it as `printf '\x..'` escapes, so `adb2 wait log` works with a regex that matches its own command, which a hand-written `adb shell logcat -e RE -m 1` does not.
 - Differential check: `--via native` and `--via stock` give the same envelope once `via`, `fallback_reason`, `transport_id`, `duration_ms`, `waited_ms`, `polls` are dropped, and the same `line`.
 
+## 8. `ADB2_INSTALL_INCREMENTAL=1`: `install` (opt-in, off by default)
+
+Without the setting `install` is stock's. With it, plain `adb install` may differ in these ways, also under the name `adb` ([cli-contract.md](cli-contract.md) "`ADB2_INSTALL_INCREMENTAL`"):
+
+- **stderr:** one more line, `adb2: incremental install not used: <reason>`, when the fast path is not taken.
+- **A replaced APK argument** (signature found only in Gradle's folder, or a mismatched one beside the APK): stock's messages name a path under the temporary directory; adb2 stays as stock's parent, so a stock killed by a core-dump signal shows as exit 128 + n.
+- **A signature from Gradle's folder:** stock installs incrementally where it would have streamed, with its own different stdout; Play Protect skips its pre-install scan on that route.
+- **A mismatched `.idsig` beside the APK:** stock streams, where stock alone would have tried to use it.

@@ -33,6 +33,58 @@ macOS: a binary downloaded with a browser carries the quarantine flag and Gateke
 
 Setup of the LeziBook machine: adb (platform-tools 37) runs **inside** WSL2 Linux, so the server is a local one and `ADB_SERVER_SOCKET` is not needed. Use the `x86_64-unknown-linux-musl` archive. Give your trials a private server so you do not disturb a running one: `export ANDROID_ADB_SERVER_PORT=5139` (any 5130-5199), then `adb2 --json devices` and `adb2 --json shell getprop ro.build.version.release`. Keep the platform-tools version of adb2's stock adb and of any server you talk to the same: a client of a different version kills the server it connects to (see [hosts.md](../hosts.md#wsl2)). If your adb server is on the Windows side instead, follow the `ADB_SERVER_SOCKET=tcp:<windows-host>:5037` steps in [hosts.md](../hosts.md#wsl2). Whether a USB phone is visible inside WSL2 depends on your WSL2 USB setup, not on adb2. Verified on one WSL2 machine (2026-12-21, `v0.1.0-alpha.2`, `x86_64-unknown-linux-musl`, stock adb 1.0.41 / platform-tools 37.0.3, local server inside WSL2, a Samsung A32 over USB). The SHA256 matched, and install, `--adb2-version` and `--json shell` worked first try [M, reported by that machine's session]. The Windows-side `ADB_SERVER_SOCKET` setup is still unverified.
 
+## Faster install of a changed Flutter debug APK (opt-in)
+
+An incremental install sends the APK in blocks as the device asks for them. Stock does it by itself when `<apk>.idsig` sits beside the APK; Gradle can write that file, but leaves it in another folder than the APK Flutter installs. In one exploratory run (A04, USB 2.0, n=3, not a published claim) it cut the install of a 165 MB debug APK from about 8.4 s to 3.5 s: [install-fast.md](../research/install-fast.md). adb2's own route has not been run on a device yet.
+
+First, once per project, in `android/app/build.gradle.kts`:
+
+```kotlin
+android {
+    signingConfigs { getByName("debug") { enableV4Signing = true } }
+}
+```
+
+**Know before you turn it on:** Play Protect skips its pre-install scan for incremental installs (Android notifies the verifier afterwards instead). This holds for both routes below.
+
+### With adb2
+
+It checks that the `.idsig` really belongs to the APK (stock does not), then hands stock a folder with both.
+
+```sh
+# Flutter runs <sdk>/cmdline-tools/adb if it is there, else <sdk>/platform-tools/adb (Flutter 3.47.7).
+# A link there puts adb2 in front without touching the real adb.
+sdk=$HOME/Library/Android/sdk            # Linux: $HOME/Android/Sdk
+ln -s "$(command -v adb2)" "$sdk/cmdline-tools/adb"
+export ADB2_STOCK_ADB="$sdk/platform-tools/adb"
+export ADB2_INSTALL_INCREMENTAL=1        # exactly 1; set it where `flutter run` / `flutter test` runs
+```
+
+Every adb call Flutter makes then goes through adb2, not only `install`. IDEs need the two variables in their own environment.
+
+- **Covers:** `install` of one APK with `-r`, `-t`, `-d`, `-g` and the like, from `outputs/flutter-apk/` or with its `.idsig` beside it. Splits, AAB and `install-multiple` are not covered.
+- **When it cannot:** stock runs as usual and adb2 prints `adb2: incremental install not used: <reason>` on stderr.
+- **Turn it off:** unset `ADB2_INSTALL_INCREMENTAL`; to remove adb2 from Flutter's path, delete the link.
+- Details and limits: [cli-contract.md](cli-contract.md) "`ADB2_INSTALL_INCREMENTAL`".
+
+### Without adb2: a Gradle step only
+
+Copy the signature beside the APK, and stock goes incremental by itself. Also in `android/app/build.gradle.kts` (checked with Flutter 3.47.7 and Android Gradle plugin 9.1.0, no flavors: the two files arrive, and both disappear when v4 signing is turned off):
+
+```kotlin
+tasks.matching { it.name == "assembleDebug" }.configureEach {
+    val signature = layout.buildDirectory.file("outputs/apk/debug/app-debug.apk.idsig")
+    val beside = layout.buildDirectory.file("outputs/flutter-apk/app-debug.apk.idsig")
+    doLast {
+        val target = beside.get().asFile
+        target.delete()
+        signature.get().asFile.takeIf { it.exists() }?.copyTo(target)
+    }
+}
+```
+
+**Warning:** stock checks only that the signature's size fits the APK's. An `.idsig` left over from another build of the same size passes that check and is sent. Delete `app-debug.apk.idsig` if you remove this step.
+
 ## Which entry point
 
 | You want | Use | Why |
