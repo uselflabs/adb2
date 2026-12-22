@@ -31,17 +31,7 @@ public final class ShotRules {
         return sdk >= 34;
     }
 
-    /**
-     * Whether a probe that ended with {@code rc} may fare better later. 137 is SIGKILL: the memory
-     * killer, or the crash seen loading DisplayControl on a Samsung SDK 34 build (#169), and the
-     * exit code cannot tell them apart. It is tried again, which costs a device where it is a crash
-     * one process per {@link #PROBE_RETRY_NANOS}, while keeping it would leave a device that was
-     * only short of memory without capture.
-     */
-    public static boolean temporaryExit(int rc) {
-        return rc == 137;
-    }
-
+    /** Not 1, which an `app_process` that could not run the probe at all may also end with. */
     public static final int PROBE_PERMANENT_EXIT = 3;
 
     /**
@@ -70,8 +60,20 @@ public final class ShotRules {
                 || t instanceof LinkageError;
     }
 
+    /** What {@code ShotProbe} exits with when its route threw {@code t}. */
     public static int probeExit(Throwable t) {
-        return 1;
+        return permanent(t) ? PROBE_PERMANENT_EXIT : 1;
+    }
+
+    /**
+     * Whether a probe that ended with {@code rc} (not 0) may fare better later: every end but the
+     * probe's own verdict. 137 is SIGKILL: the memory killer, or the crash seen loading
+     * DisplayControl on a Samsung SDK 34 build (#169), and the exit code cannot tell them apart.
+     * A device where it is a crash pays one process per {@link #PROBE_RETRY_NANOS}, while keeping
+     * it would leave a device that was only short of memory without capture.
+     */
+    public static boolean temporaryExit(int rc) {
+        return rc != 0 && rc != PROBE_PERMANENT_EXIT;
     }
 
     public static final long PROBE_RETRY_NANOS = 60_000_000_000L;

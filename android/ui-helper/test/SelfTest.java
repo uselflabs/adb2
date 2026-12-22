@@ -249,6 +249,9 @@ public class SelfTest {
                 + (shot.split("loaded = true", -1).length - 1));
         has("the helper gives Shot its directory", helper, "Shot\\.dir = new File\\(secretPath\\)\\.getParentFile\\(\\);");
         has("the probe does not judge the display count", source(srcDir, "ShotProbe.java"), "Shot\\.probeRoute\\(\\);");
+        String probe = source(srcDir, "ShotProbe.java");
+        has("a probe that fails says whether it will again", probe,
+                "catch \\(Throwable t\\) \\{\\s*System\\.exit\\(ShotRules\\.probeExit\\(t\\)\\);\\s*\\}\\s*System\\.exit\\(0\\);");
         has("a capture answers unsupported only for a proven permanent failure", shot,
                 "throw new Failure\\(ShotRules\\.permanent\\(c\\) \\? \"unsupported\" : \"capture_failed\", c\\.toString\\(\\)\\);");
     }
@@ -312,9 +315,12 @@ public class SelfTest {
         eq("a failed load is remembered", "1 probe 1;probe 1;probe 1;probe 1;", probes[0] + " " + seen);
 
         // a temporary failure is tried again, but not before the pause; a permanent one never
-        eq("a probe killed by SIGKILL is temporary, other exits are not", "true false false false",
+        eq("only the probe's own permanent exit is kept for good: kills, crashes and a plain 1 are not",
+                "true true true true false",
                 ShotRules.temporaryExit(137) + " " + ShotRules.temporaryExit(1) + " "
-                        + ShotRules.temporaryExit(134) + " " + ShotRules.temporaryExit(139));
+                        + ShotRules.temporaryExit(134) + " " + ShotRules.temporaryExit(139) + " "
+                        + ShotRules.temporaryExit(ShotRules.PROBE_PERMANENT_EXIT));
+        eq("and a probe that passed is not a failure at all", "false", "" + ShotRules.temporaryExit(0));
         probeVerdicts();
         final long[] now = {0};
         eq("temporary: once, held through the pause, then tried again",
@@ -378,6 +384,9 @@ public class SelfTest {
                         + ShotRules.permanent(new java.lang.reflect.InvocationTargetException(new RuntimeException("dead"))) + " "
                         + ShotRules.permanent(new ExceptionInInitializerError(new RuntimeException("dead"))) + " "
                         + ShotRules.permanent(new IllegalStateException("x")));
+        eq("the probe's exit says which", ShotRules.PROBE_PERMANENT_EXIT + " 1 1",
+                ShotRules.probeExit(new NoSuchMethodException("x")) + " " + ShotRules.probeExit(oom) + " "
+                        + ShotRules.probeExit(new RuntimeException("x")));
     }
 
     /** Gets at 0, 59, 60 and 120 from a loader that fails the first time only, as "calls:answer". */

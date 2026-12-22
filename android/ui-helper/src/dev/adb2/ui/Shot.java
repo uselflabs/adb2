@@ -240,7 +240,7 @@ final class Shot {
         }
         int rc = p.exitValue();
         if (ShotRules.temporaryExit(rc)) {
-            throw new ShotRules.Temporary("the display token probe was killed (rc=" + rc + ")");
+            throw new ShotRules.Temporary("the display token probe gave no verdict (rc=" + rc + ")");
         }
         if (rc != 0) throw new Failure("unsupported", "no usable display token (probe rc=" + rc + ")");
     }
