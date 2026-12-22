@@ -1,4 +1,4 @@
-//! `libadb2shot.so`, inside `adb2-ui.jar`: `dev.adb2.ui.Shot.encode` locks the captured
+//! `libadb2shot.so`, pushed to the helper's directory: `dev.adb2.ui.Shot.encode` locks the captured
 //! `HardwareBuffer` for CPU reads and encodes it png-fast with [`adb2_png`].
 //!
 //! The library shares the helper's process with the ui service, so nothing here may end it: a panic
