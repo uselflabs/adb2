@@ -101,7 +101,8 @@ for t in ts:
 case $TAG in emulator*) echo "find-text: $FIND_TEXT" >> "$OUT/env.txt" ;; esac
 export FIND_TEXT
 
-# wrapper scripts: both arms pay the same bash start (the `*_direct` cases drop it)
+# wrapper scripts: both arms pay the same bash start. The `*_direct` cases drop it, except
+# `ui_find_direct`, which needs the wrapper to keep the find text off its command line and so repeats `ui_find`.
 A2="$ROOT/$ADB2"; [ "${ADB2#/}" != "$ADB2" ] && A2=$ADB2
 mk() { printf '#!/bin/bash\n%s\n' "$2" > "$OUT/cmds/$1.sh"; chmod +x "$OUT/cmds/$1.sh"; }
 export ANDROID_ADB_SERVER_PORT ADB2_STATE_DIR
