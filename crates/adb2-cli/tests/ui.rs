@@ -429,6 +429,10 @@ enum Helper {
     EmptyDump,
     /// an older adb2's helper (another jar): every request answers OK, op byte recorded
     OtherJar,
+    /// review r2: OK with a dump file cut between two tags
+    CutDump,
+    /// `CutDump`, holding the slot as the real helper does after any OK dump reply
+    CutDumpHoldsSlot,
 }
 
 type Payloads = std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>;
@@ -576,6 +580,16 @@ fn helper_server_logged(mode: Helper, state: PathBuf) -> (u16, Payloads) {
                         if matches!(mode, Helper::Ok) {
                             log.lock().unwrap().push(f.payload.clone());
                             chan.seal(STATUS_OK, f.id, &ok_dump(), &mut out).unwrap();
+                        } else if matches!(mode, Helper::CutDump | Helper::CutDumpHoldsSlot) {
+                            if matches!(mode, Helper::CutDumpHoldsSlot) {
+                                std::fs::write(&slot, b"held").unwrap();
+                            }
+                            let mut v = 120_000u32.to_le_bytes().to_vec();
+                            let xml = fx("shell-file", "file.xml");
+                            let cut_at =
+                                2048 + xml[2048..].iter().position(|&b| b == b'>').unwrap() + 1;
+                            v.extend_from_slice(&xml[..cut_at]);
+                            chan.seal(STATUS_OK, f.id, &v, &mut out).unwrap();
                         } else if matches!(mode, Helper::EmptyDump) {
                             chan.seal(STATUS_OK, f.id, &120_000u32.to_le_bytes(), &mut out)
                                 .unwrap();
@@ -1159,4 +1173,327 @@ fn a_one_raw_byte_escape_still_classifies_the_command_behind_it() {
     ];
     let ops = passthrough_ops(Helper::RecordOps, "rawe", &args);
     assert_eq!(ops, [0x21]);
+}
+
+// ---- ui find (#73 slice 3) ----
+
+/// The launcher screen of `stock-dump/shell-file`: "Play Store" is on two nodes ([50,1581][266,1834]
+/// and [836,1929][1009,2124]), "Gmail" on one; centres worked out from the bounds by hand.
+fn find_on_launcher(args: &[&str]) -> (Output, Tmp) {
+    // the directory is the stub's PATH: no ':' or '/' in its name
+    let name: String = args
+        .iter()
+        .flat_map(|a| a.chars())
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    let t = tempdir(&format!("find-{name}"));
+    let xml = fx("shell-file", "file.xml");
+    stock_stub(&t, &recipe_output(&fx("shell-file", "stdout"), 0, &xml, 0));
+    let mut a = vec!["-s", "emu-1", "--via", "stock"];
+    a.extend_from_slice(args);
+    let o = adb2(&a, &t);
+    (o, t)
+}
+
+#[test]
+fn ui_find_prints_one_line_per_match_with_the_tap_point() {
+    let (o, t) = find_on_launcher(&["ui", "find", "--text", "Gmail"]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    // path, centre, bounds, class, resource-id, text, content-desc: tab separated
+    let line = String::from_utf8_lossy(&o.stdout).into_owned();
+    let f: Vec<&str> = line.trim_end_matches('\n').split('\t').collect();
+    assert_eq!(f.len(), 7, "{line:?}");
+    assert_eq!(&f[1..3], ["413 1707", "305,1581,521,1834"], "{line:?}");
+    assert_eq!(f[3], "android.widget.TextView");
+    assert_eq!((f[5], f[6]), ("Gmail", "Gmail"));
+    assert_eq!(line.matches('\n').count(), 1);
+    assert!(o.stderr.is_empty());
+    // the stock route is the recipe, one call
+    let log = std::fs::read_to_string(t.join("calls.log")).unwrap();
+    assert_eq!(
+        log.lines()
+            .filter(|l| l.starts_with("-s|emu-1|shell|"))
+            .count(),
+        1,
+        "{log}"
+    );
+}
+
+#[test]
+fn ui_find_lists_every_match_in_document_order() {
+    let (o, _t) = find_on_launcher(&["ui", "find", "--text", "Play Store"]);
+    let out = String::from_utf8_lossy(&o.stdout).into_owned();
+    let centres: Vec<&str> = out.lines().map(|l| l.split('\t').nth(1).unwrap()).collect();
+    assert_eq!(centres, ["158 1707", "922 2026"], "{out:?}");
+}
+
+#[test]
+fn ui_find_by_id_and_desc_and_contains() {
+    let (o, _t) = find_on_launcher(&[
+        "ui",
+        "find",
+        "--id",
+        "com.google.android.googlequicksearchbox:id/googleapp_search_widget_voice_btn",
+    ]);
+    assert_eq!(String::from_utf8_lossy(&o.stdout).lines().count(), 1);
+    let (o, _t) = find_on_launcher(&["ui", "find", "--desc", "Open mic"]);
+    assert_eq!(String::from_utf8_lossy(&o.stdout).lines().count(), 2);
+    // exact is not a substring...
+    let (o, _t) = find_on_launcher(&["ui", "find", "--desc", "Open"]);
+    assert_eq!(o.status.code(), Some(1));
+    // ...unless asked
+    let (o, _t) = find_on_launcher(&["ui", "find", "--desc", "Open", "--contains"]);
+    assert_eq!(String::from_utf8_lossy(&o.stdout).lines().count(), 2);
+}
+
+#[test]
+fn ui_find_json_envelope_has_the_match_fields_and_no_xml() {
+    let (o, _t) = find_on_launcher(&["--json", "ui", "find", "--text", "Gmail"]);
+    let v = envelope_of(&o);
+    assert_eq!(
+        (v["op"].clone(), v["ok"].clone()),
+        ("ui find".into(), true.into())
+    );
+    assert_eq!(v["via"], "stock-adb");
+    assert_eq!(v["count"], 1);
+    assert_eq!(
+        v["query"],
+        serde_json::json!({"by": "text", "value": "Gmail", "contains": false})
+    );
+    assert!(v.get("xml").is_none() && v.get("xml_b64").is_none(), "{v}");
+    let m = &v["matches"][0];
+    assert_eq!(m["text"], "Gmail");
+    assert_eq!(m["content_desc"], "Gmail");
+    assert_eq!(m["resource_id"], "");
+    assert_eq!(m["class"], "android.widget.TextView");
+    assert_eq!(m["package"], "com.google.android.apps.nexuslauncher");
+    assert_eq!(m["bounds"], serde_json::json!([305, 1581, 521, 1834]));
+    assert_eq!(m["center"], serde_json::json!([413, 1707]));
+    assert_eq!(
+        (
+            m["clickable"].clone(),
+            m["enabled"].clone(),
+            m["focused"].clone()
+        ),
+        (true.into(), true.into(), false.into())
+    );
+    assert!(m["path"].as_array().unwrap().iter().all(Value::is_u64));
+    assert_eq!(v["status"], 0);
+}
+
+#[test]
+fn ui_find_with_no_match_is_a_typed_status_and_an_empty_list() {
+    let (o, _t) = find_on_launcher(&["ui", "find", "--text", "No such label"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(o.stdout.is_empty());
+    assert_eq!(
+        stderr(&o),
+        "adb2: ui find: no node has text \"No such label\"\n"
+    );
+    let (o, _t) = find_on_launcher(&["--json", "ui", "find", "--id", "x:id/none", "--contains"]);
+    assert_eq!(o.status.code(), Some(20));
+    let v = envelope_of(&o);
+    assert_eq!(v["ok"], false);
+    assert_eq!(v["error"]["kind"], "ui_no_match");
+    assert_eq!(v["count"], 0);
+    assert_eq!(v["matches"], serde_json::json!([]));
+    assert_eq!(v["status"], 20);
+}
+
+#[test]
+fn ui_find_argument_errors_are_usage_and_run_nothing() {
+    let t = tempdir("find-usage");
+    stock_stub(&t, b"unused");
+    for args in [
+        &["ui", "find"][..],
+        &["ui", "find", "--text"],
+        &["ui", "find", "--text", "a", "--id", "b"],
+        &["ui", "find", "--text", "a", "--text", "b"],
+        &["ui", "find", "--text", ""],
+        &["ui", "find", "--contains"],
+        &["ui", "find", "--text", "a", "extra"],
+        &["ui", "dump", "--text", "a"],
+        &["--via", "stock", "ui", "find", "--text", "a", "--idle", "5"],
+    ] {
+        let o = adb2(args, &t);
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {}", stderr(&o));
+    }
+    assert!(!t.join("calls.log").exists(), "nothing reached stock");
+}
+
+#[test]
+fn a_find_that_hits_a_stock_failure_keeps_the_dumps_typed_error() {
+    let t = tempdir("find-idle");
+    stock_stub(&t, &recipe_output(&fx("idle-error", "stderr"), 0, b"", 1));
+    let o = adb2(
+        &["--json", "--via", "stock", "ui", "find", "--text", "a"],
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(20));
+    assert_eq!(envelope_of(&o)["error"]["kind"], "ui_not_idle");
+}
+
+#[test]
+fn a_cut_dump_is_unavailable_on_find_and_on_dump_never_no_match() {
+    // the dumper logs a failed write and `uiautomator` still exits 0
+    // (`cmds/uiautomator/library/core-src/com/android/uiautomator/core/AccessibilityNodeInfoDumper.java:99-103`,
+    // android-17.0.0_r2),
+    // so the recipe can hand over a file cut between two tags
+    let xml = fx("shell-file", "file.xml");
+    let cut_at = 2048 + xml[2048..].iter().position(|&b| b == b'>').unwrap() + 1;
+    let t = tempdir("find-cut");
+    stock_stub(
+        &t,
+        &recipe_output(&fx("shell-file", "stdout"), 0, &xml[..cut_at], 0),
+    );
+    let o = adb2(
+        &[
+            "--json", "-s", "emu-1", "--via", "stock", "ui", "find", "--text", "Gmail",
+        ],
+        &t,
+    );
+    assert_eq!(
+        o.status.code(),
+        Some(14),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
+    let v = envelope_of(&o);
+    assert_eq!(v["error"]["kind"], "ui_unavailable");
+    assert!(v.get("matches").is_none(), "{v}");
+    // plain mode: an error line, not the no-match line
+    let o = adb2(
+        &[
+            "-s", "emu-1", "--via", "stock", "ui", "find", "--text", "Gmail",
+        ],
+        &t,
+    );
+    assert_eq!(o.status.code(), Some(1));
+    assert!(stderr(&o).contains("cut"), "{}", stderr(&o));
+    assert!(!stderr(&o).contains("no node has"), "{}", stderr(&o));
+    // `ui dump` on the same recipe output: the same error, not the cut bytes
+    let o = adb2(
+        &["--json", "-s", "emu-1", "--via", "stock", "ui", "dump"],
+        &t,
+    );
+    assert_eq!(envelope_of(&o)["error"]["kind"], "ui_unavailable");
+    // an empty file
+    let t2 = tempdir("find-empty");
+    stock_stub(&t2, &recipe_output(&fx("shell-file", "stdout"), 0, b"", 0));
+    let o = adb2(
+        &[
+            "--json", "-s", "emu-1", "--via", "stock", "ui", "find", "--text", "Gmail",
+        ],
+        &t2,
+    );
+    assert_eq!(envelope_of(&o)["error"]["kind"], "ui_unavailable");
+}
+
+#[test]
+fn a_stray_closing_node_is_not_two_nodes_with_one_path() {
+    let t = tempdir("find-stray");
+    let xml = b"<?xml version='1.0' ?><hierarchy rotation=\"0\"><node text=\"a\" bounds=\"[0,0][1,1]\" /></node><node text=\"a\" bounds=\"[0,0][1,1]\" /></hierarchy>";
+    stock_stub(&t, &recipe_output(b"", 0, xml, 0));
+    let o = adb2(
+        &[
+            "--json", "-s", "emu-1", "--via", "stock", "ui", "find", "--text", "a",
+        ],
+        &t,
+    );
+    assert_eq!(envelope_of(&o)["error"]["kind"], "ui_unavailable");
+}
+
+#[test]
+fn a_node_with_inverted_visible_bounds_has_the_floor_centre() {
+    // `[221,2372][612,2361]`: the visible bounds of a node clipped at the screen edge, in real dumps
+    let xml = std::fs::read(format!(
+        "{}/../adb2-core/tests/fixtures/ui/find/settings.xml",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    let t = tempdir("find-inverted");
+    stock_stub(&t, &recipe_output(b"", 0, &xml, 0));
+    let o = adb2(
+        &[
+            "-s",
+            "emu-1",
+            "--via",
+            "stock",
+            "ui",
+            "find",
+            "--text",
+            "45% used - 4.40 GB free",
+        ],
+        &t,
+    );
+    let out = String::from_utf8_lossy(&o.stdout).into_owned();
+    assert_eq!(out.split('\t').nth(1), Some("416 2366"), "{out:?}");
+    assert_eq!(out.split('\t').nth(2), Some("221,2372,612,2361"));
+}
+
+#[test]
+fn a_cut_dump_from_the_helper_is_unavailable_on_dump_as_on_stock() {
+    // the helper calls the same `dumpWindowToFile` and reads the file back
+    // (`android/ui-helper/src/dev/adb2/ui/UiHelper.java`), so a write the dumper swallowed
+    // (`AccessibilityNodeInfoDumper.java:99-103`, android-17.0.0_r2) reaches its length-framed
+    // reply cut; the stock route refuses that file
+    let xml = fx("shell-file", "file.xml");
+    let cut_at = 2048 + xml[2048..].iter().position(|&b| b == b'>').unwrap() + 1;
+    let t = tempdir("cut-helper");
+    stock_stub(
+        &t,
+        &recipe_output(&fx("shell-file", "stdout"), 0, &xml[..cut_at], 0),
+    );
+    let port = helper_server(Helper::CutDump, t.join("state"));
+    for args in [
+        &["--via", "agent", "ui", "dump"][..],
+        &["ui", "dump"][..],
+        &["--via", "agent", "ui", "find", "--text", "Gmail"][..],
+    ] {
+        let mut a = vec!["-s", "emu-1", "--json"];
+        a.extend_from_slice(args);
+        let o = adb2_on(port, &a, &t);
+        let v = envelope_of(&o);
+        assert_eq!(o.status.code(), Some(14), "{args:?}: {v}");
+        assert_eq!(v["error"]["kind"], "ui_unavailable", "{args:?}: {v}");
+        assert!(v.get("xml").is_none(), "{args:?}: {v}");
+    }
+    let r = serve_on(
+        port,
+        &t,
+        concat!(
+            r#"{"jsonrpc":"2.0","id":1,"method":"ui.dump","params":{"serial":"emu-1","via":"agent"}}"#,
+            "\n"
+        ),
+    );
+    assert_eq!(r[0]["error"]["data"]["kind"], "ui_unavailable", "{r:?}");
+}
+
+#[test]
+fn a_cut_helper_dump_is_final_never_a_stock_run_into_the_slot_it_still_holds() {
+    // the helper answered OK, so it holds UiAutomation until its TTL (`UiHelper.java` keeps the slot
+    // after an OK dump reply): stock's `uiautomator dump` would be killed (137), and would read the
+    // same storage that just failed to take the whole file
+    let xml = fx("shell-file", "file.xml");
+    for args in [&["ui", "dump"][..], &["ui", "find", "--text", "Gmail"][..]] {
+        let t = tempdir("cut-final");
+        slot_aware_stock_stub(&t, &recipe_output(&fx("shell-file", "stdout"), 0, &xml, 0));
+        let port = helper_server(Helper::CutDumpHoldsSlot, t.join("state"));
+        let mut a = vec!["-s", "emu-1", "--json"];
+        a.extend_from_slice(args);
+        let o = adb2_on(port, &a, &t);
+        let v = envelope_of(&o);
+        assert_eq!(v["error"]["kind"], "ui_unavailable", "{args:?}: {v}");
+        assert_eq!(o.status.code(), Some(14), "{args:?}: {v}");
+        assert_eq!(v["via"], "agent", "{args:?}: {v}");
+        assert!(v.get("fallback_reason").is_none(), "{args:?}: {v}");
+        assert!(!t.join("calls.log").exists(), "{args:?}: stock ran");
+        // the helper still holds the slot, so the passthrough must know (`ui-live` marker)
+        let markers = std::fs::read_dir(t.join("state"))
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("ui-live."))
+            .count();
+        assert_eq!(markers, 1, "{args:?}");
+    }
 }

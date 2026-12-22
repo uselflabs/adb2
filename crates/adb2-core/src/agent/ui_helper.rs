@@ -98,6 +98,9 @@ pub enum CallError {
     /// The helper answered with a typed error.
     Ui(UiError),
     Agent(AgentError),
+    /// The helper answered OK with a dump file cut short. The helper still holds the slot (it
+    /// does after any OK dump reply), and stock would read the same storage, so no route can do better.
+    Cut,
 }
 
 impl std::fmt::Display for CallError {
@@ -105,6 +108,7 @@ impl std::fmt::Display for CallError {
         match self {
             CallError::Ui(e) => write!(f, "{}: {}", e.code, e.message),
             CallError::Agent(e) => write!(f, "{e}"),
+            CallError::Cut => f.write_str("the dump is a cut file (no closing </hierarchy>)"),
         }
     }
 }
@@ -226,6 +230,7 @@ impl UiSession {
                 Err(e) if is_gone(&e) => return Err(miss(Miss::Gone(e.to_string()))),
                 Err(e) => return Err(miss(Miss::Other(e.to_string()))),
             };
+            crate::phase::mark("hs_read");
             let mut chunk = buf[..n].to_vec();
             if !sent && !head_settled {
                 head.extend_from_slice(&chunk);
@@ -310,7 +315,9 @@ impl UiSession {
             .seal(op, id, payload, &mut buf)
             .map_err(AgentError::from)?;
         self.io.write_all(&buf).map_err(AgentError::from)?;
+        crate::phase::mark("req_sent");
         let f = self.recv()?;
+        crate::phase::mark("reply");
         if f.id != id {
             return Err(
                 AgentError::Protocol(format!("response id {} for request {id}", f.id)).into(),
@@ -352,6 +359,11 @@ impl UiSession {
             .into());
         }
         self.slot_ttl_ms = Some(ttl);
+        // the reply is length-framed but the file is not: a write the dumper swallowed arrives
+        // looking whole. The slot is held either way, so the TTL above stays recorded.
+        if op == OP_UI_DUMP && !crate::uidump::is_whole(body) {
+            return Err(CallError::Cut);
+        }
         Ok(body.to_vec())
     }
 

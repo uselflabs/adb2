@@ -1,0 +1,81 @@
+adb2: Android Debug Bridge version 1.0.41
+Version 37.0.0-14910828
+Installed as /Users/tronglb/Library/Android/sdk/platform-tools/adb
+Running on Darwin 27.0.0 (arm64)  device: <serial>  port: 5140
+== home: 94 nodes, 7 queries, dump before == after: False
+  agent text = 'Tue, Dec 22': SAME (1 match(es)) via=agent
+  agent text = 'Gemini': SAME (1 match(es)) via=agent
+  agent text ~ 'Tue, ': SAME (1 match(es)) via=agent
+  agent id   = 'com.google.android.apps.nexuslauncher:id': SAME (1 match(es)) via=agent
+  agent id   ~ 'content': SAME (2 match(es)) via=agent
+  agent desc = 'At a glance': SAME (1 match(es)) via=agent
+  agent text = 'zz no such label zz': SAME (miss) via=agent
+  stock text = 'Tue, Dec 22': SAME (1 match(es)) via=stock-adb
+  stock text = 'Gemini': SAME (1 match(es)) via=stock-adb
+  stock text ~ 'Tue, ': SAME (1 match(es)) via=stock-adb
+  stock id   = 'com.google.android.apps.nexuslauncher:id': SAME (1 match(es)) via=stock-adb
+  stock id   ~ 'content': SAME (2 match(es)) via=stock-adb
+  stock desc = 'At a glance': SAME (1 match(es)) via=stock-adb
+  stock text = 'zz no such label zz': SAME (miss) via=stock-adb
+== settings: 76 nodes, 7 queries, dump before == after: True
+  agent text = 'Search Settings': SAME (1 match(es)) via=agent
+  agent text = 'Google': SAME (1 match(es)) via=agent
+  agent text ~ 'Search ': SAME (1 match(es)) via=agent
+  agent id   = 'android:id/title': SAME (10 match(es)) via=agent
+  agent id   ~ 'content': SAME (3 match(es)) via=agent
+  agent text = '56% used - 3.54 GB free': SAME (1 match(es)) via=agent
+  agent text = 'zz no such label zz': SAME (miss) via=agent
+  stock text = 'Search Settings': SAME (1 match(es)) via=stock-adb
+  stock text = 'Google': SAME (1 match(es)) via=stock-adb
+  stock text ~ 'Search ': SAME (1 match(es)) via=stock-adb
+  stock id   = 'android:id/title': SAME (10 match(es)) via=stock-adb
+  stock id   ~ 'content': SAME (3 match(es)) via=stock-adb
+  stock text = '56% used - 3.54 GB free': SAME (1 match(es)) via=stock-adb
+  stock text = 'zz no such label zz': SAME (miss) via=stock-adb
+== display: 71 nodes, 7 queries, dump before == after: True
+  agent text = 'Brightness': SAME (1 match(es)) via=agent
+  agent text = 'Brightness level': SAME (1 match(es)) via=agent
+  agent text ~ 'Brigh': SAME (2 match(es)) via=agent
+  agent id   = 'android:id/title': SAME (12 match(es)) via=agent
+  agent id   ~ 'content': SAME (4 match(es)) via=agent
+  agent desc = 'Display & touch': SAME (1 match(es)) via=agent
+  agent text = 'zz no such label zz': SAME (miss) via=agent
+  stock text = 'Brightness': SAME (1 match(es)) via=stock-adb
+  stock text = 'Brightness level': SAME (1 match(es)) via=stock-adb
+  stock text ~ 'Brigh': SAME (2 match(es)) via=stock-adb
+  stock id   = 'android:id/title': SAME (12 match(es)) via=stock-adb
+  stock id   ~ 'content': SAME (4 match(es)) via=stock-adb
+  stock desc = 'Display & touch': SAME (1 match(es)) via=stock-adb
+  stock text = 'zz no such label zz': SAME (miss) via=stock-adb
+== sound: 61 nodes, 7 queries, dump before == after: True
+  agent text = 'Audio will play on': SAME (1 match(es)) via=agent
+  agent text = 'This phone': SAME (1 match(es)) via=agent
+  agent text ~ 'Audio wil': SAME (1 match(es)) via=agent
+  agent id   = 'android:id/icon': SAME (6 match(es)) via=agent
+  agent id   ~ 'content': SAME (4 match(es)) via=agent
+  agent desc = 'Sound & vibration': SAME (1 match(es)) via=agent
+  agent text = 'zz no such label zz': SAME (miss) via=agent
+  stock text = 'Audio will play on': SAME (1 match(es)) via=stock-adb
+  stock text = 'This phone': SAME (1 match(es)) via=stock-adb
+  stock text ~ 'Audio wil': SAME (1 match(es)) via=stock-adb
+  stock id   = 'android:id/icon': SAME (6 match(es)) via=stock-adb
+  stock id   ~ 'content': SAME (4 match(es)) via=stock-adb
+  stock desc = 'Sound & vibration': SAME (1 match(es)) via=stock-adb
+  stock text = 'zz no such label zz': SAME (miss) via=stock-adb
+== apps: 78 nodes, 7 queries, dump before == after: False
+  agent text = 'Android Auto': SAME (1 match(es)) via=agent
+  agent text = '291 kB': SAME (1 match(es)) via=agent
+  agent text ~ 'Androi': SAME (3 match(es)) via=agent
+  agent id   = 'android:id/content': SAME (1 match(es)) via=agent
+  agent id   ~ 'content': SAME (1 match(es)) via=agent
+  agent desc = 'Navigate up': SAME (1 match(es)) via=agent
+  agent text = 'zz no such label zz': SAME (miss) via=agent
+  stock text = 'Android Auto': SAME (1 match(es)) via=stock-adb
+  stock text = '291 kB': SAME (1 match(es)) via=stock-adb
+  stock text ~ 'Androi': SAME (3 match(es)) via=stock-adb
+  stock id   = 'android:id/content': SAME (1 match(es)) via=stock-adb
+  stock id   ~ 'content': SAME (1 match(es)) via=stock-adb
+  stock desc = 'Navigate up': SAME (1 match(es)) via=stock-adb
+  stock text = 'zz no such label zz': SAME (miss) via=stock-adb
+removed device dir /data/local/tmp/adb2-ui-b5f62fc1
+distinct screens: 5  comparisons: 70  DIFFS=0

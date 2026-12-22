@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- New: `adb2 ui find (--text T | --id ID | --desc D) [--contains] [--idle MS] [--ttl SECS] [--via auto|agent|stock] [--json]` and serve `ui.find`: the matching nodes of the `uiautomator dump` hierarchy with their bounds and centre. No match is status 20 `ui_no_match` (plain exit 1; serve `-32000` with `data.kind` `ui_no_match`). Contract: `docs/agents/cli-contract.md` (#73 slice 3, #181).
+- Fix: a cut UI dump (no closing `</hierarchy>`) is `ui_unavailable` (status 14) on `ui dump` and `ui find`, on both routes; `ui find` also refuses a dump with unbalanced `<node>` tags. The `uiautomator dump` passthrough forms keep behaving as stock does (#181).
+- Fix: `shell -xTt` and `-x -T -t` with stdin not a terminal (or with `-n`) are treated as the local error stock adb makes of them: adb2 leaves them to stock instead of refusing them as an interactive shell (`--json`) (#181).
+
 ## v0.1.0-alpha.3 (2026-12-22)
 
 - New: `adb2 ui dump [--idle] [--ttl] [--via] [--json]` and `adb2 ui release` through a resident UI helper (`app_process`, shell uid, on the resident agent's authenticated session) that holds the UiAutomation slot between calls; serve `ui.dump`, `ui.release`. While the helper holds the slot, stock-form `uiautomator dump`, `uiautomator dump <abs path>` and `uiautomator dump /dev/tty` under `shell` / `exec-out` are served by the helper with stock's stdout, stderr, exit status and on-device file; any other `uiautomator` form releases the slot first and then runs as stock. Timed results and `ui find` come with #73 slice 3, not in this release (#73 slices 1 and 2, #167, #180).
