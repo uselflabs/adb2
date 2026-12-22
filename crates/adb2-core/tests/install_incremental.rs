@@ -5,12 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(unix)]
 use std::time::Duration;
 
-// `adb2-core/src/lib.rs` is being changed by PR #181, so until that merges the module is compiled
-// into this test alone. Then: `pub mod install_incremental;` there, and a plain `use` here.
-#[path = "../src/install_incremental.rs"]
-mod install_incremental;
-
-use install_incremental::{Reason, Signature, eligible, lookup, stage};
+use adb2_core::install_incremental::{Reason, Signature, eligible, lookup, stage};
 
 fn run(args: &[&str]) -> Result<usize, Reason> {
     eligible(args)

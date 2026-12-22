@@ -7,6 +7,7 @@
 pub mod agent;
 pub mod helper;
 pub mod info;
+pub mod install_incremental;
 pub mod ops;
 pub mod phase;
 pub mod screenshot;
