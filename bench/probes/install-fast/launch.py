@@ -134,6 +134,6 @@ for arm in arms:
     mine = [r for r in rows if r["arm"] == arm]
     ok = [r for r in mine if r["counted"]]
     keys = ["install_ms", "create_ms", "write_ms", "commit_ms", "displayed_ms", "first_frame_ms", "total_ms", "server_gone_ms"]
-    med = {k: round(statistics.median(r[k] for r in ok)) for k in keys if ok and all(k in r for r in ok)}
+    med = {k: round(statistics.median(r[k] for r in ok)) for k in keys if ok and all(r.get(k) is not None for r in ok)}
     bad = next((r["output"] for r in mine if "output" in r), "")
     print(f"{arm:12} counted={len(ok)}/{len(mine)} {med} outlived={sum(r.get('server_outlived_call', False) for r in mine)} {bad[:300]}")
