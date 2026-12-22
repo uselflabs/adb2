@@ -1,0 +1,35 @@
+mode matrix serial <serial> HEAD 169afc436e2a081bacf2b69c097ffc63fafac70b
+== pixcmp against stock (stock/stock bracket and 1-pixel negative control in exact.sh)
+-- settings (exact.sh rc 0)
+rep	candidate	stock_before_vs_after	candidate_vs_stock_before
+1	candidate	{"w":720,"h":1600,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":720,"h":1600,"identical":true,"diff_pixels":0,"max_channel_diff":0}	
+2	candidate	{"w":720,"h":1600,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":720,"h":1600,"identical":true,"diff_pixels":0,"max_channel_diff":0}	
+3	candidate	{"w":720,"h":1600,"identical":false,"diff_pixels":48,"max_channel_diff":105}	{"w":720,"h":1600,"identical":true,"diff_pixels":0,"max_channel_diff":0}	
+4	candidate	{"w":720,"h":1600,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":720,"h":1600,"identical":true,"diff_pixels":0,"max_channel_diff":0}	
+5	candidate	{"w":720,"h":1600,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":720,"h":1600,"identical":true,"diff_pixels":0,"max_channel_diff":0}	
+6	candidate	{"w":720,"h":1600,"identical":false,"diff_pixels":45,"max_channel_diff":105}	{"w":720,"h":1600,"identical":true,"diff_pixels":0,"max_channel_diff":0}	
+7	candidate	{"w":720,"h":1600,"identical":false,"diff_pixels":47,"max_channel_diff":105}	{"w":720,"h":1600,"identical":false,"diff_pixels":47,"max_channel_diff":105}	{"bbox_x0_y0_x1_y1": [524, 28, 531, 37], "diff_pixels": 47, "max_channel_diff": 105}
+8	candidate	{"w":720,"h":1600,"identical":false,"diff_pixels":44,"max_channel_diff":105}	{"w":720,"h":1600,"identical":false,"diff_pixels":44,"max_channel_diff":105}	{"bbox_x0_y0_x1_y1": [532, 27, 539, 36], "diff_pixels": 44, "max_channel_diff": 105}
+9	candidate	{"w":720,"h":1600,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":720,"h":1600,"identical":true,"diff_pixels":0,"max_channel_diff":0}	
+10	candidate	{"w":720,"h":1600,"identical":false,"diff_pixels":92,"max_channel_diff":105}	{"w":720,"h":1600,"identical":true,"diff_pixels":0,"max_channel_diff":0}	
+11	candidate	{"w":720,"h":1600,"identical":false,"diff_pixels":92,"max_channel_diff":105}	{"w":720,"h":1600,"identical":false,"diff_pixels":92,"max_channel_diff":105}	{"bbox_x0_y0_x1_y1": [524, 27, 539, 37], "diff_pixels": 92, "max_channel_diff": 105}
+12	candidate	{"w":720,"h":1600,"identical":false,"diff_pixels":48,"max_channel_diff":105}	{"w":720,"h":1600,"identical":true,"diff_pixels":0,"max_channel_diff":0}	
+negative-control	1px+-1	{"w":720,"h":1600,"identical":false,"diff_pixels":1,"max_channel_diff":1}
+status 0 243448 bytes 151.3 ms
+status 0 243448 bytes 62.6 ms
+status 0 243448 bytes 76.9 ms
+status 0 243108 bytes 84.9 ms
+status 0 243108 bytes 63.2 ms
+status 0 243081 bytes 72.5 ms
+status 0 243059 bytes 59.3 ms
+status 0 243085 bytes 68.1 ms
+status 0 243108 bytes 82.5 ms
+status 0 243059 bytes 67.2 ms
+status 0 243059 bytes 75.2 ms
+status 0 243085 bytes 57.7 ms
+
+PASS settings: every round ran 
+PASS settings: identical in every valid rep 5 valid of 12
+PASS settings: the oracle sees one pixel 
+PASS rotation settings are as before before {'user_rotation': '0', 'accelerometer_rotation': '0'} after {'user_rotation': '0', 'accelerometer_rotation': '0'}
+VERDICT PASS
