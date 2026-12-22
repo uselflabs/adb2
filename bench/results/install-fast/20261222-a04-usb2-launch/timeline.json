@@ -1,0 +1,183 @@
+{
+ "meta": {
+  "source": "device logcat captured by launch.py for the rows of launch.json; only the times of these log lines are kept, because the log names other apps on the phone",
+  "events": {
+   "verify_start": "Starting verification task for dev.adb2.adb2_bench_app",
+   "verify_result": "Returning package verification result",
+   "install_start": "START INSTALL PACKAGE",
+   "dexopt_skipped": "Skip dexopt",
+   "session_installed": "Session installed"
+  },
+  "zero": "install_start"
+ },
+ "rows": [
+  {
+   "round": 0,
+   "arm": "stock",
+   "counted": true,
+   "at_s": {
+    "verify_start": -1.469,
+    "verify_result": -0.005,
+    "install_start": 0.0,
+    "dexopt_skipped": 0.914,
+    "session_installed": 1.483
+   },
+   "verify_s": 1.464,
+   "install_step_s": 1.483
+  },
+  {
+   "round": 0,
+   "arm": "incremental",
+   "counted": true,
+   "at_s": {
+    "verify_start": -0.094,
+    "verify_result": -0.024,
+    "install_start": 0.0,
+    "dexopt_skipped": 1.401,
+    "session_installed": 1.854
+   },
+   "verify_s": 0.07,
+   "install_step_s": 1.854
+  },
+  {
+   "round": 0,
+   "arm": "phases",
+   "counted": false,
+   "at_s": {
+    "verify_start": null,
+    "verify_result": -0.005,
+    "install_start": 0.0,
+    "dexopt_skipped": 0.805,
+    "session_installed": 1.257
+   },
+   "verify_s": null,
+   "install_step_s": 1.257
+  },
+  {
+   "round": 0,
+   "arm": "stock2",
+   "counted": true,
+   "at_s": {
+    "verify_start": -1.376,
+    "verify_result": -0.005,
+    "install_start": 0.0,
+    "dexopt_skipped": 0.728,
+    "session_installed": 1.304
+   },
+   "verify_s": 1.371,
+   "install_step_s": 1.304
+  },
+  {
+   "round": 1,
+   "arm": "incremental",
+   "counted": true,
+   "at_s": {
+    "verify_start": -0.016,
+    "verify_result": -0.006,
+    "install_start": 0.0,
+    "dexopt_skipped": 1.416,
+    "session_installed": 1.926
+   },
+   "verify_s": 0.01,
+   "install_step_s": 1.926
+  },
+  {
+   "round": 1,
+   "arm": "phases",
+   "counted": true,
+   "at_s": {
+    "verify_start": -1.534,
+    "verify_result": -0.013,
+    "install_start": 0.0,
+    "dexopt_skipped": 0.74,
+    "session_installed": 1.267
+   },
+   "verify_s": 1.521,
+   "install_step_s": 1.267
+  },
+  {
+   "round": 1,
+   "arm": "stock2",
+   "counted": true,
+   "at_s": {
+    "verify_start": -1.421,
+    "verify_result": -0.006,
+    "install_start": 0.0,
+    "dexopt_skipped": 0.689,
+    "session_installed": 1.244
+   },
+   "verify_s": 1.415,
+   "install_step_s": 1.244
+  },
+  {
+   "round": 1,
+   "arm": "stock",
+   "counted": true,
+   "at_s": {
+    "verify_start": -1.415,
+    "verify_result": -0.005,
+    "install_start": 0.0,
+    "dexopt_skipped": 0.888,
+    "session_installed": 1.464
+   },
+   "verify_s": 1.41,
+   "install_step_s": 1.464
+  },
+  {
+   "round": 2,
+   "arm": "phases",
+   "counted": true,
+   "at_s": {
+    "verify_start": -1.35,
+    "verify_result": -0.005,
+    "install_start": 0.0,
+    "dexopt_skipped": 0.928,
+    "session_installed": 1.522
+   },
+   "verify_s": 1.345,
+   "install_step_s": 1.522
+  },
+  {
+   "round": 2,
+   "arm": "stock2",
+   "counted": true,
+   "at_s": {
+    "verify_start": -1.413,
+    "verify_result": -0.005,
+    "install_start": 0.0,
+    "dexopt_skipped": 0.772,
+    "session_installed": 1.493
+   },
+   "verify_s": 1.408,
+   "install_step_s": 1.493
+  },
+  {
+   "round": 2,
+   "arm": "stock",
+   "counted": true,
+   "at_s": {
+    "verify_start": -1.408,
+    "verify_result": -0.004,
+    "install_start": 0.0,
+    "dexopt_skipped": 0.677,
+    "session_installed": 1.212
+   },
+   "verify_s": 1.404,
+   "install_step_s": 1.212
+  },
+  {
+   "round": 2,
+   "arm": "incremental",
+   "counted": true,
+   "at_s": {
+    "verify_start": -0.031,
+    "verify_result": -0.004,
+    "install_start": 0.0,
+    "dexopt_skipped": 0.851,
+    "session_installed": 1.596
+   },
+   "verify_s": 0.027,
+   "install_step_s": 1.596
+  }
+ ]
+}
