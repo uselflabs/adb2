@@ -71,7 +71,7 @@ Covered by `crates/adb2-cli/tests/version_json.rs` and `tests/version.rs`.
 | `transport_id` | The id given with `-t`, or (`shell`) the one the server reported. With `-t` there is no `serial`: stock selects by transport id first (`adb_client.cpp:83-87`). |
 | `exit_code` | Exit status of the command that ran (device command, or stock). Present only when a command ran. |
 | `error` | `{"kind", "message"}`. Present when no command ran to completion, and when a failed passthrough run printed a device-selection error (then `exit_code` is stock's too). |
-| `truncated` | `true` when output was cut: a stream reset mid-output (`protocol`), the cap (`output_limit`), or a `--timeout` that ran out (`timeout`, partial output kept). |
+| `truncated` | `true` when output was cut: a stream reset mid-output (`protocol`), the cap (`output_limit`), or a `--timeout` that ran out (`timeout`, partial output kept). Also on a captured stock run whose wait for the pipes `--timeout` ended after stock had exited: `ok`, `status` and `exit_code` stay stock's. |
 | `phase`, `idle_ms`, `bytes_received` | Only on a `timeout` caused by the idle limit (see `--idle-timeout`): `phase` is `"stream"`, `idle_ms` the limit that passed with nothing received and, for `shell`, no stdin written, `bytes_received` the payload bytes delivered before it went silent (`exec-out`: the stream's bytes; `shell`: decoded stdout plus stderr, no packet headers), so it equals the length of the partial output kept in `stdout` / `stderr`. |
 | `status` | adb2's own process exit code (table below). Always present, so a caller that lost the process status can still read it. |
 | `duration_ms` | Wall time of the operation. |
@@ -283,6 +283,9 @@ any other byte 4/3 (base64 worst case). The default is 32 MiB (`ADB2_MAX_OUTPUT_
 those units). Past it adb2 stops, kills stock (or closes the stream), and answers `output_limit`,
 status 14 (2 stays "usage, nothing ran"), `truncated: true`, no output. Use plain mode with stdout
 redirected for large output.
+
+**After stock exits**, adb2 reads both pipes until they close, also while a process stock started still holds one. So without `--timeout` a `--json install` that stock ran incrementally (it does so by itself when an `.idsig` lies beside the APK) returns only when stock's `inc-server`, which keeps stderr, has finished too. This is on purpose: until then the phone is still being sent the APK, and a connection lost during an incremental update can make Android delete the app and its data: seen on Android 14 only, and no moment of the update is known to be safe ([Losing the connection deletes the app](../research/install-fast.md#losing-the-connection-deletes-the-app)). The end of `--timeout` ends the wait 200 ms later, with stock's own result and `truncated: true` (a pipe was still open, so more may have followed; adb2 cannot tell). Such a result is **no sign that the phone is done**: keep it connected.
+
 If stock autostarts a server, the run ends when stock does (verified: `--json devices` on a dead
 private port returned in 34 ms with the `* daemon started successfully` banner in `stderr`).
 
