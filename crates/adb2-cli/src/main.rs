@@ -14,6 +14,7 @@ mod screenshot;
 mod selfversion;
 mod serve;
 mod ui;
+mod uiact;
 mod uipass;
 mod via;
 

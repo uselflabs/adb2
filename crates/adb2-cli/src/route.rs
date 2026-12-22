@@ -340,6 +340,20 @@ pub static TABLE: &[Entry] = &[
         changes_device: false,
     },
     Entry {
+        name: "ui tap",
+        summary: "tap the one matching node (one `input`, never retried)",
+        args: "(--text T | --id ID | --desc D) [--contains] [--idle MS] [--ttl SECS]",
+        route: Route::Stock,
+        via: &[Via::Agent, Via::Stock],
+        evidence: None,
+        meta: false,
+        adb2_only: true,
+        exit: &[0, 2, 10, 11, 12, 13, 14, 20, 30],
+        examples: &["adb2 -s emulator-5554 ui tap --text OK"],
+        stock: "adb shell 'uiautomator dump F; cat F', parse, then adb shell input tap X Y",
+        changes_device: true,
+    },
+    Entry {
         name: "ui release",
         summary: "release this host's UI helper (frees its UiAutomation slot)",
         args: "",
@@ -437,6 +451,7 @@ pub fn entry_for(word: Option<&str>, rest: &[String], json: bool) -> &'static En
             Some("dump") => entry("ui dump"),
             Some("find") => entry("ui find"),
             Some("release") => entry("ui release"),
+            Some("tap") => entry("ui tap"),
             _ => entry("*"),
         },
         Some("settings") => match rest.first().map(String::as_str) {

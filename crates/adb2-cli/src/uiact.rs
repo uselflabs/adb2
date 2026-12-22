@@ -1,0 +1,384 @@
+//! `ui tap` and `ui type` (#37 PR 1): a read phase (the dump, as `ui find` makes it) and then one
+//! `input` request. The split is the safety rule: the read may retry and fall back, the act is
+//! written once. [`sequence`] is that rule, used by the CLI and by `serve`, so the dump's retry
+//! loop ([`crate::ui::helper_dump`]) never has an injection inside it.
+
+use crate::json;
+use crate::route::Via;
+use crate::ui::{Fail, Run, matches_json, plain_line};
+use std::ffi::OsString;
+use std::io::Write;
+use std::process::ExitCode;
+use adb2_core::helper;
+use adb2_core::transport::Deadline;
+use adb2_core::uiact::{self, TapRefusal, TextRefusal};
+use adb2_core::uifind::{self, Node, Query};
+
+/// What the act phase is to do.
+#[derive(Debug, Clone)]
+pub enum Action {
+    /// Tap the one node the query matches.
+    Tap(Query),
+}
+
+impl Action {
+    pub fn op(&self) -> &'static str {
+        match self {
+            Action::Tap(_) => "ui tap",
+        }
+    }
+}
+
+/// A command that did not succeed, and whether the `input` request may have reached the device.
+#[derive(Debug)]
+pub struct ActErr {
+    pub fail: Fail,
+    pub may_have_run: bool,
+}
+
+impl ActErr {
+    /// Nothing was injected.
+    pub fn refused(fail: Fail) -> ActErr {
+        ActErr {
+            fail,
+            may_have_run: false,
+        }
+    }
+
+    /// The request was (or may have been) delivered.
+    pub fn sent(fail: Fail) -> ActErr {
+        ActErr {
+            fail,
+            may_have_run: true,
+        }
+    }
+}
+
+/// How one run went.
+#[derive(Debug)]
+pub struct Done<R> {
+    /// How the screen was read; `None` when the command was refused without reading it.
+    pub read: Option<R>,
+    pub target: Option<Node>,
+    /// The nodes a tap's query matched (listed when there is not exactly one).
+    pub matches: Vec<Node>,
+    /// Set once the act request was written.
+    pub acted: bool,
+    pub result: Result<(), ActErr>,
+}
+
+const SECTION: &str = "input";
+
+/// Read the screen, pick the target, inject once. `read` returns how it read and the dump's bytes;
+/// `act` runs one framed script on the device and returns its raw stdout. `act` is called at most
+/// once, and not at all after the deadline or after any refusal.
+pub fn sequence<R, E>(
+    action: &Action,
+    sentinel: &str,
+    dl: Deadline,
+    read: impl FnOnce() -> Result<(R, Vec<u8>), E>,
+    act: impl FnOnce(&str) -> Result<Vec<u8>, ActErr>,
+) -> Result<Done<R>, E> {
+    let (how, xml) = read()?;
+    let mut done = Done {
+        read: Some(how),
+        target: None,
+        matches: Vec::new(),
+        acted: false,
+        result: Ok(()),
+    };
+    let command = match action {
+        Action::Tap(q) => match uifind::find(&xml, q) {
+            Err(e) => Err(Fail::new("ui_unavailable", e.to_string())),
+            Ok(m) => {
+                done.matches = m;
+                match uiact::tap_target(&done.matches) {
+                    Ok(n) => {
+                        done.target = Some(n.clone());
+                        let (x, y) = n.bounds.center();
+                        Ok(uiact::tap_script(x, y))
+                    }
+                    Err(r) => Err(tap_refusal(q, &r)),
+                }
+            }
+        },
+    };
+    done.result = command.map_err(ActErr::refused).and_then(|command| {
+        if dl.remaining().is_err() {
+            return Err(ActErr::refused(Fail::timeout()));
+        }
+        // stderr joins stdout: a failing `input` reports on stderr, and the frame drops it
+        let script = helper::script(sentinel, &[(SECTION, &format!("exec 2>&1; {command}"))]);
+        done.acted = true;
+        judge(action, sentinel, &act(&script)?)
+    });
+    Ok(done)
+}
+
+/// Success is exit 0 and no output: `input` prints nothing when it injects (measured, API 37),
+/// and an older one can report an error with status 0.
+fn judge(action: &Action, sentinel: &str, out: &[u8]) -> Result<(), ActErr> {
+    let s = helper::parse_sections(sentinel, out, &[SECTION]).map_err(|_| {
+        ActErr::sent(Fail::new(
+            "ui_unavailable",
+            "the input request's output was cut; it may have run",
+        ))
+    })?;
+    let s = &s[0];
+    if s.code == 0 && s.stdout.is_empty() {
+        return Ok(());
+    }
+    let said = match action {
+        Action::Tap(_) => format!(
+            ": {}",
+            String::from_utf8_lossy(&s.stdout)
+                .lines()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or("")
+        ),
+    };
+    Err(ActErr::sent(Fail::new(
+        "ui_input_failed",
+        format!("`input` exited {}{said}", s.code),
+    )))
+}
+
+fn tap_refusal(q: &Query, r: &TapRefusal) -> Fail {
+    match r {
+        TapRefusal::NoMatch => crate::ui::no_match(q),
+        TapRefusal::Ambiguous(n) => Fail::new(
+            "ui_ambiguous",
+            format!(
+                "{n} nodes match --{} \"{}\"; a tap needs exactly one",
+                q.field.name(),
+                q.value
+            ),
+        ),
+        TapRefusal::Disabled => Fail::new("ui_not_tappable", "the matched node is disabled"),
+        TapRefusal::NoArea => Fail::new(
+            "ui_not_tappable",
+            "the matched node has empty or inverted bounds",
+        ),
+    }
+}
+
+/// Without a same-session USB phone run the fast route is not the default (ADR-0004 §1): `--via
+/// auto` is then the stock recipe. The route table's row decides, so a saved phone run flips both
+/// commands by editing their rows.
+pub fn resolve(via: Via, word: &str) -> (Via, Option<&'static str>) {
+    let row = crate::route::entry_for(Some("ui"), &[word.to_owned()], false);
+    if via == Via::Auto && row.route == crate::route::Route::Stock {
+        return (
+            Via::Stock,
+            Some("no USB phone benchmark yet: the default is the stock recipe (--via agent is the helper route)"),
+        );
+    }
+    (via, None)
+}
+
+/// Cap on what the act request may print; `input` prints nothing on success.
+const CAP: usize = 256 * 1024;
+
+impl Run<'_> {
+    /// The act request through stock adb, once.
+    fn act_stock(&self, script: &str) -> Result<Vec<u8>, ActErr> {
+        #[cfg(any(unix, windows))]
+        {
+            let mut args: Vec<OsString> =
+                self.split.args[..self.split.command.unwrap_or(0)].to_vec();
+            args.extend(["shell".into(), "-n".into(), script.into()]);
+            // an error here is a stock adb that never ran
+            let c = crate::passthrough::run_captured(&args, CAP, Some(self.end))
+                .map_err(|m| ActErr::refused(Fail::new("stock_adb", m)))?;
+            if c.timed_out {
+                return Err(ActErr::sent(Fail::timeout()));
+            }
+            // a failed device selection is stock's own answer before any request
+            if c.stdout.is_empty()
+                && let Some((k, text)) = json::classify_stock_stderr(c.stderr.trim_ascii())
+            {
+                let mut f = Fail::new("stock_adb", text);
+                f.kind = k.name().to_owned();
+                f.status = k.exit();
+                return Err(ActErr::refused(f));
+            }
+            Ok(c.stdout)
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let _ = (script, OsString::new());
+            Err(ActErr::refused(Fail::new(
+                "stock_adb",
+                "passthrough is not supported on this platform",
+            )))
+        }
+    }
+
+    pub(crate) fn act(&self, action: &Action, idle_ms: u32, ttl: Option<u64>) -> ExitCode {
+        let op = action.op();
+        let stock = self.args.via == Via::Stock;
+        let sentinel = crate::helpers::sentinel();
+        let done = sequence(
+            action,
+            &sentinel,
+            self.dl,
+            || {
+                self.dump(idle_ms, ttl).map(|mut d| {
+                    let xml = std::mem::take(&mut d.xml);
+                    (d, xml)
+                })
+            },
+            |script| self.act_stock(script),
+        );
+        let done = match done {
+            Ok(d) => d,
+            // the read phase failed: nothing was injected
+            Err((f, via, reason)) => {
+                let reason = self.args.default_reason.map(str::to_owned).or(reason);
+                return self.print_act_fail(op, &ActErr::refused(f), via, reason.as_deref(), "");
+            }
+        };
+        let via = done.read.as_ref().map(|d| d.via);
+        let reason = self
+            .args
+            .default_reason
+            .map(str::to_owned)
+            .or_else(|| done.read.as_ref().and_then(|d| d.reason.clone()));
+        let act_via = done
+            .acted
+            .then_some(if stock { "stock-adb" } else { "native" });
+        let mut extra = String::new();
+        if let Some(v) = act_via {
+            extra.push_str(&format!(",\"act_via\":{}", json::string(v)));
+        }
+        if let Some(h) = done.read.as_ref().and_then(|d| d.helper) {
+            extra.push_str(&format!(",\"helper\":{}", json::string(h)));
+        }
+        if done.read.is_some() {
+            extra.push_str(&format!(",\"idle_ms\":{idle_ms}"));
+        }
+        extra.push_str(&detail_json(action, &done));
+        if let Err(e) = &done.result {
+            if !self.args.json {
+                for n in done.matches.iter().filter(|_| done.matches.len() > 1) {
+                    let _ = std::io::stderr().write_all(plain_line(n).as_bytes());
+                }
+            }
+            return self.print_act_fail(op, e, via, reason.as_deref(), &extra);
+        }
+        if let Some(v) = act_via {
+            crate::via::note(v);
+        }
+        if !self.args.json {
+            return ExitCode::SUCCESS;
+        }
+        let mut s = self.head(op, true, via, reason.as_deref());
+        s.push_str(&extra);
+        // the input was injected; whether the app reacted is a later PR of #37
+        s.push_str(",\"effect\":\"not_checked\"");
+        self.tail(s, 0)
+    }
+
+    fn print_act_fail(
+        &self,
+        op: &str,
+        e: &ActErr,
+        via: Option<&str>,
+        reason: Option<&str>,
+        extra: &str,
+    ) -> ExitCode {
+        if !self.args.json {
+            let mut f = e.fail.clone();
+            if e.may_have_run {
+                f.message.push_str(" (the input may have reached the device)");
+            }
+            return self.print_fail(op, &f, via, reason);
+        }
+        if let Some(v) = via {
+            crate::via::note(v);
+        }
+        let mut s = self.head(op, false, via, reason);
+        s.push_str(extra);
+        s.push_str(&format!(
+            ",\"may_have_run\":{},\"error\":{{\"kind\":{},\"message\":{}}}",
+            e.may_have_run,
+            json::string(&e.fail.kind),
+            json::string(&e.fail.message)
+        ));
+        self.tail(s, e.fail.status)
+    }
+}
+
+/// The fields that say what was looked for and what was found.
+pub fn detail_json<R>(action: &Action, done: &Done<R>) -> String {
+    match action {
+        Action::Tap(q) => {
+            if done.read.is_none() {
+                return String::new();
+            }
+            let mut s = format!(
+                ",\"query\":{{\"by\":{},\"value\":{},\"contains\":{}}}",
+                json::string(q.field.name()),
+                json::string(&q.value),
+                q.contains
+            );
+            match &done.target {
+                Some(n) => {
+                    let (x, y) = n.bounds.center();
+                    let node = matches_json(std::slice::from_ref(n));
+                    s.push_str(&format!(
+                        ",\"target\":{},\"tapped\":[{x},{y}]",
+                        &node[1..node.len() - 1]
+                    ));
+                }
+                None => s.push_str(&format!(
+                    ",\"count\":{},\"matches\":{}",
+                    done.matches.len(),
+                    matches_json(&done.matches)
+                )),
+            }
+            s
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use adb2_core::uifind::Field;
+    use std::time::{Duration, Instant};
+
+    const XML: &[u8] = br#"<hierarchy rotation="0"><node text="OK" enabled="true" focused="true" bounds="[0,0][10,10]" /></hierarchy>"#;
+
+    fn tap() -> Action {
+        Action::Tap(Query {
+            field: Field::Text,
+            value: "OK".into(),
+            contains: false,
+        })
+    }
+
+    #[test]
+    fn a_deadline_that_passes_during_the_read_sends_nothing() {
+        let dl = Deadline::at(Instant::now() + Duration::from_millis(20));
+        let mut sent = 0;
+        let done = sequence(
+            &tap(),
+            "@@s@@",
+            dl,
+            || {
+                std::thread::sleep(Duration::from_millis(40));
+                Ok::<_, ()>(((), XML.to_vec()))
+            },
+            |_| {
+                sent += 1;
+                Ok(Vec::new())
+            },
+        )
+        .unwrap();
+        assert_eq!(sent, 0);
+        assert!(!done.acted);
+        let e = done.result.unwrap_err();
+        assert_eq!((e.fail.kind.as_str(), e.fail.status, e.may_have_run), ("timeout", 30, false));
+    }
+}

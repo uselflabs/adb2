@@ -19,6 +19,7 @@ use crate::budget::{Budget, EXIT_TIMEOUT};
 use crate::json;
 use crate::opts::Split;
 use crate::route::Via;
+use crate::uiact::Action;
 use adb2_core::agent::AgentError;
 use adb2_core::agent::ui_helper::{
     self, CallError, Miss, OpenError, Origin, StartError, UiSession,
@@ -62,6 +63,8 @@ impl Fail {
             "usage" => 2,
             "timeout" => 30,
             "ui_not_idle" | "ui_no_root" | "ui_slot_busy" | "ui_busy" | "ui_no_match" => 20,
+            "ui_ambiguous" | "ui_not_tappable" | "ui_no_focus" | "ui_input_failed" => 20,
+            "ui_text_unsupported" => 2,
             _ => 14,
         };
         Fail {
@@ -501,16 +504,23 @@ enum Sub {
         ttl: Option<u64>,
     },
     Release,
+    Act {
+        action: Action,
+        idle_ms: u32,
+        ttl: Option<u64>,
+    },
 }
 
-struct Args {
+pub(crate) struct Args {
     sub: Sub,
-    via: Via,
-    json: bool,
+    pub(crate) via: Via,
+    pub(crate) json: bool,
+    /// Why `--via auto` was resolved to stock (`ui tap` / `ui type`).
+    pub(crate) default_reason: Option<&'static str>,
 }
 
 fn parse(split: &Split, rest: &[String]) -> Result<Args, String> {
-    let usage = "usage: ui dump [--idle MS] [--ttl SECS]  |  ui find (--text T | --id ID | --desc D) [--contains] [--idle MS] [--ttl SECS]  |  ui release   (--via auto|agent|stock and --json are global options, also accepted here)";
+    let usage = "usage: ui dump [--idle MS] [--ttl SECS]  |  ui find (--text T | --id ID | --desc D) [--contains] [--idle MS] [--ttl SECS]  |  ui tap (--text T | --id ID | --desc D) [--contains] [--idle MS] [--ttl SECS]  |  ui release   (--via auto|agent|stock and --json are global options, also accepted here)";
     let mut it = rest.iter();
     let sub = it.next().map(String::as_str);
     let mut idle: Option<u32> = None;
@@ -534,7 +544,7 @@ fn parse(split: &Split, rest: &[String]) -> Result<Args, String> {
         };
         match name {
             "--json" => json = true,
-            "--text" | "--id" | "--desc" if sub == Some("find") => {
+            "--text" | "--id" | "--desc" if matches!(sub, Some("find" | "tap")) => {
                 let field = match name {
                     "--text" => Field::Text,
                     "--id" => Field::ResourceId,
@@ -550,15 +560,15 @@ fn parse(split: &Split, rest: &[String]) -> Result<Args, String> {
                     return Err("ui find takes exactly one of --text, --id, --desc, once".into());
                 }
             }
-            "--contains" if sub == Some("find") => contains = true,
-            "--idle" if matches!(sub, Some("dump" | "find")) => {
+            "--contains" if matches!(sub, Some("find" | "tap")) => contains = true,
+            "--idle" if matches!(sub, Some("dump" | "find" | "tap")) => {
                 let v = val("a number of milliseconds")?;
                 idle = Some(
                     v.parse()
                         .map_err(|_| format!("--idle: '{v}' is not a number"))?,
                 );
             }
-            "--ttl" if matches!(sub, Some("dump" | "find")) => {
+            "--ttl" if matches!(sub, Some("dump" | "find" | "tap")) => {
                 let v = val("a number of seconds")?;
                 v.parse::<u64>()
                     .map_err(|_| format!("--ttl: '{v}' is not a number"))?;
@@ -582,7 +592,30 @@ fn parse(split: &Split, rest: &[String]) -> Result<Args, String> {
             "--via native: 'ui' has no native path (accepts --via auto|agent|stock)".into(),
         );
     }
+    let mut default_reason = None;
+    if let Some(w @ "tap") = sub
+        && let (v, Some(why)) = crate::uiact::resolve(via, w)
+    {
+        via = v;
+        default_reason = Some(why);
+    }
     let sub = match sub {
+        Some("tap") => {
+            let Some((field, value)) = by else {
+                return Err(format!("ui tap needs --text, --id or --desc. {usage}"));
+            };
+            let query = Query {
+                field,
+                value,
+                contains,
+            };
+            let (idle_ms, ttl) = act_wait(idle, ttl, via)?;
+            Sub::Act {
+                action: Action::Tap(query),
+                idle_ms,
+                ttl,
+            }
+        }
         Some("dump") => {
             let idle_ms = idle.unwrap_or(DEFAULT_IDLE_MS);
             if via == Via::Stock && idle_ms != DEFAULT_IDLE_MS {
@@ -625,7 +658,27 @@ fn parse(split: &Split, rest: &[String]) -> Result<Args, String> {
         Some("release") => Sub::Release,
         _ => return Err(usage.into()),
     };
-    Ok(Args { sub, via, json })
+    Ok(Args {
+        sub,
+        via,
+        json,
+        default_reason,
+    })
+}
+
+fn act_wait(idle: Option<u32>, ttl: Option<u64>, via: Via) -> Result<(u32, Option<u64>), String> {
+    let idle_ms = idle.unwrap_or(DEFAULT_IDLE_MS);
+    if via == Via::Stock && idle_ms != DEFAULT_IDLE_MS {
+        return Err(format!(
+            "the stock recipe cannot honour --idle {idle_ms}: stock's uiautomator waits {DEFAULT_IDLE_MS} ms (use --via agent)"
+        ));
+    }
+    let ttl = match (ttl, via) {
+        (Some(t), _) => Some(t),
+        (None, Via::Stock) => None,
+        (None, _) => env_ttl()?,
+    };
+    Ok((idle_ms, ttl))
 }
 
 /// `Some(code)` when the command is `ui ...`. Under the name `adb` it never is.
@@ -649,7 +702,7 @@ pub fn try_run(
         Ok(a) => a,
         Err(m) => {
             let op = match positional.first().map(String::as_str) {
-                Some(w @ ("dump" | "find" | "release")) => format!("ui {w}"),
+                Some(w @ ("dump" | "find" | "release" | "tap")) => format!("ui {w}"),
                 _ => "ui".to_owned(),
             };
             return Some(usage_op(split, &op, &m));
@@ -681,29 +734,34 @@ fn usage_op(split: &Split, op: &str, msg: &str) -> ExitCode {
     ExitCode::from(2)
 }
 
-struct Run<'a> {
-    split: &'a Split,
-    args: &'a Args,
-    server: Server,
-    sel: Selector,
-    end: Instant,
-    dl: Deadline,
+pub(crate) struct Run<'a> {
+    pub(crate) split: &'a Split,
+    pub(crate) args: &'a Args,
+    pub(crate) server: Server,
+    pub(crate) sel: Selector,
+    pub(crate) end: Instant,
+    pub(crate) dl: Deadline,
     started: Instant,
 }
 
 /// What a successful dump says about how it was made.
-struct Dumped {
-    xml: Vec<u8>,
-    via: &'static str,
+pub(crate) struct Dumped {
+    pub(crate) xml: Vec<u8>,
+    pub(crate) via: &'static str,
     /// `warm` (a helper was running) or `started` (this call started it); agent route only.
-    helper: Option<&'static str>,
-    reason: Option<String>,
+    pub(crate) helper: Option<&'static str>,
+    pub(crate) reason: Option<String>,
 }
 
 impl Run<'_> {
     fn go(&self) -> ExitCode {
         match self.args.sub {
             Sub::Release => self.release(),
+            Sub::Act {
+                ref action,
+                idle_ms,
+                ttl,
+            } => self.act(action, idle_ms, ttl),
             Sub::Dump { idle_ms, ttl } => match self.dump(idle_ms, ttl) {
                 Ok(d) => self.print_dump(&d, idle_ms),
                 Err((f, via, reason)) => self.print_fail("ui dump", &f, via, reason.as_deref()),
@@ -719,7 +777,7 @@ impl Run<'_> {
         }
     }
 
-    fn dump(
+    pub(crate) fn dump(
         &self,
         idle_ms: u32,
         ttl: Option<u64>,
@@ -867,7 +925,7 @@ impl Run<'_> {
         }
     }
 
-    fn head(&self, op: &str, ok: bool, via: Option<&str>, reason: Option<&str>) -> String {
+    pub(crate) fn head(&self, op: &str, ok: bool, via: Option<&str>, reason: Option<&str>) -> String {
         let mut s = format!("{{\"schema\":1,\"op\":{},\"ok\":{ok}", json::string(op));
         if let Some(v) = via {
             s.push_str(&format!(",\"via\":{}", json::string(v)));
@@ -881,7 +939,7 @@ impl Run<'_> {
         s
     }
 
-    fn tail(&self, mut s: String, status: u8) -> ExitCode {
+    pub(crate) fn tail(&self, mut s: String, status: u8) -> ExitCode {
         s.push_str(&format!(
             ",\"status\":{status},\"duration_ms\":{}}}\n",
             self.started.elapsed().as_millis()
@@ -962,7 +1020,7 @@ impl Run<'_> {
         self.tail(s, status)
     }
 
-    fn print_fail(&self, op: &str, f: &Fail, via: Option<&str>, reason: Option<&str>) -> ExitCode {
+    pub(crate) fn print_fail(&self, op: &str, f: &Fail, via: Option<&str>, reason: Option<&str>) -> ExitCode {
         if let Some(v) = via {
             crate::via::note(v);
         }
@@ -978,7 +1036,7 @@ impl Run<'_> {
         let _ = writeln!(std::io::stderr(), "adb2: {op}: {}", f.message);
         match f.kind.as_str() {
             "timeout" => ExitCode::from(EXIT_TIMEOUT),
-            "usage" => ExitCode::from(2),
+            "usage" | "ui_text_unsupported" => ExitCode::from(2),
             _ => ExitCode::from(1),
         }
     }
