@@ -12,7 +12,7 @@ import json, os, statistics, subprocess, sys, time
 
 adb2, serial, port, method, via, n, out = sys.argv[1:8]
 warm = int(sys.argv[8]) if len(sys.argv) > 8 else 3
-assert port != "5037"
+int(port) != 5037 or sys.exit("refusing port 5037")
 env = dict(os.environ, ANDROID_ADB_SERVER_PORT=port, ADB_USB="0")
 for k in ("ADB_SERVER_SOCKET", "ANDROID_ADB_SERVER_ADDRESS", "ANDROID_SERIAL"):
     env.pop(k, None)

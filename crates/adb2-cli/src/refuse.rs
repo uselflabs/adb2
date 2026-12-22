@@ -108,7 +108,7 @@ enum Pty {
 
 struct ShellOpts {
     pty: Pty,
-    /// `-n` closed stdin (`close_stdin`, :739), so it is no terminal any more.
+    /// `-n` closed stdin (`close_stdin`, :730), so it is no terminal any more.
     stdin_closed: bool,
     /// No command words: the interactive form.
     empty: bool,
@@ -170,8 +170,8 @@ fn shell_scan(rest: &[String], stdin_tty: bool) -> Option<ShellOpts> {
     // `-x` turns off the shell protocol, and without it there is no raw mode (`client/commandline.cpp:782`,
     // android-17.0.0_r2): a later `-T` ends in "error: -x only supports allocating a pty", rc 1
     // (`:783-788`, same tag). `-Tx` is fine, because `-x` undoes the `-T`. A single `-t` after
-    // `-xT` is the same unless stdin is a terminal (`:763-771`: it stays a pty only then; `-n`
-    // closed stdin first, `:739`), so `-xTt` depends on stdin; `-xTtt` never does.
+    // `-xT` is the same unless stdin is a terminal (`:767-775`: it stays a pty only then; `-n`
+    // closed stdin first, `:730`), so `-xTt` depends on stdin; `-xTtt` never does.
     let no_terminal = !stdin_tty || stdin_closed;
     if x_seen && (pty == Pty::No || (pty == Pty::Yes && no_terminal)) {
         return None;
@@ -313,7 +313,7 @@ mod tests {
     fn x_then_t_after_big_t_is_rejected_when_stdin_is_not_a_terminal() {
         // `-x` makes the shell protocol unavailable; a single `-t` does not force a pty without a
         // terminal on stdin, so stock falls to raw mode and exits "-x only supports allocating a
-        // pty", rc 1 (`client/commandline.cpp:763-788`, android-17.0.0_r2)
+        // pty", rc 1 (`client/commandline.cpp:767-775` and `:783-788`, android-17.0.0_r2)
         for args in [&["-xTt"][..], &["-x", "-T", "-t"], &["-xT", "-t"]] {
             assert_eq!(
                 shell_session_with(args, false),
@@ -365,7 +365,7 @@ mod tests {
         assert!(env_timeout_exempt("shell", &r(&["-tt", "top"]), true));
         assert!(
             !env_timeout_exempt("shell", &r(&["-nt", "top"]), true),
-            "-n closes stdin, a single -t then finds no terminal (commandline.cpp:739, :752)"
+            "-n closes stdin, a single -t then finds no terminal (commandline.cpp:730, :767-775)"
         );
         assert!(env_timeout_exempt("shell", &r(&["-x", "top"]), true));
         assert!(!env_timeout_exempt("shell", &r(&["-tT", "top"]), true));

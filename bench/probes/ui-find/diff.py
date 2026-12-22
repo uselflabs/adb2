@@ -1,7 +1,7 @@
 #!/usr/bin/env python3 -I
 """#73 slice 3: `adb2 ui find` against an independent parser, on several screens, with `cmp`.
 
-  PORT=51xx SERIAL=emulator-55xx [ADB2=path] [ADB=path] [OUT=dir] python3 -I bench/probes/ui-find/diff.py
+  PORT=51xx SERIAL=emulator-55xx OUT=<dir outside the repo, or TAG=emulator> [ADB2=path] [ADB=path] python3 -I bench/probes/ui-find/diff.py
 
 On each screen: a stock dump (the recipe `uiautomator dump F; cat F`), then `adb2 ui find` on the
 helper route and on `--via stock` for a set of queries sampled from that dump, then a second stock
@@ -19,8 +19,13 @@ SERIAL = os.environ["SERIAL"]
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 ADB = os.environ.get("ADB", "adb")
 ADB2 = os.environ.get("ADB2", os.path.join(ROOT, "target/release/adb2"))
-OUT = os.environ.get("OUT") or os.path.join(ROOT, "bench/results/ui-find", time.strftime("%Y%m%d-%H%M%S") + "-diff")
-assert PORT != "5037"
+OUT = os.environ.get("OUT")
+# the result dir holds whole dumps (screen text): no default inside the repo; an emulator's screen is nobody's
+if not OUT:
+    sys.exit("set OUT=<a directory outside the repo> (the dumps hold screen text)")
+OUT = os.path.abspath(OUT)
+if OUT.startswith(ROOT + os.sep) and not os.environ.get("TAG", "").startswith("emulator"):
+    sys.exit("OUT is inside the repo: use a directory outside it, or TAG=emulator for an emulator")
 os.makedirs(OUT, exist_ok=True)
 env = dict(os.environ, ANDROID_ADB_SERVER_PORT=PORT, ADB_USB="0")
 for k in ("ADB_SERVER_SOCKET", "ANDROID_ADB_SERVER_ADDRESS", "ANDROID_SERIAL"):
@@ -32,13 +37,15 @@ FILE = "/data/local/tmp/adb2-find-diff.xml"
 fails = 0
 
 
-def device_dirs():
-    r = subprocess.run([ADB, "-s", SERIAL, "shell", "ls -d /data/local/tmp/adb2-ui-* 2>/dev/null"], env=env,
-                       capture_output=True, stdin=subprocess.DEVNULL)
-    return set(r.stdout.decode().split())
+def own_dir():
+    # `ui_helper::device_dir`: adb2-ui-<first 8 hex digits of sha256(secret)>: this run's secret only
+    import hashlib
+    try:
+        return "/data/local/tmp/adb2-ui-" + hashlib.sha256(open(os.path.join(STATE, "secret"), "rb").read()).hexdigest()[:8]
+    except OSError:
+        return None
 
 
-DIRS_BEFORE = device_dirs()
 log = open(os.path.join(OUT, "summary.txt"), "w")
 
 
@@ -139,6 +146,12 @@ def queries(xml):
     descs = [c.get("content-desc") for c in nodes if c.get("content-desc")]
     if descs:
         qs.append(("desc", descs[0], False))
+    # a node whose visible bounds are inverted (clipped at the screen edge): the centre is the floor
+    for c in nodes:
+        l, t, r, b = bounds_of(c)
+        if (t > b or l > r) and c.get("text"):
+            qs.append(("text", c.get("text"), False))
+            break
     qs.append(("text", "zz no such label zz", False))
     return qs
 
@@ -160,7 +173,7 @@ screens = [
     ("sound", ["am", "start", "-W", "-a", "android.settings.SOUND_SETTINGS"]),
     ("apps", ["am", "start", "-W", "-a", "android.settings.APPLICATION_SETTINGS"]),
 ]
-say(f"adb2: {run([ADB2, '--version']).stdout.decode().strip()}  device: {SERIAL}  port: {PORT}")
+say(f"adb2: {run([ADB2, '--version']).stdout.decode().strip()}  device: <serial>  port: {PORT}")
 seen_screens = set()
 total = 0
 for name, cmd in screens:
@@ -214,11 +227,11 @@ for name, cmd in screens:
             fails += 1
         say(f"  {route:5} {f:4} {'~' if c else '='} {v[:40]!r}: {'SAME' if ok else 'DIFF'} ({why}) via={json.loads(j.stdout).get('via')}")
 adb2(["ui", "release"])
-# the fresh secret made a fresh /data/local/tmp/adb2-ui-<hash>/: remove exactly the new ones
-for dd in sorted(device_dirs() - DIRS_BEFORE):
-    if re.fullmatch(r"/data/local/tmp/adb2-ui-[0-9a-f]{8}", dd):
-        run([ADB, "-s", SERIAL, "shell", f"rm -rf {dd}"])
-        say(f"removed device dir {dd}")
+# the fresh secret made a fresh /data/local/tmp/adb2-ui-<hash>/: remove that one (never a neighbour's)
+dd = own_dir()
+if dd:
+    run([ADB, "-s", SERIAL, "shell", f"rm -rf {dd}"])
+    say(f"removed device dir {dd}")
 shutil.rmtree(STATE, ignore_errors=True)
 say(f"distinct screens: {len(seen_screens)}  comparisons: {total}  DIFFS={fails}")
 sys.exit(1 if fails else 0)

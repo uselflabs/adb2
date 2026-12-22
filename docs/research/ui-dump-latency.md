@@ -4,7 +4,7 @@ Acceptance 1 of #73 asked for a warm `ui dump` of at most 20 ms on USB. Measured
 `bench/results/ui-find/20261222-060508-a04`: one-shot 30.8 ms (36.2 ms through a bash wrapper), `serve` `ui.dump` 18.0 ms,
 stock recipe 3154 ms. **Missed for the one-shot, met in `serve`.**
 
-## Where the one-shot goes (A04, N=40, load1 6.25 [M], `bench/results/ui-find/20261222-a04-phases/phases.txt`)
+## Where the one-shot goes (A04, N=40, load1 6.25 [M], `bench/results/ui-find/20261222-063609-phases/phases.txt`)
 
 | phase | median ms |
 |---|---:|
@@ -21,7 +21,7 @@ On the emulator the same probe gives 8.5 ms in total with the dump at 2.7 ms [M]
 
 **Ceiling.** The device dump (16.7 ms, equal to what `serve` pays: 18.0 ms) plus the process floor (3.2 ms) is already about
 20 ms. A one-shot at or under 20 ms is not reachable on the A04 even with a zero-cost handshake. The removable part is greeting
-plus handshake, about 5.6 ms, which puts the ceiling of a handshake fold near 25 ms. `serve` is the form that meets the target.
+plus handshake, about 5.6 ms, which puts the ceiling of a handshake fold near 26 ms [E] (it assumes the whole greeting wait disappears). `serve` is the form that meets the target.
 
 ## Approaches (six different families)
 
@@ -32,7 +32,7 @@ plus handshake, about 5.6 ms, which puts the ceiling of a handshake fold near 25
    lever on the biggest term. Size of the win: unmeasured; [E] a fraction of the 16.7 ms, to be measured when #37's walker exists.
 2. **Fold the handshake into the first request (protocol).** The client sends its nonce and the dump request together, the helper
    answers proof and dump in one reply. Saves the greeting wait and the handshake round trip: about 5.6 ms of 31.4 [M, from the
-   table], so about 25 ms. Costs a wire change in `docs/agent-protocol.md`, the Java helper and `ui_helper.rs`, with a downgrade path
+   table], so about 26 ms [E]. Costs a wire change in `docs/agent-protocol.md`, the Java helper and `ui_helper.rs`, with a downgrade path
    for an older helper. Worth a ticket; does not reach 20 ms by itself.
 3. **Resident connection (host process model).** `serve --stdio` keeps the authenticated session: 18.0 ms [M], which meets the
    target; the dump itself is 16.7 of those. Already shipped; an agent that makes more than one call should use it.
@@ -51,7 +51,7 @@ plus handshake, about 5.6 ms, which puts the ceiling of a handshake fold near 25
 
 ## Probing the top three with the data on hand (no new device runs)
 
-- Approach 2: 31.4 - 3.7 - 1.9 = 25.8 ms [M, arithmetic on the table], above 20.
+- Approach 2: 31.4 - 3.7 - 1.9 = 25.8, about 26 ms [E] (arithmetic on the table, assuming the greeting wait vanishes), above 20.
 - Approach 3: measured, 18.0 ms.
 - Approach 4: 31.4 minus (service open 1.4 + greeting 3.7 + handshake 1.9 + connect 0.9 = 7.9) plus an assumed 1.0 ms local hop [E]
   is about 24.5 ms, above 20.

@@ -30,7 +30,7 @@ impl std::fmt::Display for RecipeError {
             }
             RecipeError::SlotBusy(c) => write!(
                 f,
-                "uiautomator was killed (exit {c}): another client holds the UiAutomation slot"
+                "uiautomator was killed (exit {c}): another client holds the UiAutomation slot (adb2's own UI helper does too while it is live: `adb2 ui release` frees it)"
             ),
             RecipeError::Failed(m) => write!(f, "{m}"),
         }

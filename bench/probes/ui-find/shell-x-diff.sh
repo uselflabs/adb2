@@ -4,7 +4,8 @@
 #   PORT=51xx SERIAL=... [ADB2=target/release/adb2] [ADB=adb] [OUT=dir] bench/probes/ui-find/shell-x-diff.sh
 set -u
 : "${PORT:?}" "${SERIAL:?}"
-[ "$PORT" = 5037 ] && exit 2
+case $PORT in ''|*[!0-9]*) echo "PORT must be a number" >&2; exit 2 ;; esac
+[ $((10#$PORT)) -eq 5037 ] && exit 2
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 ADB2=${ADB2:-$ROOT/target/release/adb2}; ADB=${ADB:-adb}
 OUT=${OUT:-$ROOT/bench/results/ui-find/$(date +%Y%m%d-%H%M%S)-shell-x}

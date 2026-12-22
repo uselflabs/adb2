@@ -13,7 +13,10 @@
 # server port (never 5037). Plain `uiautomator dump F` + `exec-out cat F` is stock's recipe.
 set -uo pipefail
 : "${PORT:?}" "${SERIAL:?}"
-[ "$PORT" = 5037 ] && { echo "refusing port 5037" >&2; exit 2; }
+# a number, compared as one: stock reads the port with ParseInt, so 05037 is 5037
+case $PORT in ''|*[!0-9]*) echo "PORT must be a number" >&2; exit 2 ;; esac
+[ $((10#$PORT)) -eq 5037 ] && { echo "refusing port 5037" >&2; exit 2; }
+export SERIAL
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
 ADB2=${ADB2:-target/release/adb2}
@@ -26,18 +29,17 @@ export ANDROID_ADB_SERVER_PORT=$PORT ADB_USB=0
 unset ADB_SERVER_SOCKET ANDROID_ADB_SERVER_ADDRESS ANDROID_SERIAL
 STATE=$(mktemp -d); export ADB2_STATE_DIR=$STATE
 F=/data/local/tmp/adb2-bench-ui-$$.xml
-# a fresh host state dir means a fresh secret, so a fresh /data/local/tmp/adb2-ui-<hash>/ on the device:
-# remove exactly the ones this run made (names that did not exist before, 8 hex digits)
-DIRS_BEFORE=$("$ADB" -s "$SERIAL" shell 'ls -d /data/local/tmp/adb2-ui-* 2>/dev/null' | tr -d '\r')
+# a fresh host state dir means a fresh secret, so a fresh /data/local/tmp/adb2-ui-<hash>/ on the device
+# (hash = the first 8 hex digits of sha256(secret), `ui_helper::device_dir`). Only that dir is removed:
+# the device may be shared with other sessions' helpers.
+own_dir() { [ -s "$STATE/secret" ] && echo "/data/local/tmp/adb2-ui-$(shasum -a 256 "$STATE/secret" | cut -c1-8)"; }
 cleanup() {
   "$ADB2" -s "$SERIAL" ui release >/dev/null 2>&1
   "$ADB" -s "$SERIAL" shell "rm -f $F" >/dev/null 2>&1
-  for d in $("$ADB" -s "$SERIAL" shell 'ls -d /data/local/tmp/adb2-ui-* 2>/dev/null' | tr -d '\r'); do
-    echo "$DIRS_BEFORE" | grep -qx "$d" && continue
-    if echo "$d" | grep -Eq '^/data/local/tmp/adb2-ui-[0-9a-f]{8}$'; then
-      "$ADB" -s "$SERIAL" shell "rm -rf $d" >/dev/null 2>&1; echo "removed device dir $d" >> "$OUT/cleanup.txt"
-    fi
-  done
+  d=$(own_dir)
+  if echo "$d" | grep -Eq '^/data/local/tmp/adb2-ui-[0-9a-f]{8}$'; then
+    "$ADB" -s "$SERIAL" shell "rm -rf $d" >/dev/null 2>&1; echo "removed device dir $d" >> "$OUT/cleanup.txt"
+  fi
   rm -rf "$STATE"
 }
 trap cleanup EXIT
@@ -49,7 +51,7 @@ case $SERIAL in
   *:*) TRANSPORT="TCP/wifi" ;;
   *) TRANSPORT="USB ($("$ADB" -s "$SERIAL" get-devpath 2>/dev/null))" ;;
 esac
-{ echo "date: $(date -u +%FT%TZ)"; echo "serial: $SERIAL"; echo "transport: $TRANSPORT"; echo "port: $PORT"
+{ echo "date: $(date -u +%FT%TZ)"; echo "serial: <serial>"; echo "transport: $TRANSPORT"; echo "port: $PORT"
   echo "adb: $("$ADB" version | head -1)"; echo "adb2: $("$ADB2" --version 2>&1 | head -1)"
   echo "adb2-sha256: $(shasum -a 256 "$ADB2" | cut -d' ' -f1)"; echo "adb-sha256: $(shasum -a 256 "$(command -v "$ADB")" | cut -d' ' -f1)"
   echo "git: $(git rev-parse HEAD) $(git status --porcelain -- . ':!bench/results' | wc -l | tr -d ' ') uncommitted paths"
@@ -67,24 +69,25 @@ c=collections.Counter(ts)
 for t in ts:
     if t and c[t]==1 and ":" not in t and "\"" not in t and "&" not in t and "\x27" not in t: print(t); break')
 [ -n "$FIND_TEXT" ] || { echo "no node with a unique text on this screen: open an app screen first" >&2; exit 4; }
-echo "find-text: $FIND_TEXT" >> "$OUT/env.txt"
+# the screen text only goes into the record for an emulator: a personal phone shows personal text
+case $TAG in emulator*) echo "find-text: $FIND_TEXT" >> "$OUT/env.txt" ;; esac
 export FIND_TEXT
 
 # wrapper scripts: both arms pay the same bash start (the `*_direct` cases drop it)
 A2="$ROOT/$ADB2"; [ "${ADB2#/}" != "$ADB2" ] && A2=$ADB2
 mk() { printf '#!/bin/bash\n%s\n' "$2" > "$OUT/cmds/$1.sh"; chmod +x "$OUT/cmds/$1.sh"; }
 export ANDROID_ADB_SERVER_PORT ADB2_STATE_DIR
-mk stock-dump  "$ADB -s $SERIAL shell uiautomator dump $F >/dev/null; $ADB -s $SERIAL exec-out cat $F"
-mk stock-find  "$ADB -s $SERIAL shell uiautomator dump $F >/dev/null; $ADB -s $SERIAL exec-out cat $F | xmllint --xpath \"//node[@text='\$FIND_TEXT']/@bounds\" - 2>/dev/null"
-mk adb2-dump   "exec $A2 -s $SERIAL ui dump --via agent"
-mk adb2-find   "exec $A2 -s $SERIAL ui find --via agent --text \"\$FIND_TEXT\""
-mk adb2-pass   "exec $A2 -s $SERIAL exec-out uiautomator dump /dev/tty"
-mk stock-pass  "exec $ADB -s $SERIAL exec-out uiautomator dump /dev/tty"
+mk stock-dump  "$ADB -s \"\$SERIAL\" shell uiautomator dump $F >/dev/null; $ADB -s \"\$SERIAL\" exec-out cat $F"
+mk stock-find  "$ADB -s \"\$SERIAL\" shell uiautomator dump $F >/dev/null; $ADB -s \"\$SERIAL\" exec-out cat $F | xmllint --xpath \"//node[@text='\$FIND_TEXT']/@bounds\" - 2>/dev/null"
+mk adb2-dump   "exec $A2 -s \"\$SERIAL\" ui dump --via agent"
+mk adb2-find   "exec $A2 -s \"\$SERIAL\" ui find --via agent --text \"\$FIND_TEXT\""
+mk adb2-pass   "exec $A2 -s \"\$SERIAL\" exec-out uiautomator dump /dev/tty"
+mk stock-pass  "exec $ADB -s \"\$SERIAL\" exec-out uiautomator dump /dev/tty"
 
 HF() { # name dir prep? command...   (hyperfine, wall clock, output discarded)
   local n=$1 d=$2 prep=$3 runs=$4 warm=$5; shift 5
   local extra=(); [ -n "$prep" ] && extra=(--prepare "$prep")
-  hyperfine -N -w "$warm" -r "$runs" ${extra[@]+"${extra[@]}"} --export-json "$OUT/$d/$n.json" --output null "$@" >> "$OUT/hyperfine.log" 2>&1 \
+  hyperfine -N -w "$warm" -r "$runs" ${extra[@]+"${extra[@]}"} --export-json "$OUT/$d/$n.json" --output null -n "$n" "$@" >> "$OUT/hyperfine.log" 2>&1 \
     || echo "hyperfine failed for $n" >> "$OUT/FAILED.txt"
   python3 -I bench/probes/ui-find/line.py "$OUT/$d/$n.json" "$n"
 }
@@ -187,6 +190,11 @@ echo "== helper idle CPU and TTL exit"
 "$A2" -s "$SERIAL" ui release >/dev/null 2>&1
 stock_block stock2
 
+# hyperfine records the command line it ran, which holds the serial: redact it before anything is saved
+# (BSD and GNU sed differ on -i, so rewrite through a temp file)
+for f in "$OUT"/stock1/*.json "$OUT"/adb2/*.json "$OUT"/stock2/*.json "$OUT"/hyperfine.log; do
+  [ -f "$f" ] && sed "s/$SERIAL/<serial>/g" "$f" > "$f.red" && mv "$f.red" "$f"
+done
 {
   echo "# ui-find bench ($TAG, $TRANSPORT)"; echo
   echo "drift gate (stock1 vs stock2, 15%):"; echo '```'

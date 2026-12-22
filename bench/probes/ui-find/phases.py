@@ -16,7 +16,11 @@ reply (the dump came back), output_done. Never port 5037.
 import os, statistics, subprocess, sys, tempfile, time
 
 PORT, SERIAL = os.environ["PORT"], os.environ["SERIAL"]
-assert PORT != "5037"
+try:
+    _port = int(PORT)  # as stock reads it (ParseInt): 05037 is 5037
+except ValueError:
+    sys.exit("PORT must be a number")
+assert 1 <= _port <= 65535 and _port != 5037, "refusing port 5037"
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 ADB2 = os.environ.get("ADB2", os.path.join(ROOT, "target/release/adb2"))
 ADB = os.environ.get("ADB", "adb")
@@ -36,17 +40,20 @@ def say(s=""):
     log.flush()
 
 
-def dirs():
-    r = subprocess.run([ADB, "-s", SERIAL, "shell", "ls -d /data/local/tmp/adb2-ui-* 2>/dev/null"], env=env, capture_output=True, stdin=subprocess.DEVNULL)
-    return set(r.stdout.decode().split())
+def own_dir():
+    # `ui_helper::device_dir`: adb2-ui-<first 8 hex digits of sha256(secret)>; only this run's secret, never a neighbour's
+    import hashlib
+    try:
+        return "/data/local/tmp/adb2-ui-" + hashlib.sha256(open(os.path.join(state, "secret"), "rb").read()).hexdigest()[:8]
+    except OSError:
+        return None
 
 
-before = dirs()
 sh = lambda *a, **k: subprocess.run(list(a), env=dict(env, **k.get("env", {})), capture_output=True, stdin=subprocess.DEVNULL)
 try:
     r = sh(ADB2, "-s", SERIAL, "ui", "dump", "--via", "agent")
     assert r.stdout.startswith(b"<?xml"), r.stderr
-    say(f"device {SERIAL}, port {PORT}, N={N}, binary {ADB2}, load {os.getloadavg()[0]:.2f}")
+    say(f"device <serial>, port {PORT}, N={N}, binary {ADB2}, load {os.getloadavg()[0]:.2f}")
     rows, totals = [], []
     order = ["spawn", "main", "secret_loaded", "tcp_start", "tcp_connected", "tport_okay", "service_okay", "hs_read1", "hs_read2", "req_sent", "reply", "output_done", "exit"]
     for i in range(N + 3):
@@ -83,10 +90,9 @@ try:
         say(f"  {name:<52} median {statistics.median(ts):7.2f} ms  min {min(ts):.2f}")
 finally:
     sh(ADB2, "-s", SERIAL, "ui", "release")
-    for d in sorted(dirs() - before):
-        import re
-        if re.fullmatch(r"/data/local/tmp/adb2-ui-[0-9a-f]{8}", d):
-            sh(ADB, "-s", SERIAL, "shell", f"rm -rf {d}")
-            say(f"removed device dir {d}")
+    d = own_dir()
+    if d:
+        sh(ADB, "-s", SERIAL, "shell", f"rm -rf {d}")
+        say(f"removed device dir {d}")
     import shutil
     shutil.rmtree(state, ignore_errors=True)
