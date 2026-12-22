@@ -841,15 +841,20 @@ impl Run<'_> {
                     format!("stock adb was stopped by signal {n}"),
                 ));
             }
-            // the markers tell a whole dump from a cut one, so only a refusal looks at `cut`
-            let parsed = match helper::parse_sections(&sentinel, &c.stdout, &uidump::SECTION_NAMES)
-            {
+            match helper::parse_sections(&sentinel, &c.stdout, &uidump::SECTION_NAMES) {
+                // both end markers arrived, so the answer is whole however the wait ended
                 Ok(sections) => uidump::parse_recipe(&sections).map_err(|e| Fail::from_recipe(&e)),
                 Err(m) => {
                     let err = String::from_utf8_lossy(&c.stderr).trim().to_owned();
+                    let known = json::classify_stock_stderr(err.as_bytes());
+                    // stock's own error with nothing on stdout is whole too: it never ran the
+                    // recipe
+                    if c.cut && !(known.is_some() && c.stdout.is_empty()) {
+                        return Err(Fail::timeout());
+                    }
                     // a stock failure of the device selection keeps its typed kind, and says it
                     // in stock's own words (as the helper route does), not as a cut recipe
-                    let (kind, status, msg) = match json::classify_stock_stderr(err.as_bytes()) {
+                    let (kind, status, msg) = match known {
                         Some((k, text)) => (k.name(), k.exit(), text),
                         None => ("stock_adb", 14, format!("{m}: {err}")),
                     };
@@ -858,11 +863,7 @@ impl Run<'_> {
                     f.status = status;
                     Err(f)
                 }
-            };
-            if parsed.is_err() && c.cut {
-                return Err(Fail::timeout());
             }
-            parsed
         }
         #[cfg(not(any(unix, windows)))]
         {

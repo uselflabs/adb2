@@ -762,6 +762,13 @@ fn passthrough(
                         }
                         out.emit(true, f, 0)
                     }
+                    // a value without its sentinel line: the limit cut it
+                    None if c.cut => out.error_with(
+                        Kind::Timeout,
+                        &budget.map_or_else(String::new, |b| b.message()),
+                        Kind::Timeout.exit(),
+                        fields,
+                    ),
                     None => out.error_with(
                         Kind::Protocol,
                         "the stock recipe's output did not have one value per property name",

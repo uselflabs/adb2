@@ -2375,3 +2375,34 @@ fn a_probe_whose_output_the_time_limit_cut_is_a_timeout() {
         );
     }
 }
+
+/// Here missing output means success: a pid that had not arrived yet must not read as none (#69).
+#[test]
+#[cfg(unix)]
+fn a_pid_the_time_limit_cut_off_is_not_a_process_gone() {
+    let t = tempdir("gonecut");
+    install(&t, "#!/bin/sh\n(/bin/sleep 2; echo 12) & exit 1\n");
+    let start = std::time::Instant::now();
+    let o = adb2(
+        &[
+            "--json",
+            "-s",
+            "e",
+            "--timeout",
+            "1000",
+            "--via",
+            "stock",
+            "wait",
+            "gone",
+            "p",
+        ],
+        &t,
+    );
+    assert!(start.elapsed() < std::time::Duration::from_secs(3));
+    let v = env_json(&o);
+    assert_eq!(
+        (o.status.code(), &v["error"]["kind"]),
+        (Some(30), &json!("timeout")),
+        "{v}"
+    );
+}

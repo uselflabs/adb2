@@ -1561,3 +1561,53 @@ fn a_dump_cut_by_the_time_limit_is_a_timeout_and_a_held_whole_one_is_served() {
         }
     }
 }
+
+/// An answer that arrived whole keeps its own reason, also with the pipe held until the limit: a
+/// refusal of the dumper, or stock not finding the device (#69).
+#[test]
+#[cfg(unix)]
+fn a_whole_refusal_held_open_keeps_its_reason() {
+    let not_idle = recipe_output(b"ERROR: could not get idle state.\n", 0, b"", 1);
+    for (what, answer, script, status, kind) in [
+        ("idle", not_idle, "sleep 4 & cat \"$a\"", 20, "ui_not_idle"),
+        (
+            "gone",
+            Vec::new(),
+            "sleep 4 & echo \"adb: device 'e' not found\" >&2; exit 1",
+            10,
+            "device_not_found",
+        ),
+    ] {
+        let t = tempdir(what);
+        stock_stub(&t, &answer);
+        let a = t.join("answer");
+        std::fs::write(
+            t.join("adb"),
+            format!(
+                "#!/bin/sh\nPATH=/usr/bin:/bin\na='{}'\n{script}\n",
+                a.display()
+            ),
+        )
+        .unwrap();
+        let o = adb2(
+            &[
+                "--json",
+                "-s",
+                "e",
+                "--timeout",
+                "1000",
+                "--via",
+                "stock",
+                "ui",
+                "dump",
+            ],
+            &t,
+        );
+        let v = envelope_of(&o);
+        assert_eq!(
+            (o.status.code(), &v["error"]["kind"]),
+            (Some(status), &serde_json::json!(kind)),
+            "{v}"
+        );
+    }
+}

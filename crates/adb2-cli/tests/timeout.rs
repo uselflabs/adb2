@@ -619,6 +619,35 @@ fn getprop_through_stock_says_when_the_wait_was_cut() {
     );
 }
 
+/// Without its sentinel line a value is cut: that is the limit's doing, not stock's protocol.
+#[cfg(unix)]
+#[test]
+fn a_getprop_value_the_time_limit_cut_is_a_timeout() {
+    let t = tempdir("getpropcut");
+    stock(&t, "printf v; (sleep 2; echo alue) & exit 0");
+    let (o, took) = run(
+        &[
+            "--json",
+            "-s",
+            "e",
+            "--timeout",
+            "1000",
+            "agent",
+            "getprop",
+            "ro.a",
+        ],
+        &[("ADB2_RESIDENT", "off")],
+        &t,
+    );
+    assert!(took < Duration::from_secs(3), "{took:?}");
+    let v = envelope(&o);
+    assert_eq!(
+        (&v["status"], &v["error"]["kind"], &v["truncated"]),
+        (&json!(30), &json!("timeout"), &json!(true)),
+        "{v}"
+    );
+}
+
 /// The signal ends the wait 200 ms later, which is past the limit: still the signal's end.
 #[cfg(unix)]
 #[test]
@@ -628,7 +657,7 @@ fn a_wait_ended_by_a_signal_is_not_marked_truncated() {
     let child = command(&["--json", "--timeout", "2000", "install", "x"], &[], &t)
         .spawn()
         .unwrap();
-    std::thread::sleep(Duration::from_millis(1970));
+    std::thread::sleep(Duration::from_millis(1880));
     // SAFETY: plain kill(2) on the pid of the child this test spawned.
     unsafe { libc::kill(child.id() as i32, libc::SIGINT) };
     let v = envelope(&child.wait_with_output().unwrap());

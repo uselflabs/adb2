@@ -1519,9 +1519,11 @@ fn settings_get_does_not_answer_with_a_value_the_time_limit_cut() {
     );
     assert!(start.elapsed() < std::time::Duration::from_secs(3));
     let v = env_json(&o);
+    // first: a value that got through is the point
+    assert_eq!(v["values"], Value::Null, "{v}");
     assert_eq!(
-        (o.status.code(), &v["error"]["kind"], &v["value"]),
-        (Some(30), &json!("timeout"), &Value::Null),
+        (o.status.code(), &v["error"]["kind"]),
+        (Some(30), &json!("timeout")),
         "{v}"
     );
 }
