@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""The hash tree of an .idsig, independent of adb2's Rust (#69), stdlib only.
+"""The hash tree of an .idsig, from the dropped incremental install (#69), stdlib only.
 
-Usage: idsig_tree.py vectors           print the tree literals the Rust tests use
+Usage: idsig_tree.py vectors           print the tree literals the removed Rust tests used (#184)
        idsig_tree.py layout IDSIG...   do the stored pages hash into one another, root level first?
 
 `layout` reads only the signature file, never the APK.
