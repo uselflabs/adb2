@@ -35,9 +35,9 @@ emulator, 55.7 → 38.2 ms USB [M, PLAN §1 / ADR-0004]; passthrough 0.84–0.91
 
 | Workflow | Stock today (calls) | adb2 route | Ticket | Status | Gain | Tokens/step | Apps |
 |---|---|---|---|---|---|---|---|
-| Install / reinstall / downgrade / grant all (`-r -d -g`) | `adb install …` (1) | helper `install` (abb_exec stream) | #69 | passthrough; planned | link-bound; typed failure [E] | ≤ 0.1k | all |
-| Split APKs | `install-multiple` (1) | helper `install` | #69 | passthrough; planned | [E] | ≤ 0.1k | all |
-| AAB | `bundletool build-apks` + `install-apks` (2+) | helper `install app.aab` | #69 | planned | 1 call [E] | ≤ 0.1k | all |
+| Install / reinstall / downgrade / grant all (`-r -d -g`) | `adb install …` (1) | helper `install` (abb_exec stream) | #188 | passthrough; planned | link-bound; typed failure [E] | ≤ 0.1k | all |
+| Split APKs | `install-multiple` (1) | helper `install` | #188 | passthrough; planned | [E] | ≤ 0.1k | all |
+| AAB | `bundletool build-apks` + `install-apks` (2+) | helper `install app.aab` | #188 | planned | 1 call [E] | ≤ 0.1k | all |
 | Uninstall / keep data | `adb uninstall [-k]`, `pm uninstall -k` (1) | passthrough; `app reset` | #38 | passthrough | 1.0× | — | all |
 | Launch activity / intent extras | `am start -W -n pkg/.Act --es k v` (1) | native shell; helper `app run --wait-launch` | #38 | done (shell); helper planned | ≈12 ms client overhead saved per call [M, measured on `shell true`; no ratio for `am start` itself] | ≤ 0.1k | all |
 | Deep link | `am start -a VIEW -d URI` (1) | helper `deeplink` | #42 | planned | — | ≤ 0.1k | all |
