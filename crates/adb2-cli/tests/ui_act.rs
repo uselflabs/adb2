@@ -171,6 +171,7 @@ fn every_refused_tap_sends_no_input() {
 fn a_cut_or_failed_input_is_reported_once_as_possibly_run() {
     for (name, answer, kind, status) in [
         ("cut", format!("{SENTINEL} B input\n"), "ui_unavailable", 14),
+        ("silent", String::new(), "ui_unavailable", 14),
         (
             "failed",
             section("input", "Exception occurred while executing 'tap':", 255),
