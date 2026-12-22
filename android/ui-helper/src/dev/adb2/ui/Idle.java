@@ -3,8 +3,8 @@ package dev.adb2.ui;
 /**
  * The helper's two idle clocks, kept apart on purpose. The ui clock moves only for ui ops and
  * decides when UiAutomation (the system's single slot) is given back; the process clock moves for
- * every op and decides when the process ends. A later service in this process (the capture
- * service of #74) therefore keeps the process alive but can never keep the slot held.
+ * every op and decides when the process ends. The capture service ({@link Shot}) therefore
+ * keeps the process alive but can never keep the slot held.
  * Not thread-safe: callers hold the helper's lock. Times are System.nanoTime() values.
  */
 public final class Idle {

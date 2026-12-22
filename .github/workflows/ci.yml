@@ -75,9 +75,12 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "17" }
+      # the jar also holds libadb2shot.so (crates/adb2-shot), built for both Android targets
+      - uses: dtolnay/rust-toolchain@1.95.0
+        with: { targets: "aarch64-linux-android, x86_64-linux-android" }
       - name: Android SDK pieces the build pins
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;37.0.0" "platforms;android-37.0"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;37.0.0" "platforms;android-37.0" "ndk;28.2.13676358"
       - run: android/ui-helper/build.sh test
       - run: android/ui-helper/build.sh check

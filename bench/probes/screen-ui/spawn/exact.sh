@@ -5,6 +5,8 @@
 # pixel changed by one level in a copy must give diff_pixels=1, so the oracle can see +-1 diffs.
 # ShotSrv stderr (init and per-shot timings, or the failure) is kept in <outdir>/shotsrv-stderr.txt.
 # usage: exact.sh <serial> <outdir> [reps]   (ANDROID_ADB_SERVER_PORT must be set; probes pushed)
+# With CANDIDATE set (a host command that writes one PNG to stdout, e.g. the #169 helper's shot), it
+# replaces the ShotSrv routes: stock `screencap -p` before and after, the candidate between them.
 set -euo pipefail
 SER=$1; OUT=$2; REPS=${3:-3}
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -14,6 +16,26 @@ mkdir -p "$OUT"; T=$(mktemp -d)
 # Frames are screen content (a borrowed phone's screen): delete device and host copies on any exit.
 trap 'a shell "rm -f /data/local/tmp/e-b.raw /data/local/tmp/e-c.raw /data/local/tmp/e-a.raw /data/local/tmp/e-c.err" || true; rm -rf "$T"' EXIT
 printf 'rep\tcandidate\tstock_before_vs_after\tcandidate_vs_stock_before\n' > "$OUT/exact.tsv"
+# The negative control: one bit of one red byte (pixel 1000) flipped in a copy of a stock raw frame.
+negative() {
+  python3 -I - "$1" "$T/neg.raw" <<'PY'
+import sys
+b = bytearray(open(sys.argv[1], 'rb').read()); b[16 + 4 * 1000] ^= 1; open(sys.argv[2], 'wb').write(b)
+PY
+  printf 'negative-control\t1px+-1\t%s\n' "$("$PIXCMP" "$1" "$T/neg.raw")" >> "$OUT/exact.tsv"
+}
+if [ -n "${CANDIDATE:-}" ]; then
+  for rep in $(seq 1 "$REPS"); do
+    a exec-out screencap -p > "$T/b.png"
+    $CANDIDATE > "$T/c.png"
+    a exec-out screencap -p > "$T/a.png"
+    printf '%s\t%s\t%s\t%s\n' "$rep" candidate "$("$PIXCMP" "$T/b.png" "$T/a.png")" "$("$PIXCMP" "$T/b.png" "$T/c.png")" >> "$OUT/exact.tsv"
+  done
+  a exec-out screencap > "$T/b.raw"
+  negative "$T/b.raw"
+  cat "$OUT/exact.tsv"
+  exit 0
+fi
 for rep in $(seq 1 "$REPS"); do
   for c in wm:cpu wm:gpu sf:cpu sf:gpu; do
     r=${c%:*}; k=${c#*:}
@@ -28,10 +50,5 @@ done
 for r in wm sf; do
   printf 'readback-only\t%s-cpu vs %s-gpu\t%s\n' "$r" "$r" "$("$PIXCMP" "$T/last-$r-cpu.raw" "$T/last-$r-gpu.raw")" >> "$OUT/exact.tsv"
 done
-# Negative control: flip the lowest bit of one red byte (pixel 1000) in a copy of the last stock frame.
-python3 - "$T/e-b.raw" "$T/neg.raw" <<'PY'
-import sys
-b = bytearray(open(sys.argv[1], 'rb').read()); b[16 + 4 * 1000] ^= 1; open(sys.argv[2], 'wb').write(b)
-PY
-printf 'negative-control\t1px+-1\t%s\n' "$("$PIXCMP" "$T/e-b.raw" "$T/neg.raw")" >> "$OUT/exact.tsv"
+negative "$T/e-b.raw"
 cat "$OUT/exact.tsv"

@@ -1,0 +1,280 @@
+#!/usr/bin/env python3
+"""Device proofs of the helper's capture op (#169, phase 1). Notes, not a benchmark claim.
+
+  export ANDROID_ADB_SERVER_PORT=51xx ADB_USB=0
+  python3 -I bench/probes/ui-helper/shot_proof.py invariants SERIAL JAR OUTDIR
+  python3 -I bench/probes/ui-helper/shot_proof.py matrix     SERIAL JAR OUTDIR [REPS]
+  python3 -I bench/probes/ui-helper/shot_proof.py jarcost    SERIAL ADB2_OLD ADB2_NEW OUTDIR [ROUNDS]
+
+JAR is crates/adb2-cli/assets/adb2-ui.jar. invariants and matrix start the helper themselves (the
+command line of adb2_core::agent::ui_helper, with short TTLs) and speak to it through client.py.
+matrix needs the pixcmp of bench/probes/screen-ui/rawenc (cargo build --release there); it rotates
+the display, so run it on a private emulator only.
+jarcost times a cold `ui dump` with the old and the new jar, rotating their order, with the jar on
+the device and with it removed. The jar is embedded in adb2, so it takes two binaries: build
+ADB2_NEW, then put origin/main's jar in place (git show origin/main:crates/adb2-cli/assets/adb2-ui.jar),
+build ADB2_OLD with another CARGO_TARGET_DIR, and `git checkout` the asset back.
+"""
+import atexit, hashlib, hmac, json, os, shutil, statistics, subprocess, sys, tempfile, threading, time, zipfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from client import Conn  # noqa: E402
+
+PNG = b"\x89PNG\r\n\x1a\n"
+port_env = os.environ.get("ANDROID_ADB_SERVER_PORT", "")
+if not (port_env.isdigit() and 5130 <= int(port_env) <= 5199):
+    sys.exit("set ANDROID_ADB_SERVER_PORT to your private port in 5130-5199")
+if os.environ.get("ADB_USB") != "0":
+    sys.exit("set ADB_USB=0: this server must not claim the USB phones")
+
+mode, serial = sys.argv[1], sys.argv[2]
+rest = sys.argv[3:]
+outdir = rest[2] if mode == "jarcost" else rest[1]
+os.makedirs(outdir, exist_ok=True)
+log = open(os.path.join(outdir, mode + ".log"), "w")
+tmp = tempfile.mkdtemp(prefix="adb2-shot-proof-")
+atexit.register(shutil.rmtree, tmp, True)
+A = ["adb", "-s", serial]
+failed = []
+
+
+def say(*a):
+    s = " ".join(str(x) for x in a)
+    print(s, flush=True)
+    log.write(s + "\n")
+    log.flush()
+
+
+def verdict(what, ok, detail=""):
+    say(("PASS " if ok else "FAIL ") + what, detail)
+    if not ok:
+        failed.append(what)
+
+
+def adb(*args, **kw):
+    return subprocess.run(A + list(args), capture_output=True, timeout=60, **kw)
+
+
+def sh(cmd):
+    return adb("shell", cmd).stdout.decode(errors="replace").strip()
+
+
+def stock_dump_rc():
+    return sh("uiautomator dump /sdcard/shot_proof.xml >/dev/null 2>&1; echo $?")
+
+
+def stock_screencap_ok():
+    return adb("exec-out", "screencap", "-p").stdout.startswith(PNG)
+
+
+class Helper:
+    """One helper of this run: its own secret, device directory and socket name."""
+
+    def __init__(self, jar, ttl=120, proc_ttl=300):
+        self.secret = os.urandom(32)
+        self.secret_file = os.path.join(tmp, "secret-" + os.urandom(4).hex())
+        with open(self.secret_file, "wb") as f:
+            f.write(self.secret)
+        self.dir = "/data/local/tmp/adb2-shotproof-" + os.urandom(4).hex()
+        self.name = "adb2-ui-" + hmac.new(self.secret, b"adb2-ui-name", hashlib.sha256).hexdigest()[:16]
+        sh(f"mkdir -m 700 {self.dir}")
+        adb("exec-in", f"umask 077; cat > {self.dir}/secret", input=self.secret)
+        adb("push", jar, f"{self.dir}/h.jar")
+        cmd = (f"CLASSPATH={self.dir}/h.jar:/system/framework/uiautomator.jar app_process /system/bin "
+               f"dev.adb2.ui.UiHelper --listen {self.dir}/secret --name {self.name} --ttl {ttl} --proc-ttl {proc_ttl}")
+        self.proc = subprocess.Popen(A + ["shell", cmd], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                     stderr=open(os.path.join(outdir, "helper-stderr.txt"), "ab"))
+        line = self.proc.stdout.readline().decode(errors="replace").strip()
+        if not line.startswith("adb2-ui listening "):
+            sys.exit("the helper did not start: " + line)
+        self.port = int(adb("forward", "tcp:0", f"localabstract:{self.name}").stdout.decode().strip())
+        atexit.register(self.stop)
+
+    def conn(self):
+        return Conn(self.port, self.secret)
+
+    def alive(self):
+        # the shell that runs the helper ends when the helper does
+        return self.proc.poll() is None
+
+    def stop(self):
+        try:
+            if self.alive():
+                self.conn().call(0x21)
+                self.proc.wait(10)
+        except Exception as e:  # noqa: BLE001 (cleanup: the TTL ends it otherwise)
+            say("  cleanup:", e)
+        adb("forward", "--remove", f"tcp:{self.port}")
+        sh(f"rm -rf {self.dir} /sdcard/shot_proof.xml")
+
+
+def shot(c, rid=1):
+    st, p = c.call(0x30, rid=rid)
+    return st, p
+
+
+def describe(st, p):
+    return f"status {st}, {len(p)} B" + ("" if st == 0 else f" {p[:200]!r}")
+
+
+def invariants(jar):
+    say("== 1: capture takes no UiAutomation slot and does not refresh the ui clock")
+    h = Helper(jar)
+    st, p = shot(h.conn())
+    verdict("first shot of a fresh helper is a PNG", st == 0 and p.startswith(PNG), describe(st, p))
+    verdict("stock uiautomator dump works while the capture service is live", stock_dump_rc() == "0")
+    verdict("stock screencap works while the capture service is live", stock_screencap_ok())
+    c = h.conn()
+    st, p = c.call(0x30, b"\x00")
+    verdict("a shot with a payload is bad_request", st == 2, describe(st, p))
+    h.stop()
+
+    h = Helper(jar, ttl=4)
+    c, u = h.conn(), h.conn()
+    st, _ = u.call(0x20, (1000).to_bytes(4, "little"))
+    verdict("a dump works", st == 0, str(st))
+    end, n = time.time() + 7, 0
+    while time.time() < end:
+        n += 1
+        st, p = shot(c, n)
+        time.sleep(0.3)
+    rc = stock_dump_rc()
+    verdict("shots do not keep the ui slot past its 4 s TTL", rc == "0" and st == 0, f"{n} shots, stock dump rc {rc}")
+
+    say("== 1: a capture and a dump at once (a capture may wait for the dump, never break it)")
+    got = {}
+    t = threading.Thread(target=lambda: got.__setitem__("dump", h.conn().call(0x20, (1000).to_bytes(4, "little"))))
+    t.start()
+    time.sleep(0.05)
+    t0 = time.time()
+    st, p = shot(h.conn())
+    ms = (time.time() - t0) * 1000
+    t.join(30)
+    verdict("both answer", st == 0 and got.get("dump", (1,))[0] == 0, f"shot waited+ran {ms:.0f} ms")
+    h.stop()
+
+    say("== 2: a release during a capture leaves the process; an idle loop ends at the process TTL")
+    h = Helper(jar, ttl=3, proc_ttl=8)
+    c, r = h.conn(), h.conn()
+    shot(c)  # the first one loads the library and finds the token
+    got = {}
+    t = threading.Thread(target=lambda: got.__setitem__("shot", shot(c, 2)))
+    t.start()
+    time.sleep(0.01)
+    rst, _ = r.call(0x21)
+    t.join(30)
+    st, p = got.get("shot", (1, b"no reply"))
+    verdict("the shot in flight is answered whole", st == 0 and p.startswith(PNG), describe(st, p))
+    time.sleep(1)
+    # if the release arrived after the capture had ended, exiting is the correct answer
+    say(f"  release status {rst}; helper alive after it: {h.alive()} (True when the release overlapped the capture)")
+    if h.alive():
+        end = time.time() + 12
+        c = h.conn()
+        while time.time() < end:
+            shot(c)
+            time.sleep(0.5)
+        verdict("a capture loop keeps the process past its TTL", h.alive())
+        time.sleep(11)  # the connection stays open and silent
+        verdict("after the loop stops the process exits at its TTL", not h.alive())
+    else:
+        verdict("release overlapped the capture (rerun if not)", False)
+    h.stop()
+
+    say("== 5: a capture that fails leaves the ui service working (jar without the native library)")
+    broken = os.path.join(tmp, "nolib.jar")
+    with zipfile.ZipFile(jar) as src, zipfile.ZipFile(broken, "w") as dst:
+        dst.writestr(src.getinfo("classes.dex"), src.read("classes.dex"))
+    h = Helper(broken)
+    st, p = shot(h.conn())
+    verdict("the failure is a typed unsupported", st == 1 and p.startswith(b"unsupported\n"), describe(st, p))
+    st, p = h.conn().call(0x20, (1000).to_bytes(4, "little"))
+    verdict("a dump still works afterwards", st == 0 and b"<hierarchy" in p, str(st))
+    h.stop()
+
+
+def matrix(jar, reps):
+    say("== pixcmp against stock (stock/stock bracket and 1-pixel negative control in exact.sh)")
+    h = Helper(jar)
+    exact = os.path.join(HERE, "..", "screen-ui", "spawn", "exact.sh")
+    cand = f"{sys.executable} -I {os.path.join(HERE, 'client.py')} {h.port} {h.secret_file} shot"
+    rot = sh("settings get system accelerometer_rotation"), sh("settings get system user_rotation")
+    atexit.register(lambda: sh(f"settings put system accelerometer_rotation {rot[0]}; settings put system user_rotation {rot[1]}"))
+    scenes = [
+        ("home", "settings put system accelerometer_rotation 0; settings put system user_rotation 0; input keyevent HOME"),
+        ("settings", "am start -W -a android.settings.SETTINGS >/dev/null"),
+        ("landscape", "settings put system user_rotation 1"),
+    ]
+    for name, cmd in scenes:
+        sh(cmd)
+        time.sleep(4)
+        d = os.path.join(outdir, name)
+        p = subprocess.run([exact, serial, d, str(reps)], capture_output=True, env=dict(os.environ, CANDIDATE=cand))
+        say(f"-- {name} (exact.sh rc {p.returncode})\n" + p.stdout.decode() + p.stderr.decode()[-800:])
+        rows = [r.split("\t") for r in open(os.path.join(d, "exact.tsv")).read().splitlines()[1:]]
+        # pixcmp prints JSON with diff_pixels; a rep counts only when the two stock shots agree
+        diff = lambda s: json.loads(s).get("diff_pixels", -1)  # -1: sizes differ
+        valid = [r for r in rows if r[1] == "candidate" and diff(r[2]) == 0]
+        neg = [r for r in rows if r[0] == "negative-control"]
+        verdict(f"{name}: identical in every valid rep", bool(valid) and all(diff(r[3]) == 0 for r in valid),
+                f"{len(valid)} valid of {reps}")
+        verdict(f"{name}: the oracle sees one pixel", bool(neg) and diff(neg[0][2]) == 1)
+    h.stop()
+
+
+def jarcost(old, new, rounds):
+    state = os.path.join(tmp, "state")
+    os.makedirs(state, mode=0o700)
+    env = dict(os.environ, ADB2_STATE_DIR=state)
+
+    def a2(b, *args):
+        t = time.perf_counter()
+        p = subprocess.run([b, "-s", serial, *args], capture_output=True, env=env, timeout=60)
+        return p, (time.perf_counter() - t) * 1000
+
+    def device_dir():
+        with open(os.path.join(state, "secret"), "rb") as f:
+            return "/data/local/tmp/adb2-ui-" + hashlib.sha256(f.read()).hexdigest()[:8]
+
+    for b in (old, new):
+        p, _ = a2(b, "ui", "dump")
+        verdict(f"{b} dumps", p.returncode == 0, p.stderr.decode(errors="replace")[:200])
+        a2(b, "ui", "release")
+    atexit.register(lambda: sh(f"rm -rf {device_dir()}"))
+    times = {}
+    say("case\tround\tjar\tms\tload1")
+    for case in ("present", "missing"):
+        for i in range(rounds):
+            for label, b in ([("old", old), ("new", new)] if i % 2 == 0 else [("new", new), ("old", old)]):
+                a2(b, "ui", "release")
+                if case == "missing":
+                    sh(f"rm -f {device_dir()}/*.jar")
+                else:
+                    # make sure this binary's jar is there, then stop the helper again
+                    a2(b, "ui", "dump")
+                    a2(b, "ui", "release")
+                time.sleep(1)
+                p, ms = a2(b, "ui", "dump")
+                if p.returncode != 0:
+                    verdict(f"{case} {label} round {i}", False, p.stderr.decode(errors="replace")[:200])
+                    continue
+                times.setdefault((case, label), []).append(ms)
+                say(f"{case}\t{i}\t{label}\t{ms:.0f}\t{os.getloadavg()[0]:.1f}")
+        a2(new, "ui", "release")
+    for k, v in sorted(times.items()):
+        say(f"median {k[0]} {k[1]}: {statistics.median(v):.0f} ms (n={len(v)}, min {min(v):.0f}, max {max(v):.0f})")
+
+
+say("mode", mode, "serial", serial, "HEAD",
+    subprocess.run(["git", "-C", HERE, "rev-parse", "HEAD"], capture_output=True).stdout.decode().strip())
+if mode == "invariants":
+    invariants(rest[0])
+elif mode == "matrix":
+    matrix(rest[0], int(rest[2]) if len(rest) > 2 else 3)
+elif mode == "jarcost":
+    jarcost(rest[0], rest[1], int(rest[3]) if len(rest) > 3 else 10)
+else:
+    sys.exit(__doc__)
+say("VERDICT", "PASS" if not failed else f"FAIL: {failed}")
+sys.exit(1 if failed else 0)

@@ -6,8 +6,8 @@ version = 4
 name = "adb2-agent"
 version = "0.1.0-alpha.2"
 dependencies = [
+ "adb2-png",
  "adb2-proto",
- "crc32fast",
  "libc",
  "png",
  "sha2",
@@ -39,10 +39,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "adb2-png"
+version = "0.0.0"
+dependencies = [
+ "crc32fast",
+ "png",
+]
+
+[[package]]
 name = "adb2-proto"
 version = "0.1.0-alpha.2"
 dependencies = [
  "sha2",
+]
+
+[[package]]
+name = "adb2-shot"
+version = "0.0.0"
+dependencies = [
+ "adb2-png",
+ "jni-sys",
 ]
 
 [[package]]
@@ -150,6 +166,12 @@ name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
+
+[[package]]
+name = "jni-sys"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8eaf4bc02d17cbdd7ff4c7438cafcdf7fb9a4613313ad11b4f8fefe7d3fa0130"
 
 [[package]]
 name = "libc"

@@ -4,6 +4,7 @@
 import java.io.File;
 import dev.adb2.ui.Idle;
 import dev.adb2.ui.Session;
+import dev.adb2.ui.ShotRules;
 
 import java.io.ByteArrayInputStream;
 
@@ -37,6 +38,7 @@ public class SelfTest {
     static final String HELLO = "0200cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc24303132333435363738396162636465663031323334353637383961626364656630313233147838365f36342d6c696e75782d616e64726f6964";
     static final String REQ_DUMP = "090000002001000000e8030000dbf28a0d429e61486848a5bbdfc752ba63b6892022f8ade6baa80e0857f388b7";
     static final String REQ_RELEASE = "050000002102000000f17c591668c6f026b44b1ad67d12e3ce0652957e1b313e8783ea6733e58b2564";
+    static final String REQ_SHOT = "050000003001000000e1bfdbf2681e240d8bd3ef47eb736cabb1a46c20bf92b2f63f35118906526e30";
     static final String RESP_OK = "3300000000010000003c3f786d6c2076657273696f6e3d27312e30273f3e3c68696572617263687920726f746174696f6e3d2230222f3e835d7ce3363b718f5449003854bab1c730d1a84d5952642e1dc8ff363139f306";
     static final String RESP_ERR = "2f00000001020000006e6f5f726f6f740a746865206163746976652077696e646f7720686173206e6f20726f6f74206e6f646521fb0e67956504a0b867dc31766f7c3f4349a73fb38025249492de9ab23a4557";
 
@@ -100,7 +102,7 @@ public class SelfTest {
         idle.begin(true);
         idle.end(true, 0);
         for (long t = 1_000; t <= 3_000; t += 1_000) {
-            idle.begin(false); // a non-ui op (the planned capture service) every second
+            idle.begin(false); // a non-ui op (the capture service) every second
             eq("ui idle while a non-ui op runs", "" + (t * 1_000_000L / 1_000_000L), "" + idle.uiIdleMs(t * 1_000_000L));
             idle.end(false, t * 1_000_000L);
         }
@@ -178,11 +180,83 @@ public class SelfTest {
         } catch (Session.AuthException e) {
             eq("oversized frame refused", "refused", "refused");
         }
+        shot();
         if (failed > 0) {
             System.out.println(failed + " failed");
             System.exit(1);
         }
         System.out.println("all ok");
+    }
+
+    /** The capture op (crates/adb2-proto/src/shot.rs): its request rule and its lifetime rule. */
+    static void shot() throws Exception {
+        eq("shot op", "30", Integer.toHexString(ShotRules.OP_SHOT));
+        Session s = new Session(unhex(SECRET), unhex(NS), unhex(HELLO));
+        s.acceptClient(unhex(CLIENT));
+        // python: struct.pack("<IBI", 5, 0x30, 1) + its HMAC under k_c2s with counter 0
+        eq("open shot request", "30/1/", describe(s.open(new ByteArrayInputStream(unhex(REQ_SHOT)))));
+        eq("shot request is empty", "true", "" + ShotRules.validRequest(new byte[0]));
+        eq("shot request with bytes refused", "false", "" + ShotRules.validRequest(new byte[1]));
+        eq("largest png", "16777211", "" + ShotRules.MAX_PNG);
+        s.seal(0, 1, new byte[ShotRules.MAX_PNG]); // the frame limit takes exactly this
+        eq("fits", "true", "" + ShotRules.fits(ShotRules.MAX_PNG));
+        eq("one byte more does not", "false", "" + ShotRules.fits(ShotRules.MAX_PNG + 1));
+
+        final Object lock = new Object();
+        final ShotRules.Gate gate = new ShotRules.Gate(lock);
+        final boolean[] exiting = {false};
+        final String[] seen = {""};
+        eq("idle gate", "false", "" + gate.active());
+        boolean ran = gate.run(() -> exiting[0], () -> seen[0] = gate.active() + " " + Thread.holdsLock(lock));
+        eq("runs", "true", "" + ran);
+        eq("marked during the capture, lock not held", "true false", seen[0]);
+        eq("cleared after", "false", "" + gate.active());
+        try {
+            gate.run(() -> exiting[0], () -> {
+                throw new IllegalStateException("capture failed");
+            });
+            eq("a throwing capture propagates", "thrown", "returned");
+        } catch (IllegalStateException e) {
+            eq("a throwing capture propagates", "thrown", "thrown");
+        }
+        eq("cleared after a throw", "false", "" + gate.active());
+        exiting[0] = true;
+        seen[0] = "not run";
+        eq("refused when exiting", "false", "" + gate.run(() -> exiting[0], () -> seen[0] = "ran"));
+        eq("and nothing ran", "not run", seen[0]);
+        eq("and nothing is marked", "false", "" + gate.active());
+        exiting[0] = false;
+        // the exit flag is read under the lock: a release holding it cannot be overtaken
+        final Thread[] capture = new Thread[1];
+        synchronized (lock) {
+            capture[0] = new Thread(() -> gate.run(() -> exiting[0], () -> seen[0] = "ran"));
+            capture[0].start();
+            Thread.sleep(200);
+            eq("waits for the lock holder", "not run", seen[0]);
+            exiting[0] = true; // what a release does before it lets go
+        }
+        capture[0].join(5_000);
+        eq("then sees exiting", "not run", seen[0]);
+        exiting[0] = false;
+        // two captures: one ending leaves the other marked
+        final java.util.concurrent.CountDownLatch in = new java.util.concurrent.CountDownLatch(1);
+        final java.util.concurrent.CountDownLatch out = new java.util.concurrent.CountDownLatch(1);
+        Thread slow = new Thread(() -> gate.run(() -> false, () -> {
+            in.countDown();
+            try {
+                out.await();
+            } catch (InterruptedException ignored) {
+                // test only
+            }
+        }));
+        slow.start();
+        in.await();
+        gate.run(() -> false, () -> {
+        });
+        eq("still active while one capture runs", "true", "" + gate.active());
+        out.countDown();
+        slow.join(5_000);
+        eq("idle once the last one ends", "false", "" + gate.active());
     }
 
     static String describe(Session.Frame f) {

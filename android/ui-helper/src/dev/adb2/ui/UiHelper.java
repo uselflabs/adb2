@@ -23,8 +23,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * The resident UI helper: listens from the start, connects UiAutomation lazily on the first `ui`
- * request and serves `dump` and `release` over the resident agent's authenticated session
- * ({@link Session}). Started by adb2 as the shell uid:
+ * request and serves `dump`, `release` and the screen capture ({@link Shot}, which needs no
+ * UiAutomation) over the resident agent's authenticated session ({@link Session}). Started by adb2
+ * as the shell uid:
  *
  * <pre>
  * CLASSPATH=/data/local/tmp/adb2-ui-&lt;8 hex&gt;/adb2-ui-&lt;sha12&gt;.jar:/system/framework/uiautomator.jar \
@@ -40,8 +41,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * ({@link Idle}): `--ttl` (default 120) disconnects UiAutomation, which frees the system's
  * only slot (stock `uiautomator dump` and Appium fail while we hold it); `--proc-ttl` (default 300)
  * ends the process. A dump that fails as `other` disconnects UiAutomation before it answers, so
- * the stock recipe can take the slot. `release` disconnects UiAutomation and, as nothing but the ui
- * service lives in this process yet ({@link #otherServicesActive}), ends it. A foreign owner of the
+ * the stock recipe can take the slot. `release` disconnects UiAutomation and, unless a capture is
+ * in flight ({@link #otherServicesActive}), ends the process. A foreign owner of the
  * slot is answered as `already_registered` and left alone; the next request tries again.
  * `dump_file` (0x22, ticket #73 slice 2) writes the dump to a client-named absolute path through the
  * same dumper, so `uiautomator dump <path>` can be served byte- and file-identically.
@@ -82,6 +83,7 @@ public final class UiHelper {
     static boolean firstDumpDone;
     static boolean reconnectable = true;
     static final AtomicInteger conns = new AtomicInteger();
+    static final ShotRules.Gate shots = new ShotRules.Gate(lock);
 
     public static void main(String[] args) throws Exception {
         String secretPath = null, name = null;
@@ -377,9 +379,9 @@ public final class UiHelper {
         System.exit(0);
     }
 
-    /** A non-ui service (the planned capture service) will make this true while it is in use. */
+    /** True while a capture is in flight. Callers hold {@link #lock}. */
     static boolean otherServicesActive() {
-        return false;
+        return shots.active();
     }
 
     static void watchdog() {
@@ -462,7 +464,10 @@ public final class UiHelper {
         return (code + "\n" + msg).getBytes(StandardCharsets.UTF_8);
     }
 
-    /** True when the connection is done (release). Verb dispatch: ui ops are 0x20..0x2f. */
+    /**
+     * True when the connection is done (release). Verb dispatch: ui ops are 0x20..0x2f, the capture
+     * is {@link ShotRules#OP_SHOT}.
+     */
     static boolean handle(Session sess, Session.Frame f, OutputStream out) throws Exception {
         final boolean ui = f.kind >= 0x20 && f.kind <= 0x2f;
         synchronized (lock) {
@@ -473,6 +478,8 @@ public final class UiHelper {
         try {
             if (ui) {
                 exit = handleUi(sess, f, out);
+            } else if (f.kind == ShotRules.OP_SHOT) {
+                handleShot(sess, f, out);
             } else {
                 send(sess, out, STATUS_BAD_REQUEST, f.id, err("bad_request", "unknown op " + f.kind));
             }
@@ -485,6 +492,36 @@ public final class UiHelper {
             if (exit) System.exit(0);
         }
         return exit;
+    }
+
+    /**
+     * The capture service. The reply is sent while the capture is still counted, so that a release
+     * arriving meanwhile does not end the process in the middle of it.
+     */
+    static void handleShot(Session sess, Session.Frame f, OutputStream out) throws IOException {
+        if (!ShotRules.validRequest(f.payload)) {
+            send(sess, out, STATUS_BAD_REQUEST, f.id, err("bad_request", "shot takes no payload"));
+            return;
+        }
+        boolean ran = shots.run(() -> exiting, () -> {
+            try {
+                byte[] png;
+                try {
+                    png = Shot.png();
+                } catch (Shot.Failure e) {
+                    send(sess, out, STATUS_ERR, f.id, err(e.code, e.getMessage()));
+                    return;
+                }
+                if (!ShotRules.fits(png.length)) {
+                    send(sess, out, STATUS_ERR, f.id, err("too_large", png.length + " bytes"));
+                    return;
+                }
+                send(sess, out, STATUS_OK, f.id, png);
+            } catch (IOException e) {
+                throw new java.io.UncheckedIOException(e); // the peer is gone: end the connection
+            }
+        });
+        if (!ran) send(sess, out, STATUS_ERR, f.id, err("capture_failed", "the helper is exiting"));
     }
 
     /** The ui service. True when the process is to end (release with nothing else in use). */
