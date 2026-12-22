@@ -176,10 +176,40 @@ pub fn resolve(via: Via, word: &str) -> (Via, Option<&'static str>) {
     (via, None)
 }
 
+fn transport_fail(msg: &str, timeout: bool) -> Fail {
+    if timeout {
+        return Fail::timeout();
+    }
+    crate::ui::device_fail(msg).unwrap_or_else(|| Fail::new("ui_unavailable", msg.to_owned()))
+}
+
 /// Cap on what the act request may print; `input` prints nothing on success.
 const CAP: usize = 256 * 1024;
 
 impl Run<'_> {
+    /// The act request over adb2's own shell-v2 client, once: nothing here reconnects or retries.
+    fn act_native(&self, script: &str) -> Result<Vec<u8>, ActErr> {
+        let session = self
+            .server
+            .with_deadline(self.dl)
+            .open_shell(&self.sel, None, script)
+            .map_err(|e| ActErr {
+                may_have_run: e.command_may_have_started(),
+                fail: transport_fail(&e.to_string(), e.is_timeout()),
+            })?;
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        session
+            .with_deadline(self.dl)
+            .run(std::io::empty(), &mut out, &mut err, true)
+            .map_err(|e| {
+                ActErr::sent(transport_fail(
+                    &e.to_string(),
+                    adb2_core::transport::is_timeout(&e),
+                ))
+            })?;
+        Ok(out)
+    }
+
     /// The act request through stock adb, once.
     fn act_stock(&self, script: &str) -> Result<Vec<u8>, ActErr> {
         #[cfg(any(unix, windows))]
@@ -228,7 +258,13 @@ impl Run<'_> {
                     (d, xml)
                 })
             },
-            |script| self.act_stock(script),
+            |script| {
+                if stock {
+                    self.act_stock(script)
+                } else {
+                    self.act_native(script)
+                }
+            },
         );
         let done = match done {
             Ok(d) => d,

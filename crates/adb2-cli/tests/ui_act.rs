@@ -211,3 +211,194 @@ fn a_failed_read_is_reported_as_not_run() {
     assert_eq!(v["may_have_run"], false);
     assert_eq!(input_calls(&t), Vec::<String>::new());
 }
+
+/// What the fake device does with a `shell,v2` request, after logging it.
+#[derive(Clone, Copy)]
+enum Shell {
+    /// `input` succeeds and prints nothing
+    Ok,
+    /// the request is accepted and the stream then closes: written, outcome unknown
+    Cut,
+    /// accepted, then silence: only the caller's deadline ends it
+    Stall,
+}
+
+type Log = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
+
+/// An adb server with a device that runs a UI helper answering `screen`, and a shell. Returns the
+/// port and every `shell,v2` service requested.
+fn device(shell: Shell, screen: &'static str, state: PathBuf) -> (u16, Log) {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    let log = Log::default();
+    let shells = log.clone();
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let Ok(s) = s else { return };
+            let (state, shells) = (state.clone(), shells.clone());
+            std::thread::spawn(move || serve_conn(s, shell, screen, &state, &shells));
+        }
+    });
+    (port, log)
+}
+
+fn read_request(s: &mut std::net::TcpStream) -> Option<String> {
+    use std::io::Read;
+    let mut len = [0u8; 4];
+    s.read_exact(&mut len).ok()?;
+    let n = usize::from_str_radix(std::str::from_utf8(&len).ok()?, 16).ok()?;
+    let mut b = vec![0u8; n];
+    s.read_exact(&mut b).ok()?;
+    String::from_utf8(b).ok()
+}
+
+fn serve_conn(
+    mut s: std::net::TcpStream,
+    shell: Shell,
+    screen: &str,
+    state: &Path,
+    shells: &Log,
+) {
+    use std::io::{Read, Write};
+    let Some(first) = read_request(&mut s) else {
+        return;
+    };
+    if first == "host:version" {
+        let _ = s.write_all(b"OKAY00040029");
+        return;
+    }
+    if first.ends_with(":features") {
+        let _ = s.write_all(b"OKAY0008shell_v2");
+        return;
+    }
+    if !first.starts_with("host:tport:") {
+        return;
+    }
+    let _ = s.write_all(b"OKAY\x01\0\0\0\0\0\0\0");
+    let Some(service) = read_request(&mut s) else {
+        return;
+    };
+    if service.starts_with("localabstract:adb2-ui-") {
+        let _ = s.write_all(b"OKAY");
+        helper(s, screen, state);
+    } else if service.starts_with("shell,v2,raw:") {
+        shells.lock().unwrap().push(service);
+        let _ = s.write_all(b"OKAY");
+        match shell {
+            Shell::Ok => {
+                let out = ok_input();
+                let mut p = vec![1u8];
+                p.extend((out.len() as u32).to_le_bytes());
+                p.extend(out.bytes());
+                p.extend([3, 1, 0, 0, 0, 0]);
+                let _ = s.write_all(&p);
+            }
+            Shell::Cut => {}
+            Shell::Stall => {
+                let mut b = [0u8; 64];
+                while s.read(&mut b).is_ok_and(|n| n > 0) {}
+            }
+        }
+    }
+}
+
+/// The resident UI helper's side: the authenticated handshake, then every dump answers `screen`.
+fn helper(mut s: std::net::TcpStream, screen: &str, state: &Path) {
+    use adb2_proto::agent::STATUS_OK;
+    use adb2_proto::auth::{Server as AuthServer, ServerHello};
+    use sha2::Digest;
+    use std::io::{Read, Write};
+    let secret: [u8; 32] = std::fs::read(state.join("secret"))
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let jar = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/adb2-ui.jar")).unwrap();
+    let hello = ServerHello {
+        version: 1,
+        sha256: sha2::Sha256::digest(&jar).into(),
+        boot_id: "boot-A".into(),
+        abi: "ui-helper/1".into(),
+    };
+    let mut srv = AuthServer::new(secret, [7u8; 16], &hello);
+    let _ = s.write_all(&srv.greeting());
+    let mut buf = [0u8; 4096];
+    let mut chan = loop {
+        let n = s.read(&mut buf).unwrap_or(0);
+        if n == 0 {
+            return;
+        }
+        let mut out = Vec::new();
+        match srv.feed(&buf[..n], &mut out) {
+            Ok(Some(est)) => {
+                let _ = s.write_all(&out);
+                break est.channel;
+            }
+            Ok(None) => {}
+            Err(_) => return,
+        }
+    };
+    loop {
+        let n = s.read(&mut buf).unwrap_or(0);
+        if n == 0 {
+            return;
+        }
+        let mut reqs = Vec::new();
+        if chan.feed(&buf[..n], |f| reqs.push(f)).is_err() {
+            return;
+        }
+        for f in reqs {
+            // u32le slot_ttl_ms, then the document
+            let mut v = 120_000u32.to_le_bytes().to_vec();
+            v.extend(screen.bytes());
+            let mut out = Vec::new();
+            chan.seal(STATUS_OK, f.id, &v, &mut out).unwrap();
+            let _ = s.write_all(&out);
+        }
+    }
+}
+
+fn on_device(port: u16, dir: &Path, args: &[&str]) -> Output {
+    command(dir)
+        .args(["-P", &port.to_string()])
+        .args(args)
+        .env_remove("ADB2_RESIDENT")
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn via_agent_reads_from_the_helper_and_taps_over_adb2s_own_shell() {
+    let t = tempdir("n1");
+    let (port, shells) = device(Shell::Ok, SCREEN, t.join("state"));
+    let o = on_device(
+        port,
+        &t,
+        &["-s", "emu-1", "--json", "--via", "agent", "ui", "tap", "--id", "android:id/button1"],
+    );
+    let v = envelope_of(&o);
+    assert_eq!(o.status.code(), Some(0), "{v}");
+    assert_eq!((v["via"].as_str(), v["act_via"].as_str()), (Some("agent"), Some("native")));
+    let shells = shells.lock().unwrap();
+    assert_eq!(shells.len(), 1, "{shells:?}");
+    assert!(shells[0].contains("input tap 544 1306"), "{shells:?}");
+}
+
+#[test]
+fn a_stream_cut_or_stalled_after_the_input_request_is_one_request_that_may_have_run() {
+    for (name, shell, kind, status, extra) in [
+        ("n2", Shell::Cut, "ui_unavailable", 14, &[][..]),
+        ("n3", Shell::Stall, "timeout", 30, &["--timeout", "1500"][..]),
+    ] {
+        let t = tempdir(name);
+        let (port, shells) = device(shell, SCREEN, t.join("state"));
+        let mut args = vec!["-s", "emu-1", "--json", "--via", "agent"];
+        args.extend(extra);
+        args.extend(["ui", "tap", "--text", "OK"]);
+        let o = on_device(port, &t, &args);
+        let v = envelope_of(&o);
+        assert_eq!(o.status.code(), Some(status), "{name}: {v}");
+        assert_eq!(v["error"]["kind"], kind, "{name}: {v}");
+        assert_eq!(v["may_have_run"], true, "{name}");
+        assert_eq!(shells.lock().unwrap().len(), 1, "{name}");
+    }
+}

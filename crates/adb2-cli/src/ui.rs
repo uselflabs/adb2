@@ -168,7 +168,7 @@ pub fn matches_json(m: &[Node]) -> String {
 
 /// A failed device selection (`device 'x' not found`, ...) keeps its typed kind and status (10-13)
 /// on every route, as on stock's: `None` for any other transport trouble.
-fn device_fail(msg: &str) -> Option<Fail> {
+pub(crate) fn device_fail(msg: &str) -> Option<Fail> {
     match json::classify_fail(msg.as_bytes()) {
         json::Kind::Server => None,
         k => Some(Fail {
