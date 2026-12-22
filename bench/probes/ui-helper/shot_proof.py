@@ -302,8 +302,12 @@ def fault_jar(jar):
            f"if ({on('big')}) return new byte[15 << 20];\n")
     inject("Shot.java", "private static int dataspaceWord(Object shot) throws Exception {\n",
            f"if ({on('refuse')}) return 0;\n")
+    inject("Shot.java", "private static IBinder only(long[] ids, Method byId) throws Exception {\n",
+           f"if ({on('two')}) ids = new long[] {{1, 2}};\n")
     inject("ShotProbe.java", "public static void main(String[] args) {\n",
-           f"if ({on('probe')}) System.exit(137);\n")
+           f"if ({on('probe')}) System.exit(1);\n"
+           f"if ({on('killed')}) System.exit(137);\n"
+           f"if ({on('probeslow')}) try {{ Thread.sleep(12_000); }} catch (InterruptedException e) {{}}\n")
     classes = os.path.join(work, "classes")
     subprocess.run(["javac", "--release", "11", "-g:none", "-nowarn", "-cp", plat, "-d", classes]
                    + sorted(os.path.join(src, n) for n in os.listdir(src)), check=True, capture_output=True)
@@ -325,7 +329,7 @@ def flag(name, on):
 
 def faults(jar):
     bad = fault_jar(jar)
-    names = ("refuse", "slow", "toolarge", "big", "probe")
+    names = ("refuse", "slow", "toolarge", "big", "probe", "killed", "probeslow", "two")
     atexit.register(lambda: sh("rm -f " + " ".join(FAULT + n for n in names)))
     for n in names:
         flag(n, False)
@@ -374,6 +378,37 @@ def faults(jar):
     verdict("the helper lives and dumps", h.alive() and st == 0 and b"<hierarchy" in p, str(st))
     flag("probe", False)
     h.stop()
+
+    def probes():
+        return adb("logcat", "-d").stdout.count(b"Calling main entry dev.adb2.ui.ShotProbe")
+
+    say("== two displays at the first shot: unsupported while there are two, no longer")
+    flag("two", True)
+    h = Helper(bad)
+    c = h.conn()
+    st, p = shot(c, 1)
+    verdict("two displays are unsupported", st == 1 and p.startswith(b"unsupported\n"), describe(st, p))
+    flag("two", False)
+    st, p = shot(c, 2)
+    verdict("the shot with one display again works", st == 0 and p.startswith(PNG), describe(st, p))
+    h.stop()
+
+    for name, what in (("probeslow", "a probe past its limit"), ("killed", "a probe killed with rc 137")):
+        say(f"== {what}: not asked again at once, tried again after the pause")
+        flag(name, True)
+        adb("logcat", "-c")
+        h = Helper(bad)
+        c = h.conn()
+        answers = [shot(c, i) for i in range(1, 4)]
+        verdict(f"{what} is capture_failed", all(st == 1 and p.startswith(b"capture_failed\n") for st, p in answers),
+                describe(*answers[-1]))
+        verdict(f"{what}: one probe process for three shots", probes() == 1, f"{probes()} probe processes")
+        flag(name, False)
+        time.sleep(62)  # ShotRules.PROBE_RETRY_NANOS
+        st, p = shot(c, 4)
+        verdict(f"{what}: a shot after the pause works", st == 0 and p.startswith(PNG), describe(st, p))
+        verdict(f"{what}: with one more probe process", probes() == 2, f"{probes()} probe processes")
+        h.stop()
 
     say("== a slow but live reader is not cut off")
     flag("big", True)

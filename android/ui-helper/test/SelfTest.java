@@ -232,6 +232,18 @@ public class SelfTest {
         }
         eq("a failed load is remembered", "1 probe 1;probe 1;probe 1;probe 1;", probes[0] + " " + seen);
 
+        // a temporary failure is tried again, but not before the pause; a permanent one never
+        eq("a probe killed by SIGKILL is temporary, other exits are not", "true false false false",
+                ShotRules.temporaryExit(137) + " " + ShotRules.temporaryExit(1) + " "
+                        + ShotRules.temporaryExit(134) + " " + ShotRules.temporaryExit(139));
+        final long[] now = {0};
+        eq("temporary: once, held through the pause, then tried again",
+                "1:late 1:late 2:class 2:class", retries(now, new ShotRules.Temporary("late")));
+        eq("out of memory is temporary", "1:oom 1:oom 2:class 2:class", retries(now, new OutOfMemoryError("oom")));
+        eq("a probe that could not start is temporary", "1:fork 1:fork 2:class 2:class",
+                retries(now, new java.io.IOException("fork")));
+        eq("permanent: never tried again", "1:gone 1:gone 1:gone 1:gone", retries(now, new NoSuchMethodException("gone")));
+
         java.util.concurrent.ExecutorService worker = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
             Thread t = new Thread(r);
             t.setDaemon(true);
@@ -261,6 +273,30 @@ public class SelfTest {
             order.append(e.getMessage());
         }
         eq("restored when the send fails", "15000 0 stalled", order.toString());
+    }
+
+    /** Gets at 0, 59, 60 and 120 from a loader that fails the first time only, as "calls:answer". */
+    static String retries(long[] now, Throwable first) {
+        ShotRules.Once<String> once = new ShotRules.Once<>(() -> now[0], 60);
+        final int[] calls = {0};
+        StringBuilder seen = new StringBuilder();
+        for (long t : new long[] {0, 59, 60, 120}) {
+            now[0] = t;
+            String got;
+            try {
+                got = once.get(() -> {
+                    if (++calls[0] == 1) {
+                        if (first instanceof Error) throw (Error) first;
+                        throw (Exception) first;
+                    }
+                    return "class";
+                });
+            } catch (Throwable e) {
+                got = e.getMessage();
+            }
+            seen.append(seen.length() == 0 ? "" : " ").append(calls[0]).append(':').append(got);
+        }
+        return seen.toString();
     }
 
     static String outcome(ShotRules.Bounded b, java.util.concurrent.Callable<String> task, long ms) {

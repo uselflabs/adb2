@@ -6,6 +6,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.LongSupplier;
 
 /**
  * The rules of the capture op with no android.* imports, so the host JVM tests them
@@ -29,22 +30,65 @@ public final class ShotRules {
         return sdk >= 34;
     }
 
-    /** Loads once and keeps the outcome, a failure too, for the life of the process. */
+    /**
+     * Whether a probe that ended with {@code rc} may fare better later. 137 is SIGKILL: the memory
+     * killer, or the crash seen loading DisplayControl on a Samsung SDK 34 build (#169), and the
+     * exit code cannot tell them apart. It is tried again, which costs a device where it is a crash
+     * one process per {@link #PROBE_RETRY_NANOS}, while keeping it would leave a device that was
+     * only short of memory without capture.
+     */
+    public static boolean temporaryExit(int rc) {
+        return rc == 137;
+    }
+
+    public static final long PROBE_RETRY_NANOS = 60_000_000_000L;
+
+    /** A failure that says nothing about the next try. */
+    public static final class Temporary extends Exception {
+        public Temporary(String message) {
+            super(message);
+        }
+    }
+
+    /**
+     * Loads once and keeps the outcome. A permanent failure is kept for the life of the process; a
+     * temporary one ({@link Temporary}, out of memory, an I/O error such as a process that could not
+     * start) is repeated to callers only until the pause has passed.
+     */
     public static final class Once<T> {
+        private final LongSupplier nanos;
+        private final long pause;
         private T value;
         private Throwable failed;
+        private long failedAt;
+
+        public Once() {
+            this(System::nanoTime, PROBE_RETRY_NANOS);
+        }
+
+        public Once(LongSupplier nanos, long pause) {
+            this.nanos = nanos;
+            this.pause = pause;
+        }
 
         public synchronized T get(Callable<T> loader) throws Exception {
+            if (failed != null && isTemporary(failed) && nanos.getAsLong() - failedAt >= pause) failed = null;
             if (failed == null && value == null) {
                 try {
                     value = loader.call();
                 } catch (Throwable t) {
                     failed = t;
+                    failedAt = nanos.getAsLong();
                 }
             }
             if (failed instanceof Error) throw (Error) failed;
             if (failed != null) throw (Exception) failed;
             return value;
+        }
+
+        private static boolean isTemporary(Throwable t) {
+            return t instanceof Temporary || t instanceof OutOfMemoryError || t instanceof IOException
+                    || t instanceof InterruptedException;
         }
     }
 

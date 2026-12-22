@@ -35,8 +35,9 @@ final class Shot {
     });
     private static final ShotRules.Bounded bounded = new ShotRules.Bounded(worker);
     /**
-     * Loaded once: ART refuses to open libandroid_servers for a second class loader. A failed
-     * probe or load is kept too, so it costs one process per helper and not one per shot.
+     * Loaded once: ART refuses to open libandroid_servers for a second class loader
+     * (art/runtime/jni/java_vm_ext.cc:985-1032, android-17.0.0_r2). A failed probe or load is kept
+     * too, for good or for a pause ({@link ShotRules.Once}), so it never costs a process per shot.
      */
     private static final ShotRules.Once<Class<?>> displayControl = new ShotRules.Once<>();
     private static boolean loaded;
@@ -75,6 +76,7 @@ final class Shot {
             // process is shared with the ui service and must survive every one of them
             Throwable c = UiHelper.root(e.getCause());
             if (c instanceof Failure) throw (Failure) c;
+            if (c instanceof ShotRules.Temporary) throw new Failure("capture_failed", c.getMessage());
             boolean unsupported = c instanceof UnsupportedOperationException
                     || c instanceof ReflectiveOperationException || c instanceof LinkageError;
             throw new Failure(unsupported ? "unsupported" : "capture_failed", c.toString());
@@ -207,16 +209,26 @@ final class Shot {
         Process p = b.start();
         if (!p.waitFor(PROBE_MS, TimeUnit.MILLISECONDS)) {
             p.destroyForcibly();
-            throw new Failure("unsupported", "the display token probe did not finish");
+            throw new ShotRules.Temporary("the display token probe did not finish");
         }
-        if (p.exitValue() != 0) {
-            throw new Failure("unsupported", "no usable display token (probe rc=" + p.exitValue() + ")");
+        int rc = p.exitValue();
+        if (ShotRules.temporaryExit(rc)) {
+            throw new ShotRules.Temporary("the display token probe was killed (rc=" + rc + ")");
         }
+        if (rc != 0) throw new Failure("unsupported", "no usable display token (probe rc=" + rc + ")");
     }
 
-    /** The whole route, for {@link ShotProbe} to try in its own process. */
-    static IBinder displayControlToken() throws Exception {
-        return tokenFrom(loadDisplayControl());
+    /**
+     * The whole route, for {@link ShotProbe} to try in its own process: load, then ask for a token.
+     * How many displays there are is not its business: that can change, so {@link #only} judges it
+     * in the helper on each lookup.
+     */
+    static void probeRoute() throws Exception {
+        Class<?> dc = loadDisplayControl();
+        long[] ids = (long[]) dc.getMethod("getPhysicalDisplayIds").invoke(null);
+        if (ids != null && ids.length > 0) {
+            dc.getMethod("getPhysicalDisplayToken", long.class).invoke(null, ids[0]);
+        }
     }
 
     private static IBinder tokenFrom(Class<?> dc) throws Exception {
