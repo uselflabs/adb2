@@ -141,9 +141,10 @@ pub fn string(s: &str) -> String {
 /// `adb: <msg>` or `error: <msg>` with one of the device-selection texts: the same texts, so the
 /// same code as a native failure. Stock's multi-line unauthorized hint ends in a fixed trailer, so
 /// that block is recognised too. `None` for anything else. Callers must not use it for commands
-/// whose stderr belongs to the device (`shell`, `exec-in`, `exec-out`), with one exception: `ui dump
-/// --via stock` calls it only when the recipe's sections failed to parse (stock failed before the
-/// device ran anything), where stderr is stock's own; a parsed run is decided from stdout alone.
+/// whose stderr belongs to the device (`shell`, `exec-in`, `exec-out`). The `ui` commands' own
+/// stock calls are the exception, where stock failed before the device ran anything and stderr is
+/// stock's: the dump recipe calls it when its sections do not parse, the `input` request of
+/// `ui tap` / `ui type` when stdout is empty.
 pub fn classify_stock_stderr(stderr: &[u8]) -> Option<(Kind, String)> {
     const UNAUTH_TRAILER: &str = "Otherwise check for a confirmation dialog on your device.";
     let text = String::from_utf8_lossy(stderr);

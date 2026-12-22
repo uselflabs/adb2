@@ -13,6 +13,7 @@ pub mod phase;
 pub mod screenshot;
 pub mod settings;
 pub mod transport;
+pub mod uiact;
 pub mod uidump;
 pub mod uifind;
 pub mod wait;

@@ -116,6 +116,8 @@ struct Live {
     sessions: HashMap<String, AgentSession>,
     /// One authenticated UI-helper connection per device key (`ui.dump`, #73).
     ui_sessions: HashMap<String, adb2_core::agent::ui_helper::UiSession>,
+    /// The transport id a `ui.tap` / `ui.type` is held to while it runs.
+    pinned: Option<u64>,
     book: AgentBook,
     devices: Arc<Mutex<DevState>>,
     resident: crate::resident::Resident,
@@ -251,6 +253,7 @@ impl Live {
             default_timeout_ms: s.timeout_ms,
             sessions: HashMap::new(),
             ui_sessions: HashMap::new(),
+            pinned: None,
             book: AgentBook::default(),
             devices,
             resident: s.resident,
@@ -262,6 +265,11 @@ impl Live {
     fn selector(&self, serial: Option<&str>) -> (String, Selector) {
         if let Some(s) = serial {
             return (s.to_string(), Selector::Serial(s.to_string()));
+        }
+        // its own session key: a warm helper connection to whatever this selector picked before
+        // must not answer for the pinned device
+        if let Some(id) = self.pinned {
+            return (format!("-t {id}"), Selector::TransportId(id));
         }
         // the key names the session: serials are their own key, the others cannot collide with one
         let key = match &self.default_selector {
@@ -402,6 +410,23 @@ impl Live {
 }
 
 impl Ops for Live {
+    fn pin_device(&mut self, serial: Option<&str>, dl: Deadline) -> Result<(), OpErr> {
+        let (_, sel) = self.selector(serial);
+        if crate::uiact::names_no_device(&sel) {
+            let id = self
+                .server
+                .with_deadline(dl)
+                .transport_id(&sel)
+                .map_err(|e| transport_err(&e, false))?;
+            self.pinned = Some(id);
+        }
+        Ok(())
+    }
+
+    fn unpin_device(&mut self) {
+        self.pinned = None;
+    }
+
     fn default_timeout_ms(&self) -> Option<u64> {
         self.default_timeout_ms
     }
@@ -493,6 +518,11 @@ impl Ops for Live {
         use crate::route::Via;
         use crate::ui::{DEFAULT_IDLE_MS, DumpReply, Fail, HelperFail, OpFail};
         let (key, sel) = self.selector(serial);
+        // the name `ui release` will use, whatever the request is pinned to
+        let noted = serial.map_or_else(
+            || self.default_selector.clone(),
+            |s| Selector::Serial(s.to_owned()),
+        );
         let why = if req.via == Via::Stock {
             "--via stock".to_owned()
         } else {
@@ -500,6 +530,7 @@ impl Ops for Live {
             let r = crate::ui::helper_dump(
                 &self.server,
                 &sel,
+                &noted,
                 &mut cache,
                 req.idle_ms,
                 true,
@@ -963,7 +994,7 @@ fn valid_prop_name(n: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"._-@:".contains(&b))
 }
 
-fn selector_tokens(sel: &Selector) -> Vec<String> {
+pub(crate) fn selector_tokens(sel: &Selector) -> Vec<String> {
     match sel {
         Selector::Serial(s) => vec!["-s".into(), s.clone()],
         Selector::TransportId(id) => vec!["-t".into(), id.to_string()],
@@ -973,9 +1004,10 @@ fn selector_tokens(sel: &Selector) -> Vec<String> {
     }
 }
 
-/// The arguments after `serve` / `agent getprop`: the old spelling put the device options there
-/// (`serve --stdio -s X`), so `-s X`, `-t N`, `-d`, `-e` are accepted among them; every other token
-/// is a positional (`--stdio`, or property names) for the caller to judge.
+/// The arguments after `serve` / `agent getprop` / `ui`: the old spelling put the device options
+/// there (`serve --stdio -s X`), so `-s X`, `-t N`, `-d`, `-e` are accepted among them; every other
+/// token is a positional (`--stdio`, property names, `ui`'s own words) for the caller to judge. In
+/// `ui type` they end at `--`.
 fn after_word(rest: &[&str]) -> Result<(Vec<String>, Option<Selector>), String> {
     let (mut positional, mut sel): (Vec<String>, Option<Selector>) = (Vec::new(), None);
     let set = |s: Selector, sel: &mut Option<Selector>| -> Result<(), String> {
@@ -1001,6 +1033,12 @@ fn after_word(rest: &[&str]) -> Result<(Vec<String>, Option<Selector>), String> 
             }
             "-d" => set(Selector::Usb, &mut sel)?,
             "-e" => set(Selector::Local, &mut sel)?,
+            // `ui type -- -d`: what follows is the text, not a device option. Only there: in
+            // `ui find --text -- -d` the `--` is a value and `-d` still selects
+            "--" if positional.first().is_some_and(|w| w == "type") => {
+                positional.push("--".to_owned());
+                positional.extend(it.by_ref().map(|a| (*a).to_owned()));
+            }
             other => positional.push(other.to_owned()),
         }
     }
@@ -1024,7 +1062,7 @@ fn device(
 }
 
 /// Whether the global options in `strs[..command_at]` chose a device themselves.
-fn names_a_device(prefix: &[&str]) -> bool {
+pub(crate) fn names_a_device(prefix: &[&str]) -> bool {
     prefix.iter().any(|t| {
         matches!(*t, "-s" | "-t" | "-d" | "-e")
             || ((t.starts_with("-s") || t.starts_with("-t"))

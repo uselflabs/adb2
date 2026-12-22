@@ -49,6 +49,12 @@ pub struct ExecResult {
 }
 
 pub trait Ops {
+    /// Hold the requests that follow, those that name no `serial`, to the device the session's
+    /// selector picks now, when that selector names no one device. Until [`Ops::unpin_device`].
+    fn pin_device(&mut self, _serial: Option<&str>, _dl: Deadline) -> Result<(), OpErr> {
+        Ok(())
+    }
+    fn unpin_device(&mut self) {}
     /// The per-request deadline when a request has no `timeout_ms` (the global `--timeout`).
     fn default_timeout_ms(&self) -> Option<u64> {
         None
@@ -707,6 +713,14 @@ fn dispatch_inner(
                 o.insert("fallback_reason".into(), Value::from(why));
             }
             Ok(Value::Object(o))
+        }
+        // one `input` at most, never through the retry and fallback paths above (crate::uiact)
+        "ui.tap" | "ui.type" => {
+            crate::uiact::serve_call(method, params, ops, dl).map_err(|e| RpcErr {
+                code: e.code,
+                msg: e.msg,
+                data: Some(e.data),
+            })
         }
         "ui.release" => {
             let released = ops.ui_release(serial, dl).map_err(ui_err)?;

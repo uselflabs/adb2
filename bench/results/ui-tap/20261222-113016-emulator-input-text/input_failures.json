@@ -1,0 +1,92 @@
+[
+ {
+  "command": "input tap 1 1000",
+  "rc": 0,
+  "stdout": "",
+  "stderr_head": []
+ },
+ {
+  "command": "input tap a b",
+  "rc": 255,
+  "stdout": "",
+  "stderr_head": [
+   "Exception occurred while executing 'tap':",
+   "java.lang.IllegalArgumentException: Error: Invalid arguments for command: tap",
+   "\tat com.android.server.wm.Task$$ExternalSyntheticBUOutline2.m(R8$$SyntheticClass:0)"
+  ]
+ },
+ {
+  "command": "input tap",
+  "rc": 255,
+  "stdout": "",
+  "stderr_head": [
+   "Exception occurred while executing 'tap':",
+   "java.lang.IllegalArgumentException: Argument expected after \"tap\"",
+   "\tat com.android.modules.utils.BasicShellCommandHandler.getNextArgRequired(BasicShellCommandHandler.java:295)"
+  ]
+ },
+ {
+  "command": "input tap 10",
+  "rc": 255,
+  "stdout": "",
+  "stderr_head": [
+   "Exception occurred while executing 'tap':",
+   "java.lang.IllegalArgumentException: Argument expected after \"10\"",
+   "\tat com.android.modules.utils.BasicShellCommandHandler.getNextArgRequired(BasicShellCommandHandler.java:295)"
+  ]
+ },
+ {
+  "command": "input tap 99999 99999",
+  "rc": 0,
+  "stdout": "",
+  "stderr_head": []
+ },
+ {
+  "command": "input tap -5 -5",
+  "rc": 0,
+  "stdout": "",
+  "stderr_head": []
+ },
+ {
+  "command": "input text",
+  "rc": 255,
+  "stdout": "",
+  "stderr_head": [
+   "Exception occurred while executing 'text':",
+   "java.lang.IllegalArgumentException: Argument expected after \"text\"",
+   "\tat com.android.modules.utils.BasicShellCommandHandler.getNextArgRequired(BasicShellCommandHandler.java:295)"
+  ]
+ },
+ {
+  "command": "input text ''",
+  "rc": 0,
+  "stdout": "",
+  "stderr_head": []
+ },
+ {
+  "command": "input text '\u00e9'",
+  "rc": 255,
+  "stdout": "",
+  "stderr_head": [
+   "Exception occurred while executing 'text':",
+   "java.lang.NullPointerException: Attempt to get length of null array",
+   "\tat com.android.server.input.InputShellCommand.sendText(InputShellCommand.java:393)"
+  ]
+ },
+ {
+  "command": "input text 'a \u00e9 b'",
+  "rc": 255,
+  "stdout": "",
+  "stderr_head": [
+   "Exception occurred while executing 'text':",
+   "java.lang.NullPointerException: Attempt to get length of null array",
+   "\tat com.android.server.input.InputShellCommand.sendText(InputShellCommand.java:393)"
+  ]
+ },
+ {
+  "command": "input bogus",
+  "rc": 0,
+  "stdout": "Unknown command: bogus\n",
+  "stderr_head": []
+ }
+]

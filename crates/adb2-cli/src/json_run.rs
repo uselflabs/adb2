@@ -102,6 +102,24 @@ impl Out {
     }
 }
 
+/// A refused `ui tap` / `ui type` command line: a usage error that also says nothing was injected.
+pub fn usage_act(op: &str, msg: &str) -> ExitCode {
+    Out {
+        op: op.to_owned(),
+        via: None,
+        fallback_reason: None,
+        serial: None,
+        transport_id: None,
+        started: Instant::now(),
+    }
+    .error_with(
+        Kind::Usage,
+        msg,
+        Kind::Usage.exit(),
+        vec![("may_have_run", "false".to_owned())],
+    )
+}
+
 /// Default cap on captured output, counted as the size it would have in the envelope (a control
 /// byte may take 6, binary 4/3): past it adb2 stops capturing, ends the run and reports
 /// `output_limit` (status 2). `ADB2_MAX_OUTPUT_BYTES` overrides it.
@@ -672,7 +690,8 @@ fn passthrough(
         started,
     };
     let cap = max_output();
-    let res = crate::passthrough::run_captured(args, cap, budget.map(|b| b.end()));
+    let res =
+        crate::passthrough::run_captured(args, cap, budget.map(|b| b.end())).map_err(String::from);
     // `version` (and `--version`) always say which adb2 answered and which stock adb ran
     let adb2: Fields = if matches!(out.op.as_str(), "version" | "--version") {
         let stock = match &res {

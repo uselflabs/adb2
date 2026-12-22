@@ -596,6 +596,7 @@ pub(super) fn stock_call(
     let mut args = prefix.to_vec();
     args.extend(["shell".into(), "-n".into(), cmd.into()]);
     let c = crate::passthrough::run_captured(&args, CAP, budget.map(|b| b.end()))
+        .map_err(String::from)
         .map_err(|m| Failed::new(Kind::StockAdb, m))?;
     if c.timed_out {
         return Err(Failed::new(

@@ -514,6 +514,82 @@ and the stock recipe's dump are the same bytes, so `--via agent`, `auto` and `--
   `--idle N` with N != 1000 is an error there, as for `ui dump`.
 - **Measured** (emulator Pixel_10_b, API 37, TCP, release build, same session as stock, drift between the two stock blocks <= 0.4% [M], `bench/results/ui-find/20261222-055214-emulator`): stock recipe 2030 ms; `ui dump` warm from a fresh process 9.7 ms through a bash wrapper (7.7 ms alone), the `exec-out uiautomator dump /dev/tty` passthrough served by the helper 9.5 ms against 2005 ms, `ui.dump` / `ui.find` inside one `serve` session 3.2 / 3.1 ms against 1995 ms for the same session's own shell-v2 recipe, cold (no helper process) `ui dump` 1239 ms. One-shot `ui find --text` from a fresh process (bash wrapper on both arms) is about 200x the stock recipe: 9.78 / 10.00 ms against 2017.7 / 2014.2 ms, 201-206x [M] (audit run, `bench/results/ui-find/20261222-101051-emulator-audit2-find`; the 9.5 ms, 215x, of the run above was not reproduced). Helper idle CPU 0 clock ticks in each of two 30 s windows (slot held; slot dropped), process gone 303 s after its last request (TTL 300 s). A04 over USB 2 (SM-A045F, Android 14, `bench/results/ui-find/20261222-060508-a04`, stock drift <= 1.3%, load1 3.9-4.3 [M]): stock recipe 3154 ms; `ui dump` warm from a fresh process 30.8 ms alone (36.2 ms wrapped), `ui find` 29.5 ms, the served passthrough 30.2 ms, serve `ui.dump` 18.0 ms and `ui.find` 16.7 ms (medians; 28 and 16 of 100 calls took longer than 20 ms), cold 2511 ms against 3133 ms. The acceptance target of 20 ms for a fresh-process one-shot is missed on USB (met in serve at the median); the per-phase split (A04, N=40 [M], `bench/results/ui-find/20261222-063609-phases`; the differential's counts are in `20261222-a04-diff-summary`) is: device dump 16.7 ms, process start 5.7, greeting plus handshake 5.6, socket open and server 2.3, output and exit 1.3. The dump plus the process floor (3.2 ms) is already about 20 ms, so a fresh-process one-shot of 20 ms is not reachable on the A04 even with no handshake (a handshake fold would give about 26 ms [E]); `serve` (18.0 ms) is the form that meets the target at the median (28 of 100 `ui.dump` calls took longer). Approaches: `docs/research/ui-dump-latency.md`.
 
+### `ui tap` and `ui type` (#37 PR 1)
+
+`adb2 [-s S] [--json] [--via auto|agent|stock] ui tap (--text T | --id ID | --desc D) [--contains] [--idle MS] [--ttl SECS]`
+`adb2 [-s S] [--json] [--via auto|agent|stock] ui type [--idle MS] [--ttl SECS] [--] TEXT`
+
+Two phases. The **read** phase dumps and matches exactly as `ui find` does (same `--via`, `--idle`, `--ttl`, `--timeout`,
+`fallback_reason` and typed errors; it may retry and fall back, because it only reads). The **act** phase writes one `input`
+request. Once written it is never retried and never moved to another route, and a read that fell back still gets one act; a
+timeout or a cut stream after that is reported with `may_have_run: true`. Every refusal before it has `may_have_run: false`
+and sends no `input` at all, usage errors included. The same holds in `serve`.
+
+The two phases have their own routes. `help --json` shows the read as `read_route` and the act as `route`.
+
+| `--via` | screen read | `input` sent over (`act_via`) |
+|---|---|---|
+| `auto` (default) | as `ui find`: the helper (started when none runs), else the stock recipe, with a `fallback_reason` | stock adb (`stock-adb`) |
+| `agent` | the helper, never falls back | adb2's own shell v2 (`native`) |
+| `stock` | the recipe through stock adb | stock adb (`stock-adb`) |
+
+- **The native act is opt-in** (`--via agent`) until it has a USB phone run (ADR-0004). No speed claim is made for either command.
+- **The slot.** `auto` reads through the helper, so `ui tap` / `ui type` work after `ui find` / `ui dump` left it holding
+  UiAutomation. `--via stock` behaves as `ui dump --via stock`: while our helper holds the slot, stock `uiautomator` is killed
+  and the command is `ui_slot_busy` with `may_have_run: false`; `ui release` frees the slot.
+- **`--idle N`** (N != 1000) works on `auto` and `agent` through the helper. It is refused with `--via stock` (`usage`), and on
+  `auto` when the helper cannot be used (`ui_unavailable`), because stock's wait is fixed.
+- **Device.** Both phases, and the envelope's `serial`, use the device the command selected, wherever `-s/-t/-d/-e` stands
+  (a TEXT after `--` is never read as one), else `ANDROID_SERIAL`. When that names no one device (nothing, `-d`, `-e`), adb2
+  asks the server once for the transport id (`host:tport`) before the read and holds both phases to it: a device swapped in
+  between is never acted on, the act fails with `may_have_run: false`. No or several devices keep their usual kinds and
+  statuses. On `auto` the CLI first runs stock `start-server` when the server is absent or of another version, as stock would;
+  ids do not survive a server restart, so one that restarts during the command is not covered. **`--via stock` is not
+  pinned:** stock picks the device for each of its two calls, so pass `-s` (or `-t`) if devices can come and go.
+- `ui tap` taps the centre of the one matching node; a node that is not `clickable` is still tapped (a label inside a clickable row).
+- `ui type` types into the node that has input focus; it does not tap. TEXT is printable ASCII (space to `~`), 1 to 500
+  characters. It is checked before the device is contacted. A TEXT starting with `--` goes after `--`; a TEXT that is exactly
+  `-d`, `-e`, `-s` or `-t` must too. The text is never echoed: not in the envelope (only `length`), not in a message (a bad
+  option's value is left out) or a log. `target` therefore has no `text` and no `content_desc`: on the focused field either
+  can hold what was typed before. It is on the command line of the `adb shell input text` process whenever `act_via` is
+  `stock-adb`, as with stock.
+- **What is sent.** `input text '...'` calls joined with `&&` in one shell request. A literal `%s` is split between two calls,
+  because `input text` turns `%s` into a space (`InputShellCommand.java` `sendText`, android-17.0.0_r2). Long text is cut into
+  calls of 32 characters: the platform drops key events older than 10 s and every event of one call has the same time, so
+  one long stock call can type only a prefix and exit 0 on a slow device (`KeyCharacterMap.cpp:289`, `InputDispatcher.cpp:137`, android-17.0.0_r2; measured on an API 37
+  emulator, `bench/results/ui-tap/20261222-113016-emulator-input-text/`).
+- **What `ok` means:** the input was injected and `input` exited 0 and printed nothing. It does not mean the app reacted:
+  `effect` is `"not_checked"`. Autocorrect or an input filter can change what the field holds.
+
+| case | `error.kind` | status | `may_have_run` |
+|---|---|---|---|
+| text outside the set or over 500 characters | `ui_text_unsupported` | 2 | false |
+| empty text, bad options | `usage` | 2 | false |
+| no match | `ui_no_match` | 20 | false |
+| more than one match (listed in `matches`) | `ui_ambiguous` | 20 | false |
+| node disabled, or empty or inverted bounds | `ui_not_tappable` | 20 | false |
+| no focused node | `ui_no_focus` | 20 | false |
+| `input` exited non-zero or printed something | `ui_input_failed` | 20 | true |
+| the act request's output was cut | `ui_unavailable` | 14 | true |
+| deadline before / after the request was written | `timeout` | 30 | false / true |
+| read-phase errors | as `ui find` | | false |
+
+- **Envelope:** `{"op":"ui tap","ok":true,"via":"agent"|"stock-adb" (the read),"act_via":"native"|"stock-adb","helper"?,"fallback_reason"?,"idle_ms":N,"query":{...},"target":{node as in `matches`},"tapped":[x,y],"effect":"not_checked"}`.
+  `ui type`: `"length":N,"target":{...}` (no `text`, no `content_desc`) in place of `query` and `tapped`. Errors add
+  `may_have_run` and `error`; `act_via` and `tapped` are present only when the request was, or may have been, written; a tap
+  without exactly one match has `count` and `matches`.
+  Plain mode prints nothing on success; an ambiguous tap lists the matches on stderr (the `ui find` line format).
+- **Serve:** `ui.tap` takes `ui.find`'s params; `ui.type` takes `serial`, `text` (the text to type), `idle_ms`, `via`, `ttl_secs`.
+  A `serial` that is not a string (`null` included) is `-32602` with no device contact.
+  The session has no stock child: the act is one request on its own shell v2 on every `via`, so `act_via` is `shell-v2`, and
+  `via` says how the screen was read (`agent`, or `shell-v2` for the recipe). Errors are `-32000` (`-32001` timeout, `-32602` `ui_text_unsupported`, params) with `data.kind` and
+  `data.may_have_run`.
+- **Stock recipe** (`--via stock`, runnable by hand): `adb shell 'uiautomator dump F; cat F'`, parse, then `adb shell input tap X Y`
+  or `adb shell input text '...'`.
+- **Limits:** chunking makes a stale drop unlikely, it cannot rule it out, and `ok` cannot see one. A text with many `%s`
+  runs one `input` per split and, on a slow device, can outlast the deadline after part of it was typed (`may_have_run: true`).
+- **Not in this release:** `--stable` (#163), non-ASCII text, `ui type` with a selector, post-action confirmation, `eN` refs.
+
 ### `uiautomator` through `shell` / `exec-out` while our helper holds the slot (#73 slice 2)
 
 Stock `uiautomator dump` is killed (137) while our helper holds UiAutomation, so `shell` and `exec-out` (plain and

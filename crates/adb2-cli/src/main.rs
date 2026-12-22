@@ -14,6 +14,7 @@ mod screenshot;
 mod selfversion;
 mod serve;
 mod ui;
+mod uiact;
 mod uipass;
 mod via;
 
@@ -161,6 +162,9 @@ fn idle_enforceable(split: &opts::Split) -> bool {
 /// A usage error of adb2's own (an adb2-only subcommand or option): exit 2 in both modes, an
 /// envelope under `--json`, one `adb2: <msg>` line otherwise. Never handed to stock.
 fn usage_exit(split: &opts::Split, msg: &str) -> ExitCode {
+    if let Some(code) = ui::act_usage(split, msg) {
+        return code;
+    }
     if split.json {
         return json_run::usage(split, msg);
     }

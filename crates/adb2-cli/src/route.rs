@@ -32,6 +32,14 @@ impl Via {
         }
     }
 
+    /// The `via` an envelope gives a screen read that failed before either path was taken.
+    pub fn read_name(self) -> &'static str {
+        match self {
+            Via::Stock => "stock-adb",
+            _ => "agent",
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Via::Auto => "auto",
@@ -154,7 +162,7 @@ pub static TABLE: &[Entry] = &[
     },
     Entry {
         name: "serve",
-        summary: "warm JSON-RPC 2.0 session on stdin/stdout; methods: ping devices getprop shell info settings.get settings.put wait.boot wait.log wait.gone wait.activity wait.cool ready agent.getprop agent.exec agent.stat agent.read_file ui.dump ui.find ui.release rpc.discover; per-request timeout_ms",
+        summary: "warm JSON-RPC 2.0 session on stdin/stdout; methods: ping devices getprop shell info settings.get settings.put wait.boot wait.log wait.gone wait.activity wait.cool ready agent.getprop agent.exec agent.stat agent.read_file ui.dump ui.find ui.tap ui.type ui.release rpc.discover; per-request timeout_ms",
         args: "--stdio",
         route: Route::Agent,
         via: &[Via::Agent],
@@ -340,6 +348,34 @@ pub static TABLE: &[Entry] = &[
         changes_device: false,
     },
     Entry {
+        name: "ui tap",
+        summary: "tap the one matching node: screen read as `ui find` (read_route), then one `input` (route), never retried",
+        args: "(--text T | --id ID | --desc D) [--contains] [--idle MS] [--ttl SECS]",
+        route: Route::Stock,
+        via: &[Via::Agent, Via::Stock],
+        evidence: None,
+        meta: false,
+        adb2_only: true,
+        exit: &[0, 2, 10, 11, 12, 13, 14, 20, 30],
+        examples: &["adb2 -s emulator-5554 ui tap --text OK"],
+        stock: "adb shell 'uiautomator dump F; cat F', parse, then adb shell input tap X Y",
+        changes_device: true,
+    },
+    Entry {
+        name: "ui type",
+        summary: "type printable ASCII into the focused node, never echoed; routes as `ui tap`",
+        args: "[--idle MS] [--ttl SECS] [--] TEXT",
+        route: Route::Stock,
+        via: &[Via::Agent, Via::Stock],
+        evidence: None,
+        meta: false,
+        adb2_only: true,
+        exit: &[0, 2, 10, 11, 12, 13, 14, 20, 30],
+        examples: &["adb2 -s emulator-5554 ui type 'hello world'"],
+        stock: "adb shell 'uiautomator dump F; cat F', check focus, then adb shell input text '...' (adb2 sends 32-char calls and splits %s)",
+        changes_device: true,
+    },
+    Entry {
         name: "ui release",
         summary: "release this host's UI helper (frees its UiAutomation slot)",
         args: "",
@@ -437,6 +473,8 @@ pub fn entry_for(word: Option<&str>, rest: &[String], json: bool) -> &'static En
             Some("dump") => entry("ui dump"),
             Some("find") => entry("ui find"),
             Some("release") => entry("ui release"),
+            Some("tap") => entry("ui tap"),
+            Some("type") => entry("ui type"),
             _ => entry("*"),
         },
         Some("settings") => match rest.first().map(String::as_str) {
@@ -534,6 +572,11 @@ pub fn help_fields() -> Vec<(&'static str, Value)> {
             });
             if e.meta {
                 v["meta"] = true.into();
+            }
+            // the two acting rows: `route` is the input's, and the screen is read as `ui find`
+            // reads it, on that row's evidence
+            if matches!(e.name, "ui tap" | "ui type") {
+                v["read_route"] = entry("ui find").route.name().into();
             }
             if let Some(ev) = &e.evidence {
                 v["evidence"] = json!({"emulator": ev.emulator, "usb": ev.usb});

@@ -19,6 +19,7 @@ use crate::budget::{Budget, EXIT_TIMEOUT};
 use crate::json;
 use crate::opts::Split;
 use crate::route::Via;
+use crate::uiact::Action;
 use adb2_core::agent::AgentError;
 use adb2_core::agent::ui_helper::{
     self, CallError, Miss, OpenError, Origin, StartError, UiSession,
@@ -79,6 +80,8 @@ impl Fail {
             "usage" => 2,
             "timeout" => 30,
             "ui_not_idle" | "ui_no_root" | "ui_slot_busy" | "ui_busy" | "ui_no_match" => 20,
+            "ui_ambiguous" | "ui_not_tappable" | "ui_no_focus" | "ui_input_failed" => 20,
+            "ui_text_unsupported" => 2,
             _ => 14,
         };
         Fail {
@@ -154,35 +157,44 @@ pub fn plain_line(n: &Node) -> String {
 
 /// The `matches` array of a `ui find` envelope or `ui.find` result: one formatter for both.
 pub fn matches_json(m: &[Node]) -> String {
-    let items: Vec<String> = m
-        .iter()
-        .map(|n| {
-            let (cx, cy) = n.bounds.center();
-            let path: Vec<String> = n.path.iter().map(u32::to_string).collect();
-            format!(
-                "{{\"path\":[{}],\"text\":{},\"resource_id\":{},\"content_desc\":{},\"class\":{},\"package\":{},\"bounds\":[{},{},{},{}],\"center\":[{cx},{cy}],\"clickable\":{},\"enabled\":{},\"focused\":{}}}",
-                path.join(","),
-                json::string(&n.text),
-                json::string(&n.resource_id),
-                json::string(&n.content_desc),
-                json::string(&n.class),
-                json::string(&n.package),
-                n.bounds.left,
-                n.bounds.top,
-                n.bounds.right,
-                n.bounds.bottom,
-                n.clickable,
-                n.enabled,
-                n.focused
-            )
-        })
-        .collect();
+    let items: Vec<String> = m.iter().map(|n| node_json(n, true)).collect();
     format!("[{}]", items.join(","))
+}
+
+/// One node. Without `words` it has no `text` and no `content_desc`: on the field `ui type` types
+/// into, either can hold what was typed there, and the envelope must not repeat that.
+pub fn node_json(n: &Node, words: bool) -> String {
+    let (cx, cy) = n.bounds.center();
+    let path: Vec<String> = n.path.iter().map(u32::to_string).collect();
+    let text = if words {
+        format!("\"text\":{},", json::string(&n.text))
+    } else {
+        String::new()
+    };
+    let desc = if words {
+        format!("\"content_desc\":{},", json::string(&n.content_desc))
+    } else {
+        String::new()
+    };
+    format!(
+        "{{\"path\":[{}],{text}\"resource_id\":{},{desc}\"class\":{},\"package\":{},\"bounds\":[{},{},{},{}],\"center\":[{cx},{cy}],\"clickable\":{},\"enabled\":{},\"focused\":{}}}",
+        path.join(","),
+        json::string(&n.resource_id),
+        json::string(&n.class),
+        json::string(&n.package),
+        n.bounds.left,
+        n.bounds.top,
+        n.bounds.right,
+        n.bounds.bottom,
+        n.clickable,
+        n.enabled,
+        n.focused
+    )
 }
 
 /// A failed device selection (`device 'x' not found`, ...) keeps its typed kind and status (10-13)
 /// on every route, as on stock's: `None` for any other transport trouble.
-fn device_fail(msg: &str) -> Option<Fail> {
+pub(crate) fn device_fail(msg: &str) -> Option<Fail> {
     match json::classify_fail(msg.as_bytes()) {
         json::Kind::Server => None,
         k => Some(Fail {
@@ -286,6 +298,7 @@ fn open_failure(e: OpenError) -> HelperFail {
 pub fn helper_dump(
     server: &Server,
     sel: &Selector,
+    noted: &Selector,
     cache: &mut Option<UiSession>,
     idle_ms: u32,
     start_ok: bool,
@@ -318,7 +331,7 @@ pub fn helper_dump(
                 crate::uipass::marker_note(
                     &crate::uipass::marker_dir(&m.secret_path()),
                     &server.addr().to_string(),
-                    &crate::uipass::selector_key(sel),
+                    &crate::uipass::selector_key(noted),
                     reported_ms.map(|ms| u64::from(ms).div_ceil(1000)).or(ttl),
                     crate::uipass::unix_now(),
                 );
@@ -518,18 +531,71 @@ enum Sub {
         ttl: Option<u64>,
     },
     Release,
+    Act {
+        action: Action,
+        idle_ms: u32,
+        ttl: Option<u64>,
+    },
 }
 
-struct Args {
+pub(crate) struct Args {
     sub: Sub,
-    via: Via,
-    json: bool,
+    pub(crate) via: Via,
+    pub(crate) json: bool,
+}
+
+/// The subcommand of a `ui` command line, when it is one that acts (`tap`, `type`): those two
+/// refuse with `may_have_run`, and nothing about `ui type`'s own words is ever echoed. The first
+/// word that names a subcommand decides, past option values and whatever else a slip put in front
+/// of it.
+fn act_word<'a>(rest: impl IntoIterator<Item = &'a str>) -> Option<&'static str> {
+    let mut it = rest.into_iter();
+    while let Some(a) = it.next() {
+        match a {
+            "-s" | "-t" | "--via" | "--idle" | "--ttl" | "--text" | "--id" | "--desc" => {
+                it.next();
+            }
+            "tap" => return Some("tap"),
+            "type" => return Some("type"),
+            "dump" | "find" | "release" => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The refusal of a `ui tap` / `ui type` command line: `None` for any other command. The text may
+/// be a password and a forgotten option value makes it one (`--via TEXT`), so for `ui type` the
+/// `, got '...'` that the option parsers put last is cut off.
+pub fn act_usage(split: &Split, msg: &str) -> Option<ExitCode> {
+    let i = split.command?;
+    if split.args[i] != "ui" {
+        return None;
+    }
+    let word = act_word(split.args[i + 1..].iter().filter_map(|a| a.to_str()))?;
+    let msg = match word {
+        "type" => msg.split(", got ").next().unwrap_or(msg),
+        _ => msg,
+    };
+    if split.json {
+        return Some(crate::json_run::usage_act(&format!("ui {word}"), msg));
+    }
+    let _ = writeln!(std::io::stderr(), "adb2: {msg}");
+    Some(ExitCode::from(2))
 }
 
 fn parse(split: &Split, rest: &[String]) -> Result<Args, String> {
-    let usage = "usage: ui dump [--idle MS] [--ttl SECS]  |  ui find (--text T | --id ID | --desc D) [--contains] [--idle MS] [--ttl SECS]  |  ui release   (--via auto|agent|stock and --json are global options, also accepted here)";
+    let usage = "usage: ui dump [--idle MS] [--ttl SECS]  |  ui find (--text T | --id ID | --desc D) [--contains] [--idle MS] [--ttl SECS]  |  ui tap (--text T | --id ID | --desc D) [--contains] [--idle MS] [--ttl SECS]  |  ui type [--idle MS] [--ttl SECS] [--] TEXT  |  ui release   (--via auto|agent|stock and --json are global options, also accepted here)";
     let mut it = rest.iter();
     let sub = it.next().map(String::as_str);
+    let typing = act_word(rest.iter().map(String::as_str)) == Some("type");
+    // a mistyped subcommand may be followed by a password: it is named and nothing after it is
+    if !typing && !matches!(sub, Some("dump" | "find" | "tap" | "release") | None) {
+        return Err(match sub {
+            Some(s) if !s.starts_with('-') => format!("unknown ui subcommand '{s}'. {usage}"),
+            _ => format!("ui: options go after the subcommand. {usage}"),
+        });
+    }
     let mut idle: Option<u32> = None;
     let mut ttl: Option<u64> = None;
     let mut via = split.via;
@@ -537,8 +603,29 @@ fn parse(split: &Split, rest: &[String]) -> Result<Args, String> {
     let mut local_via = None;
     let mut by: Option<(Field, String)> = None;
     let mut contains = false;
+    if typing && sub != Some("type") {
+        return Err(format!("ui type: options go after `type`. {usage}"));
+    }
+    let mut text: Vec<String> = Vec::new();
+    // a bad option value in a message, which for `ui type` may be the password
+    let quoted = |v: &str| {
+        if typing {
+            String::new()
+        } else {
+            format!("'{v}' ")
+        }
+    };
     let mut it = it.peekable();
     while let Some(a) = it.next() {
+        // the text may be a password: nothing about `ui type`'s own words is ever echoed
+        if typing && a == "--" {
+            text.extend(it.by_ref().cloned());
+            break;
+        }
+        if typing && !a.starts_with("--") {
+            text.push(a.clone());
+            continue;
+        }
         let (name, inline) = match a.split_once('=') {
             Some((n, v)) if n.starts_with("--") => (n, Some(v.to_owned())),
             _ => (a.as_str(), None),
@@ -551,7 +638,7 @@ fn parse(split: &Split, rest: &[String]) -> Result<Args, String> {
         };
         match name {
             "--json" => json = true,
-            "--text" | "--id" | "--desc" if sub == Some("find") => {
+            "--text" | "--id" | "--desc" if matches!(sub, Some("find" | "tap")) => {
                 let field = match name {
                     "--text" => Field::Text,
                     "--id" => Field::ResourceId,
@@ -564,26 +651,34 @@ fn parse(split: &Split, rest: &[String]) -> Result<Args, String> {
                     ));
                 }
                 if by.replace((field, v)).is_some() {
-                    return Err("ui find takes exactly one of --text, --id, --desc, once".into());
+                    let sub = sub.unwrap_or_default();
+                    return Err(format!(
+                        "ui {sub} takes exactly one of --text, --id, --desc, once"
+                    ));
                 }
             }
-            "--contains" if sub == Some("find") => contains = true,
-            "--idle" if matches!(sub, Some("dump" | "find")) => {
+            "--contains" if matches!(sub, Some("find" | "tap")) => contains = true,
+            "--idle" if matches!(sub, Some("dump" | "find" | "tap" | "type")) => {
                 let v = val("a number of milliseconds")?;
                 idle = Some(
                     v.parse()
-                        .map_err(|_| format!("--idle: '{v}' is not a number"))?,
+                        .map_err(|_| format!("--idle: {}is not a number", quoted(&v)))?,
                 );
             }
-            "--ttl" if matches!(sub, Some("dump" | "find")) => {
+            "--ttl" if matches!(sub, Some("dump" | "find" | "tap" | "type")) => {
                 let v = val("a number of seconds")?;
                 v.parse::<u64>()
-                    .map_err(|_| format!("--ttl: '{v}' is not a number"))?;
+                    .map_err(|_| format!("--ttl: {}is not a number", quoted(&v)))?;
                 ttl = Some(parse_ttl(&v).ok_or("--ttl takes 1..=86400 seconds")?);
             }
             "--via" => {
                 let v = val("auto, agent or stock")?;
                 local_via = Some(Via::parse(&v)?);
+            }
+            _ if typing => {
+                return Err(format!(
+                    "ui type: unknown option (put TEXT after `--`). {usage}"
+                ));
             }
             _ => return Err(format!("unexpected '{a}'. {usage}")),
         }
@@ -600,6 +695,35 @@ fn parse(split: &Split, rest: &[String]) -> Result<Args, String> {
         );
     }
     let sub = match sub {
+        Some("tap") => {
+            let Some((field, value)) = by else {
+                return Err(format!("ui tap needs --text, --id or --desc. {usage}"));
+            };
+            let query = Query {
+                field,
+                value,
+                contains,
+            };
+            let (idle_ms, ttl) = act_wait(idle, ttl, via)?;
+            Sub::Act {
+                action: Action::Tap(query),
+                idle_ms,
+                ttl,
+            }
+        }
+        Some("type") => {
+            let Ok([text]) = <[String; 1]>::try_from(text) else {
+                return Err(format!(
+                    "ui type takes exactly one TEXT (quote it). {usage}"
+                ));
+            };
+            let (idle_ms, ttl) = act_wait(idle, ttl, via)?;
+            Sub::Act {
+                action: Action::Type(text),
+                idle_ms,
+                ttl,
+            }
+        }
         Some("dump") => {
             let idle_ms = idle.unwrap_or(DEFAULT_IDLE_MS);
             if via == Via::Stock && idle_ms != DEFAULT_IDLE_MS {
@@ -645,6 +769,21 @@ fn parse(split: &Split, rest: &[String]) -> Result<Args, String> {
     Ok(Args { sub, via, json })
 }
 
+fn act_wait(idle: Option<u32>, ttl: Option<u64>, via: Via) -> Result<(u32, Option<u64>), String> {
+    let idle_ms = idle.unwrap_or(DEFAULT_IDLE_MS);
+    if via == Via::Stock && idle_ms != DEFAULT_IDLE_MS {
+        return Err(format!(
+            "the stock recipe cannot honour --idle {idle_ms}: stock's uiautomator waits {DEFAULT_IDLE_MS} ms (use --via agent)"
+        ));
+    }
+    let ttl = match (ttl, via) {
+        (Some(t), _) => Some(t),
+        (None, Via::Stock) => None,
+        (None, _) => env_ttl()?,
+    };
+    Ok((idle_ms, ttl))
+}
+
 /// `Some(code)` when the command is `ui ...`. Under the name `adb` it never is.
 pub fn try_run(
     split: &Split,
@@ -654,7 +793,7 @@ pub fn try_run(
     if crate::opts::invoked_as_adb(argv0) || split.word()? != "ui" {
         return None;
     }
-    let fail_usage = |m: &str| Some(usage(split, m));
+    let fail_usage = |m: &str| act_usage(split, m).or_else(|| Some(usage(split, m)));
     if split.server_mode {
         return fail_usage("'ui' does not take the global 'server' / 'fork-server' word");
     }
@@ -666,10 +805,10 @@ pub fn try_run(
         Ok(a) => a,
         Err(m) => {
             let op = match positional.first().map(String::as_str) {
-                Some(w @ ("dump" | "find" | "release")) => format!("ui {w}"),
+                Some(w @ ("dump" | "find" | "release" | "tap" | "type")) => format!("ui {w}"),
                 _ => "ui".to_owned(),
             };
-            return Some(usage_op(split, &op, &m));
+            return act_usage(split, &m).or_else(|| Some(usage_op(split, &op, &m)));
         }
     };
     let budget = split.timeout_ms.map(|ms| Budget::new(ms, started));
@@ -678,6 +817,7 @@ pub fn try_run(
         split,
         args: &args,
         server: Server::new(addr),
+        named: sel.clone(),
         sel,
         end,
         dl: Deadline::at(end),
@@ -698,29 +838,51 @@ fn usage_op(split: &Split, op: &str, msg: &str) -> ExitCode {
     ExitCode::from(2)
 }
 
-struct Run<'a> {
-    split: &'a Split,
-    args: &'a Args,
-    server: Server,
-    sel: Selector,
-    end: Instant,
-    dl: Deadline,
+pub(crate) struct Run<'a> {
+    pub(crate) split: &'a Split,
+    pub(crate) args: &'a Args,
+    pub(crate) server: Server,
+    pub(crate) sel: Selector,
+    /// The selector as the command gave it: what the envelope and the helper note go by when
+    /// `sel` is a resolved transport id.
+    named: Selector,
+    pub(crate) end: Instant,
+    pub(crate) dl: Deadline,
     started: Instant,
 }
 
 /// What a successful dump says about how it was made.
-struct Dumped {
-    xml: Vec<u8>,
-    via: &'static str,
+pub(crate) struct Dumped {
+    pub(crate) xml: Vec<u8>,
+    pub(crate) via: &'static str,
     /// `warm` (a helper was running) or `started` (this call started it); agent route only.
-    helper: Option<&'static str>,
-    reason: Option<String>,
+    pub(crate) helper: Option<&'static str>,
+    pub(crate) reason: Option<String>,
 }
 
 impl Run<'_> {
+    /// This run held to transport id `id`, when there is one.
+    pub(crate) fn at(&self, id: Option<u64>) -> Run<'_> {
+        Run {
+            split: self.split,
+            args: self.args,
+            server: self.server.clone(),
+            sel: id.map_or_else(|| self.sel.clone(), Selector::TransportId),
+            named: self.named.clone(),
+            end: self.end,
+            dl: self.dl,
+            started: self.started,
+        }
+    }
+
     fn go(&self) -> ExitCode {
         match self.args.sub {
             Sub::Release => self.release(),
+            Sub::Act {
+                ref action,
+                idle_ms,
+                ttl,
+            } => self.act(action, idle_ms, ttl),
             Sub::Dump { idle_ms, ttl } => match self.dump(idle_ms, ttl) {
                 Ok(d) => self.print_dump(&d, idle_ms),
                 Err((f, via, reason)) => self.print_fail("ui dump", &f, via, reason.as_deref()),
@@ -736,7 +898,7 @@ impl Run<'_> {
         }
     }
 
-    fn dump(
+    pub(crate) fn dump(
         &self,
         idle_ms: u32,
         ttl: Option<u64>,
@@ -756,6 +918,7 @@ impl Run<'_> {
                 let r = helper_dump(
                     &self.server,
                     &self.sel,
+                    &self.named,
                     &mut cache,
                     idle_ms,
                     START_INLINE,
@@ -816,16 +979,34 @@ impl Run<'_> {
         }
     }
 
+    /// `adb <globals> shell -n SCRIPT` for the device this command resolved. A device option may
+    /// stand after `ui`, where stock's own global parser would not see it, so it is put in front.
+    pub(crate) fn stock_shell(&self, script: &str) -> Vec<OsString> {
+        let mut args = self.split.args[..self.split.command.unwrap_or(0)].to_vec();
+        let leading: Vec<_> = args.iter().map(|a| a.to_string_lossy()).collect();
+        let leading: Vec<&str> = leading.iter().map(|a| &**a).collect();
+        // a resolved id is added even after `-d` / `-e`: stock selects by id first
+        // (`adb_client.cpp:83-87`, android-17.0.0_r2)
+        if self.sel != self.named || !crate::serve::names_a_device(&leading) {
+            args.extend(
+                crate::serve::selector_tokens(&self.sel)
+                    .into_iter()
+                    .map(OsString::from),
+            );
+        }
+        args.extend(["shell".into(), "-n".into(), script.into()]);
+        args
+    }
+
     /// The recipe through stock adb: one `adb shell -n` call, both commands in it.
     fn stock(&self) -> Result<Vec<u8>, Fail> {
         let sentinel = crate::helpers::sentinel();
         let script = uidump::recipe_script(&sentinel);
-        let mut args: Vec<OsString> = self.split.args[..self.split.command.unwrap_or(0)].to_vec();
-        args.extend(["shell".into(), "-n".into(), script.into()]);
+        let args = self.stock_shell(&script);
         #[cfg(any(unix, windows))]
         {
             let c = crate::passthrough::run_captured(&args, CAP, Some(self.end))
-                .map_err(|m| Fail::new("stock_adb", m))?;
+                .map_err(|e| Fail::new("stock_adb", e.message))?;
             if c.timed_out {
                 return Err(Fail::timeout());
             }
@@ -884,7 +1065,13 @@ impl Run<'_> {
         }
     }
 
-    fn head(&self, op: &str, ok: bool, via: Option<&str>, reason: Option<&str>) -> String {
+    pub(crate) fn head(
+        &self,
+        op: &str,
+        ok: bool,
+        via: Option<&str>,
+        reason: Option<&str>,
+    ) -> String {
         let mut s = format!("{{\"schema\":1,\"op\":{},\"ok\":{ok}", json::string(op));
         if let Some(v) = via {
             s.push_str(&format!(",\"via\":{}", json::string(v)));
@@ -892,13 +1079,14 @@ impl Run<'_> {
         if let Some(r) = reason {
             s.push_str(&format!(",\"fallback_reason\":{}", json::string(r)));
         }
-        if let Some(serial) = &self.split.serial {
+        // from the selector both phases use, so the envelope cannot name another device
+        if let Selector::Serial(serial) = &self.sel {
             s.push_str(&format!(",\"serial\":{}", json::string(serial)));
         }
         s
     }
 
-    fn tail(&self, mut s: String, status: u8) -> ExitCode {
+    pub(crate) fn tail(&self, mut s: String, status: u8) -> ExitCode {
         s.push_str(&format!(
             ",\"status\":{status},\"duration_ms\":{}}}\n",
             self.started.elapsed().as_millis()
@@ -979,7 +1167,13 @@ impl Run<'_> {
         self.tail(s, status)
     }
 
-    fn print_fail(&self, op: &str, f: &Fail, via: Option<&str>, reason: Option<&str>) -> ExitCode {
+    pub(crate) fn print_fail(
+        &self,
+        op: &str,
+        f: &Fail,
+        via: Option<&str>,
+        reason: Option<&str>,
+    ) -> ExitCode {
         if let Some(v) = via {
             crate::via::note(v);
         }
@@ -995,7 +1189,7 @@ impl Run<'_> {
         let _ = writeln!(std::io::stderr(), "adb2: {op}: {}", f.message);
         match f.kind.as_str() {
             "timeout" => ExitCode::from(EXIT_TIMEOUT),
-            "usage" => ExitCode::from(2),
+            "usage" | "ui_text_unsupported" => ExitCode::from(2),
             _ => ExitCode::from(1),
         }
     }

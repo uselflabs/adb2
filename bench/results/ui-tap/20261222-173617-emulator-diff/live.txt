@@ -1,0 +1,43 @@
+$ adb devices
+  out| List of devices attached
+  out| 127.0.0.1:5577	device
+  out| 
+  rc=0
+$ adb2 ui release --json
+  out| {"schema":1,"op":"ui release","ok":true,"via":"agent","released":false,"status":0,"duration_ms":1}
+  rc=0
+# target radio button: 'Off', checked before: 'Automatic'
+$ adb2 --json ui tap --text Off
+  out| {"schema":1,"op":"ui tap","ok":true,"via":"agent","act_via":"stock-adb","helper":"started","idle_ms":1000,"query":{"by":"text","value":"Off","contains":false},"target":{"path":[0,0,0,0,0,0,1,0,0,0,0,0],"text":"Off","resource_id":"com.android.settings:id/private_dns_mode_off","content_desc":"","class":"android.widget.RadioButton","package":"com.android.settings","bounds":[112,855,247,981],"center":
+  rc=0
+$ adb2 ui release --json
+  out| {"schema":1,"op":"ui release","ok":true,"via":"agent","released":true,"status":0,"duration_ms":5}
+  rc=0
+# checked after (stock dump): 'Off'
+# checked before (stock dump): 'Automatic'
+$ adb2 --json -e ui tap --text Off --via agent
+  out| {"schema":1,"op":"ui tap","ok":true,"via":"agent","act_via":"native","helper":"started","idle_ms":1000,"query":{"by":"text","value":"Off","contains":false},"target":{"path":[0,0,0,0,0,0,1,0,0,0,0,0],"text":"Off","resource_id":"com.android.settings:id/private_dns_mode_off","content_desc":"","class":"android.widget.RadioButton","package":"com.android.settings","bounds":[112,855,247,981],"center":[17
+  rc=0
+$ adb2 ui release --json
+  out| {"schema":1,"op":"ui release","ok":true,"via":"agent","released":true,"status":0,"duration_ms":6}
+  rc=0
+# checked after (stock dump): 'Off'
+$ adb2 --json -t 999999 ui tap --text Off
+  out| {"schema":1,"op":"ui tap","ok":false,"via":"agent","may_have_run":false,"error":{"kind":"device_not_found","message":"no device with transport id '999999'"},"status":10,"duration_ms":0}
+  rc=10
+$ ANDROID_SERIAL=no-such-device adb2 --json --via stock ui dump -s 127.0.0.1:5577
+  out| {"schema":1,"op":"ui dump","ok":true,"via":"stock-adb","fallback_reason":"--via stock","serial":"127.0.0.1:5577","idle_ms":1000,"bytes":9862,"xml":"<omitted>","status":0,"duration_ms":1967}
+  rc=0
+# checked before (stock dump): 'Automatic'
+serve> {"jsonrpc": "2.0", "id": 1, "method": "ui.find", "params": {"text": "Off"}}
+serve< {"id":1,"jsonrpc":"2.0","result":{"count":1,"helper":"started","idle_ms":1000,"matches":[{"bounds":[112,855,247,981],"center":[179,918],"class":"android.widget.RadioButton","clickable":true,"content_desc":"","enabled":true,"focused":false,"package":"com.android.settings","path":[0,0,0,0,0,0,1,0,0,0,0,0],"resource_id":"com.android.settings:id/private_dns_mode_off","text":"Off"}],"query":{"by":"text","contains":false,"value":"Off"},"via":"agent"}}
+serve> {"jsonrpc": "2.0", "id": 2, "method": "ui.tap", "params": {"text": "Off"}}
+serve< {"id":2,"jsonrpc":"2.0","result":{"act_via":"shell-v2","effect":"not_checked","helper":"warm","idle_ms":1000,"query":{"by":"text","contains":false,"value":"Off"},"tapped":[179,918],"target":{"bounds":[112,855,247,981],"center":[179,918],"class":"android.widget.RadioButton","clickable":true,"content_desc":"","enabled":true,"focused":false,"package":"com.android.settings","path":[0,0,0,0,0,0,1,0,0,0,0,0],"resource_id":"com.android.settings:id/private_dns_mode_off","text":"Off"},"via":"agent"}}
+serve> {"jsonrpc": "2.0", "id": 3, "method": "ui.release", "params": {}}
+serve< {"id":3,"jsonrpc":"2.0","result":{"released":true,"via":"agent"}}
+serve> {"jsonrpc": "2.0", "id": 4, "method": "ui.tap", "params": {"text": "Off", "serial": 7}}
+serve< {"error":{"code":-32602,"data":{"may_have_run":false},"message":"ui.tap: params.serial must be a string"},"id":4,"jsonrpc":"2.0"}
+# checked after serve (stock dump): 'Off'
+$ adb2 ui release --json
+  out| {"schema":1,"op":"ui release","ok":true,"via":"agent","released":false,"status":0,"duration_ms":19}
+  rc=0
