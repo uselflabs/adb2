@@ -1,0 +1,57 @@
+mode matrix serial <serial> HEAD 6073b6ff5bc397d19459fa93ed57f12a0d9d3c88
+== pixcmp against stock (stock/stock bracket and 1-pixel negative control in exact.sh)
+-- home (exact.sh rc 0)
+rep	candidate	stock_before_vs_after	candidate_vs_stock_before
+1	candidate	{"w":1080,"h":2424,"identical":false,"diff_pixels":238272,"max_channel_diff":255}	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}
+2	candidate	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":1080,"h":2424,"identical":false,"diff_pixels":132430,"max_channel_diff":255}
+3	candidate	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}
+4	candidate	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}
+5	candidate	{"w":1080,"h":2424,"identical":false,"diff_pixels":609,"max_channel_diff":33}	{"w":1080,"h":2424,"identical":false,"diff_pixels":609,"max_channel_diff":33}
+6	candidate	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}
+negative-control	1px+-1	{"w":1080,"h":2424,"identical":false,"diff_pixels":1,"max_channel_diff":1}
+status 0 1873531 bytes 457.2 ms
+status 0 1881816 bytes 150.0 ms
+status 0 1873531 bytes 72.2 ms
+status 0 1873531 bytes 59.2 ms
+status 0 1873363 bytes 77.1 ms
+status 0 1873363 bytes 77.1 ms
+
+FAIL home: identical in every valid rep 4 valid of 6
+PASS home: the oracle sees one pixel 
+-- settings (exact.sh rc 0)
+rep	candidate	stock_before_vs_after	candidate_vs_stock_before
+1	candidate	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}
+2	candidate	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}
+3	candidate	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}
+4	candidate	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}
+5	candidate	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}
+6	candidate	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":1080,"h":2424,"identical":true,"diff_pixels":0,"max_channel_diff":0}
+negative-control	1px+-1	{"w":1080,"h":2424,"identical":false,"diff_pixels":1,"max_channel_diff":1}
+status 0 433423 bytes 59.3 ms
+status 0 433423 bytes 28.1 ms
+status 0 433423 bytes 60.0 ms
+status 0 433423 bytes 21.2 ms
+status 0 433423 bytes 34.1 ms
+status 0 433423 bytes 19.3 ms
+
+PASS settings: identical in every valid rep 6 valid of 6
+PASS settings: the oracle sees one pixel 
+-- landscape (exact.sh rc 0)
+rep	candidate	stock_before_vs_after	candidate_vs_stock_before
+1	candidate	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}
+2	candidate	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}
+3	candidate	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}
+4	candidate	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}
+5	candidate	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}
+6	candidate	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}	{"w":2424,"h":1080,"identical":true,"diff_pixels":0,"max_channel_diff":0}
+negative-control	1px+-1	{"w":2424,"h":1080,"identical":false,"diff_pixels":1,"max_channel_diff":1}
+status 0 276070 bytes 29.9 ms
+status 0 276070 bytes 35.5 ms
+status 0 276070 bytes 30.7 ms
+status 0 276070 bytes 50.0 ms
+status 0 276070 bytes 26.2 ms
+status 0 276070 bytes 25.8 ms
+
+PASS landscape: identical in every valid rep 6 valid of 6
+PASS landscape: the oracle sees one pixel 
+VERDICT FAIL: ['home: identical in every valid rep']

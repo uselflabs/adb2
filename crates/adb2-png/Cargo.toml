@@ -1,0 +1,14 @@
+[package]
+name = "adb2-png"
+description = "The png-fast encoder of adb2, shared by the device agent and the UI helper's native library"
+# Not the workspace version: this crate is compiled into the committed UI helper jar, whose bytes
+# must not change with a release bump.
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+png = "0.17"
+crc32fast = "1"

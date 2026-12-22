@@ -1,0 +1,9 @@
+mode smoke serial <serial> HEAD c98c8d003b0ac0ace972eaf72106a178d6a01123
+PASS shot 1 is a PNG status 0, 244131 B 720x1600
+PASS shot 2 is a PNG status 0, 244131 B 720x1600
+PASS the library is mapped executable from inside the jar 
+  token route: no DisplayControl in this process
+  logcat:  4342  4342 I adbd    : adbd service requested 'shell,v2,TERM=xterm-256color,raw:CLASSPATH=/data/local/tmp/adb2-shotproof-a2bd4751/h.jar:/system/framework/uiautomator.jar app_process /system/bin dev.adb2.ui.UiHelper --lis
+  logcat:  4003  4003 D AndroidRuntime: Calling main entry dev.adb2.ui.UiHelper
+  logcat:  4003  4016 D nativeloader: Load /data/local/tmp/adb2-shotproof-a2bd4751/h.jar!/lib/arm64-v8a/libadb2shot.so using isolated ns clns-1 (caller=/data/local/tmp/adb2-shotproof-a2bd4751/h.jar): ok
+VERDICT PASS

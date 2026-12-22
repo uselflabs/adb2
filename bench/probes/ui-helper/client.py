@@ -2,7 +2,8 @@
 """Probe client of the ui helper over `adb forward tcp:N localabstract:<name>` (slice 1, #73).
 Independent of the Rust client: it speaks the wire format of docs/agent-protocol.md straight from
 hmac/struct, so it doubles as a cross-check.
-usage: client.py PORT SECRET_FILE dump [IDLE_MS] | release | dump-n N IDLE_MS
+usage: client.py PORT SECRET_FILE dump [IDLE_MS] | release | dump-n N IDLE_MS | shot
+(shot: capture op 0x30, the PNG on stdout; exit 1 with the error text on stderr)
 """
 import hashlib, hmac, os, socket, struct, sys, time
 
@@ -22,6 +23,7 @@ def readn(s, n):
 class Conn:
     def __init__(self, port, secret):
         self.s = socket.create_connection(("127.0.0.1", port))
+        self.s.settimeout(60)  # a hung helper must not hang the probe
         g = readn(self.s, 22)
         assert g[:4] == b"A2AL", g
         ns = g[6:]
@@ -64,6 +66,13 @@ if __name__ == "__main__":
             ts.append((time.time() - t) * 1000)
         ts.sort()
         print("n=%d median %.2f ms min %.2f max %.2f status %d" % (len(ts), ts[len(ts) // 2], ts[0], ts[-1], st))
+    elif cmd == "shot":
+        t = time.time()
+        st, p = c.call(0x30)
+        sys.stderr.write("status %d %d bytes %.1f ms\n" % (st, len(p), (time.time() - t) * 1000))
+        if st != 0 or not p.startswith(b"\x89PNG\r\n\x1a\n"):
+            sys.exit("shot failed: %r" % p[:200])
+        sys.stdout.buffer.write(p)
     elif cmd == "release":
         st, p = c.call(0x21)
         print("release status", st)

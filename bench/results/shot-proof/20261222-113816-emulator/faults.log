@@ -1,0 +1,33 @@
+mode faults serial <serial> HEAD 43f75b0e9322b44be395056f3909009c435b9344
+== a refused frame: typed unsupported, and the next shot works (invariant 3)
+PASS a shot works first status 0, 437892 B
+PASS a non-sRGB frame is unsupported status 1, 80 B b'unsupported\njava.lang.UnsupportedOperationException: dataspace 0 is not sRGB (1)'
+PASS the shot after a refused frame works status 0, 437892 B
+== a reply over the frame limit (invariant 6)
+PASS it is a typed too_large on a live connection status 1, 24 B b'too_large\n16777212 bytes'
+PASS the next shot on that connection works status 0, 437892 B
+== a capture over the helper's limit: fails, and captures work again once it returns
+PASS it is capture_failed 15 s status 1, 39 B b'capture_failed\nno frame within 15000 ms'
+PASS a later shot works status 0, 437892 B
+== a token probe that dies: typed, remembered, and the helper lives (invariant 4)
+PASS every shot is unsupported status 1, 48 B b'unsupported\nno usable display token (probe rc=1)'
+PASS one probe process for four shots 1 probe processes
+PASS the helper lives and dumps 0
+== two displays at the first shot: unsupported while there are two, no longer
+PASS two displays are unsupported status 1, 31 B b'unsupported\n2 physical displays'
+PASS the shot with one display again works status 0, 437953 B
+== a probe past its limit: not asked again at once, tried again after the pause
+PASS a probe past its limit is capture_failed status 1, 53 B b'capture_failed\nthe display token probe did not finish'
+PASS a probe past its limit: one probe process for three shots 1 probe processes
+PASS a probe past its limit: a shot after the pause works status 0, 436757 B
+PASS a probe past its limit: with one more probe process 2 probe processes
+== a probe killed with rc 137: not asked again at once, tried again after the pause
+PASS a probe killed with rc 137 is capture_failed status 1, 58 B b'capture_failed\nthe display token probe was killed (rc=137)'
+PASS a probe killed with rc 137: one probe process for three shots 1 probe processes
+PASS a probe killed with rc 137: a shot after the pause works status 0, 437516 B
+PASS a probe killed with rc 137: with one more probe process 2 probe processes
+== a slow but live reader is not cut off
+PASS three 15 MB replies arrive whole with 10 s pauses between reads [(0, 15728640), (0, 15728640), (0, 15728640)]
+== a client that stops reading does not keep the helper alive past the stall limit
+PASS releases end the process once the stalled write is given up after 51 s, statuses [0], alive False
+VERDICT PASS
