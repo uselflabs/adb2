@@ -25,8 +25,9 @@ inherits = "release"
 strip = false
 debug = true
 
-# libadb2shot.so inside the committed UI helper jar (android/ui-helper/build.sh): small, because
-# the jar is pushed and hashed on the device; unwind, because a panic must not end the helper.
+# libadb2shot-<abi>.so beside the committed UI helper jar (android/ui-helper/build.sh): small,
+# because it is pushed to a device and hashed there before it is loaded; unwind, because a panic
+# must not end the helper.
 [profile.shot]
 inherits = "release"
 panic = "unwind"

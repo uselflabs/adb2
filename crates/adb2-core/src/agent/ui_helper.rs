@@ -40,7 +40,8 @@ pub fn device_dir(secret: &[u8; 32]) -> String {
 }
 
 /// The helper jar with its SHA-256. The digest is made when adb2 is built, not on each call:
-/// hashing the 878 KB jar took 0.6 ms of every warm `ui dump` on an M-series Mac [M] (#169).
+/// hashing an earlier 878 KB jar, which had the capture libraries inside, took 0.6 ms of every
+/// warm `ui dump` on an M-series Mac [M] (#169).
 pub struct Jar {
     pub bytes: &'static [u8],
     pub sha256: [u8; 32],
