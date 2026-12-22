@@ -26,6 +26,7 @@ use adb2_core::agent::ui_helper::{
 use adb2_core::helper;
 use adb2_core::transport::{Deadline, Server};
 use adb2_core::uidump::{self, RecipeError};
+use adb2_core::uifind::{self, Field, Node, Query};
 use adb2_proto::smart::Selector;
 use adb2_proto::ui::{ERR_ALREADY_REGISTERED, ERR_NO_ROOT, ERR_NOT_IDLE, ERR_OTHER, UiError};
 use std::ffi::OsString;
@@ -60,7 +61,7 @@ impl Fail {
         let status = match kind {
             "usage" => 2,
             "timeout" => 30,
-            "ui_not_idle" | "ui_no_root" | "ui_slot_busy" | "ui_busy" => 20,
+            "ui_not_idle" | "ui_no_root" | "ui_slot_busy" | "ui_busy" | "ui_no_match" => 20,
             _ => 14,
         };
         Fail {
@@ -94,6 +95,74 @@ impl Fail {
     }
 }
 
+/// A `ui find` that matched no node: the screen has no such node, a typed answer and not an error
+/// of the route (status 20 like the other typed `ui_*` kinds, plain exit 1 as `grep` gives).
+pub fn no_match(q: &Query) -> Fail {
+    let attr = match q.field {
+        Field::Text => "text",
+        Field::ResourceId => "resource-id",
+        Field::ContentDesc => "content-desc",
+    };
+    let how = if q.contains { " containing" } else { "" };
+    Fail::new(
+        "ui_no_match",
+        format!("no node has {attr}{how} \"{}\"", q.value),
+    )
+}
+
+/// One plain-mode line of a match: path, centre, bounds, class, resource-id, text, content-desc,
+/// tab separated; `\`, tab and newline inside a value are escaped, so a line is always one record.
+pub fn plain_line(n: &Node) -> String {
+    let esc = |v: &str| {
+        v.replace('\\', "\\\\")
+            .replace('\t', "\\t")
+            .replace('\n', "\\n")
+            .replace('\r', "\\r")
+    };
+    let (cx, cy) = n.bounds.center();
+    let path: Vec<String> = n.path.iter().map(u32::to_string).collect();
+    format!(
+        "{}\t{cx} {cy}\t{},{},{},{}\t{}\t{}\t{}\t{}\n",
+        path.join("/"),
+        n.bounds.left,
+        n.bounds.top,
+        n.bounds.right,
+        n.bounds.bottom,
+        esc(&n.class),
+        esc(&n.resource_id),
+        esc(&n.text),
+        esc(&n.content_desc)
+    )
+}
+
+/// The `matches` array of a `ui find` envelope or `ui.find` result: one formatter for both.
+pub fn matches_json(m: &[Node]) -> String {
+    let items: Vec<String> = m
+        .iter()
+        .map(|n| {
+            let (cx, cy) = n.bounds.center();
+            let path: Vec<String> = n.path.iter().map(u32::to_string).collect();
+            format!(
+                "{{\"path\":[{}],\"text\":{},\"resource_id\":{},\"content_desc\":{},\"class\":{},\"package\":{},\"bounds\":[{},{},{},{}],\"center\":[{cx},{cy}],\"clickable\":{},\"enabled\":{},\"focused\":{}}}",
+                path.join(","),
+                json::string(&n.text),
+                json::string(&n.resource_id),
+                json::string(&n.content_desc),
+                json::string(&n.class),
+                json::string(&n.package),
+                n.bounds.left,
+                n.bounds.top,
+                n.bounds.right,
+                n.bounds.bottom,
+                n.clickable,
+                n.enabled,
+                n.focused
+            )
+        })
+        .collect();
+    format!("[{}]", items.join(","))
+}
+
 /// A failed device selection (`device 'x' not found`, ...) keeps its typed kind and status (10-13)
 /// on every route, as on stock's: `None` for any other transport trouble.
 fn device_fail(msg: &str) -> Option<Fail> {
@@ -118,7 +187,8 @@ pub enum HelperFail {
     Busy(String),
     /// The helper route cannot be used now; the recipe may (the text is the `fallback_reason`).
     Unavailable(String),
-    /// The device selection itself failed: no route can help, so none is tried.
+    /// A typed failure no other route can improve (the device selection failed, or the dump file
+    /// came back cut): none is tried.
     Device(Fail),
     Timeout,
 }
@@ -214,6 +284,7 @@ pub fn helper_dump(
     let secret = state
         .secret()
         .map_err(|e| unavailable(format!("no host secret: {e}")))?;
+    adb2_core::phase::mark("secret_loaded");
     for _ in 0..2 {
         let (mut s, origin) = match cache.take() {
             Some(s) => (s, "warm"),
@@ -249,6 +320,16 @@ pub fn helper_dump(
                 }
                 *cache = Some(s);
                 return Err(call_failure(e));
+            }
+            Err(CallError::Cut) => {
+                // final: the helper holds the slot (stock would be killed) and stock would read the
+                // same storage; the session is fine, so a serve keeps it
+                note_live(s.slot_ttl_ms());
+                *cache = Some(s);
+                return Err(HelperFail::Device(Fail::new(
+                    "ui_unavailable",
+                    "the dump is a cut file (no closing </hierarchy>)",
+                )));
             }
             Err(CallError::Agent(AgentError::Timeout)) => return Err(HelperFail::Timeout),
             // the helper answered, but not with a document (the dumper swallowed an IOException):
@@ -351,6 +432,51 @@ impl DumpReq {
     }
 }
 
+/// A `ui.find` request of a `serve` session: a dump request plus what to look for.
+#[derive(Debug)]
+pub struct FindReq {
+    pub dump: DumpReq,
+    pub query: Query,
+}
+
+impl FindReq {
+    pub fn from_params(p: &serde_json::Value) -> Result<FindReq, String> {
+        let mut by = None;
+        for (key, field) in [
+            ("text", Field::Text),
+            ("id", Field::ResourceId),
+            ("desc", Field::ContentDesc),
+        ] {
+            let Some(v) = p.get(key) else { continue };
+            let v = v
+                .as_str()
+                .ok_or_else(|| format!("params.{key} must be a string"))?;
+            if v.is_empty() {
+                return Err(format!(
+                    "params.{key} is empty (it would match every node without one)"
+                ));
+            }
+            if by.replace((field, v.to_owned())).is_some() {
+                return Err("ui.find takes exactly one of params.text, id, desc".into());
+            }
+        }
+        let (field, value) =
+            by.ok_or("ui.find needs one of params.text, params.id, params.desc")?;
+        let contains = match p.get("contains") {
+            None => false,
+            Some(v) => v.as_bool().ok_or("params.contains must be a boolean")?,
+        };
+        Ok(FindReq {
+            dump: DumpReq::from_params(p)?,
+            query: Query {
+                field,
+                value,
+                contains,
+            },
+        })
+    }
+}
+
 pub struct DumpReply {
     pub xml: Vec<u8>,
     pub via: &'static str,
@@ -365,7 +491,15 @@ pub enum OpFail {
 }
 
 enum Sub {
-    Dump { idle_ms: u32, ttl: Option<u64> },
+    Dump {
+        idle_ms: u32,
+        ttl: Option<u64>,
+    },
+    Find {
+        query: Query,
+        idle_ms: u32,
+        ttl: Option<u64>,
+    },
     Release,
 }
 
@@ -376,7 +510,7 @@ struct Args {
 }
 
 fn parse(split: &Split, rest: &[String]) -> Result<Args, String> {
-    let usage = "usage: ui dump [--idle MS] [--ttl SECS]  |  ui release   (--via auto|agent|stock and --json are global options, also accepted here)";
+    let usage = "usage: ui dump [--idle MS] [--ttl SECS]  |  ui find (--text T | --id ID | --desc D) [--contains] [--idle MS] [--ttl SECS]  |  ui release   (--via auto|agent|stock and --json are global options, also accepted here)";
     let mut it = rest.iter();
     let sub = it.next().map(String::as_str);
     let mut idle: Option<u32> = None;
@@ -384,6 +518,8 @@ fn parse(split: &Split, rest: &[String]) -> Result<Args, String> {
     let mut via = split.via;
     let mut json = split.json;
     let mut local_via = None;
+    let mut by: Option<(Field, String)> = None;
+    let mut contains = false;
     let mut it = it.peekable();
     while let Some(a) = it.next() {
         let (name, inline) = match a.split_once('=') {
@@ -398,14 +534,31 @@ fn parse(split: &Split, rest: &[String]) -> Result<Args, String> {
         };
         match name {
             "--json" => json = true,
-            "--idle" if sub == Some("dump") => {
+            "--text" | "--id" | "--desc" if sub == Some("find") => {
+                let field = match name {
+                    "--text" => Field::Text,
+                    "--id" => Field::ResourceId,
+                    _ => Field::ContentDesc,
+                };
+                let v = val("a value")?;
+                if v.is_empty() {
+                    return Err(format!(
+                        "{name}: the value is empty (it would match every node without one)"
+                    ));
+                }
+                if by.replace((field, v)).is_some() {
+                    return Err("ui find takes exactly one of --text, --id, --desc, once".into());
+                }
+            }
+            "--contains" if sub == Some("find") => contains = true,
+            "--idle" if matches!(sub, Some("dump" | "find")) => {
                 let v = val("a number of milliseconds")?;
                 idle = Some(
                     v.parse()
                         .map_err(|_| format!("--idle: '{v}' is not a number"))?,
                 );
             }
-            "--ttl" if sub == Some("dump") => {
+            "--ttl" if matches!(sub, Some("dump" | "find")) => {
                 let v = val("a number of seconds")?;
                 v.parse::<u64>()
                     .map_err(|_| format!("--ttl: '{v}' is not a number"))?;
@@ -444,6 +597,31 @@ fn parse(split: &Split, rest: &[String]) -> Result<Args, String> {
             };
             Sub::Dump { idle_ms, ttl }
         }
+        Some("find") => {
+            let Some((field, value)) = by else {
+                return Err(format!("ui find needs --text, --id or --desc. {usage}"));
+            };
+            let idle_ms = idle.unwrap_or(DEFAULT_IDLE_MS);
+            if via == Via::Stock && idle_ms != DEFAULT_IDLE_MS {
+                return Err(format!(
+                    "--via stock cannot honour --idle {idle_ms}: stock's uiautomator waits {DEFAULT_IDLE_MS} ms (use the helper route)"
+                ));
+            }
+            let ttl = match (ttl, via) {
+                (Some(t), _) => Some(t),
+                (None, Via::Stock) => None,
+                (None, _) => env_ttl()?,
+            };
+            Sub::Find {
+                query: Query {
+                    field,
+                    value,
+                    contains,
+                },
+                idle_ms,
+                ttl,
+            }
+        }
         Some("release") => Sub::Release,
         _ => return Err(usage.into()),
     };
@@ -471,7 +649,7 @@ pub fn try_run(
         Ok(a) => a,
         Err(m) => {
             let op = match positional.first().map(String::as_str) {
-                Some(w @ ("dump" | "release")) => format!("ui {w}"),
+                Some(w @ ("dump" | "find" | "release")) => format!("ui {w}"),
                 _ => "ui".to_owned(),
             };
             return Some(usage_op(split, &op, &m));
@@ -529,6 +707,14 @@ impl Run<'_> {
             Sub::Dump { idle_ms, ttl } => match self.dump(idle_ms, ttl) {
                 Ok(d) => self.print_dump(&d, idle_ms),
                 Err((f, via, reason)) => self.print_fail("ui dump", &f, via, reason.as_deref()),
+            },
+            Sub::Find {
+                ref query,
+                idle_ms,
+                ttl,
+            } => match self.dump(idle_ms, ttl) {
+                Ok(d) => self.print_find(&d, query, idle_ms),
+                Err((f, via, reason)) => self.print_fail("ui find", &f, via, reason.as_deref()),
             },
         }
     }
@@ -710,6 +896,7 @@ impl Run<'_> {
             let mut out = std::io::stdout().lock();
             let _ = out.write_all(&d.xml);
             let _ = out.flush();
+            adb2_core::phase::mark("output_done");
             return ExitCode::SUCCESS;
         }
         let mut s = self.head("ui dump", true, Some(d.via), d.reason.as_deref());
@@ -725,6 +912,54 @@ impl Run<'_> {
             )),
         }
         self.tail(s, 0)
+    }
+
+    fn print_find(&self, d: &Dumped, q: &Query, idle_ms: u32) -> ExitCode {
+        let found = match uifind::find(&d.xml, q) {
+            Ok(m) if m.is_empty() => Err(no_match(q)),
+            Ok(m) => Ok(m),
+            Err(e) => Err(Fail::new("ui_unavailable", e.to_string())),
+        };
+        if !self.args.json {
+            return match found {
+                Ok(m) => {
+                    crate::via::note(d.via);
+                    let mut out = std::io::stdout().lock();
+                    for n in &m {
+                        let _ = out.write_all(plain_line(n).as_bytes());
+                    }
+                    let _ = out.flush();
+                    ExitCode::SUCCESS
+                }
+                Err(f) => self.print_fail("ui find", &f, Some(d.via), d.reason.as_deref()),
+            };
+        }
+        crate::via::note(d.via);
+        let (ok, matches, status) = match &found {
+            Ok(m) => (true, m.as_slice(), 0),
+            Err(f) if f.kind == "ui_no_match" => (false, &[][..], f.status),
+            Err(f) => return self.print_fail("ui find", f, Some(d.via), d.reason.as_deref()),
+        };
+        let mut s = self.head("ui find", ok, Some(d.via), d.reason.as_deref());
+        if let Some(h) = d.helper {
+            s.push_str(&format!(",\"helper\":{}", json::string(h)));
+        }
+        s.push_str(&format!(
+            ",\"idle_ms\":{idle_ms},\"query\":{{\"by\":{},\"value\":{},\"contains\":{}}},\"count\":{},\"matches\":{}",
+            json::string(q.field.name()),
+            json::string(&q.value),
+            q.contains,
+            matches.len(),
+            matches_json(matches)
+        ));
+        if let Err(f) = &found {
+            s.push_str(&format!(
+                ",\"error\":{{\"kind\":{},\"message\":{}}}",
+                json::string(&f.kind),
+                json::string(&f.message)
+            ));
+        }
+        self.tail(s, status)
     }
 
     fn print_fail(&self, op: &str, f: &Fail, via: Option<&str>, reason: Option<&str>) -> ExitCode {

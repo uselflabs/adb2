@@ -10,14 +10,14 @@ Provenance of the examples below: **real** = copied from the release binary on 2
 Pick the archive for your host from the [releases page](https://github.com/USelfLabs/adb2/releases): `adb2-<tag>-x86_64-unknown-linux-musl.tar.gz` (Linux and WSL2, static, runs on any glibc), `aarch64-unknown-linux-musl`, `aarch64-apple-darwin`, `x86_64-apple-darwin`, or `x86_64-pc-windows-msvc.zip`. Each archive holds `adb2` plus the Android device helpers `adb2-agent-aarch64-linux-android` and `adb2-agent-x86_64-linux-android`. adb2 looks for the helpers next to its own binary (or in `$ADB2_AGENT_DIR`), so keep the folder together.
 
 ```sh
-tag=v0.1.0-alpha.2; t=x86_64-unknown-linux-musl          # change both to what you need
+tag=v0.1.0-alpha.3; t=x86_64-unknown-linux-musl          # change both to what you need
 base=https://github.com/USelfLabs/adb2/releases/download/$tag
 curl -fLO $base/adb2-$tag-$t.tar.gz -O $base/SHA256SUMS
 sha256sum -c SHA256SUMS --ignore-missing                # macOS: shasum -a 256 -c SHA256SUMS --ignore-missing
 mkdir -p ~/.local/share ~/.local/bin && tar xzf adb2-$tag-$t.tar.gz -C ~/.local/share
 chmod +x ~/.local/share/adb2-$tag-$t/adb2*             # tar keeps the bit; this is belt and braces
 ln -sf ~/.local/share/adb2-$tag-$t/adb2 ~/.local/bin/adb2   # ~/.local/bin must be on PATH
-adb2 --adb2-version                                     # prints `adb2 0.1.0-alpha.2 (v0.1.0-alpha.2)` for a release build; quote it in bug reports
+adb2 --adb2-version                                     # prints `adb2 0.1.0-alpha.3 (v0.1.0-alpha.3)` for a release build; quote it in bug reports
 adb2 --json --adb2-version                              # same, as {"adb2":{"version","git","target"}}
 ```
 
@@ -230,7 +230,7 @@ The full per-workflow matrix (status, route, ticket, app types) is [../COVERAGE.
 | Run a command and read its exit code | `adb2 --json shell <cmd>`: `exit_code`, `stdout`, `stderr` | |
 | Install an APK, start it | `adb2 --json install app.apk`, then `adb2 --json shell am start -n pkg/.Main` (install is a stock passthrough, not time-limited) | `adb2 app run` |
 | Screenshot | `adb2 exec-out screencap -p > shot.png` (plain mode) | `adb2 screenshot`, `shot --wait-frame` |
-| UI hierarchy | `adb2 exec-out uiautomator dump /dev/tty` (about 2 s on the emulator [M]) | `adb2 ui dump/find/tap` |
+| UI hierarchy | `adb2 exec-out uiautomator dump /dev/tty` (about 2 s on the emulator [M]; served by our resident helper, byte for byte the same, when one is live: 9.5 ms median from a fresh process on the emulator [M] `bench/results/ui-find/20261222-055214-emulator`, 30.2 ms on the A04 over USB, `bench/results/ui-find/20261222-060508-a04`; 18.0 ms inside `serve`, which is the form that meets 20 ms on USB at the median (28 of 100 calls took longer): the device's own dump is 16.7 ms of it, `docs/research/ui-dump-latency.md`) | `adb2 --json ui dump` (XML), `adb2 --json ui find --text T` (matching nodes with tap points; no match is status 20 `ui_no_match`); `ui release` frees the UiAutomation slot for other `uiautomator` users; `ui tap` is [#37](https://github.com/uselflabs/adb2/issues/37). Routes (ADR-0004): `--via auto` (default) uses a live helper, starts one when none is up, and runs the stock recipe `adb shell 'uiautomator dump F; cat F'` when the helper cannot be used; `--via stock` forces the recipe; `--via agent` never falls back. The default route's evidence is `bench/results/ui-find/` (emulator and A04), cited in `help --json` |
 | Bounded logcat | `adb2 --json logcat -d -t 200` | `adb2 logcat --pkg X --json` with crash detection |
 | Push or pull | `adb2 push` / `adb2 pull` (stock speed, link-bound) | `adb2 sync` (hash-skip) |
 | Many devices | loop over `-s <serial>` yourself | `-s all` fan-out |

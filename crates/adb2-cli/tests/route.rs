@@ -265,13 +265,12 @@ fn help_json_is_a_small_stable_schema_versioned_document() {
             assert!(c.get(k).is_some(), "{} lacks {k}", c["name"]);
         }
         // `help` and the agent lifecycle controls have no stock counterpart to be faster than
-        // The `ui` rows are `meta` until slice 3 of #73 saves their benchmark and gives them evidence.
+        // `ui release` frees a slot, it is not a speed route.
         let lifecycle = [
             "help",
             "agent up",
             "agent down",
             "agent status",
-            "ui dump",
             "ui release",
         ];
         if c["route"] != "stock" && !lifecycle.contains(&c["name"].as_str().unwrap()) {
