@@ -1486,3 +1486,42 @@ fn r6_over_cap_stock_is_output_limit_not_died_of_sigkill() {
     let o = adb2(&["--via", "stock", "-s", "emu-1", "info"], &t, &[]);
     assert_eq!(o.status.code(), Some(1), "{:?}", o.status);
 }
+
+/// `37` of `370`: what the time limit cut must not pass for the value (#69).
+#[test]
+#[cfg(unix)]
+fn settings_get_does_not_answer_with_a_value_the_time_limit_cut() {
+    let t = tempdir("cutvalue");
+    let p = t.join("adb");
+    std::fs::write(
+        &p,
+        "#!/bin/sh\nprintf 37; (/bin/sleep 2; echo 0) & exit 0\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let start = std::time::Instant::now();
+    let o = adb2(
+        &[
+            "--json",
+            "-s",
+            "e",
+            "--timeout",
+            "1000",
+            "--via",
+            "stock",
+            "settings",
+            "get",
+            "global",
+            "x",
+        ],
+        &t,
+        &[],
+    );
+    assert!(start.elapsed() < std::time::Duration::from_secs(3));
+    let v = env_json(&o);
+    assert_eq!(
+        (o.status.code(), &v["error"]["kind"], &v["value"]),
+        (Some(30), &json!("timeout"), &Value::Null),
+        "{v}"
+    );
+}

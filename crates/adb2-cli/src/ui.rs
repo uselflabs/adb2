@@ -841,7 +841,9 @@ impl Run<'_> {
                     format!("stock adb was stopped by signal {n}"),
                 ));
             }
-            match helper::parse_sections(&sentinel, &c.stdout, &uidump::SECTION_NAMES) {
+            // the markers tell a whole dump from a cut one, so only a refusal looks at `cut`
+            let parsed = match helper::parse_sections(&sentinel, &c.stdout, &uidump::SECTION_NAMES)
+            {
                 Ok(sections) => uidump::parse_recipe(&sections).map_err(|e| Fail::from_recipe(&e)),
                 Err(m) => {
                     let err = String::from_utf8_lossy(&c.stderr).trim().to_owned();
@@ -856,7 +858,11 @@ impl Run<'_> {
                     f.status = status;
                     Err(f)
                 }
+            };
+            if parsed.is_err() && c.cut {
+                return Err(Fail::timeout());
             }
+            parsed
         }
         #[cfg(not(any(unix, windows)))]
         {

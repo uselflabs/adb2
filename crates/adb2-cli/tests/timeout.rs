@@ -587,6 +587,58 @@ fn cutting_the_wait_loses_nothing_stock_had_written() {
     assert_eq!(v["truncated"], json!(true), "{}", v["status"]);
 }
 
+/// The recipe's values each end in a sentinel line, so they are whole; the mark is the same as on
+/// any captured stock run.
+#[cfg(unix)]
+#[test]
+fn getprop_through_stock_says_when_the_wait_was_cut() {
+    let t = tempdir("getprop");
+    stock(
+        &t,
+        "getprop() { echo v; }\nfor a in \"$@\"; do last=\"$a\"; done\nsleep 5 & eval \"$last\"",
+    );
+    let (o, _) = run(
+        &[
+            "--json",
+            "-s",
+            "e",
+            "--timeout",
+            "1000",
+            "agent",
+            "getprop",
+            "ro.a",
+        ],
+        &[("ADB2_RESIDENT", "off")],
+        &t,
+    );
+    let v = envelope(&o);
+    assert_eq!(
+        (&v["ok"], &v["truncated"]),
+        (&json!(true), &json!(true)),
+        "{v}"
+    );
+}
+
+/// The signal ends the wait 200 ms later, which is past the limit: still the signal's end.
+#[cfg(unix)]
+#[test]
+fn a_wait_ended_by_a_signal_is_not_marked_truncated() {
+    let t = tempdir("sigcut");
+    stock(&t, "sleep 6 & echo Success; exit 0");
+    let child = command(&["--json", "--timeout", "2000", "install", "x"], &[], &t)
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(1970));
+    // SAFETY: plain kill(2) on the pid of the child this test spawned.
+    unsafe { libc::kill(child.id() as i32, libc::SIGINT) };
+    let v = envelope(&child.wait_with_output().unwrap());
+    assert_eq!(
+        (&v["status"], &v["truncated"]),
+        (&json!(130), &json!(null)),
+        "{v}"
+    );
+}
+
 // ---- the option itself ---------------------------------------------------------------------
 
 #[cfg(unix)]

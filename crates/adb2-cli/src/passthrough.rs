@@ -328,7 +328,8 @@ pub struct Captured {
     pub over_cap: bool,
     /// The budget ran out and stock was stopped; the output is what it had written by then.
     pub timed_out: bool,
-    /// The budget ran out after stock had exited, with a pipe still open: more may have followed.
+    /// The budget, not a signal, ended the wait for a pipe still open after stock had exited: more
+    /// may have followed.
     pub cut: bool,
     /// The stock adb that was started and the candidate that found it (`env`, `path`, ...).
     pub stock: PathBuf,
@@ -449,6 +450,8 @@ pub fn run_captured(
     let timed_out = dog.as_ref().is_some_and(Watchdog::fired);
     let mut deadline: Option<Instant> = None;
     let mut cut = false;
+    // whether the limit, not a signal, started the grace period
+    let mut by_limit = false;
     while pending > 0 {
         match rx.recv_timeout(Duration::from_millis(20)) {
             Ok(()) => pending -= 1,
@@ -460,9 +463,12 @@ pub fn run_captured(
                     || sys::signal_received().is_some()
                     || end.is_some_and(|e| Instant::now() >= e)
                 {
-                    let d = *deadline.get_or_insert(Instant::now() + Duration::from_millis(200));
+                    let d = *deadline.get_or_insert_with(|| {
+                        by_limit = sys::signal_received().is_none();
+                        Instant::now() + Duration::from_millis(200)
+                    });
                     if Instant::now() >= d {
-                        cut = end.is_some_and(|e| Instant::now() >= e);
+                        cut = by_limit;
                         break;
                     }
                 }

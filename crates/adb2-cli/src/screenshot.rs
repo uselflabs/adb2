@@ -959,6 +959,7 @@ impl Run<'_> {
                 pushed: None,
                 installed: None,
             }),
+            Err(_) if c.cut => Err(fail(Kind::Timeout, self.budget.message())),
             // `exec-out` has no exit status: a failed `screencap` shows up as text on stdout
             Err(why) => {
                 let text = String::from_utf8_lossy(&c.stdout[..c.stdout.len().min(300)]);
