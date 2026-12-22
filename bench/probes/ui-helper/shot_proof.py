@@ -5,12 +5,18 @@
   python3 -I bench/probes/ui-helper/shot_proof.py invariants SERIAL JAR OUTDIR
   python3 -I bench/probes/ui-helper/shot_proof.py matrix     SERIAL JAR OUTDIR [REPS]
   python3 -I bench/probes/ui-helper/shot_proof.py faults     SERIAL JAR OUTDIR
+  python3 -I bench/probes/ui-helper/shot_proof.py smoke      SERIAL JAR OUTDIR
   python3 -I bench/probes/ui-helper/shot_proof.py jarcost    SERIAL ADB2_OLD ADB2_NEW OUTDIR [ROUNDS]
 
 JAR is crates/adb2-cli/assets/adb2-ui.jar. invariants and matrix start the helper themselves (the
 command line of adb2_core::agent::ui_helper, with short TTLs) and speak to it through client.py.
-matrix needs the pixcmp of bench/probes/screen-ui/rawenc (cargo build --release there); it rotates
-the display, so run it on a private emulator only.
+matrix needs the pixcmp of bench/probes/screen-ui/rawenc (cargo build --release there). It wakes the
+screen and rotates the display, and puts both rotation settings back on any exit; a round counts only
+with the expected window in front and no keyguard (front.sh). smoke takes two shots and reports the
+token route and where the library was mapped from. Neither saves a frame.
+On a USB phone (server 5146, which this script never starts or stops) only smoke, matrix and jarcost
+run. smoke and matrix also need SHOT_PHONE_LEASE=1 and ADB_USB=0: the holder of the phone's lease
+sets SHOT_PHONE_LEASE, nobody else.
 faults builds a proof-only jar from the sources (JDK 17, build-tools and platform as build.sh) with
 JAR's libraries, in which flag files on the device make a capture fail in ways a device does not
 produce on demand: a refused dataspace, a capture longer than the helper's limit, a failing token
@@ -19,10 +25,10 @@ jarcost times a cold `ui dump` with the old and the new jar, rotating their orde
 the device and with it removed. The jar is embedded in adb2, so it takes two binaries: build
 ADB2_NEW, then put origin/main's jar in place (git show origin/main:crates/adb2-cli/assets/adb2-ui.jar),
 build ADB2_OLD with another CARGO_TARGET_DIR, and `git checkout` the asset back.
-It also runs over USB on the phones of server 5146; the other modes refuse that server. The serial
-and the home directory are replaced in everything printed and saved.
+The serial and the home directory are replaced in everything printed and saved.
 """
-import atexit, hashlib, hmac, json, os, shutil, statistics, struct, subprocess, sys, tempfile, threading, time, zipfile
+import atexit, hashlib, hmac, json, os, shutil, signal, socket, statistics, struct, subprocess, sys, tempfile, threading
+import time, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -33,13 +39,35 @@ port_env = os.environ.get("ANDROID_ADB_SERVER_PORT", "")
 if not (port_env.isdigit() and 5130 <= int(port_env) <= 5199):
     sys.exit("set ANDROID_ADB_SERVER_PORT to your private port in 5130-5199")
 mode, serial = sys.argv[1], sys.argv[2]
-# 5146 is the one server that owns the USB phones: only the jar-cost comparison (no rotation, no
-# helper of its own making) may run there
-if port_env == "5146":
+# 5146 is the one server that owns the USB phones. invariants rotates through helpers and animations
+# and faults injects failures: neither runs there.
+PHONE = port_env == "5146"
+if PHONE:
+    if mode not in ("jarcost", "smoke", "matrix"):
+        sys.exit("server 5146 drives the phones: only smoke, matrix and jarcost run there")
     if mode != "jarcost":
-        sys.exit("server 5146 drives the phones: only jarcost runs there")
+        if os.environ.get("SHOT_PHONE_LEASE") != "1" or os.environ.get("ADB_USB") != "0":
+            sys.exit("on the phones: the lease holder sets SHOT_PHONE_LEASE=1, with ADB_USB=0")
+        os.environ.pop("KEEP_DIFFERING", None)
+    # an adb command would start a server that is not there: it is not ours to start
+    try:
+        socket.create_connection(("127.0.0.1", 5146), 2).close()
+    except OSError:
+        sys.exit("no server on 5146")
 elif os.environ.get("ADB_USB") != "0":
     sys.exit("set ADB_USB=0: this server must not claim the USB phones")
+# an interrupted run still restores and removes what it changed (atexit)
+STOP = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
+
+def stopped(n, _):
+    for s in STOP:
+        signal.signal(s, signal.SIG_IGN)  # a second one must not cut the restore short
+    sys.exit(128 + n)
+
+
+for s in STOP:
+    signal.signal(s, stopped)
 rest = sys.argv[3:]
 outdir = rest[2] if mode == "jarcost" else rest[1]
 os.makedirs(outdir, exist_ok=True)
@@ -50,9 +78,12 @@ A = ["adb", "-s", serial]
 failed = []
 
 
+def redact(s):
+    return s.replace(serial, "<serial>").replace(os.path.expanduser("~"), "~")
+
+
 def say(*a):
-    s = " ".join(str(x) for x in a)
-    s = s.replace(serial, "<serial>").replace(os.path.expanduser("~"), "~")
+    s = redact(" ".join(str(x) for x in a))
     print(s, flush=True)
     log.write(s + "\n")
     log.flush()
@@ -91,12 +122,13 @@ class Helper:
         self.dir = "/data/local/tmp/adb2-shotproof-" + os.urandom(4).hex()
         self.name = "adb2-ui-" + hmac.new(self.secret, b"adb2-ui-name", hashlib.sha256).hexdigest()[:16]
         sh(f"mkdir -m 700 {self.dir}")
+        atexit.register(sh, f"rm -rf {self.dir}")
         adb("exec-in", f"umask 077; cat > {self.dir}/secret", input=self.secret)
         adb("push", jar, f"{self.dir}/h.jar")
         cmd = (f"CLASSPATH={self.dir}/h.jar:/system/framework/uiautomator.jar app_process /system/bin "
                f"dev.adb2.ui.UiHelper --listen {self.dir}/secret --name {self.name} --ttl {ttl} --proc-ttl {proc_ttl}")
         self.proc = subprocess.Popen(A + ["shell", cmd], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                     stderr=open(os.path.join(outdir, "helper-stderr.txt"), "ab"))
+                                     stderr=open(os.path.join(tmp, "helper-stderr.txt"), "ab"))
         line = self.proc.stdout.readline().decode(errors="replace").strip()
         if not line.startswith("adb2-ui listening "):
             sys.exit("the helper did not start: " + line)
@@ -119,6 +151,10 @@ class Helper:
             say("  cleanup:", e)
         adb("forward", "--remove", f"tcp:{self.port}")
         sh(f"rm -rf {self.dir} /sdcard/shot_proof.xml")
+        with open(os.path.join(tmp, "helper-stderr.txt"), errors="replace") as f:
+            text = f.read()
+        with open(os.path.join(outdir, "helper-stderr.txt"), "w") as f:
+            f.write(redact(text))
 
 
 def shot(c, rid=1):
@@ -396,34 +432,116 @@ def read_reply(c):
 
 def matrix(jar, reps):
     say("== pixcmp against stock (stock/stock bracket and 1-pixel negative control in exact.sh)")
+    restore = restore_rotation()
+    asleep = "mWakefulness=Awake" not in sh("dumpsys power | grep -m1 mWakefulness=")
     h = Helper(jar)
     exact = os.path.join(HERE, "..", "screen-ui", "spawn", "exact.sh")
     cand = f"{sys.executable} -I {os.path.join(HERE, 'client.py')} {h.port} {h.secret_file} shot"
-    rot = sh("settings get system accelerometer_rotation"), sh("settings get system user_rotation")
-    atexit.register(lambda: sh(f"settings put system accelerometer_rotation {rot[0]}; settings put system user_rotation {rot[1]}"))
+    launcher = sh("cmd package resolve-activity --brief -a android.intent.action.MAIN"
+                  " -c android.intent.category.HOME").splitlines()[-1].split("/")[0]
+    settings = "com.android.settings"
+    wake = "input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; sleep 1; "
     scenes = [
-        ("home", "settings put system accelerometer_rotation 0; settings put system user_rotation 0; input keyevent HOME"),
-        ("settings", "am start -W -a android.settings.SETTINGS >/dev/null"),
-        ("landscape", "settings put system user_rotation 1"),
+        ("home", launcher, wake + "settings put system accelerometer_rotation 0; "
+         "settings put system user_rotation 0; input keyevent HOME"),
+        ("settings", settings, wake + "am start -W -a android.settings.SETTINGS >/dev/null"),
+        ("landscape", settings, wake + "am start -W -a android.settings.SETTINGS >/dev/null; "
+         "settings put system accelerometer_rotation 0; settings put system user_rotation 1"),
     ]
     only = os.environ.get("SHOT_SCENES")  # "home" or "home,settings": rerun a part
-    for name, cmd in scenes:
+    def put_back():
+        restore()
+        if asleep:
+            sh("input keyevent KEYCODE_SLEEP")
+
+    atexit.register(put_back)  # for an interrupted run; a finished one calls it below
+    for name, package, cmd in scenes:
         if only and name not in only.split(","):
             continue
         sh(cmd)
         time.sleep(4)
         d = os.path.join(outdir, name)
-        p = subprocess.run([exact, serial, d, str(reps)], capture_output=True, env=dict(os.environ, CANDIDATE=cand))
-        say(f"-- {name} (exact.sh rc {p.returncode})\n" + p.stdout.decode() + p.stderr.decode()[-800:])
+        check = f"{os.path.join(HERE, 'front.sh')} {serial} {package}"
+        rc, out = run_exact([exact, serial, d, str(reps)], dict(os.environ, CANDIDATE=cand, ROUND_CHECK=check))
+        say(f"-- {name} (exact.sh rc {rc})\n" + out)
         rows = [r.split("\t") for r in open(os.path.join(d, "exact.tsv")).read().splitlines()[1:]]
-        # pixcmp prints JSON with diff_pixels; a rep counts only when the two stock shots agree
-        diff = lambda s: json.loads(s).get("diff_pixels", -1)  # -1: sizes differ
-        valid = [r for r in rows if r[1] == "candidate" and diff(r[2]) == 0]
+
+        # pixcmp prints JSON with diff_pixels, w and h; a rep counts only when the two stock shots agree
+        def field(s, key):
+            try:
+                return json.loads(s).get(key, -1)  # -1: sizes differ
+            except ValueError:
+                return -1
+
+        valid = [r for r in rows if r[1] == "candidate" and field(r[2], "diff_pixels") == 0]
         neg = [r for r in rows if r[0] == "negative-control"]
-        verdict(f"{name}: identical in every valid rep", bool(valid) and all(diff(r[3]) == 0 for r in valid),
+        verdict(f"{name}: every round ran", rc == 0)
+        verdict(f"{name}: identical in every valid rep", bool(valid) and all(field(r[3], "diff_pixels") == 0 for r in valid),
                 f"{len(valid)} valid of {reps}")
-        verdict(f"{name}: the oracle sees one pixel", bool(neg) and diff(neg[0][2]) == 1)
+        for r in valid:
+            if field(r[3], "diff_pixels") != 0:
+                say(f"  rep {r[0]} differs: {r[4] if len(r) > 4 else ''}")
+        if name == "landscape":
+            verdict("landscape: the frames are wider than tall",
+                    bool(valid) and all(field(r[2], "w") > field(r[2], "h") > 0 for r in valid))
+        verdict(f"{name}: the oracle sees one pixel", bool(neg) and field(neg[0][2], "diff_pixels") == 1)
+    atexit.unregister(put_back)
+    put_back()
     h.stop()
+
+
+def run_exact(args, env):
+    """exact.sh with its own cleanup left to it: it holds screen frames until its EXIT trap."""
+    p = subprocess.Popen(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        out, err = p.communicate()
+    finally:
+        if p.poll() is None:
+            p.terminate()
+            p.communicate(timeout=60)
+    return p.returncode, out.decode() + err.decode()[-800:]
+
+
+def smoke(jar):
+    since = sh("date '+%m-%d %H:%M:%S.000'")
+    h = Helper(jar)
+    c = h.conn()
+    for i in (1, 2):
+        st, p = shot(c, i)
+        size = "x".join(str(v) for v in struct.unpack(">II", p[16:24])) if p.startswith(PNG) else ""
+        verdict(f"shot {i} is a PNG", st == 0 and p.startswith(PNG), describe(st, p) + " " + size)
+    # "[U]" keeps the shell that runs this command out of its own matches
+    maps = sh(f"for p in $(pgrep -f '[U]iHelper --listen {h.dir}/'); do cat /proc/$p/maps; done")
+    lines = maps.splitlines()
+    in_jar = any(h.dir + "/h.jar" in m and " r-xp " in m for m in lines)
+    verdict("the library is mapped executable from inside the jar", in_jar)
+    route = "DisplayControl" if any("libandroid_servers.so" in m for m in lines) else "no DisplayControl in this process"
+    say("  token route:", route)
+    log_lines = adb("logcat", "-d", "-T", since).stdout.decode(errors="replace").splitlines()
+    keys = ("Calling main entry dev.adb2.", "libadb2shot", "libandroid_servers", "h.jar")
+    for m in [m for m in log_lines if any(k in m for k in keys)][:20]:
+        say("  logcat:", m[19:240])
+    h.stop()
+
+
+def restore_rotation():
+    """Reads both settings now and returns what puts them back, an unset one by deleting it."""
+    names = ("user_rotation", "accelerometer_rotation")
+    before = {n: sh(f"settings get system {n}") for n in names}
+    if not all(v == "null" or v.isdigit() for v in before.values()):
+        sys.exit(f"cannot read the rotation settings: {before}")
+
+    def restore():
+        # unset ones last: deleted any earlier, the write for the other setting brings them back
+        for n, v in sorted(before.items(), key=lambda kv: kv[1] == "null"):
+            sh(f"settings delete system {n}" if v == "null" else f"settings put system {n} {v}")
+            # the window manager writes accelerometer_rotation itself after a user_rotation change:
+            # written back to back, that write lands on top of ours (seen on the API 37 emulator)
+            time.sleep(3)
+        after = {n: sh(f"settings get system {n}") for n in names}
+        verdict("rotation settings are as before", after == before, f"before {before} after {after}")
+
+    return restore
 
 
 def jarcost(old, new, rounds):
@@ -486,6 +604,8 @@ if mode == "invariants":
     invariants(rest[0])
 elif mode == "faults":
     faults(rest[0])
+elif mode == "smoke":
+    smoke(rest[0])
 elif mode == "matrix":
     matrix(rest[0], int(rest[2]) if len(rest) > 2 else 3)
 elif mode == "jarcost":
