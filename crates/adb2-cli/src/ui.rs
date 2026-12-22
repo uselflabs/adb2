@@ -37,7 +37,7 @@ use std::time::{Duration, Instant};
 /// The helper, as built from `android/ui-helper` and checked against it in CI, with the digest
 /// `build.rs` made of it.
 pub static JAR: &ui_helper::Jar = &ui_helper::Jar {
-    bytes: include_bytes!("../assets/adb2-ui.jar"),
+    bytes: include_bytes!(concat!(env!("OUT_DIR"), "/adb2-ui.jar")),
     sha256: include!(concat!(env!("OUT_DIR"), "/ui_jar_sha256.rs")),
 };
 
@@ -49,6 +49,8 @@ mod jar_digest {
     fn the_digest_made_at_build_time_is_that_of_the_embedded_jar() {
         let now: [u8; 32] = Sha256::digest(super::JAR.bytes).into();
         assert_eq!(super::JAR.sha256, now);
+        // a copy left behind by a build script that did not rerun
+        assert_eq!(super::JAR.bytes, include_bytes!("../assets/adb2-ui.jar"));
     }
 }
 

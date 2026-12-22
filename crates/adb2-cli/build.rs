@@ -43,11 +43,14 @@ fn watch_git() {
     }
 }
 
-/// The SHA-256 of the embedded UI helper jar, as a Rust array for `include!` (`ui::JAR`).
+/// The UI helper jar to embed and its SHA-256, as a Rust array for `include!` (`ui::JAR`). Both
+/// come from one read: cargo does not rerun this for a jar put back with an older mtime (`cp -p`),
+/// while rustc may still read the file again, so embedding the asset itself could mix the two.
 fn ui_jar_digest() {
     println!("cargo:rerun-if-changed=assets/adb2-ui.jar");
     let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
     let jar = std::fs::read("assets/adb2-ui.jar").expect("read assets/adb2-ui.jar");
+    std::fs::write(out.join("adb2-ui.jar"), &jar).expect("write the jar copy");
     let digest: [u8; 32] = Sha256::digest(jar).into();
     std::fs::write(out.join("ui_jar_sha256.rs"), format!("{digest:?}"))
         .expect("write the jar digest");
