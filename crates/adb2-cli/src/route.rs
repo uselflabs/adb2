@@ -341,7 +341,7 @@ pub static TABLE: &[Entry] = &[
     },
     Entry {
         name: "ui tap",
-        summary: "tap the one matching node (one `input`, never retried)",
+        summary: "tap the one matching node: screen read as `ui find` (read_route), then one `input` (route), never retried",
         args: "(--text T | --id ID | --desc D) [--contains] [--idle MS] [--ttl SECS]",
         route: Route::Stock,
         via: &[Via::Agent, Via::Stock],
@@ -355,7 +355,7 @@ pub static TABLE: &[Entry] = &[
     },
     Entry {
         name: "ui type",
-        summary: "type printable ASCII into the focused node; the text is not echoed",
+        summary: "type printable ASCII into the focused node, never echoed; routes as `ui tap`",
         args: "[--idle MS] [--ttl SECS] [--] TEXT",
         route: Route::Stock,
         via: &[Via::Agent, Via::Stock],
@@ -564,6 +564,11 @@ pub fn help_fields() -> Vec<(&'static str, Value)> {
             });
             if e.meta {
                 v["meta"] = true.into();
+            }
+            // the two acting rows: `route` is the input's, and the screen is read as `ui find`
+            // reads it, on that row's evidence
+            if matches!(e.name, "ui tap" | "ui type") {
+                v["read_route"] = entry("ui find").route.name().into();
             }
             if let Some(ev) = &e.evidence {
                 v["evidence"] = json!({"emulator": ev.emulator, "usb": ev.usb});

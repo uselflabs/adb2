@@ -108,7 +108,7 @@ fn ok_input() -> String {
 }
 
 #[test]
-fn tap_by_default_runs_the_stock_recipe_and_taps_the_centre_once() {
+fn tap_without_a_helper_falls_back_to_the_recipe_and_taps_the_centre_once() {
     let t = tempdir("a");
     stock_stub(&t, SCREEN, &ok_input());
     let o = adb2(&["-s", "emu-1", "--json", "ui", "tap", "--text", "OK"], &t);
@@ -118,7 +118,8 @@ fn tap_by_default_runs_the_stock_recipe_and_taps_the_centre_once() {
     assert_eq!(v["ok"], true);
     assert_eq!(v["via"], "stock-adb");
     assert_eq!(v["act_via"], "stock-adb");
-    assert!(v["fallback_reason"].is_string(), "{v}");
+    let why = v["fallback_reason"].as_str().unwrap();
+    assert!(why.ends_with("; ran the stock recipe"), "{why}");
     assert_eq!(v["tapped"], serde_json::json!([544, 1306]));
     assert_eq!(v["target"]["clickable"], true);
     assert_eq!(v["effect"], "not_checked");
@@ -220,6 +221,10 @@ enum Shell {
     Cut,
     /// accepted, then silence: only the caller's deadline ends it
     Stall,
+    /// the service is read and the connection closes with no status: written, outcome unknown
+    NoStatus,
+    /// a script that runs uiautomator is killed (our helper holds the slot); `input` succeeds
+    SlotHeld,
 }
 
 type Log = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
@@ -276,16 +281,28 @@ fn serve_conn(mut s: std::net::TcpStream, shell: Shell, screen: &str, state: &Pa
         helper(s, screen, state);
     } else if service.starts_with("shell,v2,raw:") {
         shells.lock().unwrap().push(service);
+        if matches!(shell, Shell::NoStatus) {
+            return;
+        }
         let _ = s.write_all(b"OKAY");
+        let uiautomator = shells
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .contains("uiautomator");
+        let mut answer = |out: String| {
+            let mut p = vec![1u8];
+            p.extend((out.len() as u32).to_le_bytes());
+            p.extend(out.bytes());
+            p.extend([3, 1, 0, 0, 0, 0]);
+            let _ = s.write_all(&p);
+        };
         match shell {
-            Shell::Ok => {
-                let out = ok_input();
-                let mut p = vec![1u8];
-                p.extend((out.len() as u32).to_le_bytes());
-                p.extend(out.bytes());
-                p.extend([3, 1, 0, 0, 0, 0]);
-                let _ = s.write_all(&p);
-            }
+            Shell::Ok => answer(ok_input()),
+            Shell::SlotHeld if uiautomator => answer(killed()),
+            Shell::SlotHeld => answer(ok_input()),
+            Shell::NoStatus => unreachable!("closed above"),
             Shell::Cut => {}
             Shell::Stall => {
                 let mut b = [0u8; 64];
@@ -558,10 +575,23 @@ fn a_failed_type_does_not_repeat_what_the_device_printed() {
 
 /// One `serve` session fed `requests` (method, params); replies in order.
 fn serve(port: u16, dir: &Path, requests: &[(&str, Value)]) -> (Vec<Value>, String) {
+    serve_with(port, dir, None, requests)
+}
+
+fn serve_with(
+    port: u16,
+    dir: &Path,
+    resident: Option<&str>,
+    requests: &[(&str, Value)],
+) -> (Vec<Value>, String) {
     use std::io::Write;
-    let mut c = command(dir)
-        .args(["-P", &port.to_string(), "serve", "--stdio"])
-        .env_remove("ADB2_RESIDENT")
+    let mut c = command(dir);
+    c.args(["-P", &port.to_string(), "serve", "--stdio"])
+        .env_remove("ADB2_RESIDENT");
+    if let Some(v) = resident {
+        c.env("ADB2_RESIDENT", v);
+    }
+    let mut c = c
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -694,18 +724,483 @@ fn serve_does_not_repeat_an_input_whose_stream_was_cut_or_stalled() {
 }
 
 #[test]
-fn serve_by_default_runs_the_recipe_and_the_input_in_the_session() {
+fn serve_by_default_reads_from_the_helper_and_sends_one_input() {
     let t = tempdir("s6");
-    let (port, shells) = device(Shell::Cut, SCREEN, t.join("state"));
-    // via auto is the stock recipe for now: here the recipe's own shell is cut, so nothing
-    // after it is sent
+    let (port, shells) = device(Shell::Ok, SCREEN, t.join("state"));
     let (r, _) = serve(
         port,
         &t,
+        &[("ui.tap", serde_json::json!({"serial":"emu-1","text":"OK"}))],
+    );
+    let v = &r[0]["result"];
+    assert_eq!(v["via"], "agent", "{r:?}");
+    assert_eq!(v["act_via"], "shell-v2");
+    assert!(v.get("fallback_reason").is_none(), "{r:?}");
+    let shells = shells.lock().unwrap();
+    assert_eq!(shells.len(), 1, "{shells:?}");
+    assert!(shells[0].contains("input tap 544 1306"), "{shells:?}");
+}
+
+#[test]
+fn serve_without_a_helper_runs_the_recipe_in_the_session() {
+    let t = tempdir("s7");
+    let (port, shells) = device(Shell::Cut, SCREEN, t.join("state"));
+    // the recipe's own shell is cut, so nothing after it is sent
+    let (r, _) = serve_with(
+        port,
+        &t,
+        Some("off"),
         &[("ui.tap", serde_json::json!({"serial":"emu-1","text":"OK"}))],
     );
     assert_eq!(r[0]["error"]["data"]["may_have_run"], false, "{r:?}");
     let shells = shells.lock().unwrap();
     assert_eq!(shells.len(), 1);
     assert!(shells[0].contains("uiautomator dump"), "{shells:?}");
+}
+
+// ---- which device (stock reads and acts must follow the command's own selector) ----
+
+/// Every stock call, one string of arguments each.
+fn calls(dir: &Path) -> Vec<String> {
+    std::fs::read_to_string(dir.join("calls.log"))
+        .unwrap_or_default()
+        .split("CALL ")
+        .skip(1)
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn a_device_option_after_the_command_reaches_the_stock_read_and_the_act() {
+    let commands: [(&str, &[&str], usize); 3] = [
+        ("tap", &["ui", "tap", "--text", "OK"], 2),
+        ("type", &["ui", "type", "hi"], 2),
+        // `ui find --via stock` had the same fault before this PR
+        ("find", &["--via", "stock", "ui", "find", "--text", "OK"], 1),
+    ];
+    let options: [(&str, &[&str], Option<&str>); 4] = [
+        ("s", &["-s", "emu-2"], Some("emu-2")),
+        ("t", &["-t", "7"], None),
+        ("d", &["-d"], None),
+        ("e", &["-e"], None),
+    ];
+    for (name, args, stock_calls) in commands {
+        for (opt, device, serial) in options {
+            let t = tempdir(&format!("dev{name}{opt}"));
+            stock_stub(&t, SCREEN, &ok_input());
+            let o = command(&t)
+                .env("ADB2_RESIDENT", "off")
+                .env("ANDROID_SERIAL", "emu-1")
+                .args(["-P", "5199", "--json"])
+                .args(args)
+                .args(device)
+                .output()
+                .unwrap();
+            let v = envelope_of(&o);
+            assert_eq!(o.status.code(), Some(0), "{name} {opt}: {v}");
+            assert_eq!(
+                v.get("serial").and_then(Value::as_str),
+                serial,
+                "{name} {opt}: {v}"
+            );
+            let got = calls(&t);
+            assert_eq!(got.len(), stock_calls, "{got:?}");
+            let want = format!("-P 5199 {} shell -n ", device.join(" "));
+            for c in &got {
+                assert!(c.starts_with(&want), "{name} {opt}: {c}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_envelope_names_the_device_the_native_act_went_to() {
+    let t = tempdir("devn");
+    let (port, _s) = device(Shell::Ok, SCREEN, t.join("state"));
+    let o = command(&t)
+        .env_remove("ADB2_RESIDENT")
+        .env("ANDROID_SERIAL", "emu-1")
+        .args(["-P", &port.to_string(), "--json", "--via", "agent"])
+        .args(["ui", "tap", "--text", "OK", "-s", "emu-2"])
+        .output()
+        .unwrap();
+    assert_eq!(envelope_of(&o)["serial"], "emu-2");
+}
+
+// ---- the default route after `ui find` ----
+
+fn killed() -> String {
+    section("dump", "Killed", 137) + &section("xml", "", 1)
+}
+
+/// A stock `adb` whose `uiautomator` is killed (our live helper holds the slot).
+fn stock_stub_slot_held(dir: &Path) {
+    stock_stub(dir, SCREEN, &ok_input());
+    std::fs::write(dir.join("dump"), killed()).unwrap();
+}
+
+#[test]
+fn by_default_tap_and_type_work_after_find_left_the_helper_holding_the_slot() {
+    for (name, args) in [
+        ("h1", &["ui", "tap", "--text", "OK"][..]),
+        ("h2", &["ui", "type", "hi"][..]),
+    ] {
+        let t = tempdir(name);
+        let (port, shells) = device(Shell::Ok, SCREEN, t.join("state"));
+        stock_stub_slot_held(&t);
+        let base = ["-s", "emu-1", "--json"];
+        let mut a = base.to_vec();
+        a.extend(["ui", "find", "--text", "OK"]);
+        assert_eq!(envelope_of(&on_device(port, &t, &a))["via"], "agent");
+        let mut a = base.to_vec();
+        a.extend(args);
+        let v = envelope_of(&on_device(port, &t, &a));
+        assert_eq!(v["ok"], true, "{v}");
+        assert_eq!(
+            (v["via"].as_str(), v["act_via"].as_str()),
+            (Some("agent"), Some("stock-adb")),
+            "{v}"
+        );
+        assert!(v.get("fallback_reason").is_none(), "{v}");
+        // one stock call, the input; nothing went over adb2's own shell
+        assert_eq!(calls(&t).len(), 1, "{:?}", calls(&t));
+        assert_eq!(input_calls(&t).len(), 1);
+        assert_eq!(shells.lock().unwrap().len(), 0);
+    }
+}
+
+#[test]
+fn serve_taps_after_find_while_the_helper_holds_the_slot() {
+    let t = tempdir("h3");
+    let (port, shells) = device(Shell::SlotHeld, SCREEN, t.join("state"));
+    let p = serde_json::json!({"serial":"emu-1","text":"OK"});
+    let (r, _) = serve(port, &t, &[("ui.find", p.clone()), ("ui.tap", p)]);
+    assert_eq!(r[0]["result"]["via"], "agent", "{r:?}");
+    assert_eq!(r[1]["result"]["via"], "agent", "{r:?}");
+    assert_eq!(r[1]["result"]["act_via"], "shell-v2");
+    assert_eq!(shells.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn via_stock_stays_stock_and_says_the_slot_is_busy() {
+    let t = tempdir("h4");
+    let (port, shells) = device(Shell::Ok, SCREEN, t.join("state"));
+    stock_stub_slot_held(&t);
+    let a = [
+        "-s", "emu-1", "--json", "--via", "stock", "ui", "tap", "--text", "OK",
+    ];
+    let v = envelope_of(&on_device(port, &t, &a));
+    assert_eq!(v["error"]["kind"], "ui_slot_busy", "{v}");
+    assert_eq!(v["may_have_run"], false);
+    assert_eq!(input_calls(&t), Vec::<String>::new());
+    assert_eq!(shells.lock().unwrap().len(), 0);
+}
+
+#[test]
+fn idle_works_through_the_helper_and_is_refused_where_only_the_recipe_is_left() {
+    let t = tempdir("i1");
+    let (port, _s) = device(Shell::Ok, SCREEN, t.join("state"));
+    stock_stub(&t, SCREEN, &ok_input());
+    let a = [
+        "-s", "emu-1", "--json", "ui", "tap", "--text", "OK", "--idle", "0",
+    ];
+    let v = envelope_of(&on_device(port, &t, &a));
+    assert_eq!(v["ok"], true, "{v}");
+    assert_eq!(v["idle_ms"], 0);
+    // no helper (`ADB2_RESIDENT=off`): the recipe cannot honour it, and nothing is sent
+    let t = tempdir("i2");
+    stock_stub(&t, SCREEN, &ok_input());
+    let v = envelope_of(&adb2(&a, &t));
+    assert_eq!(v["error"]["kind"], "ui_unavailable", "{v}");
+    assert_eq!(v["may_have_run"], false);
+    assert_eq!(calls(&t), Vec::<String>::new());
+}
+
+// ---- the envelope ----
+
+/// A stub whose non-dump call runs the shell text `sh`.
+fn stub_input_sh(dir: &Path, sh: &str) {
+    stock_stub(dir, SCREEN, "");
+    let p = dir.join("adb");
+    let body = std::fs::read_to_string(&p).unwrap();
+    let body = body.replace(&format!("cat '{}/input'", dir.display()), sh);
+    std::fs::write(&p, body).unwrap();
+}
+
+fn assert_not_written(v: &Value) {
+    assert_eq!(v["may_have_run"], false, "{v}");
+    assert!(v.get("act_via").is_none(), "{v}");
+    assert!(v.get("tapped").is_none(), "{v}");
+}
+
+#[test]
+fn act_via_and_tapped_are_absent_when_nothing_was_written() {
+    // stock refuses the device at the act step
+    let t = tempdir("e1");
+    stub_input_sh(&t, "echo \"error: device 'emu-1' not found\" >&2; exit 1");
+    let v = envelope_of(&adb2(
+        &["-s", "emu-1", "--json", "ui", "tap", "--text", "OK"],
+        &t,
+    ));
+    assert_eq!(v["error"]["kind"], "device_not_found", "{v}");
+    assert_eq!(v["target"]["resource_id"], "android:id/button1");
+    assert_not_written(&v);
+    // the helper read succeeds and there is no stock adb to act with
+    let t = tempdir("e2");
+    let (port, _s) = device(Shell::Ok, SCREEN, t.join("state"));
+    let a = ["-s", "emu-1", "--json", "ui", "tap", "--text", "OK"];
+    let v = envelope_of(&on_device(port, &t, &a));
+    assert_eq!(v["error"]["kind"], "stock_adb", "{v}");
+    assert_not_written(&v);
+}
+
+#[test]
+fn a_stalled_stock_input_may_have_run() {
+    let t = tempdir("e3");
+    stub_input_sh(&t, "exec /bin/sleep 20");
+    let o = adb2(
+        &[
+            "-s",
+            "emu-1",
+            "--json",
+            "--timeout",
+            "1500",
+            "ui",
+            "tap",
+            "--text",
+            "OK",
+        ],
+        &t,
+    );
+    let v = envelope_of(&o);
+    assert_eq!(v["error"]["kind"], "timeout", "{v}");
+    assert_eq!(v["may_have_run"], true);
+    assert_eq!(v["act_via"], "stock-adb");
+    assert_eq!(input_calls(&t).len(), 1);
+}
+
+#[test]
+fn a_native_input_whose_status_never_came_may_have_run() {
+    let t = tempdir("e4");
+    let (port, shells) = device(Shell::NoStatus, SCREEN, t.join("state"));
+    let a = [
+        "-s", "emu-1", "--json", "--via", "agent", "ui", "tap", "--text", "OK",
+    ];
+    let v = envelope_of(&on_device(port, &t, &a));
+    assert_eq!(v["may_have_run"], true, "{v}");
+    assert_eq!(v["act_via"], "native");
+    assert_eq!(shells.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_nonzero_exit_with_no_output_is_a_failure() {
+    let t = tempdir("e5");
+    stock_stub(&t, SCREEN, &section("input", "", 1));
+    let v = envelope_of(&adb2(
+        &["-s", "emu-1", "--json", "ui", "tap", "--text", "OK"],
+        &t,
+    ));
+    assert_eq!(v["error"]["kind"], "ui_input_failed", "{v}");
+    assert_eq!(v["may_have_run"], true);
+}
+
+#[test]
+fn what_input_says_on_stderr_is_a_failure() {
+    let t = tempdir("e6");
+    // the stub runs the script adb2 sends, with an `input` that complains on stderr and exits 0
+    stub_input_sh(
+        &t,
+        "for a; do s=$a; done; PATH=$(/usr/bin/dirname \"$0\"):$PATH /bin/sh -c \"$s\"",
+    );
+    let p = t.join("input");
+    std::fs::remove_file(&p).unwrap();
+    std::fs::write(&p, "#!/bin/sh\necho complaint >&2\n").unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let v = envelope_of(&adb2(
+        &["-s", "emu-1", "--json", "ui", "tap", "--text", "OK"],
+        &t,
+    ));
+    assert_eq!(v["error"]["kind"], "ui_input_failed", "{v}");
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("complaint"),
+        "{v}"
+    );
+}
+
+#[test]
+fn every_usage_refusal_of_tap_and_type_says_it_may_not_have_run() {
+    let t = tempdir("u1");
+    stock_stub(&t, SCREEN, &ok_input());
+    for (op, args) in [
+        ("ui type", &["ui", "type", ""][..]),
+        ("ui type", &["ui", "type"]),
+        ("ui tap", &["ui", "tap"]),
+        ("ui tap", &["ui", "tap", "--nope"]),
+        ("ui tap", &["--via", "bogus", "ui", "tap", "--text", "OK"]),
+        ("ui type", &["--timeout", "x", "ui", "type", "hi"]),
+        (
+            "ui tap",
+            &["--idle-timeout", "5", "ui", "tap", "--text", "OK"],
+        ),
+        ("ui tap", &["--via", "native", "ui", "tap", "--text", "OK"]),
+        ("ui tap", &["ui", "tap", "--text", "OK", "-t", "x"]),
+        (
+            "ui type",
+            &["-s", "emu-1", "ui", "type", "hi", "-s", "emu-2"],
+        ),
+    ] {
+        let mut a = vec!["--json"];
+        a.extend(args);
+        let o = adb2(&a, &t);
+        let v = envelope_of(&o);
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {v}");
+        assert_eq!(v["error"]["kind"], "usage", "{args:?}: {v}");
+        assert_eq!(v["op"], op, "{args:?}: {v}");
+        assert_eq!(v["may_have_run"], false, "{args:?}: {v}");
+    }
+    assert_eq!(calls(&t), Vec::<String>::new());
+}
+
+#[test]
+fn a_type_option_error_never_repeats_the_users_words() {
+    let t = tempdir("u2");
+    stock_stub(&t, SCREEN, &ok_input());
+    let eq = [
+        format!("--idle={SECRET}"),
+        format!("--ttl={SECRET}"),
+        format!("--via={SECRET}"),
+        format!("--contains={SECRET}"),
+        format!("--{SECRET}"),
+        format!("--timeout={SECRET}"),
+    ];
+    let mut cases: Vec<Vec<&str>> = Vec::new();
+    for o in &eq {
+        cases.push(vec!["ui", "type", o]);
+    }
+    for o in ["--idle", "--ttl", "--via", "--timeout", "-t"] {
+        cases.push(vec!["ui", "type", o, SECRET]);
+        cases.push(vec!["ui", o, SECRET, "type", "x"]);
+    }
+    for o in ["--via", "--timeout", "--idle-timeout"] {
+        cases.push(vec![o, SECRET, "ui", "type", "x"]);
+    }
+    cases.push(vec!["ui", "--json", "type", SECRET]);
+    for args in cases {
+        for json in [&["--json"][..], &[]] {
+            let mut a = json.to_vec();
+            a.extend(&args);
+            let o = adb2(&a, &t);
+            assert_eq!(o.status.code(), Some(2), "{a:?}: {o:?}");
+            assert!(
+                !printed(&o, &t).contains(SECRET),
+                "{a:?}: {}",
+                printed(&o, &t)
+            );
+        }
+    }
+    assert_eq!(calls(&t), Vec::<String>::new());
+    let (port, shells) = device(Shell::Ok, SCREEN, t.join("state"));
+    let requests: Vec<(&str, Value)> = ["via", "idle_ms", "ttl_secs", "timeout_ms"]
+        .iter()
+        .map(|k| {
+            let mut p = serde_json::json!({"serial":"emu-1","text":"x"});
+            p[*k] = SECRET.into();
+            ("ui.type", p)
+        })
+        .collect();
+    let (_, out) = serve(port, &t, &requests);
+    assert!(!out.contains(SECRET), "{out}");
+    drop(shells);
+}
+
+#[test]
+fn the_type_target_carries_none_of_the_fields_words() {
+    let t = tempdir("u3");
+    let held = SCREEN.replace(
+        r#"text="" resource-id="p:id/field" class="android.widget.EditText" package="p" content-desc="""#,
+        &format!(r#"text="{SECRET}" resource-id="p:id/field" class="android.widget.EditText" package="p" content-desc="{SECRET}""#),
+    );
+    assert_eq!(held.matches(SECRET).count(), 2);
+    stock_stub(&t, &held, &ok_input());
+    let o = adb2(&["-s", "emu-1", "--json", "ui", "type", SECRET], &t);
+    let v = envelope_of(&o);
+    assert_eq!(o.status.code(), Some(0), "{v}");
+    assert!(!printed(&o, &t).contains(SECRET), "{v}");
+    assert_eq!(v["target"]["resource_id"], "p:id/field");
+    assert_eq!(v["target"]["center"], serde_json::json!([20, 30]));
+    assert!(
+        v["target"].get("text").is_none() && v["target"].get("content_desc").is_none(),
+        "{v}"
+    );
+    // serve shares the formatter
+    let held: &'static str = Box::leak(held.into_boxed_str());
+    let t = tempdir("u4");
+    let (port, _s) = device(Shell::Ok, held, t.join("state"));
+    let (r, out) = serve(
+        port,
+        &t,
+        &[("ui.type", params(serde_json::json!({"text":SECRET})))],
+    );
+    assert_eq!(
+        r[0]["result"]["target"]["resource_id"], "p:id/field",
+        "{r:?}"
+    );
+    assert!(!out.contains(SECRET), "{out}");
+}
+
+// ---- the rest ----
+
+#[test]
+fn help_names_the_read_route_and_the_act_route_of_tap_and_type() {
+    let t = tempdir("m0");
+    let v = envelope_of(&adb2(&["help", "--json"], &t));
+    for name in ["ui tap", "ui type"] {
+        let row = v["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == name)
+            .unwrap();
+        assert_eq!(
+            (row["read_route"].as_str(), row["route"].as_str()),
+            (Some("agent"), Some("stock")),
+            "{row}"
+        );
+    }
+}
+
+#[test]
+fn the_selector_count_message_names_the_command() {
+    let t = tempdir("m1");
+    for sub in ["tap", "find"] {
+        let o = adb2(&["ui", sub, "--text", "a", "--id", "b"], &t);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(
+            err.contains(&format!("ui {sub} takes exactly one of")),
+            "{err}"
+        );
+    }
+}
+
+#[test]
+fn a_double_dash_ends_device_options_only_for_the_text_of_type() {
+    let t = tempdir("m2");
+    stock_stub(&t, SCREEN, &ok_input());
+    // as before this PR: `--` is the value of `--text`, and `-d` is a device option
+    let screen = SCREEN.replace("text=\"OK\"", "text=\"--\"");
+    std::fs::write(t.join("dump"), dump_answer(&screen)).unwrap();
+    let o = adb2(&["ui", "find", "--text", "--", "-d"], &t);
+    assert_eq!(o.status.code(), Some(0), "{o:?}");
+    // after `ui type --`, `-d` is the text
+    std::fs::write(t.join("dump"), dump_answer(SCREEN)).unwrap();
+    let o = adb2(&["ui", "type", "--", "-d"], &t);
+    assert_eq!(o.status.code(), Some(0), "{o:?}");
+    let got = input_calls(&t);
+    assert!(
+        got[0].starts_with("shell -n ") && got[0].contains("input text '-d'"),
+        "{got:?}"
+    );
 }

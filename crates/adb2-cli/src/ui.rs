@@ -140,30 +140,39 @@ pub fn plain_line(n: &Node) -> String {
 
 /// The `matches` array of a `ui find` envelope or `ui.find` result: one formatter for both.
 pub fn matches_json(m: &[Node]) -> String {
-    let items: Vec<String> = m
-        .iter()
-        .map(|n| {
-            let (cx, cy) = n.bounds.center();
-            let path: Vec<String> = n.path.iter().map(u32::to_string).collect();
-            format!(
-                "{{\"path\":[{}],\"text\":{},\"resource_id\":{},\"content_desc\":{},\"class\":{},\"package\":{},\"bounds\":[{},{},{},{}],\"center\":[{cx},{cy}],\"clickable\":{},\"enabled\":{},\"focused\":{}}}",
-                path.join(","),
-                json::string(&n.text),
-                json::string(&n.resource_id),
-                json::string(&n.content_desc),
-                json::string(&n.class),
-                json::string(&n.package),
-                n.bounds.left,
-                n.bounds.top,
-                n.bounds.right,
-                n.bounds.bottom,
-                n.clickable,
-                n.enabled,
-                n.focused
-            )
-        })
-        .collect();
+    let items: Vec<String> = m.iter().map(|n| node_json(n, true)).collect();
     format!("[{}]", items.join(","))
+}
+
+/// One node. Without `words` it has no `text` and no `content_desc`: on the field `ui type` types
+/// into, either can hold what was typed there, and the envelope must not repeat that.
+pub fn node_json(n: &Node, words: bool) -> String {
+    let (cx, cy) = n.bounds.center();
+    let path: Vec<String> = n.path.iter().map(u32::to_string).collect();
+    let text = if words {
+        format!("\"text\":{},", json::string(&n.text))
+    } else {
+        String::new()
+    };
+    let desc = if words {
+        format!("\"content_desc\":{},", json::string(&n.content_desc))
+    } else {
+        String::new()
+    };
+    format!(
+        "{{\"path\":[{}],{text}\"resource_id\":{},{desc}\"class\":{},\"package\":{},\"bounds\":[{},{},{},{}],\"center\":[{cx},{cy}],\"clickable\":{},\"enabled\":{},\"focused\":{}}}",
+        path.join(","),
+        json::string(&n.resource_id),
+        json::string(&n.class),
+        json::string(&n.package),
+        n.bounds.left,
+        n.bounds.top,
+        n.bounds.right,
+        n.bounds.bottom,
+        n.clickable,
+        n.enabled,
+        n.focused
+    )
 }
 
 /// A failed device selection (`device 'x' not found`, ...) keeps its typed kind and status (10-13)
@@ -515,8 +524,45 @@ pub(crate) struct Args {
     sub: Sub,
     pub(crate) via: Via,
     pub(crate) json: bool,
-    /// Why `--via auto` was resolved to stock (`ui tap` / `ui type`).
-    pub(crate) default_reason: Option<&'static str>,
+}
+
+/// The subcommand of a `ui` command line, when it is one that acts. The first word that names a
+/// subcommand decides, past option values and whatever else a slip put in front of it. Those two refuse with `may_have_run`, and nothing about `ui type`'s own
+/// words is ever echoed, wherever a slip put them.
+fn act_word<'a>(rest: impl IntoIterator<Item = &'a str>) -> Option<&'static str> {
+    let mut it = rest.into_iter();
+    while let Some(a) = it.next() {
+        match a {
+            "-s" | "-t" | "--via" | "--idle" | "--ttl" | "--text" | "--id" | "--desc" => {
+                it.next();
+            }
+            "tap" => return Some("tap"),
+            "type" => return Some("type"),
+            "dump" | "find" | "release" => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The refusal of a `ui tap` / `ui type` command line: `None` for any other command. The text may
+/// be a password and a forgotten option value makes it one (`--via TEXT`), so for `ui type` the
+/// `, got '...'` that the option parsers put last is cut off.
+pub fn act_usage(split: &Split, msg: &str) -> Option<ExitCode> {
+    let i = split.command?;
+    if split.args[i] != "ui" {
+        return None;
+    }
+    let word = act_word(split.args[i + 1..].iter().filter_map(|a| a.to_str()))?;
+    let msg = match word {
+        "type" => msg.split(", got ").next().unwrap_or(msg),
+        _ => msg,
+    };
+    if split.json {
+        return Some(crate::json_run::usage_act(&format!("ui {word}"), msg));
+    }
+    let _ = writeln!(std::io::stderr(), "adb2: {msg}");
+    Some(ExitCode::from(2))
 }
 
 fn parse(split: &Split, rest: &[String]) -> Result<Args, String> {
@@ -530,8 +576,19 @@ fn parse(split: &Split, rest: &[String]) -> Result<Args, String> {
     let mut local_via = None;
     let mut by: Option<(Field, String)> = None;
     let mut contains = false;
-    let typing = sub == Some("type");
+    let typing = act_word(rest.iter().map(String::as_str)) == Some("type");
+    if typing && sub != Some("type") {
+        return Err(format!("ui type: options go after `type`. {usage}"));
+    }
     let mut text: Vec<String> = Vec::new();
+    // a bad option value in a message, which for `ui type` may be the password
+    let quoted = |v: &str| {
+        if typing {
+            String::new()
+        } else {
+            format!("'{v}' ")
+        }
+    };
     let mut it = it.peekable();
     while let Some(a) = it.next() {
         // the text may be a password: nothing about `ui type`'s own words is ever echoed
@@ -568,7 +625,10 @@ fn parse(split: &Split, rest: &[String]) -> Result<Args, String> {
                     ));
                 }
                 if by.replace((field, v)).is_some() {
-                    return Err("ui find takes exactly one of --text, --id, --desc, once".into());
+                    let sub = sub.unwrap_or_default();
+                    return Err(format!(
+                        "ui {sub} takes exactly one of --text, --id, --desc, once"
+                    ));
                 }
             }
             "--contains" if matches!(sub, Some("find" | "tap")) => contains = true,
@@ -576,13 +636,13 @@ fn parse(split: &Split, rest: &[String]) -> Result<Args, String> {
                 let v = val("a number of milliseconds")?;
                 idle = Some(
                     v.parse()
-                        .map_err(|_| format!("--idle: '{v}' is not a number"))?,
+                        .map_err(|_| format!("--idle: {}is not a number", quoted(&v)))?,
                 );
             }
             "--ttl" if matches!(sub, Some("dump" | "find" | "tap" | "type")) => {
                 let v = val("a number of seconds")?;
                 v.parse::<u64>()
-                    .map_err(|_| format!("--ttl: '{v}' is not a number"))?;
+                    .map_err(|_| format!("--ttl: {}is not a number", quoted(&v)))?;
                 ttl = Some(parse_ttl(&v).ok_or("--ttl takes 1..=86400 seconds")?);
             }
             "--via" => {
@@ -607,13 +667,6 @@ fn parse(split: &Split, rest: &[String]) -> Result<Args, String> {
         return Err(
             "--via native: 'ui' has no native path (accepts --via auto|agent|stock)".into(),
         );
-    }
-    let mut default_reason = None;
-    if let Some(w @ ("tap" | "type")) = sub
-        && let (v, Some(why)) = crate::uiact::resolve(via, w)
-    {
-        via = v;
-        default_reason = Some(why);
     }
     let sub = match sub {
         Some("tap") => {
@@ -687,12 +740,7 @@ fn parse(split: &Split, rest: &[String]) -> Result<Args, String> {
         Some("release") => Sub::Release,
         _ => return Err(usage.into()),
     };
-    Ok(Args {
-        sub,
-        via,
-        json,
-        default_reason,
-    })
+    Ok(Args { sub, via, json })
 }
 
 fn act_wait(idle: Option<u32>, ttl: Option<u64>, via: Via) -> Result<(u32, Option<u64>), String> {
@@ -719,7 +767,7 @@ pub fn try_run(
     if crate::opts::invoked_as_adb(argv0) || split.word()? != "ui" {
         return None;
     }
-    let fail_usage = |m: &str| Some(usage(split, m));
+    let fail_usage = |m: &str| act_usage(split, m).or_else(|| Some(usage(split, m)));
     if split.server_mode {
         return fail_usage("'ui' does not take the global 'server' / 'fork-server' word");
     }
@@ -734,7 +782,7 @@ pub fn try_run(
                 Some(w @ ("dump" | "find" | "release" | "tap" | "type")) => format!("ui {w}"),
                 _ => "ui".to_owned(),
             };
-            return Some(usage_op(split, &op, &m));
+            return act_usage(split, &m).or_else(|| Some(usage_op(split, &op, &m)));
         }
     };
     let budget = split.timeout_ms.map(|ms| Budget::new(ms, started));
@@ -886,12 +934,28 @@ impl Run<'_> {
         }
     }
 
+    /// `adb <globals> shell -n SCRIPT` for the device this command resolved. A device option may
+    /// stand after `ui`, where stock's own global parser would not see it, so it is put in front.
+    pub(crate) fn stock_shell(&self, script: &str) -> Vec<OsString> {
+        let mut args = self.split.args[..self.split.command.unwrap_or(0)].to_vec();
+        let leading: Vec<_> = args.iter().map(|a| a.to_string_lossy()).collect();
+        let leading: Vec<&str> = leading.iter().map(|a| &**a).collect();
+        if !crate::serve::names_a_device(&leading) {
+            args.extend(
+                crate::serve::selector_tokens(&self.sel)
+                    .into_iter()
+                    .map(OsString::from),
+            );
+        }
+        args.extend(["shell".into(), "-n".into(), script.into()]);
+        args
+    }
+
     /// The recipe through stock adb: one `adb shell -n` call, both commands in it.
     fn stock(&self) -> Result<Vec<u8>, Fail> {
         let sentinel = crate::helpers::sentinel();
         let script = uidump::recipe_script(&sentinel);
-        let mut args: Vec<OsString> = self.split.args[..self.split.command.unwrap_or(0)].to_vec();
-        args.extend(["shell".into(), "-n".into(), script.into()]);
+        let args = self.stock_shell(&script);
         #[cfg(any(unix, windows))]
         {
             let c = crate::passthrough::run_captured(&args, CAP, Some(self.end))
@@ -968,7 +1032,8 @@ impl Run<'_> {
         if let Some(r) = reason {
             s.push_str(&format!(",\"fallback_reason\":{}", json::string(r)));
         }
-        if let Some(serial) = &self.split.serial {
+        // from the selector both phases use, so the envelope cannot name another device
+        if let Selector::Serial(serial) = &self.sel {
             s.push_str(&format!(",\"serial\":{}", json::string(serial)));
         }
         s

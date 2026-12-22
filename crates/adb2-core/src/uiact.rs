@@ -39,7 +39,7 @@ pub fn focused(nodes: &[Node]) -> Option<&Node> {
 }
 
 /// Longest text `ui type` takes. 1000 characters arrived whole on an API 37 emulator in calls of
-/// {CHUNK} at a load average of 34 (20 s); 500 stays well inside the default budget on a slow device.
+/// 32 at a load average of 34 (20 s); 500 stays well inside the default budget on a slow device.
 pub const MAX_TEXT: usize = 500;
 /// Characters per `input text` call. Every key event of one call carries the same time
 /// (`KeyCharacterMap::getEvents` reads the clock once, frameworks/native

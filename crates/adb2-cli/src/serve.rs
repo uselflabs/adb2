@@ -963,7 +963,7 @@ fn valid_prop_name(n: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"._-@:".contains(&b))
 }
 
-fn selector_tokens(sel: &Selector) -> Vec<String> {
+pub(crate) fn selector_tokens(sel: &Selector) -> Vec<String> {
     match sel {
         Selector::Serial(s) => vec!["-s".into(), s.clone()],
         Selector::TransportId(id) => vec!["-t".into(), id.to_string()],
@@ -1001,8 +1001,9 @@ fn after_word(rest: &[&str]) -> Result<(Vec<String>, Option<Selector>), String> 
             }
             "-d" => set(Selector::Usb, &mut sel)?,
             "-e" => set(Selector::Local, &mut sel)?,
-            // `ui type -- -d`: what follows is data, not a device option
-            "--" => {
+            // `ui type -- -d`: what follows is the text, not a device option. Only there: in
+            // `ui find --text -- -d` the `--` is a value and `-d` still selects
+            "--" if positional.first().is_some_and(|w| w == "type") => {
                 positional.push("--".to_owned());
                 positional.extend(it.by_ref().map(|a| (*a).to_owned()));
             }
@@ -1029,7 +1030,7 @@ fn device(
 }
 
 /// Whether the global options in `strs[..command_at]` chose a device themselves.
-fn names_a_device(prefix: &[&str]) -> bool {
+pub(crate) fn names_a_device(prefix: &[&str]) -> bool {
     prefix.iter().any(|t| {
         matches!(*t, "-s" | "-t" | "-d" | "-e")
             || ((t.starts_with("-s") || t.starts_with("-t"))

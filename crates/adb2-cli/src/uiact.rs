@@ -1,18 +1,19 @@
 //! `ui tap` and `ui type` (#37 PR 1): a read phase (the dump, as `ui find` makes it) and then one
-//! `input` request. The split is the safety rule: the read may retry and fall back, the act is
+//! `input` request. The two have separate routes: `--via` picks how the screen is read, and the
+//! input goes through stock adb unless it says `agent` (ADR-0004: no USB phone run for the native
+//! send yet). The split is the safety rule: the read may retry and fall back, the act is
 //! written once. [`sequence`] is that rule, used by the CLI and by `serve`, so the dump's retry
 //! loop ([`crate::ui::helper_dump`]) never has an injection inside it.
 
 use crate::json;
 use crate::route::Via;
 use crate::rpc::{ERR_DEVICE, ERR_INVALID_PARAMS, ERR_SERVER_VERSION, ERR_TIMEOUT, OpErr, Ops};
-use crate::ui::{DEFAULT_IDLE_MS, DumpReq, Fail, FindReq, OpFail, Run, matches_json, plain_line};
+use crate::ui::{DumpReq, Fail, FindReq, OpFail, Run, matches_json, node_json, plain_line};
 use adb2_core::helper;
 use adb2_core::transport::Deadline;
 use adb2_core::uiact::{self, TapRefusal, TextRefusal};
 use adb2_core::uifind::{self, Node, Query};
 use serde_json::Value;
-use std::ffi::OsString;
 use std::io::Write;
 use std::process::ExitCode;
 
@@ -68,7 +69,7 @@ pub struct Done<R> {
     pub target: Option<Node>,
     /// The nodes a tap's query matched (listed when there is not exactly one).
     pub matches: Vec<Node>,
-    /// Set once the act request was written.
+    /// The act request was, or may have been, written.
     pub acted: bool,
     pub result: Result<(), ActErr>,
 }
@@ -144,8 +145,9 @@ pub fn sequence<R, E>(
         }
         // stderr joins stdout: a failing `input` reports on stderr, and the frame drops it
         let script = helper::script(sentinel, &[(SECTION, &format!("exec 2>&1; {command}"))]);
-        done.acted = true;
-        judge(action, sentinel, &act(&script)?)
+        let out = act(&script);
+        done.acted = out.as_ref().map_or_else(|e| e.may_have_run, |_| true);
+        judge(action, sentinel, &out?)
     });
     Ok(done)
 }
@@ -213,22 +215,6 @@ fn tap_refusal(q: &Query, r: &TapRefusal) -> Fail {
     }
 }
 
-/// Without a same-session USB phone run the fast route is not the default (ADR-0004 §1): `--via
-/// auto` is then the stock recipe. The route table's row decides, so a saved phone run flips both
-/// commands by editing their rows.
-pub fn resolve(via: Via, word: &str) -> (Via, Option<&'static str>) {
-    let row = crate::route::entry_for(Some("ui"), &[word.to_owned()], false);
-    if via == Via::Auto && row.route == crate::route::Route::Stock {
-        return (
-            Via::Stock,
-            Some(
-                "no USB phone benchmark yet: the default is the stock recipe (--via agent is the helper route)",
-            ),
-        );
-    }
-    (via, None)
-}
-
 fn transport_fail(msg: &str, timeout: bool) -> Fail {
     if timeout {
         return Fail::timeout();
@@ -267,12 +253,15 @@ impl Run<'_> {
     fn act_stock(&self, script: &str) -> Result<Vec<u8>, ActErr> {
         #[cfg(any(unix, windows))]
         {
-            let mut args: Vec<OsString> =
-                self.split.args[..self.split.command.unwrap_or(0)].to_vec();
-            args.extend(["shell".into(), "-n".into(), script.into()]);
-            // an error here can also come after the child was spawned, so it counts as sent
-            let c = crate::passthrough::run_captured(&args, CAP, Some(self.end))
-                .map_err(|m| ActErr::sent(Fail::new("stock_adb", m)))?;
+            let args = self.stock_shell(script);
+            let c = crate::passthrough::run_captured(&args, CAP, Some(self.end)).map_err(|m| {
+                // the one error `run_captured` has after the spawn; the others mean no child ran
+                let may_have_run = m.starts_with("cannot wait for ");
+                ActErr {
+                    fail: Fail::new("stock_adb", m),
+                    may_have_run,
+                }
+            })?;
             if c.timed_out {
                 return Err(ActErr::sent(Fail::timeout()));
             }
@@ -289,7 +278,7 @@ impl Run<'_> {
         }
         #[cfg(not(any(unix, windows)))]
         {
-            let _ = (script, OsString::new());
+            let _ = script;
             Err(ActErr::refused(Fail::new(
                 "stock_adb",
                 "passthrough is not supported on this platform",
@@ -299,7 +288,9 @@ impl Run<'_> {
 
     pub(crate) fn act(&self, action: &Action, idle_ms: u32, ttl: Option<u64>) -> ExitCode {
         let op = action.op();
-        let stock = self.args.via == Via::Stock;
+        // How the screen is read is `--via`, as for `ui find`. The act is its own decision: only
+        // `--via agent` injects over adb2's own shell, until a USB phone run exists (ADR-0004)
+        let stock = self.args.via != Via::Agent;
         let sentinel = crate::helpers::sentinel();
         let done = sequence(
             action,
@@ -323,16 +314,11 @@ impl Run<'_> {
             Ok(d) => d,
             // the read phase failed: nothing was injected
             Err((f, via, reason)) => {
-                let reason = self.args.default_reason.map(str::to_owned).or(reason);
                 return self.print_act_fail(op, &ActErr::refused(f), via, reason.as_deref(), "");
             }
         };
         let via = done.read.as_ref().map(|d| d.via);
-        let reason = self
-            .args
-            .default_reason
-            .map(str::to_owned)
-            .or_else(|| done.read.as_ref().and_then(|d| d.reason.clone()));
+        let reason = done.read.as_ref().and_then(|d| d.reason.clone());
         let act_via = done
             .acted
             .then_some(if stock { "stock-adb" } else { "native" });
@@ -414,12 +400,11 @@ pub fn detail_json<R>(action: &Action, done: &Done<R>) -> String {
             );
             match &done.target {
                 Some(n) => {
-                    let (x, y) = n.bounds.center();
-                    let node = matches_json(std::slice::from_ref(n));
-                    s.push_str(&format!(
-                        ",\"target\":{},\"tapped\":[{x},{y}]",
-                        &node[1..node.len() - 1]
-                    ));
+                    s.push_str(&format!(",\"target\":{}", node_json(n, true)));
+                    if done.acted {
+                        let (x, y) = n.bounds.center();
+                        s.push_str(&format!(",\"tapped\":[{x},{y}]"));
+                    }
                 }
                 None => s.push_str(&format!(
                     ",\"count\":{},\"matches\":{}",
@@ -430,14 +415,11 @@ pub fn detail_json<R>(action: &Action, done: &Done<R>) -> String {
             s
         }
         Action::Type(text) => match &done.target {
-            Some(n) => {
-                let node = matches_json(std::slice::from_ref(n));
-                format!(
-                    ",\"length\":{},\"target\":{}",
-                    text.len(),
-                    &node[1..node.len() - 1]
-                )
-            }
+            Some(n) => format!(
+                ",\"length\":{},\"target\":{}",
+                text.len(),
+                node_json(n, false)
+            ),
             None => format!(",\"length\":{}", text.len()),
         },
     }
@@ -496,7 +478,7 @@ pub fn serve_call(
     ops: &mut dyn Ops,
     dl: Deadline,
 ) -> Result<Value, ServeErr> {
-    let (action, mut req) = if method == "ui.tap" {
+    let (action, req) = if method == "ui.tap" {
         let r = FindReq::from_params(params)
             .map_err(|m| ServeErr::invalid(m.replace("ui.find", method)))?;
         (Action::Tap(r.query), r.dump)
@@ -508,14 +490,6 @@ pub fn serve_call(
         let req = DumpReq::from_params(params).map_err(ServeErr::invalid)?;
         (Action::Type(text.to_owned()), req)
     };
-    let (via, default_reason) = resolve(req.via, action.op().trim_start_matches("ui "));
-    req.via = via;
-    if via == Via::Stock && req.idle_ms != DEFAULT_IDLE_MS {
-        return Err(ServeErr::invalid(format!(
-            "the stock recipe cannot honour idle_ms {}: stock's uiautomator waits {DEFAULT_IDLE_MS} ms (use via agent)",
-            req.idle_ms
-        )));
-    }
     let serial = params.get("serial").and_then(Value::as_str);
     let sentinel = crate::helpers::sentinel();
     // both phases borrow the session in turn
@@ -556,10 +530,7 @@ pub fn serve_call(
         if let Some(h) = r.helper {
             o.insert("helper".into(), Value::from(h));
         }
-        let why = default_reason
-            .map(str::to_owned)
-            .or_else(|| r.fallback_reason.clone());
-        if let Some(why) = why {
+        if let Some(why) = r.fallback_reason.clone() {
             o.insert("fallback_reason".into(), Value::from(why));
         }
     }
