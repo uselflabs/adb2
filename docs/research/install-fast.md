@@ -1,7 +1,8 @@
 # Faster install of a changed debug APK (research, 2026-12-22)
 
-> **Status: dropped on 2026-12-22 by founder decision ([#69](https://github.com/USelfLabs/adb2/issues/69)).** adb2 does not offer
-> incremental install. Why: a lost connection can delete the app and its data (§4), the gain is about 5 s per install (n=3, one
+> **Status: dropped on 2026-12-22 by founder decision ([#69](https://github.com/USelfLabs/adb2/issues/69)).** adb2 adds no
+> incremental route of its own. `adb2 install` still runs stock, which goes incremental by itself when an `.idsig` lies beside the APK,
+> so the warning below applies to it too. Why dropped: a lost connection can delete the app and its data (§4), the gain is about 5 s per install (n=3, one
 > phone), and adb2 cannot prevent the case where the cable comes out. This note stays for its measurements and the warning.
 
 Refs #69, #43. Legend as in `docs/PLAN.md`: [M] measured (saved run cited), [C] cited, [E] estimate.
@@ -123,7 +124,8 @@ A04, Android 14, stock 37.0.0, updates of a 165 MB debug APK (cable run: 150 MB)
 
 | case | expected | status |
 |---|---|---|
-| no `.idsig`, or one that does not match | stock, before any byte is sent | not tested |
+| no `.idsig` | stock streams, before any byte is sent | not tested |
+| an `.idsig` from another build | stock rejects it only if the tree size differs; with an equal size it goes ahead (above) | size check read in the source, not tested on a phone |
 | no `android.software.incremental_delivery` | stock, before any byte is sent | not tested; A04 has v1, the emulator v2 [M] |
 | the device refuses the session, or the app is a system app | stock's own default falls back to streaming | not tested |
 | the cable drops mid-stream | stock itself tries a streamed install first | tested on the A04: exit 1, but **a late cut deletes the app and its data** (above) |

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Does an .idsig belong to this APK? Reference for adb2's check (#69), stdlib only.
+"""Does an .idsig belong to this APK? From the dropped incremental install (#69), stdlib only.
 
 Usage: idsig_check.py APK IDSIG    exit 0 = match, 1 = no match, 2 = unreadable or unsupported
 
