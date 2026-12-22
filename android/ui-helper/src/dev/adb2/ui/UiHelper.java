@@ -437,7 +437,8 @@ public final class UiHelper {
         out.write(reply);
         out.flush();
         s.setSoTimeout(0);
-        while (true) {
+        boolean[] done = {false}; // set when the connection is to close
+        while (!done[0]) {
             Session.Frame f;
             try {
                 f = sess.open(in);
@@ -445,9 +446,10 @@ public final class UiHelper {
                 return;
             }
             if (f.kind == ShotRules.OP_SHOT) {
-                ShotRules.withSendTimeout(s::setSoTimeout, ShotRules.SEND_STALL_MS, () -> handle(sess, f, out));
-            } else if (handle(sess, f, out)) {
-                return;
+                ShotRules.withSendTimeout(s::setSoTimeout, ShotRules.SEND_STALL_MS,
+                        () -> done[0] = handle(sess, f, out));
+            } else {
+                done[0] = handle(sess, f, out);
             }
         }
     }

@@ -22,8 +22,9 @@ import java.util.concurrent.TimeoutException;
 final class Shot {
     /**
      * Above {@link #PROBE_MS} on the first call plus the listener's own wait on an ordinary build
-     * (4 s times Build.HW_TIMEOUT_MULTIPLIER, ScreenCaptureInternal.java). A capture that outlasts
-     * it fails; the next is taken once the worker is free.
+     * (4 s times Build.HW_TIMEOUT_MULTIPLIER,
+     * frameworks/base/core/java/android/window/ScreenCaptureInternal.java:53, android-17.0.0_r2). A
+     * capture that outlasts it fails; the next is taken once the worker is free.
      */
     private static final long TIMEOUT_MS = 15_000;
     private static final long PROBE_MS = 8_000;

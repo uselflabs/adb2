@@ -129,9 +129,11 @@ public final class ShotRules {
     /**
      * How long one write of a capture reply may wait for the client to take more. A capture stays
      * counted while its reply is sent, so without a bound a client that stops reading would keep
-     * release and the process TTL from ending the process. It bounds a stall, not the reply: a write
-     * that has moved some bytes returns them and the rest waits again, so giving up on a client that
-     * stopped takes up to twice this.
+     * release and the process TTL from ending the process. It bounds a stall, not the reply.
+     * LocalSocket.setSoTimeout sets SO_SNDTIMEO too (LocalSocketImpl.java:485-492) and the native
+     * write sends the rest after a partial send (core/jni/android_net_LocalSocketImpl.cpp:222-235,
+     * both frameworks/base android-17.0.0_r2), so a client that stopped can be given up on only
+     * after two waits: observed between one and two on the API 37 emulator.
      */
     public static final int SEND_STALL_MS = 20_000;
 
