@@ -154,7 +154,7 @@ pub static TABLE: &[Entry] = &[
     },
     Entry {
         name: "serve",
-        summary: "warm JSON-RPC 2.0 session on stdin/stdout; methods: ping devices getprop shell info settings.get settings.put wait.boot wait.log wait.gone wait.activity wait.cool ready agent.getprop agent.exec agent.stat agent.read_file ui.dump ui.find ui.release rpc.discover; per-request timeout_ms",
+        summary: "warm JSON-RPC 2.0 session on stdin/stdout; methods: ping devices getprop shell info settings.get settings.put wait.boot wait.log wait.gone wait.activity wait.cool ready agent.getprop agent.exec agent.stat agent.read_file ui.dump ui.find ui.tap ui.type ui.release rpc.discover; per-request timeout_ms",
         args: "--stdio",
         route: Route::Agent,
         via: &[Via::Agent],

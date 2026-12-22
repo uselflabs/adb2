@@ -520,3 +520,139 @@ fn a_failed_type_does_not_repeat_what_the_device_printed() {
     assert_eq!(shells.lock().unwrap().len(), 1);
     assert!(!printed(&o, &t).contains(SECRET));
 }
+
+// ---- serve ----
+
+/// One `serve` session fed `requests` (method, params); replies in order.
+fn serve(port: u16, dir: &Path, requests: &[(&str, Value)]) -> (Vec<Value>, String) {
+    use std::io::Write;
+    let mut c = command(dir)
+        .args(["-P", &port.to_string(), "serve", "--stdio"])
+        .env_remove("ADB2_RESIDENT")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = String::new();
+    for (i, (method, params)) in requests.iter().enumerate() {
+        let r = serde_json::json!({"jsonrpc":"2.0","id":i,"method":method,"params":params});
+        lines.push_str(&format!("{r}\n"));
+    }
+    c.stdin.take().unwrap().write_all(lines.as_bytes()).unwrap();
+    let o = c.wait_with_output().unwrap();
+    let replies = o
+        .stdout
+        .split(|b| *b == b'\n')
+        .filter(|l| !l.is_empty())
+        .map(|l| serde_json::from_slice(l).unwrap())
+        .collect();
+    (replies, printed(&o, dir))
+}
+
+fn params(extra: Value) -> Value {
+    let mut p = serde_json::json!({"serial":"emu-1","via":"agent"});
+    p.as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    p
+}
+
+#[test]
+fn serve_taps_and_types_with_one_input_request_each() {
+    let t = tempdir("s1");
+    let (port, shells) = device(Shell::Ok, SCREEN, t.join("state"));
+    let (r, out) = serve(
+        port,
+        &t,
+        &[
+            ("ui.tap", params(serde_json::json!({"text":"OK"}))),
+            ("ui.type", params(serde_json::json!({"text":SECRET}))),
+        ],
+    );
+    assert_eq!(r[0]["result"]["tapped"], serde_json::json!([544, 1306]), "{r:?}");
+    assert_eq!(r[0]["result"]["via"], "agent");
+    assert_eq!(r[0]["result"]["act_via"], "shell-v2");
+    assert_eq!(r[0]["result"]["effect"], "not_checked");
+    assert_eq!(r[1]["result"]["length"], SECRET.len(), "{r:?}");
+    assert!(!out.contains(SECRET), "{out}");
+    let shells = shells.lock().unwrap();
+    assert_eq!(shells.len(), 2, "{shells:?}");
+    assert!(shells[0].contains("input tap 544 1306"));
+    assert!(shells[1].contains("input text 's3cret-Zq9'"));
+}
+
+#[test]
+fn serve_refusals_send_no_input() {
+    let t = tempdir("s2");
+    let (port, shells) = device(Shell::Ok, SCREEN, t.join("state"));
+    let (r, out) = serve(
+        port,
+        &t,
+        &[
+            ("ui.tap", params(serde_json::json!({"text":"nope"}))),
+            ("ui.tap", params(serde_json::json!({"text":"Dup"}))),
+            ("ui.tap", params(serde_json::json!({"text":"Off"}))),
+            ("ui.type", params(serde_json::json!({"text":format!("{SECRET}\u{e9}")}))),
+            ("ui.type", params(serde_json::json!({"text":7}))),
+            ("ui.tap", params(serde_json::json!({}))),
+        ],
+    );
+    for (i, kind) in ["ui_no_match", "ui_ambiguous", "ui_not_tappable", "ui_text_unsupported"]
+        .iter()
+        .enumerate()
+    {
+        assert_eq!(r[i]["error"]["data"]["kind"], *kind, "{r:?}");
+        assert_eq!(r[i]["error"]["data"]["may_have_run"], false, "{kind}");
+    }
+    assert_eq!(r[1]["error"]["data"]["count"], 2);
+    assert_eq!(r[3]["error"]["code"], -32602);
+    assert_eq!(r[4]["error"]["code"], -32602);
+    assert_eq!(r[5]["error"]["code"], -32602);
+    assert!(!out.contains(SECRET), "{out}");
+    assert_eq!(shells.lock().unwrap().len(), 0);
+    // no node has input focus
+    let t = tempdir("s3");
+    const UNFOCUSED: &str = r#"<hierarchy rotation="0"><node text="OK" enabled="true" focused="false" bounds="[0,0][9,9]" /></hierarchy>"#;
+    let (port, shells) = device(Shell::Ok, UNFOCUSED, t.join("state"));
+    let (r, _) = serve(port, &t, &[("ui.type", params(serde_json::json!({"text":"x"})))]);
+    assert_eq!(r[0]["error"]["data"]["kind"], "ui_no_focus", "{r:?}");
+    assert_eq!(shells.lock().unwrap().len(), 0);
+}
+
+#[test]
+fn serve_does_not_repeat_an_input_whose_stream_was_cut_or_stalled() {
+    for (name, shell, kind, code) in [
+        ("s4", Shell::Cut, "ui_unavailable", -32000),
+        ("s5", Shell::Stall, "timeout", -32001),
+    ] {
+        for (method, p) in [
+            ("ui.tap", serde_json::json!({"text":"OK"})),
+            ("ui.type", serde_json::json!({"text":SECRET})),
+        ] {
+            let t = tempdir(&format!("{name}{method}"));
+            let (port, shells) = device(shell, SCREEN, t.join("state"));
+            let mut p = params(p);
+            p["timeout_ms"] = 1500.into();
+            let (r, out) = serve(port, &t, &[(method, p)]);
+            assert_eq!(r[0]["error"]["code"], code, "{name}: {r:?}");
+            assert_eq!(r[0]["error"]["data"]["kind"], kind, "{name}: {r:?}");
+            assert_eq!(r[0]["error"]["data"]["may_have_run"], true, "{name}: {r:?}");
+            assert_eq!(shells.lock().unwrap().len(), 1, "{name} {method}");
+            assert!(!out.contains(SECRET));
+        }
+    }
+}
+
+#[test]
+fn serve_by_default_runs_the_recipe_and_the_input_in_the_session() {
+    let t = tempdir("s6");
+    let (port, shells) = device(Shell::Cut, SCREEN, t.join("state"));
+    // via auto is the stock recipe for now: here the recipe's own shell is cut, so nothing
+    // after it is sent
+    let (r, _) = serve(port, &t, &[("ui.tap", serde_json::json!({"serial":"emu-1","text":"OK"}))]);
+    assert_eq!(r[0]["error"]["data"]["may_have_run"], false, "{r:?}");
+    let shells = shells.lock().unwrap();
+    assert_eq!(shells.len(), 1);
+    assert!(shells[0].contains("uiautomator dump"), "{shells:?}");
+}

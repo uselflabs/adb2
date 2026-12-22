@@ -708,6 +708,14 @@ fn dispatch_inner(
             }
             Ok(Value::Object(o))
         }
+        // one `input` at most, never through the retry and fallback paths above (crate::uiact)
+        "ui.tap" | "ui.type" => {
+            crate::uiact::serve_call(method, params, ops, dl).map_err(|e| RpcErr {
+                code: e.code,
+                msg: e.msg,
+                data: Some(e.data),
+            })
+        }
         "ui.release" => {
             let released = ops.ui_release(serial, dl).map_err(ui_err)?;
             Ok(serde_json::json!({"released": released, "via": "agent"}))

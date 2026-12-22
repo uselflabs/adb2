@@ -5,7 +5,11 @@
 
 use crate::json;
 use crate::route::Via;
-use crate::ui::{Fail, Run, matches_json, plain_line};
+use crate::rpc::{
+    ERR_DEVICE, ERR_INVALID_PARAMS, ERR_SERVER_VERSION, ERR_TIMEOUT, OpErr, Ops,
+};
+use crate::ui::{DEFAULT_IDLE_MS, DumpReq, Fail, FindReq, OpFail, Run, matches_json, plain_line};
+use serde_json::Value;
 use std::ffi::OsString;
 use std::io::Write;
 use std::process::ExitCode;
@@ -435,6 +439,138 @@ pub fn detail_json<R>(action: &Action, done: &Done<R>) -> String {
             }
             None => format!(",\"length\":{}", text.len()),
         },
+    }
+}
+
+/// A `ui.tap` / `ui.type` failure in `serve`'s terms; `rpc` turns it into its error object.
+pub struct ServeErr {
+    pub code: i64,
+    pub msg: String,
+    pub data: Value,
+}
+
+impl ServeErr {
+    fn invalid(msg: String) -> ServeErr {
+        ServeErr {
+            code: ERR_INVALID_PARAMS,
+            msg,
+            data: serde_json::json!({"may_have_run": false}),
+        }
+    }
+
+    fn of(e: &ActErr, mut data: serde_json::Map<String, Value>) -> ServeErr {
+        data.insert("kind".into(), Value::from(e.fail.kind.clone()));
+        data.insert("may_have_run".into(), Value::from(e.may_have_run));
+        let code = match e.fail.kind.as_str() {
+            "timeout" => {
+                data.insert("exit_code".into(), Value::from(e.fail.status));
+                ERR_TIMEOUT
+            }
+            "usage" | "ui_text_unsupported" => ERR_INVALID_PARAMS,
+            "server_version" => ERR_SERVER_VERSION,
+            _ => ERR_DEVICE,
+        };
+        ServeErr {
+            code,
+            msg: e.fail.message.clone(),
+            data: Value::Object(data),
+        }
+    }
+}
+
+fn op_fail(e: OpErr) -> Fail {
+    if e.stale {
+        let mut f = Fail::new("ui_unavailable", e.msg);
+        f.kind = "server_version".into();
+        return f;
+    }
+    transport_fail(&e.msg, e.timeout)
+}
+
+/// `ui.tap` / `ui.type`. The act request goes to [`Ops::shell_v2`] directly, which opens one
+/// stream; it never goes through the agent-or-fallback path, which may ask a second time.
+pub fn serve_call(
+    method: &str,
+    params: &Value,
+    ops: &mut dyn Ops,
+    dl: Deadline,
+) -> Result<Value, ServeErr> {
+    let (action, mut req) = if method == "ui.tap" {
+        let r = FindReq::from_params(params)
+            .map_err(|m| ServeErr::invalid(m.replace("ui.find", method)))?;
+        (Action::Tap(r.query), r.dump)
+    } else {
+        let text = params
+            .get("text")
+            .and_then(Value::as_str)
+            .ok_or_else(|| ServeErr::invalid("ui.type needs a string params.text".into()))?;
+        let req = DumpReq::from_params(params).map_err(ServeErr::invalid)?;
+        (Action::Type(text.to_owned()), req)
+    };
+    let (via, default_reason) = resolve(req.via, action.op().trim_start_matches("ui "));
+    req.via = via;
+    if via == Via::Stock && req.idle_ms != DEFAULT_IDLE_MS {
+        return Err(ServeErr::invalid(format!(
+            "the stock recipe cannot honour idle_ms {}: stock's uiautomator waits {DEFAULT_IDLE_MS} ms (use via agent)",
+            req.idle_ms
+        )));
+    }
+    let serial = params.get("serial").and_then(Value::as_str);
+    let sentinel = crate::helpers::sentinel();
+    // both phases borrow the session in turn
+    let ops = std::cell::RefCell::new(ops);
+    let done = sequence(
+        &action,
+        &sentinel,
+        dl,
+        || {
+            ops.borrow_mut()
+                .ui_dump(serial, &req, dl)
+                .map(|mut r| {
+                    let xml = std::mem::take(&mut r.xml);
+                    (r, xml)
+                })
+                .map_err(|e| match e {
+                    OpFail::Typed(f) => f,
+                    OpFail::Dev(o) => op_fail(o),
+                })
+        },
+        |script| {
+            ops.borrow_mut()
+                .shell_v2(serial, script, CAP, dl)
+                .map(|r| r.stdout)
+                .map_err(|e| ActErr {
+                    may_have_run: e.may_have_run,
+                    fail: op_fail(e),
+                })
+        },
+    )
+    .map_err(|f| ServeErr::of(&ActErr::refused(f), Default::default()))?;
+    let detail = detail_json(&action, &done);
+    let mut o: serde_json::Map<String, Value> =
+        serde_json::from_str(&format!("{{{}}}", detail.trim_start_matches(','))).expect("our JSON");
+    if let Some(r) = &done.read {
+        o.insert("via".into(), Value::from(r.via));
+        o.insert("idle_ms".into(), Value::from(req.idle_ms));
+        if let Some(h) = r.helper {
+            o.insert("helper".into(), Value::from(h));
+        }
+        let why = default_reason
+            .map(str::to_owned)
+            .or_else(|| r.fallback_reason.clone());
+        if let Some(why) = why {
+            o.insert("fallback_reason".into(), Value::from(why));
+        }
+    }
+    if done.acted {
+        o.insert("act_via".into(), Value::from("shell-v2"));
+    }
+    match &done.result {
+        Ok(()) => {
+            o.insert("effect".into(), Value::from("not_checked"));
+            Ok(Value::Object(o))
+        }
+        Err(e) => Err(ServeErr::of(e, o)),
     }
 }
 
