@@ -146,8 +146,11 @@ class Helper:
         group and others (daemon/file_sync_service.cpp:533-535, android-17.0.0_r2), and the helper
         refuses a library they may write."""
         part = f"{self.dir}/{name}.part"
-        adb("exec-in", f"head -c {len(data)} > {part} && chmod {mode} {part} && mv -f {part} {self.dir}/{name}",
-            input=data)
+        # shell, not exec-in: it returns only once the command has, with its exit code
+        p = adb("shell", "-T", f"head -c {len(data)} > {part} && chmod {mode} {part} && mv -f {part} {self.dir}/{name}",
+                input=data)
+        if p.returncode != 0:
+            sys.exit(f"cannot put {name}: rc {p.returncode} {p.stderr[:200]!r}")
 
     def install(self, jar):
         """Ask once and push the library the answer names. A helper with the library answers no such
@@ -170,8 +173,8 @@ class Helper:
         return self
 
     def pid(self):
-        # "[U]" keeps the shell that runs this command out of its own matches
-        return sh(f"pgrep -f '[U]iHelper --listen {self.dir}/'")
+        # anchored: the `sh -c` that started the helper holds the same words
+        return sh(f"pgrep -f '^app_process .*dev.adb2.ui.UiHelper --listen {self.dir}/'")
 
     def maps(self):
         return sh(f"cat /proc/{self.pid()}/maps").splitlines()
@@ -311,9 +314,10 @@ def library_proofs(jar):
     h.put("elsewhere.so", good)
     sh(f"ln -sf {h.dir}/elsewhere.so {h.dir}/{name}")
     refused("a link to the right bytes", 5, "cannot be opened")
-    sh(f"rm -f {h.dir}/{name} && mkfifo {h.dir}/{name}")
-    refused("a fifo", 6, "is not a regular file")
-    sh(f"rm -f {h.dir}/{name}")
+    # not a fifo: the shell domain may not create one here (mkfifo is denied on the API 37 emulator)
+    sh(f"rm -f {h.dir}/{name} && mkdir -m 700 {h.dir}/{name}")
+    refused("a directory", 6, "is not a regular file")
+    sh(f"rmdir {h.dir}/{name}")
     st, p = shot(c, 7)
     verdict("removed again: no_library", st == 1 and p.startswith(b"no_library\n"), describe(st, p))
 
