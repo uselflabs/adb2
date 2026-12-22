@@ -39,12 +39,19 @@ pub fn device_dir(secret: &[u8; 32]) -> String {
     format!("{REMOTE_DIR}/adb2-ui-{}", &hex(&sha256(secret))[..8])
 }
 
+/// The helper jar with its SHA-256. The digest is made when adb2 is built, not on each call:
+/// hashing the 878 KB jar took 0.6 ms of every warm `ui dump` on an M-series Mac [M] (#169).
+pub struct Jar {
+    pub bytes: &'static [u8],
+    pub sha256: [u8; 32],
+}
+
 /// Where this jar lives on the device (content-addressed, like the agent binary).
-pub fn jar_path(secret: &[u8; 32], jar: &[u8]) -> String {
+pub fn jar_path(secret: &[u8; 32], jar: &Jar) -> String {
     format!(
         "{}/adb2-ui-{}.jar",
         device_dir(secret),
-        &hex(&sha256(jar))[..12]
+        &hex(&jar.sha256)[..12]
     )
 }
 
@@ -280,8 +287,8 @@ impl UiSession {
     }
 
     /// Whether the helper runs exactly `jar` (an older adb2's helper may reply in an older format).
-    pub fn runs_jar(&self, jar: &[u8]) -> bool {
-        self.jar_sha == sha256(jar)
+    pub fn runs_jar(&self, jar: &Jar) -> bool {
+        self.jar_sha == jar.sha256
     }
 
     /// SHA-256 of the jar the helper runs from (authenticated by its proof).
@@ -490,11 +497,11 @@ impl From<AgentError> for StartError {
 /// hangup of the starting shell can never reach it (the race of
 /// `docs/research/agent-cold-start.md`, "Daemonization"). Measured: 10/10 starts over `exec:` and
 /// `shell,v2` survived the stream closing and `adb kill-server`.
-pub fn start_script(secret: &[u8; 32], jar: &[u8], ttl_secs: Option<u64>) -> String {
+pub fn start_script(secret: &[u8; 32], jar: &Jar, ttl_secs: Option<u64>) -> String {
     let d = device_dir(secret);
     let jp = jar_path(secret, jar);
     let name = socket_name(secret);
-    let hash = hex(&sha256(jar));
+    let hash = hex(&jar.sha256);
     let ttl = ttl_secs.map_or(String::new(), |t| format!(" --ttl {t}"));
     let spins = START_WAIT.as_millis() / 50;
     format!(
@@ -521,17 +528,17 @@ fn push_jar(
     server: &Server,
     sel: &Selector,
     secret: &[u8; 32],
-    jar: &[u8],
+    jar: &Jar,
     deadline: Deadline,
 ) -> Result<(), AgentError> {
     let path = jar_path(secret, jar);
     let part = format!("{path}.part.{}", unique_suffix());
     let cmd = format!(
         "umask 077; head -c {} > {part} && chmod 444 {part} && mv {part} {path} || {{ rm -f {part}; exit 1; }}",
-        jar.len()
+        jar.bytes.len()
     );
     let via = PushRoute::pick(server, sel, deadline)?;
-    let r = capture(server, sel, &cmd, Some(jar), deadline, via)?;
+    let r = capture(server, sel, &cmd, Some(jar.bytes), deadline, via)?;
     if via == PushRoute::ShellV2 && r.exit != Some(0) {
         return Err(AgentError::Protocol(format!(
             "pushing the UI helper jar failed (exit {:?}): {}",
@@ -560,7 +567,7 @@ pub fn start(
     server: &Server,
     sel: &Selector,
     secret: &[u8; 32],
-    jar: &[u8],
+    jar: &Jar,
     ttl_secs: Option<u64>,
     deadline: Deadline,
 ) -> Result<(), StartError> {
@@ -669,12 +676,12 @@ pub fn open(
     server: &Server,
     sel: &Selector,
     secret: &[u8; 32],
-    jar: &[u8],
+    jar: &Jar,
     start_ok: bool,
     ttl_secs: Option<u64>,
     deadline: Deadline,
 ) -> Result<(UiSession, Origin), OpenError> {
-    let want: [u8; 32] = sha256(jar);
+    let want = jar.sha256;
     match UiSession::connect(server, sel, secret, deadline) {
         Ok(s) if *s.jar_sha() == want => return Ok((s, Origin::Warm)),
         Ok(mut stale) => {
@@ -747,12 +754,18 @@ mod tests {
     fn the_secret_umask_does_not_reach_the_helper_process() {
         // the helper creates `uiautomator dump <path>` files: they must get the shell's own umask
         // (stock: mode 666 under /data/local/tmp), not the 077 of the secret and the state dir
-        let sc = start_script(&[7u8; 32], b"jar", None);
+        let jar = Jar {
+            bytes: b"jar",
+            sha256: sha256(b"jar"),
+        };
+        let sc = start_script(&[7u8; 32], &jar, None);
         let at = |n: &str| sc.find(n).unwrap_or_else(|| panic!("{n} missing in {sc}"));
         assert!(at("u=$(umask)") < at("umask 077"));
         assert!(at("umask 077") < at("mv $t"));
         assert!(at("mv $t") < at("umask $u"));
         assert!(at("umask $u") < at("app_process"));
+        // the device compares the pushed jar with the digest given, before it runs it
+        assert!(at(&format!("= {} ]", hex(&jar.sha256))) < at("app_process"));
     }
 
     fn gone() -> Result<UiSession, ConnectError> {

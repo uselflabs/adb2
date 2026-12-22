@@ -5,6 +5,7 @@
 //! `git rev-parse`, so it also works in a linked worktree where `.git` is a file), and when this
 //! crate's sources change (the `-dirty` mark). A local `-dirty` can still lag an edit to a file
 //! outside this crate until the index or HEAD moves; CI builds are exact.
+use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -42,7 +43,18 @@ fn watch_git() {
     }
 }
 
+/// The SHA-256 of the embedded UI helper jar, as a Rust array for `include!` (`ui::JAR`).
+fn ui_jar_digest() {
+    println!("cargo:rerun-if-changed=assets/adb2-ui.jar");
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
+    let jar = std::fs::read("assets/adb2-ui.jar").expect("read assets/adb2-ui.jar");
+    let digest: [u8; 32] = Sha256::digest(jar).into();
+    std::fs::write(out.join("ui_jar_sha256.rs"), format!("{digest:?}"))
+        .expect("write the jar digest");
+}
+
 fn main() {
+    ui_jar_digest();
     println!("cargo:rerun-if-env-changed=ADB2_GIT_DESCRIBE");
     println!("cargo:rerun-if-changed=src");
     let describe = std::env::var("ADB2_GIT_DESCRIBE")
