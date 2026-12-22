@@ -1502,3 +1502,66 @@ fn a_global_option_after_screenshot_is_a_usage_error_with_a_hint() {
     }
     assert!(stock_calls(&t.0).is_empty());
 }
+
+/// As for `ui dump`: half a PNG when the limit ends the wait is a timeout and leaves no file, a
+/// whole one that is only held open is delivered (#69).
+#[test]
+#[cfg(unix)]
+fn a_png_cut_by_the_time_limit_is_a_timeout_and_a_held_whole_one_is_delivered() {
+    let png = stock_png();
+    let half = png.len() / 2;
+    for (what, script) in [
+        (
+            "half",
+            format!(
+                "head -c {half} \"$a\"; (sleep 2; tail -c +{} \"$a\") & exit 0",
+                half + 1
+            ),
+        ),
+        ("whole", "sleep 4 & cat \"$a\"".to_owned()),
+    ] {
+        let t = tempdir(what);
+        stock_stub(&t.0, &png);
+        let a = t.0.join("answer");
+        std::fs::write(
+            t.0.join("adb"),
+            format!(
+                "#!/bin/sh\nPATH=/usr/bin:/bin\na='{}'\n{script}\n",
+                a.display()
+            ),
+        )
+        .unwrap();
+        let out = t.0.join("shot.png");
+        let start = std::time::Instant::now();
+        let o = adb2(
+            &t.0,
+            None,
+            &[
+                "--json",
+                "--timeout",
+                "1000",
+                "--via",
+                "stock",
+                "screenshot",
+                "-o",
+                out.to_str().unwrap(),
+            ],
+        );
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(3),
+            "{what}"
+        );
+        let v = json(&o);
+        if what == "half" {
+            assert_eq!(
+                (o.status.code(), &v["error"]["kind"]),
+                (Some(30), &Value::from("timeout")),
+                "{v}"
+            );
+            assert!(!out.exists());
+        } else {
+            assert_eq!(o.status.code(), Some(0), "{v}");
+            assert_eq!(std::fs::read(&out).unwrap(), png);
+        }
+    }
+}

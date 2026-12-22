@@ -328,6 +328,9 @@ pub struct Captured {
     pub over_cap: bool,
     /// The budget ran out and stock was stopped; the output is what it had written by then.
     pub timed_out: bool,
+    /// The budget, not a signal, ended the wait for a pipe still open after stock had exited: more
+    /// may have followed.
+    pub cut: bool,
     /// The stock adb that was started and the candidate that found it (`env`, `path`, ...).
     pub stock: PathBuf,
     pub via: &'static str,
@@ -380,7 +383,8 @@ fn pump(
 /// wait after a short grace period.
 ///
 /// With `end`, stock is stopped at that instant (SIGTERM, then a kill after 500 ms) and
-/// [`Captured::timed_out`] is set; what it wrote until then is kept.
+/// [`Captured::timed_out`] is set; what it wrote until then is kept. A wait for the pipes that is still going on at `end`,
+/// after stock has exited, ends there too: [`Captured::cut`].
 pub fn run_captured(
     args: &[OsString],
     cap: usize,
@@ -441,18 +445,30 @@ pub fn run_captured(
     let status = child
         .wait()
         .map_err(|e| format!("cannot wait for {}: {e}", stock.display()))?;
-    // wait for both readers; a signal during this wait gets a grace period, not a hang
+    // wait for both readers; a signal or the end of the budget gets a grace period, not a hang
     let mut pending = 2;
     let timed_out = dog.as_ref().is_some_and(Watchdog::fired);
     let mut deadline: Option<Instant> = None;
+    let mut cut = false;
+    // whether the limit, not a signal, started the grace period
+    let mut by_limit = false;
     while pending > 0 {
         match rx.recv_timeout(Duration::from_millis(20)) {
             Ok(()) => pending -= 1,
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                if timed_out || sys::signal_received().is_some() {
-                    let d = *deadline.get_or_insert(Instant::now() + Duration::from_millis(200));
+                // `end` too: the watchdog is done once stock has exited, and a process stock
+                // started may hold the pipes long after
+                if timed_out
+                    || sys::signal_received().is_some()
+                    || end.is_some_and(|e| Instant::now() >= e)
+                {
+                    let d = *deadline.get_or_insert_with(|| {
+                        by_limit = sys::signal_received().is_none();
+                        Instant::now() + Duration::from_millis(200)
+                    });
                     if Instant::now() >= d {
+                        cut = by_limit;
                         break;
                     }
                 }
@@ -479,6 +495,7 @@ pub fn run_captured(
         died_of,
         over_cap,
         timed_out,
+        cut,
         stock,
         via,
     })

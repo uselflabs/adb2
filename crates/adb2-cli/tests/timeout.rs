@@ -527,6 +527,147 @@ fn plain_passthrough_sigterm_to_adb2_reaches_stock() {
     assert_eq!(o.status.signal(), Some(15), "{:?}", o.status);
 }
 
+// ---- captured runs: what stock leaves behind holding a pipe (#69) ----------------------------
+
+/// Without a limit the wait is for the pipes, on purpose: `inc-server` keeps stderr until the
+/// device has all of an incremental install, and losing it before then can delete the app.
+#[cfg(unix)]
+#[test]
+fn a_captured_run_waits_for_whoever_holds_the_pipes() {
+    let t = tempdir("holder");
+    stock(&t, "(sleep 2; echo late >&2) & echo Success; exit 0");
+    for args in [
+        &["--json", "install", "x"][..],
+        &["--json", "--timeout", "20000", "install", "x"],
+    ] {
+        let (o, took) = run(args, &[], &t);
+        assert!(took >= Duration::from_secs(2), "{args:?} {took:?}");
+        let v = envelope(&o);
+        assert_eq!(v["stderr"], json!("late\n"), "{args:?} {v}");
+        assert_eq!(v["truncated"], json!(null), "{args:?} {v}");
+    }
+}
+
+/// `--timeout` ends a wait for pipes that stay open after stock has exited, quiet or not. The
+/// result is stock's, keeps what was written, and says that more may have followed.
+#[cfg(unix)]
+#[test]
+fn the_time_limit_bounds_the_wait_after_stock_has_exited() {
+    let t = tempdir("chatty");
+    let quiet = "sleep 20 & echo Success; exit 0";
+    let chatty = r#"perl -e 'for (1..500) { select undef,undef,undef,0.02; print STDERR "x\n" }' >/dev/null &
+echo Success; exit 0"#;
+    for (body, command) in [(quiet, &["install", "x"][..]), (chatty, &["mdns", "check"])] {
+        stock(&t, body);
+        let args = [&["--json", "--timeout", "1500"][..], command].concat();
+        let (o, took) = run(&args, &[], &t);
+        assert!(took < Duration::from_secs(5), "{command:?} {took:?}");
+        let v = envelope(&o);
+        assert_eq!(
+            (&v["ok"], &v["status"], &v["stdout"]),
+            (&json!(true), &json!(0), &json!("Success\n"))
+        );
+        assert_eq!(v["truncated"], json!(true), "{command:?} {v}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn cutting_the_wait_loses_nothing_stock_had_written() {
+    let t = tempdir("burst");
+    stock(
+        &t,
+        "sleep 20 & head -c 3000000 /dev/zero | tr '\\0' a; printf end; exit 0",
+    );
+    let (o, took) = run(&["--json", "--timeout", "5000", "install", "x"], &[], &t);
+    assert!(took < Duration::from_secs(10), "{took:?}");
+    let v = envelope(&o);
+    let out = v["stdout"].as_str().unwrap();
+    assert_eq!((out.len(), out.ends_with("aaaend")), (3_000_003, true));
+    assert_eq!(v["truncated"], json!(true), "{}", v["status"]);
+}
+
+/// The recipe's values each end in a sentinel line, so they are whole; the mark is the same as on
+/// any captured stock run.
+#[cfg(unix)]
+#[test]
+fn getprop_through_stock_says_when_the_wait_was_cut() {
+    let t = tempdir("getprop");
+    stock(
+        &t,
+        "getprop() { echo v; }\nfor a in \"$@\"; do last=\"$a\"; done\nsleep 5 & eval \"$last\"",
+    );
+    let (o, _) = run(
+        &[
+            "--json",
+            "-s",
+            "e",
+            "--timeout",
+            "1000",
+            "agent",
+            "getprop",
+            "ro.a",
+        ],
+        &[("ADB2_RESIDENT", "off")],
+        &t,
+    );
+    let v = envelope(&o);
+    assert_eq!(
+        (&v["ok"], &v["truncated"]),
+        (&json!(true), &json!(true)),
+        "{v}"
+    );
+}
+
+/// Without its sentinel line a value is cut: that is the limit's doing, not stock's protocol.
+#[cfg(unix)]
+#[test]
+fn a_getprop_value_the_time_limit_cut_is_a_timeout() {
+    let t = tempdir("getpropcut");
+    stock(&t, "printf v; (sleep 2; echo alue) & exit 0");
+    let (o, took) = run(
+        &[
+            "--json",
+            "-s",
+            "e",
+            "--timeout",
+            "1000",
+            "agent",
+            "getprop",
+            "ro.a",
+        ],
+        &[("ADB2_RESIDENT", "off")],
+        &t,
+    );
+    assert!(took < Duration::from_secs(3), "{took:?}");
+    let v = envelope(&o);
+    assert_eq!(
+        (&v["status"], &v["error"]["kind"], &v["truncated"]),
+        (&json!(30), &json!("timeout"), &json!(true)),
+        "{v}"
+    );
+}
+
+/// The signal ends the wait 200 ms later, which is past the limit: still the signal's end.
+#[cfg(unix)]
+#[test]
+fn a_wait_ended_by_a_signal_is_not_marked_truncated() {
+    let t = tempdir("sigcut");
+    stock(&t, "sleep 6 & echo Success; exit 0");
+    let child = command(&["--json", "--timeout", "2000", "install", "x"], &[], &t)
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(1880));
+    // SAFETY: plain kill(2) on the pid of the child this test spawned.
+    unsafe { libc::kill(child.id() as i32, libc::SIGINT) };
+    let v = envelope(&child.wait_with_output().unwrap());
+    assert_eq!(
+        (&v["status"], &v["truncated"]),
+        (&json!(130), &json!(null)),
+        "{v}"
+    );
+}
+
 // ---- the option itself ---------------------------------------------------------------------
 
 #[cfg(unix)]

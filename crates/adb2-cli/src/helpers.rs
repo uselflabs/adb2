@@ -597,7 +597,9 @@ pub(super) fn stock_call(
     args.extend(["shell".into(), "-n".into(), cmd.into()]);
     let c = crate::passthrough::run_captured(&args, CAP, budget.map(|b| b.end()))
         .map_err(|m| Failed::new(Kind::StockAdb, m))?;
-    if c.timed_out {
+    // No end marker here, so a cut answer cannot be told from a whole one held open: `37` of
+    // `370` must not pass.
+    if c.timed_out || c.cut {
         return Err(Failed::new(
             Kind::Timeout,
             budget.map_or_else(String::new, |b| b.message()),

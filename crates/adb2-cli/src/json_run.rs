@@ -704,6 +704,10 @@ fn passthrough(
         Ok(c) => {
             let mut fields = vec![text("stdout", &c.stdout), text("stderr", &c.stderr)];
             fields.extend(adb2.clone());
+            // stock did finish, so this alone changes neither `ok` nor `status`
+            if c.cut {
+                fields.push(("truncated", "true".into()));
+            }
             if let Some(n) = c.signal {
                 let status = (128 + n) as u8;
                 let mut f = fields;
@@ -752,9 +756,19 @@ fn passthrough(
                 return match parse_recipe_output(&c.stdout, rc.names.len(), sentinel) {
                     Some((vals, raw)) => {
                         // `emit` writes `fallback_reason` from `out`: adding it here made it twice (#93)
-                        let f = getprop_fields(&rc.names, &vals, &raw);
+                        let mut f = getprop_fields(&rc.names, &vals, &raw);
+                        if c.cut {
+                            f.push(("truncated", "true".into()));
+                        }
                         out.emit(true, f, 0)
                     }
+                    // a value without its sentinel line: the limit cut it
+                    None if c.cut => out.error_with(
+                        Kind::Timeout,
+                        &budget.map_or_else(String::new, |b| b.message()),
+                        Kind::Timeout.exit(),
+                        fields,
+                    ),
                     None => out.error_with(
                         Kind::Protocol,
                         "the stock recipe's output did not have one value per property name",

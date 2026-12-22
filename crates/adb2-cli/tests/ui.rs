@@ -1497,3 +1497,117 @@ fn a_cut_helper_dump_is_final_never_a_stock_run_into_the_slot_it_still_holds() {
         assert_eq!(markers, 1, "{args:?}");
     }
 }
+
+/// A stock that writes the first half of the dump and leaves the rest to a later process is
+/// refused as cut by the limit; one that writes it all and is only held open is served (#69).
+#[test]
+#[cfg(unix)]
+fn a_dump_cut_by_the_time_limit_is_a_timeout_and_a_held_whole_one_is_served() {
+    let mut xml = b"<?xml version='1.0'?><hierarchy rotation=\"0\">".to_vec();
+    xml.extend(b"<node text=\"0123456789012345678901234567890123456789\" />".repeat(5000));
+    xml.extend(b"</hierarchy>");
+    let answer = recipe_output(&fx("shell-file", "stdout"), 0, &xml, 0);
+    let half = answer.len() / 2;
+    for (what, script) in [
+        (
+            "half",
+            format!(
+                "head -c {half} \"$a\"; (sleep 2; tail -c +{} \"$a\") & exit 0",
+                half + 1
+            ),
+        ),
+        ("whole", "sleep 4 & cat \"$a\"".to_owned()),
+    ] {
+        let t = tempdir(what);
+        stock_stub(&t, &answer);
+        let a = t.join("answer");
+        std::fs::write(
+            t.join("adb"),
+            format!(
+                "#!/bin/sh\nPATH=/usr/bin:/bin\na='{}'\n{script}\n",
+                a.display()
+            ),
+        )
+        .unwrap();
+        let start = std::time::Instant::now();
+        let o = adb2(
+            &[
+                "--json",
+                "-s",
+                "e",
+                "--timeout",
+                "1000",
+                "--via",
+                "stock",
+                "ui",
+                "dump",
+            ],
+            &t,
+        );
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(3),
+            "{what}"
+        );
+        let v = envelope_of(&o);
+        if what == "half" {
+            assert_eq!(
+                (o.status.code(), &v["error"]["kind"]),
+                (Some(30), &serde_json::json!("timeout")),
+                "{v}"
+            );
+        } else {
+            assert_eq!(o.status.code(), Some(0), "{v}");
+            assert_eq!(v["xml"].as_str().unwrap().as_bytes(), xml);
+        }
+    }
+}
+
+/// An answer that arrived whole keeps its own reason, also with the pipe held until the limit: a
+/// refusal of the dumper, or stock not finding the device (#69).
+#[test]
+#[cfg(unix)]
+fn a_whole_refusal_held_open_keeps_its_reason() {
+    let not_idle = recipe_output(b"ERROR: could not get idle state.\n", 0, b"", 1);
+    for (what, answer, script, status, kind) in [
+        ("idle", not_idle, "sleep 4 & cat \"$a\"", 20, "ui_not_idle"),
+        (
+            "gone",
+            Vec::new(),
+            "sleep 4 & echo \"adb: device 'e' not found\" >&2; exit 1",
+            10,
+            "device_not_found",
+        ),
+    ] {
+        let t = tempdir(what);
+        stock_stub(&t, &answer);
+        let a = t.join("answer");
+        std::fs::write(
+            t.join("adb"),
+            format!(
+                "#!/bin/sh\nPATH=/usr/bin:/bin\na='{}'\n{script}\n",
+                a.display()
+            ),
+        )
+        .unwrap();
+        let o = adb2(
+            &[
+                "--json",
+                "-s",
+                "e",
+                "--timeout",
+                "1000",
+                "--via",
+                "stock",
+                "ui",
+                "dump",
+            ],
+            &t,
+        );
+        let v = envelope_of(&o);
+        assert_eq!(
+            (o.status.code(), &v["error"]["kind"]),
+            (Some(status), &serde_json::json!(kind)),
+            "{v}"
+        );
+    }
+}

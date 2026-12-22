@@ -2336,3 +2336,73 @@ fn each_json_refusal_states_its_own_true_reason_with_and_without_a_limit() {
     );
     assert!(calls(&t).is_empty());
 }
+
+/// The pipe that `--timeout` cut held only half of the property: that is no answer (#69). A whole
+/// one whose pipe is merely held is no answer either, `stock_call` cannot tell them apart.
+#[test]
+#[cfg(unix)]
+fn a_probe_whose_output_the_time_limit_cut_is_a_timeout() {
+    for (what, body) in [
+        ("half", "printf 1; (/bin/sleep 2; echo 0) & exit 0"),
+        ("held", "/bin/sleep 4 & echo 1"),
+    ] {
+        let t = tempdir(what);
+        install(&t, &format!("#!/bin/sh\n{body}\n"));
+        let start = std::time::Instant::now();
+        let o = adb2(
+            &[
+                "--json",
+                "-s",
+                "e",
+                "--timeout",
+                "1000",
+                "--via",
+                "stock",
+                "wait",
+                "boot",
+            ],
+            &t,
+        );
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(3),
+            "{what}"
+        );
+        let v = env_json(&o);
+        assert_eq!(
+            (o.status.code(), &v["ok"], &v["error"]["kind"]),
+            (Some(30), &json!(false), &json!("timeout")),
+            "{what}: {v}"
+        );
+    }
+}
+
+/// Here missing output means success: a pid that had not arrived yet must not read as none (#69).
+#[test]
+#[cfg(unix)]
+fn a_pid_the_time_limit_cut_off_is_not_a_process_gone() {
+    let t = tempdir("gonecut");
+    install(&t, "#!/bin/sh\n(/bin/sleep 2; echo 12) & exit 1\n");
+    let start = std::time::Instant::now();
+    let o = adb2(
+        &[
+            "--json",
+            "-s",
+            "e",
+            "--timeout",
+            "1000",
+            "--via",
+            "stock",
+            "wait",
+            "gone",
+            "p",
+        ],
+        &t,
+    );
+    assert!(start.elapsed() < std::time::Duration::from_secs(3));
+    let v = env_json(&o);
+    assert_eq!(
+        (o.status.code(), &v["error"]["kind"]),
+        (Some(30), &json!("timeout")),
+        "{v}"
+    );
+}
