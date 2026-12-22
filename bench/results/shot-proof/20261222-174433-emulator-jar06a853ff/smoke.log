@@ -1,0 +1,18 @@
+mode smoke serial <serial> HEAD ee26900acd15d0179610c86f342dfb828e3bb12c
+PASS a fresh helper asks for the library status 1, 85 B b'no_library\narm64-v8a 4608f39d65102d971e72bf289ddcc308737c6abd30d002a73876959839ceaf0e'
+PASS shot 1 is a PNG status 0, 392305 B 1080x2424
+PASS shot 2 is a PNG status 0, 392305 B 1080x2424
+PASS libadb2shot-4608f39d6510.so is mapped executable from the helper's directory 
+  token route: DisplayControl
+  logcat:   473   473 I adbd    : adbd service requested 'exec:umask 077; cat > /data/local/tmp/adb2-shotproof-8a5bcfde/secret'
+  logcat:   473   473 I adbd    : adbd service requested 'shell,v2,TERM=xterm-256color,raw:CLASSPATH=/data/local/tmp/adb2-shotproof-8a5bcfde/h.jar:/system/framework/uiautomator.jar app_process /system/bin dev.adb2.ui.UiHelper --lis
+  logcat:  3355  3355 W app_process: ClassLoaderContext classpath size mismatch. expected=0, found=1 (PCL[]{PCL[/system/framework/android.test.runner.jar*805256125]{PCL[/system/framework/android.test.base.jar*736588042]#PCL[/system
+  logcat:  3355  3355 D AndroidRuntime: Calling main entry dev.adb2.ui.UiHelper
+  logcat:   473   473 I adbd    : adbd service requested 'shell,v2,TERM=xterm-256color,raw:head -c 395824 > /data/local/tmp/adb2-shotproof-8a5bcfde/libadb2shot-4608f39d6510.so.part && chmod 444 /data/local/tmp/adb2-shotproof-8a5bcf
+  logcat:  3355  3367 D nativeloader: Load /data/local/tmp/adb2-shotproof-8a5bcfde/libadb2shot-4608f39d6510.so using isolated ns clns-1 (caller=/data/local/tmp/adb2-shotproof-8a5bcfde/h.jar): ok
+  logcat:  3375  3375 W app_process: ClassLoaderContext classpath size mismatch. expected=0, found=1 (PCL[]{PCL[/system/framework/android.test.runner.jar*805256125]{PCL[/system/framework/android.test.base.jar*736588042]#PCL[/system
+  logcat:  3375  3375 D AndroidRuntime: Calling main entry dev.adb2.ui.ShotProbe
+  logcat:  3375  3375 W app_process: ClassLoaderContext classpath size mismatch. expected=1, found=0 (PCL[/system/framework/com.android.location.provider.jar*1154147141] | PCL[];PCL[/data/local/tmp/adb2-shotproof-8a5bcfde/h.jar*292
+  logcat:  3355  3367 W app_process: ClassLoaderContext classpath size mismatch. expected=1, found=0 (PCL[/system/framework/com.android.location.provider.jar*1154147141] | PCL[];PCL[/data/local/tmp/adb2-shotproof-8a5bcfde/h.jar*292
+  logcat:   473   473 I adbd    : adbd service requested 'shell,v2,TERM=xterm-256color,raw:pgrep -f '^app_process .*dev.adb2.ui.UiHelper --listen /data/local/tmp/adb2-shotproof-8a5bcfde/''
+VERDICT PASS
