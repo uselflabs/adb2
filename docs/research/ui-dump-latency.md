@@ -2,7 +2,7 @@
 
 Acceptance 1 of #73 asked for a warm `ui dump` of at most 20 ms on USB. Measured on the A04 (SM-A045F, Android 14, USB 2) [M]:
 `bench/results/ui-find/20261222-060508-a04`: one-shot 30.8 ms (36.2 ms through a bash wrapper), `serve` `ui.dump` 18.0 ms,
-stock recipe 3154 ms. **Missed for the one-shot, met in `serve`.**
+stock recipe 3154 ms. **Missed for the one-shot, met in `serve` at the median** (28 of the 100 `serve` calls took longer than 20 ms).
 
 ## Where the one-shot goes (A04, N=40, load1 6.25 [M], `bench/results/ui-find/20261222-063609-phases/phases.txt`)
 
@@ -21,7 +21,7 @@ On the emulator the same probe gives 8.5 ms in total with the dump at 2.7 ms [M]
 
 **Ceiling.** The device dump (16.7 ms, equal to what `serve` pays: 18.0 ms) plus the process floor (3.2 ms) is already about
 20 ms. A one-shot at or under 20 ms is not reachable on the A04 even with a zero-cost handshake. The removable part is greeting
-plus handshake, about 5.6 ms, which puts the ceiling of a handshake fold near 26 ms [E] (it assumes the whole greeting wait disappears). `serve` is the form that meets the target.
+plus handshake, about 5.6 ms, which puts the ceiling of a handshake fold near 26 ms [E] (it assumes the whole greeting wait disappears). `serve` is the form that meets the target at the median.
 
 ## Approaches (six different families)
 
@@ -35,7 +35,7 @@ plus handshake, about 5.6 ms, which puts the ceiling of a handshake fold near 26
    table], so about 26 ms [E]. Costs a wire change in `docs/agent-protocol.md`, the Java helper and `ui_helper.rs`, with a downgrade path
    for an older helper. Worth a ticket; does not reach 20 ms by itself.
 3. **Resident connection (host process model).** `serve --stdio` keeps the authenticated session: 18.0 ms [M], which meets the
-   target; the dump itself is 16.7 of those. Already shipped; an agent that makes more than one call should use it.
+   target at the median (28 of 100 calls took longer than 20 ms); the dump itself is 16.7 of those. Already shipped; an agent that makes more than one call should use it.
 4. **A persistent host daemon reused across one-shot processes.** A small host process holds the session, so each `adb2 ui dump`
    only talks to a local socket. Removes connect, open and handshake (about 7.9 ms of the table) but adds a local hop and a second
    process to start, stop and secure; process start (3 to 6 ms) stays. Estimate [E]: about 24.5 ms. Not worth its lifecycle and
