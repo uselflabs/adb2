@@ -406,7 +406,10 @@ def matrix(jar, reps):
         ("settings", "am start -W -a android.settings.SETTINGS >/dev/null"),
         ("landscape", "settings put system user_rotation 1"),
     ]
+    only = os.environ.get("SHOT_SCENES")  # "home" or "home,settings": rerun a part
     for name, cmd in scenes:
+        if only and name not in only.split(","):
+            continue
         sh(cmd)
         time.sleep(4)
         d = os.path.join(outdir, name)

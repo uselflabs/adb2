@@ -29,7 +29,15 @@ if [ -n "${CANDIDATE:-}" ]; then
     a exec-out screencap -p > "$T/b.png"
     $CANDIDATE > "$T/c.png"
     a exec-out screencap -p > "$T/a.png"
-    printf '%s\t%s\t%s\t%s\n' "$rep" candidate "$("$PIXCMP" "$T/b.png" "$T/a.png")" "$("$PIXCMP" "$T/b.png" "$T/c.png")" >> "$OUT/exact.tsv"
+    # pixcmp exits non-zero on a difference, which is a result here
+    bracket=$("$PIXCMP" "$T/b.png" "$T/a.png") || true
+    diff=$("$PIXCMP" "$T/b.png" "$T/c.png") || true
+    printf '%s\t%s\t%s\t%s\n' "$rep" candidate "$bracket" "$diff" >> "$OUT/exact.tsv"
+    # A count alone does not say where two frames differ. Opt-in: frames are screen content, so
+    # never set KEEP_DIFFERING on a phone, and do not commit what it saves.
+    if [ -n "${KEEP_DIFFERING:-}" ]; then
+      case $diff in *'"identical":false'*) for f in b c a; do cp "$T/$f.png" "$OUT/differ-$rep-$f.png"; done ;; esac
+    fi
   done
   a exec-out screencap > "$T/b.raw"
   negative "$T/b.raw"
