@@ -361,6 +361,9 @@ fn each_detail_spelling_gives_the_full_row() {
         &["--json", "help", "ui", "find"],
         &["help", "--json", "ui", "find"],
         &["--json", "help", "ui", "find", "--json"],
+        // global options in front change nothing: no device is selected, nothing to bound
+        &["-s", "X", "help", "ui", "find", "--json"],
+        &["--timeout", "500", "help", "ui", "find", "--json"],
     ] {
         let j = detail(args);
         assert_eq!(names(&j), ["ui find"], "{args:?}");

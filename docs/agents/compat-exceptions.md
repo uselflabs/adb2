@@ -44,7 +44,7 @@ instead of as a regression. Nothing else may differ.
 
 ## 3. `adb2 help --json` and `--via` (adb2-only)
 
-- **Stock:** `adb help --json` prints the usage text (it ignores arguments); `adb --via stock shell true` prints `adb: unknown command --via`.
+- **Stock:** `adb help --json` prints the usage text (it ignores arguments, `client/commandline.cpp:2188-2190`, android-17.0.0_r2); `adb --via stock shell true` prints `adb: unknown command --via`.
 - **adb2:** `help` with a JSON request is answered by adb2 from the route table, as one envelope: the index (no command) or the full rows of the named commands (`help_schema` 2, #173; [cli-contract.md](cli-contract.md)). `--via <v>` among the global options is adb2's and is removed before stock sees the arguments.
 - **Spellings** (`x` = any command words), and what they did before #173:
 
