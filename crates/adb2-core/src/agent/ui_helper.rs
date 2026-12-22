@@ -397,8 +397,8 @@ impl UiSession {
         )
     }
 
-    /// The helper disconnects UiAutomation, answers, and exits: the slot is free when this returns
-    /// `Ok`. A close in place of the answer is an error, not a release: it proves only that this
+    /// The helper disconnects UiAutomation and answers: the slot is free when this returns `Ok`.
+    /// It then exits, unless a screen capture is in flight (op 0x30), when the process stays. A close in place of the answer is an error, not a release: it proves only that this
     /// connection's helper is going away or that the transport died (a cached session can outlive
     /// its helper while another one runs). [`release`] checks again on a fresh connection.
     pub fn release(&mut self, deadline: Deadline) -> Result<(), CallError> {
@@ -589,7 +589,8 @@ pub fn start(
 const RELEASE_TRIES: usize = 3;
 
 /// Free the UiAutomation slot: ask the helper (if there is one for this secret) to disconnect and
-/// exit. `Ok(true)`: it was running and is gone. `Ok(false)`: none of this secret's was found
+/// exit. `Ok(true)`: it was running and has freed the slot; it is gone too, except that a helper
+/// with a screen capture in flight keeps running. `Ok(false)`: none of this secret's was found
 /// running at first contact (the slot may still be held by another owner).
 ///
 /// A close after the handshake does not answer the question. A helper that is already releasing for
