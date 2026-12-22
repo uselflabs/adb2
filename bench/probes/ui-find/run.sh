@@ -14,6 +14,7 @@
 set -uo pipefail
 : "${PORT:?}" "${SERIAL:?}"
 # a number, compared as one: stock reads the port with ParseInt, so 05037 is 5037
+# (client/commandline.cpp:1671, android-17.0.0_r2)
 case $PORT in ''|*[!0-9]*) echo "PORT must be a number" >&2; exit 2 ;; esac
 [ $((10#$PORT)) -eq 5037 ] && { echo "refusing port 5037" >&2; exit 2; }
 export SERIAL
@@ -34,23 +35,26 @@ F=/data/local/tmp/adb2-bench-ui-$$.xml
 # (hash = the first 8 hex digits of sha256(secret), `ui_helper::device_dir`). Only that dir is removed:
 # the device may be shared with other sessions' helpers.
 own_dir() { [ -s "$STATE/secret" ] && echo "/data/local/tmp/adb2-ui-$(shasum -a 256 "$STATE/secret" | cut -c1-8)"; }
-# hyperfine records the command line it ran, which holds the serial and the find text. Runs from the EXIT
-# trap so that every way out (verify failure, load gate, a signal) leaves redacted files. Literal
-# replacement in python: the find text is arbitrary screen text, no sed metacharacters to escape.
+# hyperfine records the command line it ran, which holds the serial. Runs from the EXIT trap so that
+# every way out (verify failure, load gate, a signal) leaves it redacted. The find text never reaches
+# a command line (the wrappers read $FIND_TEXT), so only the serial is replaced; in .json files only
+# inside string literals, so no number is touched.
 redact() {
   [ -d "$OUT" ] || return 0
-  python3 -I - "$OUT" "$SERIAL" "${FIND_TEXT:-}" <<'PY'
-import os, sys
-out, serial, text = sys.argv[1:4]
+  python3 -I - "$OUT" "$SERIAL" <<'PY'
+import os, re, sys
+out, serial = sys.argv[1:3]
+strings = re.compile(r'"(?:[^"\\]|\\.)*"')
 for d, _, names in os.walk(out):
     for n in names:
         p = os.path.join(d, n)
-        raw = open(p, "rb").read()
-        new = raw.replace(serial.encode(), b"<serial>")
-        if text and n != "env.txt":
-            new = new.replace(text.encode(), b"<find-text>")
+        raw = open(p, "rb").read().decode("utf-8", "surrogateescape")
+        if n.endswith(".json"):
+            new = strings.sub(lambda m: m.group().replace(serial, "<serial>"), raw)
+        else:
+            new = raw.replace(serial, "<serial>")
         if new != raw:
-            open(p, "wb").write(new)
+            open(p, "wb").write(new.encode("utf-8", "surrogateescape"))
 PY
 }
 cleanup() {
@@ -61,6 +65,9 @@ cleanup() {
     "$ADB" -s "$SERIAL" shell "rm -rf $d" >/dev/null 2>&1; echo "removed device dir $d" >> "$OUT/cleanup.txt"
   fi
   rm -rf "$STATE"
+  # the verify dumps (v.*) hold the whole screen: only an emulator's is nobody's text. On the success
+  # path they are removed earlier; this covers every other way out.
+  case $TAG in emulator*) ;; *) rm -f "$OUT"/v.* ;; esac
   redact
 }
 trap cleanup EXIT
@@ -102,6 +109,7 @@ mk stock-dump  "$ADB -s \"\$SERIAL\" shell uiautomator dump $F >/dev/null; $ADB 
 mk stock-find  "$ADB -s \"\$SERIAL\" shell uiautomator dump $F >/dev/null; $ADB -s \"\$SERIAL\" exec-out cat $F | xmllint --xpath \"//node[@text='\$FIND_TEXT']/@bounds\" - 2>/dev/null"
 mk adb2-dump   "exec $A2 -s \"\$SERIAL\" ui dump --via agent"
 mk adb2-find   "exec $A2 -s \"\$SERIAL\" ui find --via agent --text \"\$FIND_TEXT\""
+mk adb2-find-direct "exec $A2 -s \"\$SERIAL\" ui find --via agent --text \"\$FIND_TEXT\""
 mk adb2-pass   "exec $A2 -s \"\$SERIAL\" exec-out uiautomator dump /dev/tty"
 mk stock-pass  "exec $ADB -s \"\$SERIAL\" exec-out uiautomator dump /dev/tty"
 
@@ -169,7 +177,7 @@ HF ui_dump_cold  adb2 "$A2 -s $SERIAL ui release" 8 0 "$A2 -s $SERIAL ui dump"
 HF ui_dump        adb2 "" "$RUNS" 5 "$OUT/cmds/adb2-dump.sh"
 HF ui_dump_direct adb2 "" "$RUNS" 5 "$A2 -s $SERIAL ui dump --via agent"
 HF ui_find        adb2 "" "$RUNS" 5 "$OUT/cmds/adb2-find.sh"
-HF ui_find_direct adb2 "" "$RUNS" 5 "$A2 -s $SERIAL ui find --via agent --text '$FIND_TEXT'"
+HF ui_find_direct adb2 "" "$RUNS" 5 "$OUT/cmds/adb2-find-direct.sh"
 HF ui_pass_tty    adb2 "" "$RUNS" 5 "$OUT/cmds/adb2-pass.sh"
 python3 -I bench/probes/ui-find/serve_bench.py "$A2" "$SERIAL" "$PORT" ui.dump agent 100 "$OUT/adb2/ui_dump_serve.json" 5 | sed 's/^/  /'
 python3 -I bench/probes/ui-find/serve_bench.py "$A2" "$SERIAL" "$PORT" ui.find agent 100 "$OUT/adb2/ui_find_serve.json" 5 | sed 's/^/  /'
@@ -215,7 +223,7 @@ stock_block stock2
   echo "# ui-find bench ($TAG, $TRANSPORT)"; echo
   echo "drift gate (stock1 vs stock2, 15%):"; echo '```'
   python3 -I bench/compare.py "$OUT/stock1" "$OUT/stock2" --max-drift 15; echo "exit: $?"; echo '```'; echo
-  echo "Labels: stock \`ui_dump_serve\` is adb2's own shell-v2 recipe inside one serve session (the in-session comparator), not stock adb; \`ui_dump_cold\` means no helper process, the jar already pushed; \`ui_dump\`, \`ui_find\`, \`ui_pass_tty\` run through a bash wrapper on both arms, \`*_direct\` are adb2 alone (stock's recipe is two processes, so it has no direct arm)."; echo
+  echo "Labels: stock \`ui_dump_serve\` is adb2's own shell-v2 recipe inside one serve session (the in-session comparator), not stock adb; \`ui_dump_cold\` means no helper process, the jar already pushed; \`ui_dump\`, \`ui_find\`, \`ui_pass_tty\` run through a bash wrapper on both arms, \`*_direct\` are adb2 alone, except \`ui_find_direct\`, which runs through the same \`exec\` wrapper as \`ui_find\` (the find text is kept off the recorded command line, so it is a repeat of \`ui_find\`, not a wrapper-free arm; the wrapper-free numbers in earlier result dirs are not comparable) (stock's recipe is two processes, so it has no direct arm)."; echo
   echo "adb2 against stock1 (compare.py, same names):"; echo '```'
   python3 -I bench/compare.py "$OUT/stock1" "$OUT/adb2"; echo '```'
   echo "adb2 against stock2:"; echo '```'; python3 -I bench/compare.py "$OUT/stock2" "$OUT/adb2"; echo '```'

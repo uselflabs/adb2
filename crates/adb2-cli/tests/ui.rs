@@ -431,6 +431,8 @@ enum Helper {
     OtherJar,
     /// review r2: OK with a dump file cut between two tags
     CutDump,
+    /// `CutDump`, holding the slot as the real helper does after any OK dump reply
+    CutDumpHoldsSlot,
 }
 
 type Payloads = std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>;
@@ -578,7 +580,10 @@ fn helper_server_logged(mode: Helper, state: PathBuf) -> (u16, Payloads) {
                         if matches!(mode, Helper::Ok) {
                             log.lock().unwrap().push(f.payload.clone());
                             chan.seal(STATUS_OK, f.id, &ok_dump(), &mut out).unwrap();
-                        } else if matches!(mode, Helper::CutDump) {
+                        } else if matches!(mode, Helper::CutDump | Helper::CutDumpHoldsSlot) {
+                            if matches!(mode, Helper::CutDumpHoldsSlot) {
+                                std::fs::write(&slot, b"held").unwrap();
+                            }
                             let mut v = 120_000u32.to_le_bytes().to_vec();
                             let xml = fx("shell-file", "file.xml");
                             let cut_at =
@@ -1462,4 +1467,33 @@ fn a_cut_dump_from_the_helper_is_unavailable_on_dump_as_on_stock() {
         ),
     );
     assert_eq!(r[0]["error"]["data"]["kind"], "ui_unavailable", "{r:?}");
+}
+
+#[test]
+fn a_cut_helper_dump_is_final_never_a_stock_run_into_the_slot_it_still_holds() {
+    // the helper answered OK, so it holds UiAutomation until its TTL (`UiHelper.java` keeps the slot
+    // after an OK dump reply): stock's `uiautomator dump` would be killed (137), and would read the
+    // same storage that just failed to take the whole file
+    let xml = fx("shell-file", "file.xml");
+    for args in [&["ui", "dump"][..], &["ui", "find", "--text", "Gmail"][..]] {
+        let t = tempdir("cut-final");
+        slot_aware_stock_stub(&t, &recipe_output(&fx("shell-file", "stdout"), 0, &xml, 0));
+        let port = helper_server(Helper::CutDumpHoldsSlot, t.join("state"));
+        let mut a = vec!["-s", "emu-1", "--json"];
+        a.extend_from_slice(args);
+        let o = adb2_on(port, &a, &t);
+        let v = envelope_of(&o);
+        assert_eq!(v["error"]["kind"], "ui_unavailable", "{args:?}: {v}");
+        assert_eq!(o.status.code(), Some(14), "{args:?}: {v}");
+        assert_eq!(v["via"], "agent", "{args:?}: {v}");
+        assert!(v.get("fallback_reason").is_none(), "{args:?}: {v}");
+        assert!(!t.join("calls.log").exists(), "{args:?}: stock ran");
+        // the helper still holds the slot, so the passthrough must know (`ui-live` marker)
+        let markers = std::fs::read_dir(t.join("state"))
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("ui-live."))
+            .count();
+        assert_eq!(markers, 1, "{args:?}");
+    }
 }

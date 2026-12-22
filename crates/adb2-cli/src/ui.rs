@@ -187,7 +187,8 @@ pub enum HelperFail {
     Busy(String),
     /// The helper route cannot be used now; the recipe may (the text is the `fallback_reason`).
     Unavailable(String),
-    /// The device selection itself failed: no route can help, so none is tried.
+    /// A typed failure no other route can improve (the device selection failed, or the dump file
+    /// came back cut): none is tried.
     Device(Fail),
     Timeout,
 }
@@ -319,6 +320,16 @@ pub fn helper_dump(
                 }
                 *cache = Some(s);
                 return Err(call_failure(e));
+            }
+            Err(CallError::Cut) => {
+                // final: the helper holds the slot (stock would be killed) and stock would read the
+                // same storage; the session is fine, so a serve keeps it
+                note_live(s.slot_ttl_ms());
+                *cache = Some(s);
+                return Err(HelperFail::Device(Fail::new(
+                    "ui_unavailable",
+                    "the dump is a cut file (no closing </hierarchy>)",
+                )));
             }
             Err(CallError::Agent(AgentError::Timeout)) => return Err(HelperFail::Timeout),
             // the helper answered, but not with a document (the dumper swallowed an IOException):

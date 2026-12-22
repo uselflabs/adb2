@@ -16,11 +16,21 @@ import json, os, re, shutil, subprocess, sys, tempfile, time, xml.etree.ElementT
 
 PORT = os.environ["PORT"]
 SERIAL = os.environ["SERIAL"]
+# ParseInt(port, 1, 65535) as stock reads it, so 05037 is 5037 (client/commandline.cpp:1671, android-17.0.0_r2).
+# Explicit checks, not `assert`: `python3 -O` would drop those.
+def _refuse(why):
+    print(why, file=sys.stderr)
+    sys.exit(2)
+
+
 try:
-    _port = int(PORT)  # as stock reads it (ParseInt): 05037 is 5037
+    _port = int(PORT)
 except ValueError:
-    sys.exit("PORT must be a number")
-assert 1 <= _port <= 65535 and _port != 5037, "refusing port 5037"
+    _refuse("PORT must be a number")
+if not 1 <= _port <= 65535:
+    _refuse(f"PORT {PORT} is outside 1..65535")
+if _port == 5037:
+    _refuse("refusing port 5037")
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 ADB = os.environ.get("ADB", "adb")
 ADB2 = os.environ.get("ADB2", os.path.join(ROOT, "target/release/adb2"))

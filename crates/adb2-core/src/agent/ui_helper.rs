@@ -98,6 +98,9 @@ pub enum CallError {
     /// The helper answered with a typed error.
     Ui(UiError),
     Agent(AgentError),
+    /// The helper answered OK with a dump file cut short. The helper still holds the slot (it
+    /// does after any OK dump reply), and stock would read the same storage, so no route can do better.
+    Cut,
 }
 
 impl std::fmt::Display for CallError {
@@ -105,6 +108,7 @@ impl std::fmt::Display for CallError {
         match self {
             CallError::Ui(e) => write!(f, "{}: {}", e.code, e.message),
             CallError::Agent(e) => write!(f, "{e}"),
+            CallError::Cut => f.write_str("the dump is a cut file (no closing </hierarchy>)"),
         }
     }
 }
@@ -354,14 +358,12 @@ impl UiSession {
             )
             .into());
         }
-        // the helper's reply is length-framed but its file is not: a cut write arrives whole-looking
-        if op == OP_UI_DUMP && !crate::uidump::is_whole(body) {
-            return Err(AgentError::Protocol(
-                "UI helper: the dump is a cut file (no closing </hierarchy>)".into(),
-            )
-            .into());
-        }
         self.slot_ttl_ms = Some(ttl);
+        // the reply is length-framed but the file is not: a write the dumper swallowed arrives
+        // looking whole. The slot is held either way, so the TTL above stays recorded.
+        if op == OP_UI_DUMP && !crate::uidump::is_whole(body) {
+            return Err(CallError::Cut);
+        }
         Ok(body.to_vec())
     }
 
